@@ -279,6 +279,47 @@ public sealed partial class PlayniteLibraryTests
     }
 
     [TestMethod, Timeout(30_000)]
+    public async Task DetailsShowsCachedUnlockBeforeItsOwnReadCompletes()
+    {
+        var provider = new FakeHost(2);
+        var widget = Create(provider, out TestApplicationService app);
+        var complete = new TaskCompletionSource<PlayniteAchievements>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var feedReads = 0;
+        app.RecentActivityHandler = _ =>
+        {
+            Interlocked.Increment(ref feedReads);
+            var awards = Enumerable.Range(0, 2).Select(i => new PlayniteRecentAchievement(provider.ItemFactory(i).SavedId,
+                "Same title", "award", "Cached unlock", DateTimeOffset.UnixEpoch, null)).ToArray();
+            return ValueTask.FromResult(new PlayniteRecentActivity([], awards));
+        };
+        app.AchievementsHandler = (_, token) => new(complete.Task.WaitAsync(token));
+        app.ActivityHandler = (_, _) => ValueTask.FromResult(PlayniteActivity.Unavailable);
+        try
+        {
+            await Interactive(widget);
+            await Ready(widget, provider);
+            await PrivateField<WidgetResource<PlayniteRecentActivity>>(widget, "homeRecentActivity").WhenIdleAsync();
+            var before = feedReads;
+            var game = PageNodes(widget, Snapshot(widget, 129001).Root).First(n => n.ActionId == PlayniteLibraryActions.DetailsOpen);
+            await widget.OnActionAsync(new(PlayniteLibraryActions.DetailsOpen, game.Id));
+            using var host = WidgetTestHost.CreateIndexedCollectionHost(widget, "warm-history");
+            const string listId = DetailAction + "timeline";
+            Assert.AreEqual(1, Nodes(host.CurrentSnapshot.Root).Single(n => n.Id == listId).IndexedCollection!.Count);
+            using (var row = await host.AcquireAsync(listId, 0, 1))
+                Assert.IsTrue(Nodes(row.Range.Items[0].Root).Any(n => n.Text == "Cached unlock"));
+            complete.SetResult(new(true, 0, 0, []));
+            await Bounded(widget.WhenDetailsIdleAsync(), "authoritative empty game journal");
+            Assert.IsFalse(Nodes(host.PublishSnapshot().Root).Any(n => n.Id == listId));
+            Assert.AreEqual(before, feedReads);
+        }
+        finally
+        {
+            complete.TrySetResult(PlayniteAchievements.Unavailable);
+            await Background(widget);
+        }
+    }
+
+    [TestMethod, Timeout(30_000)]
     public async Task LargeSessionHistoryRealizesOnlyRequestedRowsAndDrillsWithTheCachedProviderRead()
     {
         const string prefix = DetailAction + "sessions.";
@@ -749,6 +790,38 @@ public sealed partial class PlayniteLibraryTests
 
 public sealed partial class PlayniteLibraryLayoutTests
 {
+    [TestMethod]
+    public async Task WordmarkTitleStaysVisuallyEmptyUntilMetadataOrArtworkResolves()
+    {
+        var game = ArtworkItem("logo-app", "logo-game", "Example game", "Steam", "poster", "hero");
+        var page = (await CapturePresentationAsync(State(Snapshot(WidgetPagedResourceStatus.Ready, [game]),
+            PlayniteLibraryPrivateState.Empty, PlayniteLibraryRoute.Library, []))).View;
+        var marked = game.Value with { Presentation = game.Presentation with { Artwork = new(
+            game.Presentation.Artwork.Items.Append(new WidgetAppLibraryArtwork(WidgetAppLibraryArtworkRole.Logo,
+                "wordmark", "1", WidgetAppLibraryArtworkFallback.Game)).ToArray()) } };
+        ViewNode Title(bool loading, PlayniteGameDetails? full, string? error = null)
+        {
+            var snapshot = new PresentationWidget(PlayniteLibraryDetailsPresentation.Create(page, game, true,
+                null, "Ready", null, loading, error, new() { Full = full })).RenderSnapshot("wordmarks", 1);
+            return Nodes(snapshot.Root).Single(node => node.Id == "playnite-library.details.title");
+        }
+        var pending = Title(true, null);
+        Assert.IsTrue(string.IsNullOrEmpty(pending.Text));
+        Assert.AreEqual("Example game", pending.AccessibilityLabel);
+        var image = Title(false, new(marked));
+        Assert.AreEqual(ViewNodeKind.Image, image.Kind);
+        Assert.AreEqual("wordmark", image.ArtworkHandle);
+        Assert.IsNull(image.Text);
+        Assert.AreEqual("Example game", image.AccessibilityLabel);
+        Assert.AreEqual("Example game", Title(false, new(game.Value)).Text);
+        Assert.AreEqual("Example game", Title(false, null, "Unavailable").Text);
+        var summary = PlayniteLibraryPresentation.FocusedGameSummary(game.Value.SavedId, "Example game", "Steam",
+            "Play", false, null, PlayniteLibraryItem.From(marked), false, true);
+        var home = new PresentationWidget(new WidgetView(summary)).RenderSnapshot("home.wordmark", 1);
+        Assert.AreEqual(2, Nodes(home.Root).Count(node => node.ArtworkHandle == "wordmark"), "Compact and expanded title slots");
+        Assert.IsFalse(Nodes(home.Root).Any(node => node.Text == "Example game"));
+    }
+
     [TestMethod]
     public async Task DescriptionKeepsRealParagraphsInsteadOfFixedCharacterChunks()
     {

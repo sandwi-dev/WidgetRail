@@ -161,11 +161,14 @@ public sealed partial class PlayniteLibraryWidget
                     Playing + game + ".switch", IsSelected: game == id)).ToArray();
             body.Add(UI.Select("Running games", options, key + ".games").FocusDown(below));
         }
-        var summary = item is null
-            ? UI.Stack(key + ".summary", UI.Text(title, key + ".name").Classes("playnite-library-summary-title-home"))
+        var identity = playingDetails.GetSnapshot(id);
+        var titlePending = identity.Value == null && identity.Error == null;
+        var summary = item is null || identity.Error != null && identity.Value == null
+            ? UI.Stack(key + ".summary", PlayniteLibraryPresentation.GameTitle(null, title, key + ".name",
+                "playnite-library-summary-title-home", "playnite-home-logo", titlePending))
                 .Classes("playnite-library-home-summary")
             : PlayniteLibraryPresentation.FocusedGameSummary(id, title, item.Presentation.Source.DisplayName,
-                "Running", HomeState.Publication?.Query.Source.Authority.FavoriteGameIds.Contains(id) == true, null, item, browseLayout: false, canQuickPlay: false, runningShelf: true);
+                "Running", HomeState.Publication?.Query.Source.Authority.FavoriteGameIds.Contains(id) == true, null, item, browseLayout: false, canQuickPlay: false, runningShelf: true, titlePending: titlePending);
         return new(UI.Stack(key + ".body", body.ToArray()).RememberChildFocus(entry).Classes("playing-body"), summary, entry,
             entry == key + ".help" || entry == key + ".discord", processKey);
 

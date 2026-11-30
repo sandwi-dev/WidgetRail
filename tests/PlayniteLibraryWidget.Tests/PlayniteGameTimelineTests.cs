@@ -31,6 +31,24 @@ public sealed class PlayniteGameTimelineTests
     }
 
     [TestMethod]
+    public void WarmJournalFiltersByGameAndReplacesEachSourceIndependently()
+    {
+        var when = DateTimeOffset.UnixEpoch;
+        PlayniteRecentSession[] sessions = [new("a", "Same title", when, 90), new("b", "Same title", when, 30)];
+        PlayniteRecentAchievement[] unlocks = [new("a", "Same title", "one", "First", when, null),
+            new("b", "Same title", "two", "Second", when, null)];
+        var warm = PlayniteGameTimeline.BuildJournal("b", null, null, [], sessions, unlocks);
+        Assert.AreEqual(30L, warm.Days.Single().Sessions.Single().Seconds);
+        Assert.AreEqual("two", warm.Days.Single().Events.Single().Achievement!.Id);
+        var partial = PlayniteGameTimeline.BuildJournal("b", new(true, 0, []), null, [], sessions, unlocks);
+        Assert.AreEqual(0, partial.Days.Single().Sessions.Count);
+        Assert.AreEqual("two", partial.Days.Single().Events.Single().Achievement!.Id);
+        Assert.AreEqual(0, PlayniteGameTimeline.BuildJournal("b", PlayniteActivity.Unavailable,
+            PlayniteAchievements.Unavailable, [], sessions, unlocks).Days.Count);
+        Assert.AreEqual(0, PlayniteGameTimeline.BuildJournal("c", null, null, [], sessions, unlocks).Days.Count);
+    }
+
+    [TestMethod]
     public void PlayWeekUsesSessionStartDatesAndKeepsQuietDays()
     {
         var end = new DateTimeOffset(new DateTime(2026, 10, 24, 10, 0, 0, DateTimeKind.Local));

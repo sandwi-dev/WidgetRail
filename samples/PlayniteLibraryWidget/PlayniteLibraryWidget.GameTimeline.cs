@@ -9,7 +9,8 @@ public sealed partial class PlayniteLibraryWidget
 {
     private const string TimelineId = DetailsPrefix + "timeline";
     private sealed record TimelineInput(DetailsQuery Game, PlayniteActivity? Sessions, PlayniteAchievements? Unlocks,
-        IReadOnlyList<CaptureLibraryItem>? Captures);
+        IReadOnlyList<CaptureLibraryItem>? Captures, IReadOnlyList<PlayniteRecentSession>? RecentSessions = null,
+        IReadOnlyList<PlayniteRecentAchievement>? RecentUnlocks = null, HomeCapturePage? RecentCaptures = null);
     private sealed record GameTimelineContent(TimelineInput Input, PlayniteGameHistory History, IndexedCollectionGroup[] Groups);
     private readonly WidgetQueryResource<DetailsQuery, IReadOnlyList<CaptureLibraryItem>> timelineCaptures;
     private WidgetLoadedCollection<GameTimelineContent, JournalEntry>? timelineRows;
@@ -39,10 +40,16 @@ public sealed partial class PlayniteLibraryWidget
         var game = DetailsKey(state);
         var extras = state.DetailsExtras;
         var media = timelineCaptures.GetSnapshot(game);
-        var input = new TimelineInput(game, extras.Activity, extras.Achievements, media.Value);
+        var recent = homeRecentActivity.Snapshot.Value;
+        var input = new TimelineInput(game, extras.Activity, extras.Achievements, media.Value,
+            extras.Activity == null && extras.ActivityError == null ? recent?.Sessions : null,
+            extras.Achievements == null && extras.AchievementsError == null ? recent?.Unlocks : null,
+            media.Value == null && media.Error == null ? homeCaptures.Snapshot.Value : null);
         if (timelineRows?.Context.Input != input)
         {
-            var history = PlayniteGameTimeline.Build(input.Sessions, input.Unlocks, input.Captures ?? []);
+            var history = PlayniteGameTimeline.BuildJournal(game.SavedId, input.Sessions, input.Unlocks,
+                input.Captures ?? input.RecentCaptures?.Items.Where(row => row.GameId == game.SavedId).Select(row => row.Item).ToArray() ?? [],
+                input.RecentSessions, input.RecentUnlocks);
             var rows = JournalEntries(history.Days);
             if (timelineRows?.Context.Input.Game == game && timelineRows.Items.FirstOrDefault(row => row.Expanded) is { } previous &&
                 previous.Captures.FirstOrDefault(item => item.Id == previous.SelectedCaptureId) is { } selected)

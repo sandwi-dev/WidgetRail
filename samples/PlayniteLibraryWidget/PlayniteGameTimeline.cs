@@ -21,6 +21,23 @@ internal static class PlayniteGameTimeline
     // Home is a recent history. The dedicated sections remain the complete records.
     internal const int MaximumRows = 96;
 
+    internal static PlayniteGameHistory BuildJournal(string gameId, PlayniteActivity? activity, PlayniteAchievements? achievements,
+        IReadOnlyList<CaptureLibraryItem> captures, IReadOnlyList<PlayniteRecentSession>? recentSessions,
+        IReadOnlyList<PlayniteRecentAchievement>? recentUnlocks)
+    {
+        if (activity == null && recentSessions != null)
+            activity = new(true, 0, recentSessions.Where(session => session.GameId == gameId)
+                .Select(session => new PlayniteSession(session.StartedAt, session.Seconds, null)).ToArray());
+        if (achievements == null && recentUnlocks != null)
+        {
+            var awards = recentUnlocks.Where(award => award.GameId == gameId)
+                .Select(award => new PlayniteAchievement(award.Name, award.Description ?? "", true, award.UnlockedAt, award.Percent, null, false)
+                    { Id = award.AchievementId, Icon = award.Icon }).ToArray();
+            achievements = new(true, awards.Length, awards.Length, awards);
+        }
+        return Build(activity, achievements, captures);
+    }
+
     internal static PlayniteGameHistory Build(PlayniteActivity? activity, PlayniteAchievements? achievements,
         IReadOnlyList<CaptureLibraryItem> captures)
     {

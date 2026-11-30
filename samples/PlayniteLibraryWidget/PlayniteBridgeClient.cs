@@ -99,7 +99,7 @@ internal sealed record PlayniteBridgeResponse(
     }
 }
 
-internal enum PlayniteBridgeArtworkKind { Cover, Background, Icon }
+internal enum PlayniteBridgeArtworkKind { Cover, Background, Icon, Logo }
 
 internal sealed record PlayniteBridgeArtworkResult(
     WidgetEncodedArtwork? Artwork,
@@ -190,6 +190,7 @@ internal interface IPlayniteBridgeClient : IDisposable
 
 internal interface IPlayniteLibraryBridgeClient : IAsyncDisposable
 {
+    bool SupportsLocalGameMedia => false;
     ValueTask<bool> SetGameWindowAsync(string gameId, PlayniteWindowBinding run, string match, CancellationToken token) => ValueTask.FromResult(false);
     ValueTask<PlayniteCaptureSettings> GetCaptureSettingsAsync(CancellationToken token) => ValueTask.FromResult(PlayniteCaptureSettings.Unavailable);
     async ValueTask<PlayniteCaptureSettings> GetCaptureSettingsForConnectionAsync(string connectionId,CancellationToken token)
@@ -265,6 +266,7 @@ internal sealed partial class PlayniteBridgeClient(
         throw new ArgumentNullException(nameof(transport));
     private readonly IPlayniteCredentialStore _credentials = credentials ??
         throw new ArgumentNullException(nameof(credentials));
+    public bool SupportsLocalGameMedia => UsesLocalConnection;
     private bool UsesLocalConnection => _transport is IPlayniteConnectedTransport { UsesProfileConnection: true };
     internal void ResetConnection()
     {

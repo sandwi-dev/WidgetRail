@@ -166,11 +166,11 @@
 .playnite-library-poster-artwork-copy { height: 0px; min-height: 0px; padding: 0px; gap: 0px; background: rgba(0, 0, 0, 0); overflow: clip; }
 
 .playnite-home-selected-strip { width:100%; min-width:0; align:center; gap:28px; }
-.playnite-home-selected-game { min-width:0; flex-grow:1; gap:3px; }
+.playnite-home-selected-game { align:start; min-width:0; flex-grow:1; gap:3px; }
 .playnite-home-stat { min-width:0; gap:2px; }
 .playnite-home-stat-label { font-size:13px; color:var(--text-muted); }
 .playnite-home-stat-value { font-size:19px; font-weight:600; color:var(--text); }
-.playnite-library-summary-compact { min-width: 0px; gap: 4px; }
+.playnite-library-summary-compact { align:start; min-width: 0px; gap: 4px; }
 .playnite-library-summary-compact-title { color: var(--text); font-family: var(--font-display, Segoe UI); font-size: 22px; font-weight: 600; line-height: 1.2; max-lines: 1; text-overflow: ellipsis; }
 .playnite-library-summary-compact-meta { color: var(--text-muted); font-size: 12px; max-lines: 1; text-overflow: ellipsis; }
 .playnite-library-playnite-content { width: 100%; min-width: 0px; min-height: 0px; flex-grow: 1; gap: 14px; padding: 2px; overflow: clip; }
@@ -235,9 +235,6 @@
 .playnite-library-summary-meta-row { min-width: 0; gap: 12px; align: center; }
 .playnite-library-summary-meta { min-width: 0px; color: var(--text-muted); font-size: 14px; line-height: 1.3; max-lines: 2; text-overflow: ellipsis; }
 .playnite-library-summary-badges { min-width: 0; gap: 6px; }
-.playnite-home-metadata { align: center; }
-.playnite-home-platform, .playnite-home-status { font-size:14px; line-height:1.3; max-lines:1; text-overflow:ellipsis; }
-.playnite-home-platform { padding:4px 0; }
 .playnite-library-play-hint { flex-grow: 0; padding: 8px 12px; gap: 8px; background: var(--surface-active, var(--surface-muted)); border-color: var(--border-strong, var(--text-muted)); border-width: 1px; corner-radius: 8px; }
 .playnite-library-play-label { font-size: 16px; font-weight: 600; color: var(--accent); }
 .playnite-library-play-key { color: var(--accent); }
@@ -254,7 +251,7 @@
 .playnite-library-details-poster { width: 80px; height: 120px; corner-radius: 8px; overflow: clip; background: var(--surface-muted); }
 .playnite-details-artwork { background: var(--surface-muted); image-tint: alpha(var(--canvas, var(--surface)), .16); scrim-color: transparent; corner-radius: 12px; overflow: clip; }
 .playnite-library-details-header { padding: 16px; min-width: 0; align: center; gap: 16px; }
-.playnite-details-title-block { min-width: 0; gap: 2px; }
+.playnite-details-title-block { align:start; min-width: 0; gap: 2px; }
 .playnite-library-details-buttons { max-width: 400px; min-width: 0; gap: 10px; justify: start; direction: row; align: center; }
 .playnite-library-details-play { width: 180px; min-width: 140px; min-height: 44px; flex-grow: 0; font-size: 16px; font-weight: 600; background: var(--surface-raised); color: var(--text); }
 .playnite-library-details-play:focused { outline-color: var(--focus); }
@@ -626,3 +623,8 @@
   0% { offset-y: 20px; opacity: .76; }
   100% { opacity: 1; }
 }
+
+.playnite-game-logo { image-fallback: label; object-fit: contain; object-position: left; }
+.playnite-home-logo { width: 310px; height: 76px; }
+.playnite-compact-logo { width: 168px; height: 36px; }
+.playnite-details-logo { width: 260px; height: 58px; }

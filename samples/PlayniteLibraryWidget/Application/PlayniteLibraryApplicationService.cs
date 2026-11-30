@@ -11,7 +11,7 @@ internal sealed partial class PlayniteLibraryApplicationService(
     long artworkCacheBytes = PlayniteArtworkContentCache.MaximumRetainedBytes)
     : IPlayniteLibraryApplicationService
 {
-    private const int RegisteredArtworkRolesPerGame = 2;
+    private const int RegisteredArtworkRolesPerGame = 3;
     private const int MaximumArtworkEntries =
         (PlayniteLibraryWidget.MaximumRetainedItems * 2 +
          WidgetAppLibraryService.MaximumSavedItems +
@@ -105,6 +105,8 @@ internal sealed partial class PlayniteLibraryApplicationService(
         WidgetArtworkHandle handle, ArtworkRegistration registration, bool captured, CancellationToken token)
     {
         if (registration.ConnectionGeneration != Interlocked.Read(ref _connectionGeneration)) return null;
+        if (registration.Kind == PlayniteBridgeArtworkKind.Logo)
+            return await ResolveArtworkCoreAsync(handle, registration, captured, token).ConfigureAwait(false);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         var file = await _client.ResolveArtworkFileAsync(registration.GameId, registration.Kind, lifetime.Token).ConfigureAwait(false);
         lifetime.Token.ThrowIfCancellationRequested();
@@ -340,6 +342,26 @@ internal sealed partial class PlayniteLibraryApplicationService(
             }
             _artworkDiagnostics.RecordMemory(new(
                 PlayniteArtworkMemoryEventKind.Miss, Role(registration.Kind)));
+            if (registration.Kind == PlayniteBridgeArtworkKind.Logo)
+            {
+                // Home catalog rows have no local-media details. Only the focused summary
+                // requests this handle; resolving a page of posters never reads game details.
+                var media = registration.Media;
+                if (media == null)
+                {
+                    var detail = await _client.ResolveGameAsync(registration.GameId, token).ConfigureAwait(false);
+                    if (detail?.Id != registration.GameId) return null;
+                    media = detail.LocalMedia;
+                }
+                token.ThrowIfCancellationRequested();
+                if (media is not { Logo: { } path, LogoRevision: not null } ||
+                    registration.ConnectionGeneration != Interlocked.Read(ref _connectionGeneration)) return null;
+                var logo = await ReadWordmarkAsync(path, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (registration.ConnectionGeneration != Interlocked.Read(ref _connectionGeneration)) return null;
+                if (logo != null) CacheArtworkIfCurrent(handle.Value, registration, logo, captured);
+                return logo;
+            }
             var result = await _client.ResolveArtworkAsync(
                     registration.GameId, registration.Kind, token)
                 .ConfigureAwait(false);
@@ -675,11 +697,11 @@ internal sealed partial class PlayniteLibraryApplicationService(
         };
     }
 
-    private WidgetAppLibraryItem Project(PlayniteBridgeGame game, bool stale, bool registerArtwork = true, long? retrievedAt = null)
+    private WidgetAppLibraryItem Project(PlayniteBridgeGame game, bool stale, bool registerArtwork = true, long? retrievedAt = null, bool discoverLogo = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var revision = GameRevision(game);
-        var artwork = ArtworkFor(game, revision, registerArtwork);
+        var artwork = ArtworkFor(game, revision, registerArtwork, discoverLogo);
         var installed = game.IsInstalled && !stale;
         var availability = stale
             ? new WidgetAppLibraryAvailability(
@@ -718,25 +740,37 @@ internal sealed partial class PlayniteLibraryApplicationService(
 
     private WidgetAppLibraryArtworkSet ArtworkFor(
         PlayniteBridgeGame game,
-        string gameRevision, bool register)
+        string gameRevision, bool register, bool discoverLogo)
     {
         var revision = ArtworkRevision(game);
         var cover = register ? RegisterArtwork(game.Id, revision, PlayniteBridgeArtworkKind.Cover) : ArtworkHandle(game.Id, revision, PlayniteBridgeArtworkKind.Cover);
         var background = register ? RegisterArtwork(game.Id, revision, PlayniteBridgeArtworkKind.Background) : ArtworkHandle(game.Id, revision, PlayniteBridgeArtworkKind.Background);
-        return new(Array.AsReadOnly<WidgetAppLibraryArtwork>([
+        var roles = new List<WidgetAppLibraryArtwork>(4)
+        {
             new(WidgetAppLibraryArtworkRole.Tile, cover, revision,
                 WidgetAppLibraryArtworkFallback.Game),
             new(WidgetAppLibraryArtworkRole.Cover, cover, revision,
                 WidgetAppLibraryArtworkFallback.Game),
             new(WidgetAppLibraryArtworkRole.Hero, background, revision,
                 WidgetAppLibraryArtworkFallback.Game),
-        ]));
+        };
+        if (game.LocalMedia is { Logo: not null, LogoRevision: not null } || discoverLogo && _client.SupportsLocalGameMedia)
+        {
+            var logoRevision = LogoRevision(game, revision);
+            var handle = register ? RegisterArtwork(game.Id, logoRevision, PlayniteBridgeArtworkKind.Logo, game.LocalMedia)
+                : ArtworkHandle(game.Id, logoRevision, PlayniteBridgeArtworkKind.Logo);
+            roles.Add(new(WidgetAppLibraryArtworkRole.Logo, handle, logoRevision, WidgetAppLibraryArtworkFallback.Game));
+        }
+        return new(roles.AsReadOnly());
     }
+
+    private static string LogoRevision(PlayniteBridgeGame game, string artworkRevision) =>
+        game.LocalMedia?.LogoRevision is { } stamp ? ContentId("wordmark", artworkRevision, stamp) : artworkRevision;
 
     private string RegisterArtwork(
         string gameId,
         string revision,
-        PlayniteBridgeArtworkKind kind)
+        PlayniteBridgeArtworkKind kind, PlayniteLocalGameMedia? media = null)
     {
         var handle = ArtworkHandle(gameId, revision, kind);
         var memoryEvents = new List<PlayniteArtworkMemoryEvent>();
@@ -745,7 +779,7 @@ internal sealed partial class PlayniteLibraryApplicationService(
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_artwork.ContainsKey(handle))
             {
-                _artwork.Add(handle, new(gameId, revision, kind, Interlocked.Read(ref _connectionGeneration)));
+                _artwork.Add(handle, new(gameId, revision, kind, Interlocked.Read(ref _connectionGeneration), media));
                 _artworkOrder.Enqueue(handle);
             }
             TrimArtworkLocked(
@@ -1002,5 +1036,5 @@ internal sealed partial class PlayniteLibraryApplicationService(
         string GameId,
         string Revision,
         PlayniteBridgeArtworkKind Kind,
-        long ConnectionGeneration);
+        long ConnectionGeneration, PlayniteLocalGameMedia? Media = null);
 }

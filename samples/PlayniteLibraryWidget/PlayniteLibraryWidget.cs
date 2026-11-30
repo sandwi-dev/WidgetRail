@@ -306,7 +306,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
                     _presentationAuthority.CompletionStatuses.GetValueOrDefault(details.Value.SavedId)) ?? string.Empty,
                 local.DetailsGeneration, achievementList, achievementBrowse,
                 captureSnapshot is null ? null : tab => RenderRelatedCaptures(local,captureSnapshot,tab),captureEntry,captureReturn,timeline,
-                timeline is null ? null : timelineRows?.Context.History.Week, sessions);
+                timeline is null || local.DetailsExtras.Activity == null ? null : timelineRows?.Context.History.Week, sessions);
             if (timeline?.Id == TimelineId && timelineRows is { } journal && local.DetailsExtras.TimelineFocus is { } request &&
                 local.DetailsExtras.TimelineFocusKey is { } key && !local.DetailsExtras.ChoosingCompletion && !local.DetailsExtras.ConfirmUninstall)
             {

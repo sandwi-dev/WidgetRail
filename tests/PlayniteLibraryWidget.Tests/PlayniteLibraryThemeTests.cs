@@ -211,7 +211,7 @@ public sealed partial class PlayniteLibraryLayoutTests
         Assert.AreEqual(PlayniteLibraryActions.DetailsOpen, tile.ActionId);
         var compactMetadata = Nodes(tile.FocusPresentation!).Single(node =>
             node.StyleClasses.Contains("playnite-library-summary-compact-meta"));
-        StringAssert.StartsWith(compactMetadata.Text!, "Launching… · ");
+        StringAssert.StartsWith(compactMetadata.Text!, "Launching…");
         Assert.IsFalse(Nodes(tile.FocusPresentation!).Any(node => node.ControllerPrompt == ControllerPrompt.Y),
             "The selected-game strip must not advertise Play while the focused poster cannot dispatch it.");
     }

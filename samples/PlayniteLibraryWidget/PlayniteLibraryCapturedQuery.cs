@@ -68,7 +68,7 @@ internal sealed class PlayniteLibraryCapturedQuery
         WidgetArtworkHandle handle, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(item.Query, this)) return null;
+        if (!DeclaresArtwork(item, handle)) return null;
         return resolveArtworkSource is { } resolver
             ? await resolver(Games[item.Index], handle, token).ConfigureAwait(false)
             : await resolveArtwork(Games[item.Index], handle, token).ConfigureAwait(false);
@@ -79,9 +79,12 @@ internal sealed class PlayniteLibraryCapturedQuery
     {
         ArgumentNullException.ThrowIfNull(item);
         token.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(item.Query, this)) return ValueTask.FromResult<WidgetEncodedArtwork?>(null);
+        if (!DeclaresArtwork(item, handle)) return ValueTask.FromResult<WidgetEncodedArtwork?>(null);
         return resolveArtwork(Games[item.Index], handle, token);
     }
+
+    private bool DeclaresArtwork(PlayniteLibraryCapturedItem item, WidgetArtworkHandle handle) =>
+        ReferenceEquals(item.Query, this) && item.Item.Presentation.Artwork.Items.Any(role => role.Handle == handle.Value);
 }
 
 internal sealed class PlayniteLibraryCapturedItem

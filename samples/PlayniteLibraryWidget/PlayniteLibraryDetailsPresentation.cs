@@ -56,7 +56,8 @@ internal static class PlayniteLibraryDetailsPresentation
         var completion = completionStatus ?? game?.CompletionStatus;
         var titleItems = new List<WidgetElement>
         {
-            UI.Text(presentation.DisplayName, Prefix + "title").Classes("playnite-details-title"),
+            PlayniteLibraryPresentation.GameTitle(extras.Full?.Item.Presentation, presentation.DisplayName, Prefix + "title",
+                "playnite-details-title", "playnite-details-logo", pending: loading && extras.Full == null),
         };
         if (!current || launching || launchState is not null)
             titleItems.Add(UI.Text(!current ? "Game no longer in the current results" : launchState == PlayniteLibraryLaunchState.Running ? "Running" : status,

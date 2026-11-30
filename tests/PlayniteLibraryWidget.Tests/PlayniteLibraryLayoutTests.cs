@@ -234,14 +234,13 @@ public sealed partial class PlayniteLibraryLayoutTests
         Assert.IsTrue(nodes.SelectMany(node => node.Shortcuts).Any(shortcut =>
             shortcut.Button == ControllerButton.Y && shortcut.ActionId == PlayniteLibraryActions.QuickPlay));
         var focusedSummary = launchTiles[0].FocusPresentation!;
-        var statusBadges = Nodes(focusedSummary).Single(node => node.Id.StartsWith("playnite-library.home.summary.game.badges.", StringComparison.Ordinal));
-        Assert.AreEqual(ViewNodeKind.Row, statusBadges.Kind, "Short statuses use a compact row rather than equal-width grid columns.");
+        Assert.IsFalse(Nodes(focusedSummary).Any(node => node.StyleClasses.Contains("playnite-library-summary-badge")),
+            "Home gives the badge row to the game title.");
         CollectionAssert.Contains(focusedSummary.StyleClasses.ToArray(),
             "playnite-library-home-summary");
         Assert.IsTrue(Nodes(focusedSummary).Any(node =>
             node.StyleClasses.Contains("playnite-library-summary-title", StringComparer.Ordinal)));
-        Assert.IsTrue(Nodes(focusedSummary).Any(node =>
-            node.StyleClasses.Contains("playnite-library-summary-meta", StringComparer.Ordinal)));
+        Assert.IsFalse(Nodes(focusedSummary).Any(node => node.Text is "Installed" or "Played" or "Xbox"));
         Assert.IsFalse(nodes.Any(node => node.Id.StartsWith("playnite-library.hero.",
             StringComparison.Ordinal)),
             "Home must use FocusPresentation as its sole selected-game summary.");

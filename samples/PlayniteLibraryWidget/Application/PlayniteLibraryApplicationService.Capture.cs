@@ -46,7 +46,8 @@ internal sealed partial class PlayniteLibraryApplicationService
                     ObjectDisposedException.ThrowIf(_disposed, this);
                     if (generation != Interlocked.Read(ref _connectionGeneration))
                         throw new WidgetCapabilityException("invalid_cursor", "The Playnite connection changed. Refresh the library.");
-                    return PlayniteLibraryItem.From(Project(game, stale, registerArtwork: false, retrievedAt));
+                    return PlayniteLibraryItem.From(Project(game, stale, registerArtwork: false, retrievedAt,
+                        discoverLogo: !stale && context.Scope is (PlayniteLibraryQueryScope.Home or PlayniteLibraryQueryScope.RecentlyPlayed)));
                 }, (game, handle, cancellation) => ResolveCapturedArtworkAsync(game, handle, generation, cancellation),
                 (game, handle, cancellation) => ResolveCapturedArtworkSourceAsync(game, handle, generation, cancellation))
             {
@@ -112,7 +113,9 @@ internal sealed partial class PlayniteLibraryApplicationService
     };
 
     private static string ArtworkHandle(string gameId, string revision, PlayniteBridgeArtworkKind kind) =>
-        ContentId("artwork-handle", gameId, revision, kind.ToString());
+        kind == PlayniteBridgeArtworkKind.Logo
+            ? "playnite.logo." + ContentId("wordmark-handle", gameId, revision)
+            : ContentId("artwork-handle", gameId, revision, kind.ToString());
 
     private string ArtworkRevision(PlayniteBridgeGame game) => ContentId("artwork-revision", game.Id,
         GameRevision(game), Interlocked.Read(ref _connectionGeneration).ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -124,6 +127,12 @@ internal sealed partial class PlayniteLibraryApplicationService
         token.ThrowIfCancellationRequested();
         if (generation != Interlocked.Read(ref _connectionGeneration)) return ValueTask.FromResult<WidgetArtworkSource?>(null);
         var revision = ArtworkRevision(game);
+        if (handle.Value.StartsWith("playnite.logo.", StringComparison.Ordinal))
+        {
+            // The captured query already verified the handle against the published row.
+            return ResolveArtworkSourceCoreAsync(handle, new(game.Id, LogoRevision(game, revision), PlayniteBridgeArtworkKind.Logo, generation, game.LocalMedia),
+                captured: true, token);
+        }
         foreach (var kind in new[] { PlayniteBridgeArtworkKind.Cover, PlayniteBridgeArtworkKind.Background })
             if (string.Equals(handle.Value, ArtworkHandle(game.Id, revision, kind), StringComparison.Ordinal))
                 return ResolveArtworkSourceCoreAsync(handle, new(game.Id, revision, kind, generation), captured: true, token);
@@ -137,6 +146,12 @@ internal sealed partial class PlayniteLibraryApplicationService
         token.ThrowIfCancellationRequested();
         if (generation != Interlocked.Read(ref _connectionGeneration)) return ValueTask.FromResult<WidgetEncodedArtwork?>(null);
         var revision = ArtworkRevision(game);
+        if (handle.Value.StartsWith("playnite.logo.", StringComparison.Ordinal))
+        {
+            // The captured query already verified the handle against the published row.
+            return ResolveArtworkCoreAsync(handle, new(game.Id, LogoRevision(game, revision), PlayniteBridgeArtworkKind.Logo, generation, game.LocalMedia),
+                captured: true, token);
+        }
         foreach (var kind in new[] { PlayniteBridgeArtworkKind.Cover, PlayniteBridgeArtworkKind.Background })
             if (string.Equals(handle.Value, ArtworkHandle(game.Id, revision, kind), StringComparison.Ordinal))
                 return ResolveArtworkCoreAsync(handle, new(game.Id, revision, kind, generation), captured: true, token);

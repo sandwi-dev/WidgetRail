@@ -1119,6 +1119,7 @@ public sealed partial class PackageRuntimeTests
 
     private sealed class FakeLibraryClient : IPlayniteLibraryBridgeClient
     {
+        public bool SupportsLocalGameMedia { get; set; }
         internal bool FileArtworkEnabled { get; set; }
         public ValueTask<WidgetFileArtwork?> ResolveArtworkFileAsync(string gameId, PlayniteBridgeArtworkKind kind, CancellationToken token) =>
             ValueTask.FromResult<WidgetFileArtwork?>(FileArtworkEnabled ? new WidgetFileArtwork(@"C:\images\cover.png", "one") : null);
