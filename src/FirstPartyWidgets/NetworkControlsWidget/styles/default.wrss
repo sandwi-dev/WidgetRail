@@ -293,8 +293,8 @@
 .network-secondary-action:disabled { opacity: 0.55; }
 
 @motion network-tab {
-  duration: 150ms;
+  duration: 255ms;
   easing: ease-out;
-  0% { shift-x: 2%; opacity: .90; exit-opacity: 0; }
+  0% { shift-x: 9%; opacity: .88; exit-opacity: 0; }
   100% { opacity: 1; exit-opacity: 0; }
 }

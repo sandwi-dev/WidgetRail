@@ -621,8 +621,8 @@
 .playnite-capture-warning { padding:8px; corner-radius:8px; background:var(--surface); }
 
 @motion game-summary {
-  duration: 150ms;
+  duration: 245ms;
   easing: ease-out;
-  0% { offset-y: 6px; opacity: .85; }
+  0% { offset-y: 20px; opacity: .76; }
   100% { opacity: 1; }
 }
