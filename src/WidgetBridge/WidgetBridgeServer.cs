@@ -1406,14 +1406,14 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
     {
         if (_appearance is null) return new(0, BridgeRenderStyleResolver.ResolveRange(range, configured.CompiledTheme));
         var snapshot = _appearance.ResolveWidgetThemeSnapshot(configured.Id, configured.StylePackage);
-        return new(snapshot.Revision, BridgeRenderStyleResolver.ResolveRange(range, snapshot.Theme));
+        return new(snapshot.Revision, BridgeRenderStyleResolver.ResolveRange(range, snapshot.Theme, snapshot.Motion));
     }
 
     private BridgeResolvedStyleSnapshot ResolveSnapshotStyles(ConfiguredWidget configured, ViewSnapshot snapshot)
     {
         if (_appearance is null) return new(0, BridgeRenderStyleResolver.Resolve(snapshot, configured.CompiledTheme));
         var theme = _appearance.ResolveWidgetThemeSnapshot(configured.Id, configured.StylePackage);
-        return new(theme.Revision, BridgeRenderStyleResolver.Resolve(snapshot, theme.Theme));
+        return new(theme.Revision, BridgeRenderStyleResolver.Resolve(snapshot, theme.Theme, theme.Motion));
     }
 
     private async Task ReplySnapshotAsync(

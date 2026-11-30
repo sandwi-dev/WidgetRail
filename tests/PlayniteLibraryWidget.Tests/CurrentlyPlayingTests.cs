@@ -451,6 +451,8 @@ public sealed partial class PlayniteLibraryTests
         Assert.IsTrue(Nodes(profile).Any(n => n.Text == "Team Cherry"));
         Assert.IsTrue(Nodes(profile).Any(n => n.Id == entry + ".metadata" && n.Text == "Adventure · 2025"));
         Assert.IsTrue(Nodes(profile).Any(n => n.Id == entry + ".title" && n.Text == "Resume playing"));
+        Assert.IsFalse(Nodes(Snapshot(widget, 2).Root).Any(n => n.FocusSelectionMotion != null),
+            "The running-game surface must keep Resume and foreground reveal independent of summary motion.");
         var cards = Nodes(Snapshot(widget, 2).Root).Single(n => n.Id.EndsWith(game.SavedId + ".cards")).Children.Select(c => c.Id).ToArray();
         news.SetResult(new(123, [new("1", "Patch notes", DateTimeOffset.UtcNow, "", null)]));
         await WaitFor(() => Nodes(Snapshot(widget, 2).Root).Any(n => n.Id == entry.Replace(".resume", ".news")), "append news card");

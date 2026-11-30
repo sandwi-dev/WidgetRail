@@ -178,6 +178,7 @@ public sealed class WrssResolvedStyle
 
 public sealed record WrssCompileOptions
 {
+    public WrssMotionScope MotionScope { get; init; }
     public IReadOnlyDictionary<string, string> BuiltinVariables { get; init; } = DefaultBuiltinVariables;
 
     public static IReadOnlyDictionary<string, string> DefaultBuiltinVariables { get; } =
@@ -213,9 +214,11 @@ public sealed record WrssCompileOptions
 /// A trusted cascade layer. Rules in a higher-priority layer override rules in a
 /// lower-priority layer before selector specificity is considered.
 /// </summary>
+public enum WrssMotionScope { Standalone, Platform, Theme, Widget }
+
 public sealed record WrssThemeLayer(
     int Priority,
-    IReadOnlyList<WrssDocument> Documents);
+    IReadOnlyList<WrssDocument> Documents, WrssMotionScope MotionScope = WrssMotionScope.Standalone);
 
 public sealed record WrssCompileResult(
     WrssTheme? Theme,
@@ -229,10 +232,12 @@ public sealed class WrssTheme
     private readonly IReadOnlyList<CompiledRule> _rules;
 
     private readonly WrssComputedValue? _focusHighlight;
-    internal WrssTheme(IReadOnlyList<CompiledRule> rules, WrssComputedValue? focusHighlight)
+    public IReadOnlyDictionary<string, WrssMotionRecipe> Motions { get; }
+    internal WrssTheme(IReadOnlyList<CompiledRule> rules, WrssComputedValue? focusHighlight, IReadOnlyDictionary<string, WrssMotionRecipe> motions)
     {
         _rules = rules;
         _focusHighlight = focusHighlight;
+        Motions = motions;
     }
 
     public WrssResolvedStyle Resolve(WrssElement element) => Resolve(element, part: false);

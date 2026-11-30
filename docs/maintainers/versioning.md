@@ -25,7 +25,7 @@ published release's bytes: advance its version before distributing a correction.
 ## The version a widget author builds against
 
 The **SDK and CLI** are a coordinated developer release unit. Their source is
-`eng/WidgetSdkRelease.props`; the current unit is `0.4.10-dev`. It includes matching
+`eng/WidgetSdkRelease.props`; the current unit is `0.4.11-dev`. It includes matching
 templates and the author-facing application bootstrap.
 
 The scaffold bundles an exact SDK package in a local feed. Its version adds a
@@ -51,7 +51,7 @@ version numbers alone do not establish compatibility.
 
 | Version | Meaning |
 |---|---|
-| Presentation protocol (currently 1–148) | The UI data features supported between a widget and host |
+| Presentation protocol (currently 1–149) | The UI data features supported between a widget and host |
 | Capability suffix, such as `.v1` | A particular Windows-service contract |
 | Manifest version | The package schema |
 | Template format (currently 2) | The format understood by the scaffold tooling |

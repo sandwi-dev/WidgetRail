@@ -80,25 +80,36 @@ public sealed record NavigationShellParts(
     /// remain unchanged; custom arrangements can opt in without changing scopes.
     /// Use the shell ID as the group for separately placed content.
     /// </summary>
-    public NavigationShellParts WithTransitions()
+    public NavigationShellParts WithTransitions() => WithTransitions(null, null);
+
+    public NavigationShellParts WithTransitions(WidgetTransitionMotion? contentMotion, WidgetTransitionMotion? indicatorMotion)
     {
         var transition = SectionTransition ?? throw new InvalidOperationException(
             "Create navigation parts using UI.NavigationShellParts before enabling transitions.");
         return this with
         {
-            CompactNavigation = new AnimatedPart(CompactNavigation, transition),
-            Body = new AnimatedPart(Body, transition),
+            CompactNavigation = new AnimatedPart(CompactNavigation, transition, contentMotion, indicatorMotion),
+            Body = new AnimatedPart(Body, transition, contentMotion, indicatorMotion),
         };
+    }
+
+    /// <summary>Coordinates a separately placed content region with this shell's selected destination.</summary>
+    public WidgetElement TransitionContent(WidgetElement content, WidgetTransitionMotion? motion = null)
+    {
+        var selected = SectionTransition ?? throw new InvalidOperationException("Create the navigation shell before binding its content.");
+        return content.TransitionContent(selected.GroupId, selected.Key, selected.Order, motion);
     }
 
     private sealed record AnimatedPart : WidgetElement
     {
         private WidgetElement Child { get; }
         private WidgetTransition Transition { get; }
-        internal AnimatedPart(WidgetElement child, WidgetTransition transition) : base(child.Id)
+        private WidgetTransition Selection { get; }
+        internal AnimatedPart(WidgetElement child, WidgetTransition transition, WidgetTransitionMotion? contentMotion, WidgetTransitionMotion? indicatorMotion) : base(child.Id)
         {
             Child = child;
-            Transition = transition;
+            Transition = transition with { Motion = contentMotion };
+            Selection = transition with { Kind = WidgetTransitionKind.Selection, Motion = indicatorMotion };
             RequiredStyleClasses = child.RequiredStyleClasses;
             AuthorStyleClasses = child.AuthorStyleClasses;
         }
@@ -109,7 +120,7 @@ public sealed record NavigationShellParts(
             Transition = node.StyleClasses.Contains("wrail-navigation-shell__content") ? Transition :
                 node.StyleClasses.Contains("wrail-navigation-shell__compact-item") ||
                 node.StyleClasses.Contains("wrail-navigation-shell__rail-item")
-                    ? Transition with { Kind = WidgetTransitionKind.Selection } : node.Transition,
+                    ? Selection : node.Transition,
             Children = node.Children.Select(Annotate).ToArray(),
         };
     }

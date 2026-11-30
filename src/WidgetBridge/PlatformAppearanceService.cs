@@ -90,14 +90,14 @@ public sealed class PlatformAppearanceService : IAsyncDisposable
     public WrssTheme ResolveWidgetTheme(string widgetId, WrssPackageResult widgetPackage)
         => ResolveWidgetThemeSnapshot(widgetId, widgetPackage).Theme;
 
-    internal (long Revision, WrssTheme Theme) ResolveWidgetThemeSnapshot(string widgetId, WrssPackageResult widgetPackage)
+    internal (long Revision, WrssTheme Theme, BridgeMotionPreferences Motion) ResolveWidgetThemeSnapshot(string widgetId, WrssPackageResult widgetPackage)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(widgetId);
         ArgumentNullException.ThrowIfNull(widgetPackage);
         var current = Current;
         if (_widgetThemes.TryGetValue(widgetId, out var cached) && cached.Revision == current.Revision &&
             ReferenceEquals(cached.Package, widgetPackage))
-            return (cached.Revision, cached.Theme);
+            return (cached.Revision, cached.Theme, MotionPreferences(current.Appearance));
 
         var compiled = current.CompileForWidget(widgetPackage);
         if (!compiled.IsValid)
@@ -110,7 +110,7 @@ public sealed class PlatformAppearanceService : IAsyncDisposable
         }
         var entry = new WidgetThemeCacheEntry(current.Revision, widgetPackage, compiled.Theme!);
         _widgetThemes[widgetId] = entry;
-        return (entry.Revision, entry.Theme);
+        return (entry.Revision, entry.Theme, MotionPreferences(current.Appearance));
     }
 
     private WidgetRail.PlatformDiagnostics.OverlayDisplayContext _display =
@@ -353,6 +353,16 @@ public sealed class PlatformAppearanceService : IAsyncDisposable
     // A catalog replacement loads a new immutable style package, even when the
     // widget ID and global appearance revision stay the same. Keep one entry per
     // widget, while preventing an old generation's rules from styling a new one.
+    private static BridgeMotionPreferences MotionPreferences(AppearanceSettings appearance) =>
+        new(MotionName(appearance.SectionAnimation.ToString()), MotionName(appearance.PageAnimation.ToString()));
+
+    private static string? MotionName(string value) => value switch
+    {
+        "Slide" => "wrail.slide", "VerticalSlide" => "wrail.vertical-slide",
+        "Fade" => "wrail.fade", "Reveal" => "wrail.reveal", "CoverSlide" => "wrail.cover-slide",
+        "Paging" => "wrail.paging", _ => null,
+    };
+
     private sealed record WidgetThemeCacheEntry(long Revision, WrssPackageResult Package, WrssTheme Theme);
 }
 

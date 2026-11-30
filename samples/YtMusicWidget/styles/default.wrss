@@ -94,3 +94,10 @@
 .wrail-poster-tile__state { color: #d1dae5; font-size: 10px; max-lines: 1; }
 
 .music-track:selected { background: var(--surface-active, #262623); border-color: var(--accent); border-width: 2px; }
+
+@motion music-tab {
+  duration: 165ms;
+  easing: ease-out;
+  0% { offset-y: 5px; opacity: .86; exit-opacity: 0; }
+  100% { opacity: 1; exit-opacity: 0; }
+}

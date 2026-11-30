@@ -23,20 +23,83 @@ internal readonly record struct WidgetMotionOptions(WidgetSectionAnimation Secti
 }
 
 /// <summary>Viewport-local presentation only. Insets are outside the content transform.</summary>
-internal readonly record struct WidgetMotionPose(Vector3 Translation, Vector3 Scale, float Opacity, Vector4 Insets)
+internal readonly record struct WidgetMotionPose(Vector3 Translation, Vector3 Scale, float Opacity, Vector4 Insets, float Rotation = 0)
 {
     internal static WidgetMotionPose Identity => new(Vector3.Zero, Vector3.One, 1, Vector4.Zero);
 }
 
-internal enum WidgetMotionEasing { Smooth, EaseIn, EaseOut }
+internal enum WidgetMotionEasing { Smooth, EaseIn, EaseOut, Linear }
+internal readonly record struct WidgetMotionStep(float At, WidgetMotionPose Pose);
 internal readonly record struct WidgetMotionRecipe(WidgetMotionPose From, WidgetMotionPose To, TimeSpan Duration,
-    WidgetMotionEasing Easing = WidgetMotionEasing.Smooth, TimeSpan Delay = default);
+    WidgetMotionEasing Easing = WidgetMotionEasing.Smooth, TimeSpan Delay = default)
+{
+    internal IReadOnlyList<WidgetMotionStep>? Steps { get; init; }
+
+    internal static WidgetMotionRecipe Named(WidgetRail.WidgetStyling.WrssMotionRecipe recipe, WidgetMotionOptions options,
+        WidgetMotionPose from, WidgetMotionPose to, bool reverse = false, Vector2 viewport = default, int direction = 1,
+        bool outgoing = false, bool page = false)
+    {
+        var frames = reverse ? recipe.Frames.Reverse() : recipe.Frames;
+        var steps = frames.Select(frame =>
+        {
+            var track = outgoing ? frame.Outgoing! : frame.Incoming;
+            var sign = recipe.FixedDirection || direction >= 0 ? 1 : -1;
+            var pose = Interpolate(from, to, (float)track.Travel);
+            var left = sign > 0 ? track.ClipLeading : track.ClipTrailing;
+            var right = sign > 0 ? track.ClipTrailing : track.ClipLeading;
+            return new WidgetMotionStep((float)(reverse ? 1 - frame.At : frame.At), pose with
+            {
+                Translation = pose.Translation + new Vector3((float)(track.OffsetX + sign * track.ShiftX * viewport.X / 100),
+                    (float)(track.OffsetY + sign * track.ShiftY * viewport.Y / 100), 0),
+                Scale = pose.Scale * new Vector3((float)track.Scale, (float)track.Scale, 1),
+                Opacity = pose.Opacity * (float)track.Opacity, Rotation = pose.Rotation + (float)track.Rotation,
+                Insets = pose.Insets + new Vector4((float)(left * viewport.X / 100), 0, (float)(right * viewport.X / 100),
+                    (float)(track.ClipBottom * viewport.Y / 100)),
+            });
+        }).ToArray();
+        var easing = recipe.Easing switch
+        {
+            "linear" => WidgetMotionEasing.Linear,
+            "ease-in" => reverse ? WidgetMotionEasing.EaseOut : WidgetMotionEasing.EaseIn,
+            "ease-out" => reverse ? WidgetMotionEasing.EaseIn : WidgetMotionEasing.EaseOut,
+            _ => WidgetMotionEasing.Smooth,
+        };
+        var duration = page ? recipe.PageDuration ?? recipe.Duration : recipe.Duration;
+        return new(steps[0].Pose, steps[^1].Pose, options.Duration(Math.Min(duration, 2000 * options.Speed)), easing) { Steps = steps };
+    }
+
+    internal WidgetMotionPose Sample(double t)
+    {
+        if (Steps is not { Count: >= 2 } steps) return Interpolate(From, To, (float)(t * t * (3 - 2 * t)));
+        for (var i = 1; i < steps.Count; ++i)
+        {
+            if (t > steps[i].At) continue;
+            var p = (float)Math.Clamp((t - steps[i - 1].At) / (steps[i].At - steps[i - 1].At), 0, 1);
+            var eased = Easing switch
+            {
+                WidgetMotionEasing.Linear => p, WidgetMotionEasing.EaseIn => p * p * p,
+                WidgetMotionEasing.EaseOut => 1 - MathF.Pow(1 - p, 3), _ => p * p * (3 - 2 * p),
+            };
+            return Interpolate(steps[i - 1].Pose, steps[i].Pose, eased);
+        }
+        return To;
+    }
+
+    private static WidgetMotionPose Interpolate(WidgetMotionPose a, WidgetMotionPose b, float p) => new(
+        Vector3.Lerp(a.Translation, b.Translation, p), Vector3.Lerp(a.Scale, b.Scale, p), a.Opacity + (b.Opacity - a.Opacity) * p,
+        Vector4.Lerp(a.Insets, b.Insets, p), a.Rotation + (b.Rotation - a.Rotation) * p);
+}
 internal readonly record struct WidgetSectionMotion(WidgetMotionRecipe Incoming, WidgetMotionRecipe Outgoing);
 internal enum WidgetResizeReason { WidgetSwitch, ContentSizeChanged }
 
 /// <summary>Existing global preset meaning, independent of controls and compositor resources.</summary>
 internal static class WidgetMotionPolicy
 {
+    // Selection paints and layout moves share an ancestor's clip. A theme can
+    // request a content recipe there; fall back to native travel if it needs its own clip.
+    internal static bool SupportsUnclippedTarget(WidgetRail.WidgetStyling.WrssMotionRecipe recipe) =>
+        recipe.Frames.All(frame => frame.Incoming.ClipLeading == 0 && frame.Incoming.ClipTrailing == 0 && frame.Incoming.ClipBottom == 0);
+
     internal static bool CanAnimateSize(double width, double height) =>
         double.IsFinite(width) && double.IsFinite(height) &&
         width > 0 && height > 0 && width <= float.MaxValue && height <= float.MaxValue;

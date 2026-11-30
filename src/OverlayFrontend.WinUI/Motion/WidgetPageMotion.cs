@@ -58,13 +58,14 @@ internal sealed class WidgetPageMotion : IDisposable
         {
             var recipe = target.Recipe;
             var t = recipe.Duration == TimeSpan.Zero ? 1 : Math.Clamp((elapsed - recipe.Delay.TotalMilliseconds) / recipe.Duration.TotalMilliseconds, 0, 1);
-            var progress = (float)(t * t * (3 - 2 * t));
-            var translation = Vector3.Lerp(recipe.From.Translation, recipe.To.Translation, progress);
-            var scale = Vector3.Lerp(recipe.From.Scale, recipe.To.Scale, progress);
-            var inset = Vector4.Lerp(recipe.From.Insets, recipe.To.Insets, progress);
+            var pose = recipe.Sample(t);
+            var translation = pose.Translation;
+            var scale = pose.Scale;
+            var inset = pose.Insets;
             target.Motion.TranslateX = translation.X; target.Motion.TranslateY = translation.Y;
             target.Motion.ScaleX = scale.X; target.Motion.ScaleY = scale.Y;
-            target.Host.Layer.Opacity = target.Opacity * (recipe.From.Opacity + (recipe.To.Opacity - recipe.From.Opacity) * progress);
+            target.Motion.Rotation = pose.Rotation;
+            target.Host.Layer.Opacity = target.Opacity * pose.Opacity;
             var clip = new Windows.Foundation.Rect(inset.X, inset.Y,
                 Math.Max(0, target.Host.ActualWidth - inset.X - inset.Z), Math.Max(0, target.Host.ActualHeight - inset.Y - inset.W));
             if (target.MotionClip.Rect != clip) target.MotionClip.Rect = clip;

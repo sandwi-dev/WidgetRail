@@ -180,9 +180,9 @@ public static class ThemeLayerCompiler
         ArgumentNullException.ThrowIfNull(user);
         var compiled = WrssThemeCompiler.Compile(
         [
-            new WrssThemeLayer(0, platform.Documents),
-            new WrssThemeLayer(100, user.Documents),
-            new WrssThemeLayer(200, widget.Documents),
+            new WrssThemeLayer(0, platform.Documents, WrssMotionScope.Platform),
+            new WrssThemeLayer(100, user.Documents, WrssMotionScope.Theme),
+            new WrssThemeLayer(200, widget.Documents, WrssMotionScope.Widget),
         ]);
         var diagnostics = platform.Diagnostics
             .Concat(widget.Diagnostics)

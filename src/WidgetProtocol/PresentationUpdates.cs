@@ -105,6 +105,7 @@ public enum PresentationProperty
     UnavailableTrayActions,
     NativeContextMenuOnly,
     ForegroundBackgroundProcessKey,
+    FocusSelectionMotion,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PresentationUpdateOperationKind>))]
@@ -238,6 +239,7 @@ public static class PresentationPropertyMetadata
             PresentationPropertyImpact.Paint,
         PresentationProperty.FocusPresentation or
         PresentationProperty.RetainLastPresentation or
+        PresentationProperty.FocusSelectionMotion or
         PresentationProperty.DefaultFocusPresentation =>
             PresentationPropertyImpact.Resource |
             PresentationPropertyImpact.MeasureLayout |

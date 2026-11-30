@@ -12,6 +12,7 @@ public static partial class WrssPropertyCatalog
         Spacing,
         Opacity,
         Scale,
+        Angle,
         Duration,
         FontWeight,
         FontStyle,
@@ -100,6 +101,8 @@ public static partial class WrssPropertyCatalog
             // +/-4096 DIP clamp after viewport/parent conversion.
             ["translate-x"] = new(PropertyType.Length, -4096, 4096, true),
             ["translate-y"] = new(PropertyType.Length, -4096, 4096, true),
+            ["rotation"] = new(PropertyType.Angle, -360, 360, true),
+            ["transform-origin"] = new(PropertyType.PercentPair, 0, 100),
             ["gap"] = new(PropertyType.Spacing, 0, 256),
             ["padding"] = new(PropertyType.Spacing, 0, 256),
             ["margin"] = new(PropertyType.Spacing, -256, 256, true),
@@ -272,6 +275,15 @@ public static partial class WrssPropertyCatalog
                 }
                 lineHeight = Clamp(lineHeight, definition.Minimum, definition.Maximum, ref clamped);
                 computed = new WrssComputedValue(WrssValueKind.Number, Format(lineHeight), lineHeight);
+                return true;
+            case PropertyType.Angle:
+                if (!value.EndsWith("deg", StringComparison.Ordinal) || !TryInvariantDouble(value[..^3], out var angle))
+                {
+                    error = "Expected a finite angle in degrees.";
+                    return false;
+                }
+                angle = Clamp(angle, definition.Minimum, definition.Maximum, ref clamped);
+                computed = new(WrssValueKind.Number, Format(angle) + "deg", angle, "deg");
                 return true;
             case PropertyType.PositiveInteger:
                 if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var integer))

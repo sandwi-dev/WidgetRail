@@ -31,6 +31,9 @@ internal sealed partial class WidgetViewPresenter
         {
             scrollGesture = null;
             SettleTransitions(); SettleModalExit(); SettleWidgetResize();
+            if (Motion.WidgetMotionOptions.From(appearance, systemAnimationsEnabled) != Motion.WidgetMotionOptions.From(value, animationsEnabled))
+                foreach (var binding in bindings.Values)
+                    if (binding.Element is WidgetPresentationSurface surface) surface.StopFragmentMotion();
             foreach (var reveal in artworkReveals.Values) reveal.Cancel();
         }
         appearance = value ?? throw new ArgumentNullException(nameof(value));

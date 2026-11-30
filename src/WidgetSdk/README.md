@@ -1209,6 +1209,13 @@ those still need behavioral and native tests.
 
 ### Retained focus presentations
 
+An inline focus surface can opt into a package-local entrance with
+`SelectionMotion = "game-summary"`. The current logical source owns the
+summary. Updating that source's title or metadata keeps its current pose.
+Moving focus replaces the prior playback. Anchored previews have a separate
+lifecycle. Section animation set to None or reduced motion settles inline
+summaries immediately.
+
 Set `RetainLastPresentation = true` on a `FocusPresentationSurfaceElement` to retain
 the last valid source while focus moves to other controls, the tray, or a modal.
 Background surfaces retain focused artwork by default and can opt out with `false`.

@@ -7,9 +7,9 @@ internal static class WinUiShippingStylesTests
     {
         var catalog = new ThemeCatalog(new PlatformSettingsPaths(
             Path.Combine(Path.GetTempPath(), "wrail-winui-shipping-styles-test")));
-        Check(catalog.BuiltInDefault.Package, "built-in default", catalog.BuiltInDefault.Package);
+        Check(catalog.BuiltInDefault.Package, "built-in default", catalog.BuiltInDefault.Package, isTheme: true);
         foreach (var theme in catalog.BuiltInThemes)
-            Check(theme.Package, theme.Descriptor.Id, catalog.BuiltInDefault.Package);
+            Check(theme.Package, theme.Descriptor.Id, catalog.BuiltInDefault.Package, isTheme: true);
 
         // The project copies the shipping widget styles as theme fixtures.
         // Check all of them so new sample/reference packages cannot bypass this gate.
@@ -21,9 +21,11 @@ internal static class WinUiShippingStylesTests
         return Task.CompletedTask;
     }
 
-    private static void Check(WrssPackageResult package, string name, WrssPackageResult baseline)
+    private static void Check(WrssPackageResult package, string name, WrssPackageResult baseline, bool isTheme = false)
     {
-        var compiled = ThemeLayerCompiler.Compile(baseline, package, new([], []));
+        var empty = new WrssPackageResult([], []);
+        var compiled = isTheme ? ThemeLayerCompiler.Compile(baseline, empty, ReferenceEquals(package, baseline) ? empty : package)
+            : ThemeLayerCompiler.Compile(baseline, package, empty);
         if (!compiled.IsValid)
             throw new InvalidOperationException($"{name}: {string.Join("; ", compiled.Diagnostics)}");
         var diagnostics = package.Documents.SelectMany(WinUiStyleDiagnostics.Analyze).ToArray();

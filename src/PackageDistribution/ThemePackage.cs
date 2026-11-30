@@ -218,7 +218,7 @@ internal static class ThemePackage
         var loaded = new ThemeCatalog(paths).Load(manifest.Id, manifest.Version);
         if (!loaded.IsValid)
             throw new ThemePackageException("theme_validation_failed", FirstError(loaded.Diagnostics));
-        var compiled = WrssThemeCompiler.Compile(loaded.Package);
+        var compiled = WrssThemeCompiler.Compile(loaded.Package, new() { MotionScope = WrssMotionScope.Theme });
         if (!compiled.IsValid)
             throw new ThemePackageException("theme_compile_failed", FirstError(compiled.Diagnostics));
         return loaded;

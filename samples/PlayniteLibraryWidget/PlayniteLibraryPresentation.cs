@@ -516,7 +516,7 @@ internal static partial class PlayniteLibraryPresentation
             if (catalogPage)
             {
                 shelf = (UI.FocusPresentationSurface(content.AddClasses("playnite-library-home-content"), playingShelf?.Summary ?? DefaultFocusedGameSummary(),
-                    "playnite-library.home.focus-summary") with { RetainLastPresentation = playingShelf is null }).AddClasses(playingShelf is null ? "playnite-home-play-stage" : "playing-home-stage");
+                    "playnite-library.home.focus-summary") with { RetainLastPresentation = playingShelf is null, SelectionMotion = playingShelf is null ? "game-summary" : null }).AddClasses(playingShelf is null ? "playnite-home-play-stage" : "playing-home-stage");
             }
             if (homeActivity is IndexedCollectionElement posts)
                 homeActivity = posts.FocusUp(emptyHomeShelf ? "playnite-library.home.view-library" : HomeRailId);

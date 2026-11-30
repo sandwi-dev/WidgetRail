@@ -32,6 +32,39 @@ internal static class WidgetTransitionTests
             "navigation shares one section key and direction");
         Check(navigation.Root.StyleClasses.Contains("wrail-navigation-shell__compact"),
             "animation wrappers preserve semantic theme classes");
+        var separatelyPlaced = new WidgetView(shell.TransitionContent(UI.Stack("separate"), new("arrive")))
+            .CreateSnapshot("separate", 2);
+        Check(separatelyPlaced.Root.Transition is { GroupId: "tabs", Key: "library", Order: 1, Motion.Incoming: "arrive" },
+            "separate content follows the actual destination order");
+        var split = new WidgetView(UI.NavigationShellParts("split-tabs", "library", "split-play",
+            UI.Button("Play", "play", "split-play"), [new("home", "Home", "home", WidgetGlyph.Play),
+                new("library", "Library", "library", WidgetGlyph.Music)]).WithTransitions(new("content"), new("indicator")).Compose())
+            .CreateSnapshot("split", 1);
+        var members = Enumerate(split.Root).Where(node => node.Transition != null).ToArray();
+        Check(members.Count(node => node.Transition!.Kind == WidgetTransitionKind.Selection) == 4 &&
+            members.All(node => node.Transition!.Motion?.Incoming ==
+                (node.Transition.Kind == WidgetTransitionKind.Content ? "content" : "indicator")),
+            "compact and expanded indicators share the indicator recipe and the body has its own recipe");
+        static IEnumerable<ViewNode> Enumerate(ViewNode root) =>
+            root.Children.SelectMany(Enumerate).Prepend(root);
+        var surface = UI.FocusPresentationSurface(UI.Button("Game", "game", "game"), UI.Text("Summary", "summary"), "surface")
+            with { SelectionMotion = "arrive" };
+        var inline = new WidgetView(surface).CreateSnapshot("inline", 1);
+        Check(inline.ProtocolVersion == ProtocolConstants.NamedMotionVersion &&
+            SnapshotJson.Deserialize(SnapshotJson.Serialize(inline)).Root.FocusSelectionMotion == "arrive",
+            "an inline source entrance advertises its protocol version and round trips");
+        Check(ViewSnapshotValidator.Validate(inline with { ProtocolVersion = ProtocolConstants.NamedMotionVersion - 1 }).Count != 0 &&
+            ViewSnapshotValidator.Validate(inline with { Root = inline.Root with { FocusSelectionMotion = "bad name" } }).Count != 0,
+            "older hosts and invalid recipe names reject the inline entrance");
+        Check(ViewSnapshotValidator.Validate(inline with { Root = inline.Root with
+            { DefaultFocusPresentation = inline.Root.DefaultFocusPresentation! with { Transition = new("cards", "one", 0) } } }).Count != 0,
+            "passive summaries keep their navigation boundary");
+        const string generation = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var refreshed = inline with { Sequence = 2, Root = inline.Root with { FocusSelectionMotion = "other" } };
+        var delta = WidgetPresentationDiff.Create(inline, refreshed, generation, 1, PresentationUpdateCapabilities.Current,
+            WidgetPresentationTransactionKind.IncrementalUpdate).Update;
+        Check(delta != null && PresentationUpdateMaterializer.Apply(inline, delta, generation).Root.FocusSelectionMotion == "other",
+            "an inline recipe change survives incremental publication");
         var plain = UI.Stack("plain", UI.Button("Play", "play", "play"));
         NavigationShellDestination[] destinations = [new("home", "Home", "home", WidgetGlyph.Play),
             new("library", "Library", "library", WidgetGlyph.Music)];

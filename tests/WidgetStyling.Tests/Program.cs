@@ -7,6 +7,8 @@ var tests = new (string Name, Action Run)[]
     ("Parser preserves semantic selectors and source locations", ParserAndLocations),
     ("WinUI layout guidance retains authored locations without changing valid styles", WinUiLayoutGuidance),
     ("WinUI layout guidance ignores tokens and supported track inputs", WinUiSupportedLayout),
+    ("Rotation, pivot and contained aspect ratio use bounded typed values", Poses),
+    ("Named motion compiles in layers and rejects invalid keyframes", NamedMotion),
     ("Parser rejects browser and script escape syntax", UnsafeValues),
     ("Parser recovers independent declaration diagnostics", ErrorRecovery),
     ("Parser enforces bounded untrusted source sizes", ParserLimits),
@@ -101,6 +103,40 @@ static void WinUiSupportedLayout()
     Assert.EmptyErrors(parsed.Diagnostics);
     Assert.Equal(0, WinUiStyleDiagnostics.Analyze(parsed.Document).Count);
     Assert.Throws<ArgumentNullException>(() => WinUiStyleDiagnostics.Analyze(null!));
+}
+
+static void Poses()
+{
+    var result = Compile("card { rotation: -6deg; transform-origin: 50% 100%; }");
+    var style = result.Theme!.Resolve(Element("card"));
+    Assert.Equal(-6d, style.Get("rotation")!.Number!.Value);
+    Assert.Equal("50% 100%", style.Get("transform-origin")!.Text);
+    var invalid = CompileExpectingErrors("card { rotation: 6px; transform-origin: 2px 0%; }");
+    Assert.Equal(2, invalid.Diagnostics.Count(item => item.Code == "invalid_value"));
+}
+
+static void NamedMotion()
+{
+    const string source = "@motion lift { duration: 320ms; easing: ease-out; 0% { offset-y: 14px; opacity: 0; } 40% { rotation: -3deg; scale: 1.05; } 100% { travel: 1; } }";
+    var authored = Compile(source).Theme!.Motions["lift"];
+    Assert.Equal(3, authored.Frames.Count);
+    Assert.Equal(-3d, authored.Frames[1].Incoming.Rotation);
+    Assert.Equal(320d, authored.Duration);
+    foreach (var invalid in new[] { source.Replace("40%", "101%"), source.Replace("14px", "14deg"), source.Replace("320ms", "2001ms"),
+        source.Replace("100%", "80%"), source.Replace("opacity: 0;", "opacity: 0; opacity: 1;"), source + source })
+    {
+        var parsed = WrssParser.Parse(invalid);
+        Assert.True(parsed.Diagnostics.Count > 0 || !WrssThemeCompiler.Compile([parsed.Document]).IsValid, "Accepted invalid recipe: " + invalid);
+    }
+    var pair = "@motion wrail.slide { duration: 320ms; 0% { shift-x: 100%; exit-shift-x: 0%; } 100% { shift-x: 0%; exit-shift-x: -100%; } }";
+    var platform = WrssParser.Parse(pair).Document;
+    var theme = WrssParser.Parse(pair.Replace("320ms", "180ms")).Document;
+    var local = WrssParser.Parse(source).Document;
+    var combined = WrssThemeCompiler.Compile([new WrssThemeLayer(0,[platform],WrssMotionScope.Platform),
+        new WrssThemeLayer(100,[theme],WrssMotionScope.Theme), new WrssThemeLayer(200,[local],WrssMotionScope.Widget)]);
+    Assert.Equal(180d, combined.Theme!.Motions["wrail.slide"].Duration);
+    Assert.Equal(320d, combined.Theme.Motions["lift"].Duration);
+    Assert.True(!WrssThemeCompiler.Compile([new WrssThemeLayer(200,[platform],WrssMotionScope.Widget)]).IsValid, "Widget replaced a platform recipe.");
 }
 
 static void ParserAndLocations()

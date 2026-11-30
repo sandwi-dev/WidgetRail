@@ -142,6 +142,53 @@ public sealed class WidgetMotionTests
         }
     }
 
+    [TestMethod]
+    public void ShippedKeyframesMatchEveryLegacySectionPresetInBothDirections()
+    {
+        var package = new ThemeCatalog(new PlatformSettingsPaths(Path.GetTempPath())).BuiltInDefault.Package;
+        var styles = ThemeLayerCompiler.Compile(package, new([], []), new([], [])).Theme!;
+        var presets = new Dictionary<WidgetSectionAnimation, string>
+        {
+            [WidgetSectionAnimation.Slide] = "wrail.slide",
+            [WidgetSectionAnimation.VerticalSlide] = "wrail.vertical-slide",
+            [WidgetSectionAnimation.Reveal] = "wrail.reveal",
+            [WidgetSectionAnimation.CoverSlide] = "wrail.cover-slide",
+            [WidgetSectionAnimation.Paging] = "wrail.paging",
+        };
+        Assert.IsFalse(WidgetMotionPolicy.SupportsUnclippedTarget(styles.Motions["wrail.reveal"]));
+        Assert.IsTrue(WidgetMotionPolicy.SupportsUnclippedTarget(styles.Motions["wrail.selection"]));
+        var rest = WidgetMotionPose.Identity;
+        var size = new Vector2(1280, 720);
+        foreach (var (preset, name) in presets)
+        foreach (var direction in new[] { -1, 1 })
+        {
+            var options = Options(AppearanceSettings.Default with { SectionAnimation = preset });
+            var legacy = WidgetMotionPolicy.Section(options, size, direction);
+            var frames = styles.Motions[name];
+            var incoming = WidgetMotionRecipe.Named(frames, options, rest, rest, viewport: size, direction: direction);
+            var outgoing = WidgetMotionRecipe.Named(frames, options, rest, rest, viewport: size, direction: direction, outgoing: true);
+            Assert.AreEqual(legacy.Incoming.Duration, incoming.Duration);
+            foreach (var t in new[] { 0d, .25, .5, .75, 1 })
+            {
+                Compare(legacy.Incoming.Sample(t), incoming.Sample(t));
+                Compare(legacy.Outgoing.Sample(t), outgoing.Sample(t));
+            }
+        }
+        var fade = styles.Motions["wrail.fade"];
+        var fadeIn = WidgetMotionRecipe.Named(fade, Options(), rest, rest, viewport: size, page: true);
+        var fadeOut = WidgetMotionRecipe.Named(fade, Options(), rest, rest, viewport: size, outgoing: true, page: true);
+        Assert.AreEqual(0f, fadeIn.Sample(.5).Opacity);
+        Assert.AreEqual(0f, fadeOut.Sample(.5).Opacity);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(200), fadeIn.Duration);
+        static void Compare(WidgetMotionPose expected, WidgetMotionPose actual)
+        {
+            Assert.IsTrue(Vector3.Distance(expected.Translation, actual.Translation) < .001f);
+            Assert.IsTrue(Vector4.Distance(expected.Insets, actual.Insets) < .001f);
+            Assert.IsTrue(Vector3.Distance(expected.Scale, actual.Scale) < .0001f);
+            Assert.AreEqual(expected.Opacity, actual.Opacity, .0001f);
+        }
+    }
+
     private static WidgetMotionOptions Options(AppearanceSettings? appearance = null, bool system = true) =>
         WidgetMotionOptions.From(appearance ?? AppearanceSettings.Default, system);
 

@@ -25,6 +25,8 @@ public sealed record FocusPresentationSurfaceElement : WidgetElement
     public WidgetElement DefaultPresentation { get; init; }
     /// <summary>Retains the last valid associated fragment when focus leaves it. Defaults to false.</summary>
     public bool RetainLastPresentation { get; init; }
+    /// <summary>Plays on a change of inline focus source. Content refreshes keep their current pose.</summary>
+    public string? SelectionMotion { get; init; }
 
     /// <summary>Optional anchored preview; omission preserves immediate passive inline presentation.</summary>
     public FocusPreviewOptions? Preview { get; init; }
@@ -37,6 +39,7 @@ public sealed record FocusPresentationSurfaceElement : WidgetElement
         Kind = ViewNodeKind.FocusPresentationSurface,
         DefaultFocusPresentation = DefaultPresentation.ToProtocolNode(),
         FocusPreview = Preview,
+        FocusSelectionMotion = SelectionMotion,
         FocusPreviewSource = PreviewSource,
         RetainLastPresentation = RetainLastPresentation ? true : null,
         StyleClasses = StyleClasses,

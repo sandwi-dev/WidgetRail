@@ -879,6 +879,10 @@ public static class ViewSnapshotValidator
             CheckString(node.Text, $"{path}.text");
             if (node.Transition is { } transition)
             {
+                if (transition.Motion is { } motion && (!motion.IsWellFormed() ||
+                    motion.ReverseOnBack && transition.Kind != WidgetTransitionKind.Page ||
+                    motion.Outgoing != null && transition.Kind is WidgetTransitionKind.Layout or WidgetTransitionKind.Selection))
+                    Add($"{path}.transition.motion", "invalid_motion", "Invalid named motion for this transition.");
                 CheckIdentifier(transition.GroupId, $"{path}.transition.groupId", "transition group",
                     ProtocolValidationIdentifierKind.ElementReference);
                 CheckIdentifier(transition.Key, $"{path}.transition.key", "transition key",
@@ -1837,6 +1841,9 @@ public static class ViewSnapshotValidator
                 if (!node.IsFocusable || node.FocusPresentation is not null)
                     Add(path,"invalid_preview_key","A focusable source may declare an inline fragment or a deferred key, not both.");
             }
+            if (node.FocusSelectionMotion is { } motionName && (node.Kind != ViewNodeKind.FocusPresentationSurface ||
+                node.FocusPreview != null || !new WidgetTransitionMotion(motionName).IsWellFormed()))
+                Add($"{path}.focusSelectionMotion", "invalid_focus_motion", "A named selection motion requires an inline focus surface.");
             if (node.FocusPreview is { } preview)
             {
                 if (node.Kind != ViewNodeKind.FocusPresentationSurface)

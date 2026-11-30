@@ -33,7 +33,7 @@ public sealed partial class StandaloneMusicWidget
                     UI.ControllerHint(ControllerButton.Y, "Settings", "hint.settings").Classes("music-settings-hint"))
                     .Classes("music-navigation-header").RememberChildFocus(NavigationFocusId));
                 children.Add(UI.Row("music.panes", Player(state, "main", entry),
-                    group.TransitionContent("music.nav", _tab, Array.IndexOf(Tabs, _tab))).Classes("music-panes"));
+                    parts.TransitionContent(group, new("music-tab"))).Classes("music-panes"));
             }
             var root = UI.Stack("music.root", children.ToArray()).InputScope("music.root").Classes("music-root");
             if (panel is not null) root = root.Shortcut(ControllerButton.B, "panel.back", label: "Back to music");

@@ -3,6 +3,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WidgetRail.WidgetProtocol;
+using WidgetRail.WidgetUi.State;
+using WidgetRail.WidgetStyling;
+using System.Numerics;
 using WidgetRail.OverlayFrontend.WinUI.Motion;
 using WidgetRail.PlatformSettings;
 
@@ -47,7 +50,63 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
     private readonly WidgetArtworkOverlays artworkOverlays = new() { Visibility = Visibility.Collapsed };
     private NativeArtworkStyle artworkStyle = new(Stretch.UniformToFill);
     internal WidgetViewPresenter? Fragment { get; }
+    private readonly WidgetMotionHost? fragmentHost;
+    private FrameworkElement? FragmentSlot => (FrameworkElement?)fragmentHost ?? Fragment;
+    private PresentationSourceId? fragmentSource;
+    private WidgetCompositionMotion? fragmentMotion;
+    private WidgetCompositionTarget? fragmentTarget;
+#if ENABLE_WIDGET_VALIDATION
+    internal Task<WidgetMotionOutcome>? FragmentPlayback { get; private set; }
+#endif
+
+    internal void ResetFragmentMotion()
+    {
+        StopFragmentMotion();
+        fragmentSource = null;
+    }
+
+    internal void StopFragmentMotion()
+    {
+        fragmentMotion?.Dispose();
+        fragmentTarget?.Dispose();
+        fragmentMotion = null;
+        fragmentTarget = null;
+        activeFragmentPlayback = null;
+    }
+
+    internal void SelectFragment(PresentationSourceId? source, WrssMotionRecipe? recipe, WidgetMotionOptions options)
+    {
+        if (fragmentHost == null) return;
+        if (source == null || recipe == null || options.Reduced || options.Section == WidgetSectionAnimation.None ||
+            !fragmentHost.IsLoaded || !WidgetMotionPolicy.CanAnimateSize(fragmentHost.ActualWidth, fragmentHost.ActualHeight))
+        {
+            StopFragmentMotion();
+            fragmentSource = source;
+            return;
+        }
+        if (source == fragmentSource) return;
+        fragmentSource = source;
+        var size = new Vector2((float)fragmentHost.ActualWidth, (float)fragmentHost.ActualHeight);
+        var rest = WidgetMotionPose.Identity;
+        var incoming = WidgetMotionRecipe.Named(recipe, options, rest, rest, viewport: size);
+        fragmentTarget ??= WidgetCompositionTarget.ForElement(fragmentHost.Layer, fragmentHost.Viewport, size);
+        fragmentTarget.SetAnchor(new Vector3(size / 2, 0));
+        fragmentMotion ??= new WidgetCompositionMotion(fragmentTarget.Compositor, DispatcherQueue);
+        var playback = fragmentMotion.PlayAsync(new WidgetMotionPlayback[] { new(fragmentTarget, incoming) });
+        activeFragmentPlayback = playback;
+        _ = RetireWhenSettledAsync(playback, fragmentMotion);
+#if ENABLE_WIDGET_VALIDATION
+        FragmentPlayback = playback;
+#endif
+    }
     internal ImageSource? ArtworkSource => artwork.Source;
+    private async Task RetireWhenSettledAsync(Task<WidgetMotionOutcome> playback, WidgetCompositionMotion owner)
+    {
+        if (await playback == WidgetMotionOutcome.Completed && ReferenceEquals(fragmentMotion, owner) &&
+            ReferenceEquals(activeFragmentPlayback, playback)) StopFragmentMotion();
+    }
+
+    private Task<WidgetMotionOutcome>? activeFragmentPlayback;
     private bool retainArtwork;
     private bool previewMode;
     internal void ConfigurePreview(bool enabled)
@@ -55,8 +114,8 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
         if (Fragment is null || previewMode == enabled) return;
         if (enabled) ConfigureReadingPane(false);
         previewMode = enabled;
-        if (enabled) root.Children.Remove(Fragment);
-        else if (!root.Children.Contains(Fragment)) root.Children.Insert(0, Fragment);
+        if (enabled) root.Children.Remove(FragmentSlot!);
+        else if (!root.Children.Contains(FragmentSlot!)) root.Children.Insert(0, FragmentSlot!);
     }
     private ImageSource? latestArtwork;
     private Stretch latestFit = Stretch.UniformToFill;
@@ -91,7 +150,7 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
     internal WidgetArtworkCrossfade ArtworkMotion => artwork;
     internal static void SetMotionAppearance(AppearanceSettings value, bool animationsEnabled) => WidgetArtworkCrossfade.SetAppearance(value, animationsEnabled);
     internal static void SetSystemHighContrast(bool value) => WidgetArtworkCrossfade.SetHighContrast(value);
-    internal WidgetPresentationSurface(ViewNodeKind kind, bool interactivePreview = false)
+    internal WidgetPresentationSurface(ViewNodeKind kind, bool interactivePreview = false, bool animateSelection = false)
     {
         NativeMotionVisibility.Prepare(this);
         IsTabStop = false;
@@ -101,10 +160,15 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
         {
             Fragment = new(presentationOnly: !interactivePreview) { IsHitTestVisible = interactivePreview };
             Fragment.SetAutomaticFocusEnabled(false);
+            if (animateSelection)
+            {
+                fragmentHost = new WidgetMotionHost(Fragment);
+                Unloaded += (_, _) => ResetFragmentMotion();
+            }
             if (interactivePreview) Fragment.TabFocusNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Cycle;
             root.RowDefinitions.Add(new() { Height = GridLength.Auto });
             root.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
-            root.Children.Add(Fragment);
+            root.Children.Add(FragmentSlot!);
             Grid.SetRow(ContentPanel, 1);
         }
         else
@@ -129,8 +193,8 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
         if (Fragment is null || previewMode || enabled == (ReadingPane is not null)) return;
         if (enabled)
         {
-            root.Children.Remove(Fragment);
-            ReadingPane = new ScrollViewer { Content = Fragment, IsTabStop = false,
+            root.Children.Remove(FragmentSlot!);
+            ReadingPane = new ScrollViewer { Content = FragmentSlot, IsTabStop = false,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch };
             root.Children.Add(ReadingPane);
@@ -140,7 +204,7 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
             ReadingPane!.Content = null;
             root.Children.Remove(ReadingPane);
             ReadingPane = null;
-            root.Children.Add(Fragment);
+            root.Children.Add(FragmentSlot!);
         }
     }
     internal void ConfigureFocusLayout(bool horizontal, string? justify, string? align, double gap, bool contentGrows)
@@ -175,8 +239,8 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
             if (horizontal) root.ColumnDefinitions.Add(new() { Width = track });
             else root.RowDefinitions.Add(new() { Height = track });
         }
-        Grid.SetRow(Fragment, horizontal ? 0 : fragmentSlot);
-        Grid.SetColumn(Fragment, horizontal ? fragmentSlot : 0);
+        Grid.SetRow(FragmentSlot!, horizontal ? 0 : fragmentSlot);
+        Grid.SetColumn(FragmentSlot!, horizontal ? fragmentSlot : 0);
         Grid.SetRow(ContentPanel, horizontal ? 0 : contentSlot);
         Grid.SetColumn(ContentPanel, horizontal ? contentSlot : 0);
         Fragment.HorizontalAlignment = horizontal ? HorizontalAlignment.Stretch : align switch
@@ -196,6 +260,7 @@ internal sealed partial class WidgetPresentationSurface : ContentControl, IAsync
     }
     public async ValueTask DisposeAsync()
     {
+        ResetFragmentMotion();
         DetachForegroundBackground();
         artwork.Dispose();
         root.Loaded -= RevealOnLoad;

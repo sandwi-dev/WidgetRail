@@ -585,7 +585,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
                 break;
             case ViewNodeKind.BackgroundSurface:
             case ViewNodeKind.FocusPresentationSurface:
-                var surface = new WidgetPresentationSurface(node.Kind, node.FocusPreview?.EnterButton is not null);
+                var surface = new WidgetPresentationSurface(node.Kind, node.FocusPreview?.EnterButton is not null, node.FocusSelectionMotion != null);
                 element = surface;
                 children = surface.ContentPanel;
                 if (node.Kind == ViewNodeKind.BackgroundSurface && node.Children is [{ InputScopeId: not null }])

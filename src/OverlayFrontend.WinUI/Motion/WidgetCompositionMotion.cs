@@ -24,6 +24,8 @@ internal sealed class WidgetCompositionTarget : IDisposable
     private readonly Vector3 originalScale;
     private readonly Vector3 originalCenter;
     private readonly float originalOpacity;
+    private readonly float originalRotation;
+    private bool ownsRotation;
     private readonly bool opacityOnly;
     private readonly int thread = Environment.CurrentManagedThreadId;
     private bool disposed;
@@ -50,6 +52,7 @@ internal sealed class WidgetCompositionTarget : IDisposable
         if (xamlTranslation) visual.Properties.TryGetVector3("Translation", out originalTranslation);
         else originalTranslation = visual.Offset;
         this.opacityOnly = opacityOnly;
+        originalRotation = visual.RotationAngleInDegrees;
         if (!opacityOnly) visual.CenterPoint = new(size / 2, 0);
         if (viewport is not null) { clip = Compositor.CreateInsetClip(); viewport.Clip = clip; }
     }
@@ -80,6 +83,11 @@ internal sealed class WidgetCompositionTarget : IDisposable
             throw new ArgumentException("A target without its own viewport cannot animate clipping.", nameof(recipe));
         if (!fromCurrent) Set(recipe.From);
         if (recipe.Duration == TimeSpan.Zero) { Set(recipe.To); return; }
+        if (recipe.Steps is { } steps)
+        {
+            PlayKeyframes(recipe, steps);
+            return;
+        }
         using var easing = Compositor.CreateCubicBezierEasingFunction(
             new(1f / 3, recipe.Easing == WidgetMotionEasing.EaseOut ? 1 : 0),
             new(2f / 3, recipe.Easing == WidgetMotionEasing.EaseIn ? 0 : 1));
@@ -122,6 +130,11 @@ internal sealed class WidgetCompositionTarget : IDisposable
         Check(); Stop();
         visual.Opacity = originalOpacity * pose.Opacity;
         if (opacityOnly) return;
+        if (pose.Rotation != 0 || ownsRotation)
+        {
+            visual.RotationAngleInDegrees = originalRotation + pose.Rotation;
+            ownsRotation = pose.Rotation != 0;
+        }
         if (ReferenceEquals(translation, visual)) visual.Offset = originalTranslation + pose.Translation;
         else visual.Properties.InsertVector3(translationProperty, originalTranslation + pose.Translation);
         visual.Scale = originalScale * pose.Scale;
@@ -138,6 +151,7 @@ internal sealed class WidgetCompositionTarget : IDisposable
         if (opacityOnly) return;
         translation.StopAnimation(translationProperty);
         visual.StopAnimation(nameof(Visual.Scale));
+        if (ownsRotation) visual.StopAnimation(nameof(Visual.RotationAngleInDegrees));
         if (clip is not null)
         {
             clip.StopAnimation(nameof(InsetClip.LeftInset)); clip.StopAnimation(nameof(InsetClip.TopInset));
@@ -148,6 +162,46 @@ internal sealed class WidgetCompositionTarget : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (thread != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Motion layers require their UI dispatcher.");
+    }
+    private void PlayKeyframes(WidgetMotionRecipe recipe, IReadOnlyList<WidgetMotionStep> steps)
+    {
+        using CompositionEasingFunction curve = recipe.Easing == WidgetMotionEasing.Linear ? Compositor.CreateLinearEasingFunction() :
+            Compositor.CreateCubicBezierEasingFunction(new(1f/3, recipe.Easing == WidgetMotionEasing.EaseOut ? 1 : 0),
+                new(2f/3, recipe.Easing == WidgetMotionEasing.EaseIn ? 0 : 1));
+        Scalar(visual, nameof(Visual.Opacity), pose => originalOpacity * pose.Opacity);
+        if (opacityOnly) return;
+        Vector(translation, translationProperty, pose => originalTranslation + pose.Translation);
+        Vector(visual, nameof(Visual.Scale), pose => originalScale * pose.Scale);
+        if (ownsRotation || steps.Any(frame => frame.Pose.Rotation != 0))
+        {
+            ownsRotation = true;
+            Scalar(visual, nameof(Visual.RotationAngleInDegrees), pose => originalRotation + pose.Rotation);
+        }
+        if (clip != null && steps.Any(frame => frame.Pose.Insets != Vector4.Zero))
+        {
+            Scalar(clip, nameof(InsetClip.LeftInset), p => p.Insets.X);
+            Scalar(clip, nameof(InsetClip.TopInset), p => p.Insets.Y);
+            Scalar(clip, nameof(InsetClip.RightInset), p => p.Insets.Z);
+            Scalar(clip, nameof(InsetClip.BottomInset), p => p.Insets.W);
+        }
+        void Scalar(CompositionObject owner, string property, Func<WidgetMotionPose, float> value)
+        {
+            using var animation = Compositor.CreateScalarKeyFrameAnimation();
+            animation.Duration = recipe.Duration;
+            animation.DelayTime = recipe.Delay;
+            animation.InsertExpressionKeyFrame(0, "this.StartingValue");
+            for (var i = 1; i < steps.Count; i++) animation.InsertKeyFrame(steps[i].At, value(steps[i].Pose), curve);
+            owner.StartAnimation(property, animation);
+        }
+        void Vector(CompositionObject owner, string property, Func<WidgetMotionPose, Vector3> value)
+        {
+            using var animation = Compositor.CreateVector3KeyFrameAnimation();
+            animation.Duration = recipe.Duration;
+            animation.DelayTime = recipe.Delay;
+            animation.InsertExpressionKeyFrame(0, "this.StartingValue");
+            for (var i = 1; i < steps.Count; i++) animation.InsertKeyFrame(steps[i].At, value(steps[i].Pose), curve);
+            owner.StartAnimation(property, animation);
+        }
     }
     internal static void Validate(WidgetMotionRecipe recipe)
     {

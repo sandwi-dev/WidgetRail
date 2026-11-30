@@ -1206,7 +1206,7 @@ public sealed class BridgeCatalog
         var package = WrssPackageLoader.Load(
             source.StyleFile,
             new WrssFileSourceProvider(packageRoot, expectedContentDigests));
-        var compiled = WrssThemeCompiler.Compile(package);
+        var compiled = WrssThemeCompiler.Compile(package, new() { MotionScope = WrssMotionScope.Widget });
         if (compiled.IsValid) return new(package, compiled.Theme!);
 
         var diagnostics = compiled.Diagnostics

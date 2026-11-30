@@ -173,7 +173,7 @@ internal static class NetworkControlsPresentation
         }
 
         content[^1] = UI.Stack("network.page-motion", content[^1]).Classes("network-page-motion")
-            .TransitionContent("network.tabs", sectionKey, sectionOrder);
+            .TransitionContent("network.tabs", sectionKey, sectionOrder, new("network-tab"));
         var root = UI.Stack("network.root", content.ToArray())
             .InputScope("network-controls")
             .Shortcut(ControllerButton.LeftBumper, "network.tab.previous", label: "Previous tab")

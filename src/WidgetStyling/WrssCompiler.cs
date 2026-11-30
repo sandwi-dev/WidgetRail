@@ -18,7 +18,7 @@ public static class WrssThemeCompiler
         WrssCompileOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(documents);
-        return Compile([new WrssThemeLayer(0, documents.ToArray())], options);
+        return Compile([new WrssThemeLayer(0, documents.ToArray(), options?.MotionScope ?? WrssMotionScope.Standalone)], options);
     }
 
     public static WrssCompileResult Compile(
@@ -32,7 +32,7 @@ public static class WrssThemeCompiler
             .OrderBy(item => item.Layer.Priority)
             .ThenBy(item => item.Index)
             .SelectMany(item => item.Layer.Documents.Select(document =>
-                new LayeredDocument(document, item.Layer.Priority)))
+                new LayeredDocument(document, item.Layer.Priority, item.Layer.MotionScope)))
             .ToArray();
         var diagnostics = new List<WrssDiagnostic>();
         var variables = new Dictionary<string, VariableDefinition>(StringComparer.Ordinal);
@@ -61,9 +61,25 @@ public static class WrssThemeCompiler
         foreach (var name in variables.Keys.Order(StringComparer.Ordinal)) ResolveVariable(name);
 
         var compiledRules = new List<WrssTheme.CompiledRule>();
+        var motions = new Dictionary<string, WrssMotionRecipe>(StringComparer.Ordinal);
+        var definitions = new HashSet<(int Priority, string Name)>();
         var cascadeOrder = 0;
         foreach (var sourceDocument in sourceDocuments)
         {
+            foreach (var motion in sourceDocument.Document.Statements.OfType<WrssMotionDefinition>())
+            {
+                var recipe = motion.Recipe;
+                var reserved = recipe.Name.StartsWith("wrail.", StringComparison.Ordinal);
+                if (reserved && sourceDocument.MotionScope == WrssMotionScope.Widget || !reserved && sourceDocument.MotionScope is WrssMotionScope.Theme or WrssMotionScope.Platform)
+                    Add(motion.Location, "motion_scope", "Global motions use the wrail. namespace. Widget recipes use a package-local name.");
+                else if (reserved && recipe.Name is not ("wrail.slide" or "wrail.vertical-slide" or "wrail.layout" or "wrail.selection" or "wrail.reveal" or "wrail.fade" or "wrail.paging" or "wrail.cover-slide"))
+                    Add(motion.Location, "unknown_platform_motion", "Unknown platform motion name.");
+                else if (reserved && recipe.Name is not ("wrail.layout" or "wrail.selection") && recipe.Frames[0].Outgoing == null)
+                    Add(motion.Location, "motion_role", "A platform page or section recipe must include an exit track at every keyframe.");
+                else if (!definitions.Add((sourceDocument.LayerPriority, recipe.Name)) || definitions.Count > 64)
+                    Add(motion.Location, "motion_limit", "Motion definitions must be unique within a layer and the theme is limited to 64 definitions.");
+                else motions[recipe.Name] = recipe;
+            }
             foreach (var rule in sourceDocument.Document.Statements.OfType<WrssRule>())
             {
                 if (rule.Selectors.All(selector => selector.IsRoot)) continue;
@@ -100,7 +116,7 @@ public static class WrssThemeCompiler
             Add(variables["--focus-highlight"].Location, "invalid_value", $"--focus-highlight: {highlightError}");
 
         var hasErrors = diagnostics.Any(item => item.Severity == WrssDiagnosticSeverity.Error);
-        return new WrssCompileResult(hasErrors ? null : new WrssTheme(compiledRules, focusHighlight), diagnostics);
+        return new WrssCompileResult(hasErrors ? null : new WrssTheme(compiledRules, focusHighlight, motions.AsReadOnly()), diagnostics);
 
         string? ResolveVariable(string name)
         {
@@ -252,5 +268,5 @@ public static class WrssThemeCompiler
     }
 
     private sealed record VariableDefinition(string Value, WrssSourceLocation Location);
-    private sealed record LayeredDocument(WrssDocument Document, int LayerPriority);
+    private sealed record LayeredDocument(WrssDocument Document, int LayerPriority, WrssMotionScope MotionScope);
 }

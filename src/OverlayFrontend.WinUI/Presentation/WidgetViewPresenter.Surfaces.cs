@@ -28,6 +28,7 @@ internal sealed partial class WidgetViewPresenter
     {
         if (incoming.Node.Kind is not (ViewNodeKind.BackgroundSurface or ViewNodeKind.FocusPresentationSurface)) return true;
         return (incoming.Node.FocusPreview?.EnterButton is null) == (declarations[incoming.Node.Id].Node.FocusPreview?.EnterButton is null) &&
+            (incoming.Node.FocusSelectionMotion is null) == (declarations[incoming.Node.Id].Node.FocusSelectionMotion is null) &&
             Owners(incoming, plan).SequenceEqual(Owners(declarations[incoming.Node.Id], declarations));
 
         static IEnumerable<WidgetElementIdentity> Owners(Declaration declaration, Dictionary<string, Declaration> tree)
@@ -182,6 +183,9 @@ internal sealed partial class WidgetViewPresenter
                 _ = fragment.SetPresentationActiveAsync(true);
                 surface.ResetReadingPosition(value.Node.Id);
                 fragment.ApplyFragment(selectedRow is null ? presentation! : presentation!.WithStyles(selectedRow.Lease.RenderStyles), value.Node, value.Scope);
+                if (declarations[binding.Identity.Id].Node.FocusSelectionMotion != null)
+                    surface.SelectFragment(selection.Source, presentation!.RenderStyles.GetValueOrDefault(binding.Identity.Id)?.FocusSelectionMotion,
+                        Motion.WidgetMotionOptions.From(appearance, systemAnimationsEnabled));
             }
             if (selectedRow is null && surfaceRetentions.Remove(selection.Surface, out var unused)) unused.Dispose();
         }

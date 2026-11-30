@@ -1550,12 +1550,12 @@ static ViewSnapshot Snapshot(NetworkControlsWidget widget, long sequence)
     {
         var selectedTab = transitions.Single(node => node.IsSelected == true);
         Assert.Equal(selectedTab.Id == "network.tab.wifi" ? "wifi" : "bluetooth", selectedTab.Transition!.Key);
-        Assert.Equal(1, transitions.Count(node => node.Transition!.Kind == WidgetTransitionKind.Content));
+        Assert.Equal("network-tab", transitions.Single(node => node.Transition!.Kind == WidgetTransitionKind.Content).Transition!.Motion!.Incoming);
         Assert.True(transitions.All(node => node.Transition!.Key == selectedTab.Transition.Key),
             "Provider updates must not change the selected tab's transition identity.");
     }
     var expectedProtocol =
-        Nodes(snapshot.Root).Any(node => node.Transition is not null) ? ProtocolConstants.WidgetTransitionVersion :
+        transitions.Length > 0 ? ProtocolConstants.NamedMotionVersion :
         Nodes(snapshot.Root).Any(node => node.Shortcuts?.Any(shortcut => shortcut.Label is not null) == true)
             ? ProtocolConstants.ControllerShortcutLabelVersion
             : Nodes(snapshot.Root).Any(node => node.Kind == ViewNodeKind.TextEntry)

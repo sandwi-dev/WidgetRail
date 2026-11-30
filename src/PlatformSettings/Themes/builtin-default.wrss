@@ -1,3 +1,60 @@
+/* Page and section movement uses measured viewport percentages. The exit track
+   animates the previous view in the same clock. Layout travel uses measured bounds. */
+@motion wrail.slide {
+  duration: 208ms;
+  page-duration: 200ms;
+  easing: ease-in-out;
+  0% { shift-x: 100%; exit-shift-x: 0%; }
+  100% { shift-x: 0%; exit-shift-x: -100%; }
+}
+@motion wrail.vertical-slide {
+  duration: 208ms;
+  page-duration: 200ms;
+  easing: ease-in-out;
+  0% { shift-y: 100%; exit-shift-y: 0%; }
+  100% { shift-y: 0%; exit-shift-y: -100%; }
+}
+@motion wrail.reveal {
+  duration: 208ms;
+  page-duration: 200ms;
+  easing: ease-in-out;
+  0% { clip-leading: 100%; exit-clip-trailing: 0%; }
+  100% { clip-leading: 0%; exit-clip-trailing: 100%; }
+}
+@motion wrail.cover-slide {
+  duration: 208ms;
+  page-duration: 200ms;
+  easing: ease-in-out;
+  0% { shift-x: 100%; clip-leading: 100%; exit-clip-trailing: 0%; }
+  100% { shift-x: 0%; clip-leading: 0%; exit-clip-trailing: 100%; }
+}
+@motion wrail.paging {
+  duration: 208ms;
+  direction: fixed;
+  easing: ease-in-out;
+  0% { shift-y: 100%; exit-scale: 1; }
+  100% { shift-y: 0%; exit-shift-y: -8%; exit-scale: .96; exit-clip-bottom: 100%; }
+}
+@motion wrail.fade {
+  duration: 200ms;
+  easing: ease-in-out;
+  0% { opacity: 0; exit-opacity: 1; }
+  50% { opacity: 0; exit-opacity: 0; }
+  100% { opacity: 1; exit-opacity: 0; }
+}
+@motion wrail.layout {
+  duration: 208ms;
+  easing: ease-in-out;
+  0% { travel: 0; }
+  100% { travel: 1; }
+}
+@motion wrail.selection {
+  duration: 208ms;
+  easing: ease-in-out;
+  0% { travel: 0; }
+  100% { travel: 1; }
+}
+
 :root {
   --acrylic-tint-opacity: .35;
   --acrylic-luminosity-opacity: .25;

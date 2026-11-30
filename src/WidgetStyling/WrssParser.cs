@@ -42,6 +42,12 @@ public static partial class WrssParser
                 break;
             }
             var start = index;
+            if (content.AsSpan(index).StartsWith("@motion", StringComparison.Ordinal) && index + 7 < content.Length && char.IsWhiteSpace(content[index + 7]))
+            {
+                if (ParseMotion(content, sourceName, ref index, diagnostics) is { } motion) statements.Add(motion);
+                sawRule = true;
+                continue;
+            }
             if (content[index] == '@')
             {
                 var end = FindTopLevelTerminator(content, index, ';', stopAtBrace: true);

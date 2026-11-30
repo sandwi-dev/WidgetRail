@@ -614,6 +614,10 @@ internal sealed class ProtocolVersionRequirements
             if (node.Transition?.Kind == WidgetTransitionKind.Page)
                 Add("page-navigation", ProtocolConstants.PageNavigationVersion,
                     $"{path}.transition", "Page navigation requires protocol version 80 or later.");
+            if (node.FocusSelectionMotion is not null)
+                Add("focus-selection-motion", ProtocolConstants.NamedMotionVersion, $"{path}.focusSelectionMotion", "Inline selection motion requires protocol version 149 or later.");
+            if (node.Transition?.Motion != null)
+                Add("named-motion", ProtocolConstants.NamedMotionVersion, $"{path}.transition.motion", "Named motion requires protocol version 149 or later.");
             if (node.CollectionLayout is not null)
                 Add("collection-layout", ProtocolConstants.CollectionLayoutVersion,
                     $"{path}.collectionLayout", "Collection realization requires protocol version 59 or later.");

@@ -420,6 +420,7 @@ internal static class WidgetPresentationDiff
         Add(PresentationProperty.OverlayModal, before.OverlayModal, after.OverlayModal);
         Add(PresentationProperty.FocusPreview, before.FocusPreview, after.FocusPreview);
         Add(PresentationProperty.FocusPreviewSource, before.FocusPreviewSource, after.FocusPreviewSource);
+        Add(PresentationProperty.FocusSelectionMotion, before.FocusSelectionMotion, after.FocusSelectionMotion);
         Add(PresentationProperty.FocusPreviewKey, before.FocusPreviewKey, after.FocusPreviewKey);
         Add(PresentationProperty.GridMaximumColumns, before.GridMaximumColumns, after.GridMaximumColumns);
         Add(PresentationProperty.IsDisabled, before.IsDisabled, after.IsDisabled);

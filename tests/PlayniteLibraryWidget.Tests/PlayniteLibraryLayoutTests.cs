@@ -514,7 +514,9 @@ public sealed partial class PlayniteLibraryLayoutTests
         var homeNodes = homeCapture.ParentAndRowNodes.ToArray();
         Assert.AreEqual(1, homeNodes.Count(node => node.Kind ==
             ViewNodeKind.FocusPresentationSurface));
-        Assert.AreEqual(true, homeNodes.Single(node => node.Kind == ViewNodeKind.FocusPresentationSurface).RetainLastPresentation);
+        var summarySurface = homeNodes.Single(node => node.Kind == ViewNodeKind.FocusPresentationSurface);
+        Assert.AreEqual(true, summarySurface.RetainLastPresentation);
+        Assert.AreEqual("game-summary", summarySurface.FocusSelectionMotion);
         Assert.IsGreaterThanOrEqualTo(ProtocolConstants.IndexedCollectionVersion, home.ProtocolVersion);
         Assert.AreEqual(2, homeNodes.Count(node => node.ActionId ==
             PlayniteLibraryActions.DetailsOpen && node.FocusPresentation is not null));

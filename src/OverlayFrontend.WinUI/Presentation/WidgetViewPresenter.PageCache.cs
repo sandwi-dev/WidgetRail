@@ -188,6 +188,7 @@ internal sealed partial class WidgetViewPresenter
             old.ParentId == pair.Value.ParentId && old.Identity == pair.Value.Identity &&
             old.Node.Children.Select(child => child.Id).SequenceEqual(pair.Value.Node.Children.Select(child => child.Id)) &&
             (old.Node.Disclosure is null) == (pair.Value.Node.Disclosure is null) &&
+            (old.Node.FocusSelectionMotion is null) == (pair.Value.Node.FocusSelectionMotion is null) &&
             (old.Node.FocusPreview?.EnterButton is null) == (pair.Value.Node.FocusPreview?.EnterButton is null) &&
             SameGridLayoutMode(old.Node, pair.Value.Node) &&
             IsInlineLink(old, page.Plan) == IsInlineLink(pair.Value, plan) &&

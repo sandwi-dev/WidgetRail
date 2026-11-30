@@ -60,6 +60,14 @@ internal sealed partial class WidgetStylesValidationPage
             adapter.Update(null);
             Check(button.Scale == Vector3.One && button.CenterPoint == originalCenter && adapter.ScaleMotion is null,
                 "removing scale styles restores the original native scale and pivot");
+            var tilted = Compute("#scale { rotation: -4deg; transform-origin: 25% 75%; transition-duration: 90ms; } #scale:focused { rotation: 0deg; }", "scale", "button");
+            outside.Focus(FocusState.Keyboard);
+            adapter.Update(tilted);
+            await Wait(() => Math.Abs(button.Rotation + 4) < .001);
+            Check(button.CenterPoint == new Vector3(45, 45, originalCenter.Z), "rotation uses the authored pivot");
+            button.Focus(FocusState.Keyboard);
+            await Wait(() => Math.Abs(button.Rotation) < .001 && !adapter.ScaleMotion!.IsAnimating);
+            Check(button.ActualWidth == 180 && button.ActualHeight == 60, "straightening the focused button preserves measured size");
             adapter.Update(Compute("#scale { font-size: 20px; }", "scale", "button"));
             NativeComputedStyleAdapter.SetTextScale(1.25);
             await Wait(() => button.FontSize == 25);

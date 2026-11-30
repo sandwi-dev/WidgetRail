@@ -604,6 +604,8 @@ public sealed record ViewNode
     /// defaults: true for background artwork, false for focus-presentation content.
     /// </summary>
     public bool? RetainLastPresentation { get; init; }
+    /// <summary>Optional WRSS entrance for a new inline focus source.</summary>
+    public string? FocusSelectionMotion { get; init; }
     /// <summary>
     /// Protocol-v40 bounded presentation-only fragment selected when this
     /// exact focusable node owns host focus inside its nearest enclosing

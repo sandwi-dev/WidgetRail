@@ -345,3 +345,71 @@ The section suite additionally reproduced a zero-height incoming content target
 retaining its outgoing tree indefinitely. The pending LayoutUpdated handler now
 settles such a transition at the completed native layout pass, without a timeout.
 The regression passes in the 91-check native style suite.
+
+## Named WRSS motion in protocol 149
+
+A widget supplies the event and identity in C#. WRSS supplies the paint.
+For example, a package can declare this reusable entrance:
+
+```css
+@motion arrive {
+  duration: 150ms;
+  easing: ease-out;
+  0% { offset-y: 6px; opacity: .86; exit-opacity: 0; }
+  100% { opacity: 1; exit-opacity: 0; }
+}
+```
+
+Use `body.TransitionContent("tabs", tab.Id, tab.Index, new("arrive"))` for a
+section, or `body.TransitionPage("pages", page.Key, operation, new("arrive"))`
+for navigation. A navigation shell can bind a separately placed panel with
+`parts.TransitionContent(body, new("arrive"))`. On an inline
+`FocusPresentationSurface`, set `SelectionMotion = "arrive"`. Only its incoming
+track plays when a different focus source supplies the summary. All four
+declarations share the same compiled recipe.
+
+Disabled and reduced motion take priority. For an enabled transition an
+explicit local recipe takes precedence over the user's preset. Without a
+resolved explicit recipe the host uses the configured preset. Global themes
+can replace the published `wrail.*` recipes in the platform stylesheet.
+Widgets can reference those recipes or define their own package-local names.
+Static WRSS `rotation: -4deg; transform-origin: 25% 75%;` sets a render pose.
+Layout, focus identity and hit testing remain native.
+
+### Consumer review
+
+| Consumers | Decision |
+| --- | --- |
+| Playnite Home | Animate the inline game summary on a new source. The running-game shelf keeps its own presentation policy. |
+| Network Controls | Use a short directional entrance on Wi-Fi/Bluetooth changes. Provider updates retain their tab key. |
+| Standalone YouTube Music | Animate browse destinations using the navigation shell's selected key. Player and navigation remain mounted. |
+| Discord, Spotify, Display Controls, Power, PoB, Playnite Details | Existing section and page declarations continue to follow Settings and the active theme. |
+| Capture Library, Catalogue, Game Help, Settings, other shipping widgets, SDK Gallery and templates | Existing presentations retain their declared behavior. Anchored previews and virtualized collections gain no implicit entrance. |
+
+Packages that declare these recipes need a protocol-149 host. The protocol
+validator rejects a lower snapshot version. An older host also lacks the WRSS
+parser and SDK methods for these packages. Install the updated host before
+updating the three widgets. The package host-API major by itself is not a
+presentation protocol compatibility check.
+
+### Native qualification of the first three consumers
+
+The November 30 review compared preview.45 with the candidate in separate
+profiles. A 60 fps desktop recording covered Playnite poster traversal and
+reversal, Wi-Fi/Bluetooth, and YouTube Music Home/Library. The first tab recipes
+let unrelated labels overlap. The reviewed versions keep the departed text
+invisible throughout the entrance. Cold YouTube Music artwork still loads
+independently of the transition; its player stays mounted.
+
+The native surface fixture covers focus retargeting before completion, updates
+to the same source, teardown, and reduced motion. The style fixture covers
+rotation around an off-center pivot, focus, and unchanged layout dimensions.
+Live checks used mouse input, keyboard navigation and replayed controller
+frames. Physical controller hardware and an actual running game's Resume were
+outside this pass. The Playnite widget tests separately exercise the running
+shelf, including its opt-out and foreground-background declaration.
+
+Local review recordings are under `artifacts/motion-review`. The side-by-side
+`motion-comparison.mp4` shows normal-speed input. The individual
+`playnite-reduced.mp4`, `network-reduced.mp4`, and `music-reduced.mp4` use the
+same destinations with reduced motion enabled.

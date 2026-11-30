@@ -4,14 +4,19 @@ using WidgetRail.WidgetStyling;
 
 namespace WidgetRail.WidgetBridge;
 
+internal sealed record BridgeMotionPreferences(string? Section, string? Page)
+{
+    internal static readonly BridgeMotionPreferences Default = new("wrail.slide", "wrail.slide");
+}
+
 internal static class BridgeRenderStyleResolver
 {
     public static IReadOnlyDictionary<string, BridgeNodeRenderStyles> Resolve(
         ViewSnapshot snapshot,
-        WrssTheme? theme)
+        WrssTheme? theme, BridgeMotionPreferences? appearance = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return ResolveRoots(EnumerateRoots(), theme);
+        return ResolveRoots(EnumerateRoots(), theme, appearance);
 
         IEnumerable<(ViewNode Root, string Prefix)> EnumerateRoots()
         {
@@ -22,14 +27,14 @@ internal static class BridgeRenderStyleResolver
     }
 
     internal static IReadOnlyDictionary<string, BridgeNodeRenderStyles> ResolveRange(
-        IndexedCollectionRange range, WrssTheme? theme)
+        IndexedCollectionRange range, WrssTheme? theme, BridgeMotionPreferences? appearance = null)
     {
         ArgumentNullException.ThrowIfNull(range);
-        return ResolveRoots(range.Items.Select(item => (item.Root, string.Empty)), theme);
+        return ResolveRoots(range.Items.Select(item => (item.Root, string.Empty)), theme, appearance);
     }
 
     private static IReadOnlyDictionary<string, BridgeNodeRenderStyles> ResolveRoots(
-        IEnumerable<(ViewNode Root, string Prefix)> roots, WrssTheme? theme)
+        IEnumerable<(ViewNode Root, string Prefix)> roots, WrssTheme? theme, BridgeMotionPreferences? appearance)
     {
         var nodes = new SortedDictionary<string, BridgeNodeRenderStyles>(StringComparer.Ordinal);
         var totalProperties = 0;
@@ -73,12 +78,32 @@ internal static class BridgeRenderStyleResolver
                 GroupHeader = headerStyle,
                 PreviewFrame = previewFrame,
                 PreviewFooter = previewFooter,
+                FocusSelectionMotion = node.FocusSelectionMotion is { } selection ? theme?.Motions.GetValueOrDefault(selection) : null,
+                IncomingMotion = node.Transition is { } transition ? MotionFor(transition) : null,
+                OutgoingMotion = node.Transition?.Motion?.Outgoing is { } outgoing ? theme?.Motions.GetValueOrDefault(outgoing) : null,
             });
             if (node.FocusPresentation is { } focusPresentation)
                 Visit(focusPresentation, prefix);
             if (node.DefaultFocusPresentation is { } defaultFocusPresentation)
                 Visit(defaultFocusPresentation, prefix);
             foreach (var child in node.Children) Visit(child, prefix);
+        }
+
+        WrssMotionRecipe? MotionFor(WidgetTransition transition)
+        {
+            if (theme == null) return null;
+            if (transition.Motion is { } named && theme.Motions.TryGetValue(named.Incoming, out var authored))
+                return authored;
+            var settings = appearance ?? BridgeMotionPreferences.Default;
+            var name = transition.Kind switch
+            {
+                WidgetTransitionKind.Layout => "wrail.layout",
+                WidgetTransitionKind.Selection => "wrail.selection",
+                WidgetTransitionKind.Page when transition.Navigation == WidgetNavigationOperation.Replace => "wrail.fade",
+                WidgetTransitionKind.Page => settings.Page,
+                _ => settings.Section,
+            };
+            return name == null ? null : theme.Motions.GetValueOrDefault(name);
         }
 
         static HashSet<WrssPseudoState> SemanticStates(ViewNode node)

@@ -414,6 +414,10 @@ static async Task Snapshots()
             Check(roundTrip.Surface?.Appearance == WidgetSurfaceAppearance.DesktopAcrylic &&
                 roundTrip.PinnedLayouts.Single().Surface.Appearance == WidgetSurfaceAppearance.DesktopAcrylic,
                 "Serialization lost the main or compact music material");
+            var animated = Nodes(snapshot.Root).Where(n => n.Transition?.Motion != null).ToArray();
+            Check(tab == "setup" ? animated.Length == 0 :
+                animated.Length == 1 && animated[0].Transition is { Key: var selected, Kind: WidgetTransitionKind.Content, Motion.Incoming: "music-tab" } && selected == tab,
+                "Only the selected browse panel gets the music entrance");
             Check(ViewSnapshotValidator.Validate(snapshot).Count == 0, "Invalid parent snapshot");
             Check(Nodes(snapshot.Root).Count() < 140, "Rows expanded into the ordinary page");
         }

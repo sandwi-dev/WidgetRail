@@ -24,4 +24,16 @@ public enum WidgetNavigationOperation { Forward, Back, Replace }
 public sealed record WidgetTransition([property: JsonRequired] string GroupId,
     [property: JsonRequired] string Key, [property: JsonRequired] int Order,
     [property: JsonRequired] WidgetTransitionKind Kind = WidgetTransitionKind.Content,
-    WidgetNavigationOperation? Navigation = null);
+    WidgetNavigationOperation? Navigation = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetTransitionMotion? Motion { get; init; }
+}
+
+/// <summary>Names reference recipes in the widget's resolved WRSS theme.</summary>
+public sealed record WidgetTransitionMotion(string Incoming, string? Outgoing = null, bool ReverseOnBack = false)
+{
+    public bool IsWellFormed() => Name(Incoming) && (Outgoing == null || Name(Outgoing));
+    private static bool Name(string? value) => value is { Length: >= 1 and <= 64 } && value[0] is >= 'a' and <= 'z' &&
+        value.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '.');
+}

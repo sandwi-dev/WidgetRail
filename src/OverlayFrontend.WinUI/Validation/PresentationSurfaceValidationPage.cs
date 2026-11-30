@@ -129,11 +129,38 @@ internal sealed partial class PresentationSurfaceValidationPage : Page, IAsyncDi
             await ArtworkMotionAsync();
             await NestedScopeArtworkMotionAsync();
             await FocusSurfaceLayoutAsync();
+            await FocusSelectionMotionAsync();
             status.Text = $"passed:{checks}";
         }
         catch (Exception error) { releaseSlow.TrySetResult(); releaseRevision.TrySetResult(); releaseRetired.TrySetResult(); status.Text = "failed:" + error.Message; }
     }
-    private void Apply(bool retain = true, bool removeA = false, string label = "A", bool alternate = false, bool nested = false)
+    private async Task FocusSelectionMotionAsync()
+    {
+        var full = WidgetRail.PlatformSettings.AppearanceSettings.Default with { Motion = WidgetRail.PlatformSettings.MotionPreference.Full };
+        presenter.ApplyAppearance(full, true);
+        Apply(selectionMotion: true);
+        await Focus("a");
+        var surface = Descendants(presenter).OfType<WidgetPresentationSurface>().Single(s => s.Fragment is not null);
+        await Until(() => Text() == "A" && surface.FragmentPlayback != null);
+        var first = surface.FragmentPlayback!;
+        Apply(label: "Updated", selectionMotion: true);
+        await Until(() => Text() == "Updated");
+        Check(ReferenceEquals(surface.FragmentPlayback, first), "same-source refresh replayed the summary entrance");
+        await Focus("b");
+        await Until(() => Text() == "B" && !ReferenceEquals(surface.FragmentPlayback, first));
+        var second = surface.FragmentPlayback!;
+        await Focus("a");
+        await Until(() => Text() == "Updated" && !ReferenceEquals(surface.FragmentPlayback, second));
+        Check(await second == Motion.WidgetMotionOutcome.Superseded, "rapid selection did not replace the previous entrance");
+        var latest = surface.FragmentPlayback!;
+        Check(await latest == Motion.WidgetMotionOutcome.Completed, "latest summary failed to settle");
+        presenter.ApplyAppearance(full with { Motion = WidgetRail.PlatformSettings.MotionPreference.Reduced }, true);
+        await Focus("b");
+        Check(Text() == "B" && ReferenceEquals(surface.FragmentPlayback, latest), "reduced motion animated a selection");
+        presenter.ApplyAppearance(full, true);
+    }
+
+    private void Apply(bool retain = true, bool removeA = false, string label = "A", bool alternate = false, bool nested = false, bool selectionMotion = false)
     {
         ViewNode Item(string id, string text) => new() { Id = id, Kind = ViewNodeKind.Button, Text = text, ActionId = id,
             FocusBackgroundArtworkHandle = id, FocusPresentation = new() { Id = id + ".summary", Kind = ViewNodeKind.Text, Text = text } };
@@ -147,12 +174,19 @@ internal sealed partial class PresentationSurfaceValidationPage : Page, IAsyncDi
             Root = new() { Id = "root", Kind = ViewNodeKind.Stack, Children = (ViewNode[])[
                 new() { Id = "background", Kind = ViewNodeKind.BackgroundSurface, RetainLastPresentation = false, ArtworkHandle = "fallback", ImageFit = ImageFit.Cover, UsesFocusedDescendantArtwork = true, Children = (ViewNode[])[
                     new() { Id = "fragment", Kind = ViewNodeKind.FocusPresentationSurface, RetainLastPresentation = retain,
+                        FocusSelectionMotion = selectionMotion ? "summary" : null,
                         DefaultFocusPresentation = new() { Id = "fallback-summary", Kind = ViewNodeKind.Text, Text = "Default" }, Children = (ViewNode[])[content] }] },
                 new() { Id = "outside", Kind = ViewNodeKind.Button, Text = "Outside", ActionId = "outside" },
                 new() { Id = "other-scope", Kind = ViewNodeKind.Stack, InputScopeId = "other-scope", Children = (ViewNode[])[
                     new() { Id = "other", Kind = ViewNodeKind.Button, Text = "Other scope", ActionId = "other" }] }] },
         };
-        Present(snapshot);
+        if (selectionMotion)
+        {
+            var package = WidgetRail.WidgetStyling.WrssParser.Parse("@motion summary { duration: 450ms; 0% { offset-y: 6px; opacity: .85; } 100% { opacity: 1; } }", "motion.wrss");
+            var theme = WidgetRail.WidgetStyling.WrssThemeCompiler.Compile(new[] { package.Document }).Theme!;
+            Present(snapshot, styles: BridgeRenderStyleResolver.Resolve(snapshot, theme));
+        }
+        else Present(snapshot);
     }
     private void Present(ViewSnapshot snapshot, string runtime = "runtime", IReadOnlyDictionary<string, BridgeNodeRenderStyles>? styles = null)
     {

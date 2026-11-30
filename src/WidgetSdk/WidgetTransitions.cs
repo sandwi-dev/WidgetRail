@@ -4,6 +4,21 @@ namespace WidgetRail.WidgetSdk;
 
 public static class WidgetTransitionExtensions
 {
+    public static WidgetElement TransitionPage(this WidgetElement element, string groupId, string pageKey,
+        WidgetNavigationOperation operation, WidgetTransitionMotion motion) =>
+        new TransitionElement(element, new(groupId, pageKey, 0, WidgetTransitionKind.Page, operation) { Motion = motion });
+
+    public static WidgetElement TransitionContent(this WidgetElement element, string groupId, string sectionKey,
+        int sectionOrder, WidgetTransitionMotion? motion) =>
+        new TransitionElement(element, new(groupId, sectionKey, sectionOrder) { Motion = motion });
+
+    public static WidgetElement TransitionLayout(this WidgetElement element, string groupId, string sectionKey,
+        int sectionOrder, WidgetTransitionMotion motion) =>
+        new TransitionElement(element, new(groupId, sectionKey, sectionOrder, WidgetTransitionKind.Layout) { Motion = motion });
+
+    public static WidgetElement TransitionSelection(this WidgetElement element, string groupId, string sectionKey,
+        int sectionOrder, WidgetTransitionMotion motion) =>
+        new TransitionElement(element, new(groupId, sectionKey, sectionOrder, WidgetTransitionKind.Selection) { Motion = motion });
     /// <summary>Animates navigation within a stable page region. Keep the destination key
     /// unchanged during loading and content updates. Back reverses forward motion; Replace
     /// uses a neutral transition. The host owns rendering, focus memory and reduced motion.</summary>
@@ -46,6 +61,10 @@ public static class WidgetTransitionExtensions
         {
             StableIdentifier.Validate(transition.GroupId, nameof(transition.GroupId));
             StableIdentifier.Validate(transition.Key, nameof(transition.Key));
+            if (transition.Kind == WidgetTransitionKind.Page && (transition.Navigation == null || !Enum.IsDefined(transition.Navigation.Value)) ||
+                transition.Motion is { } named && (!named.IsWellFormed() || named.ReverseOnBack && transition.Kind != WidgetTransitionKind.Page ||
+                named.Outgoing != null && transition.Kind is WidgetTransitionKind.Layout or WidgetTransitionKind.Selection))
+                throw new ArgumentException("Invalid transition motion.", nameof(transition));
             if (transition.Order is < -ProtocolConstants.MaximumWidgetTransitionOrder or > ProtocolConstants.MaximumWidgetTransitionOrder)
                 throw new ArgumentOutOfRangeException(nameof(transition.Order));
             _child = child;

@@ -291,3 +291,10 @@
 }
 .network-secondary-action:focused { color: var(--text); }
 .network-secondary-action:disabled { opacity: 0.55; }
+
+@motion network-tab {
+  duration: 150ms;
+  easing: ease-out;
+  0% { shift-x: 2%; opacity: .90; exit-opacity: 0; }
+  100% { opacity: 1; exit-opacity: 0; }
+}

@@ -560,11 +560,15 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
         // the native SelectorItem, so scaling its paint/focus stays inside the
         // reserved gap instead of scaling an entire margin-inclusive cell.
         RefreshBoxLayout();
-        if (interactive && (styles?.Base.ContainsKey("scale") == true || styles?.Focused.ContainsKey("scale") == true || styles?.Pressed.ContainsKey("scale") == true))
+        var rotation = Number(style, "rotation");
+        static bool HasTransform(IReadOnlyDictionary<string, BridgeComputedStyleValue>? values) =>
+            values != null && (values.ContainsKey("scale") || values.ContainsKey("rotation"));
+        if (rotation.HasValue || interactive && (HasTransform(styles?.Base) || HasTransform(styles?.Focused) || HasTransform(styles?.Pressed)))
         {
             scaleMotion ??= new(element);
             scaleMotion.Apply((float)(Number(style, "scale") ?? 1), Number(style, "transition-duration") ?? 0,
-                style?.GetValueOrDefault("transition-easing")?.Text, motionOptions);
+                style?.GetValueOrDefault("transition-easing")?.Text, motionOptions, (float?)rotation,
+                style?.GetValueOrDefault("transform-origin")?.Text);
         }
         else { scaleMotion?.Dispose(); scaleMotion = null; }
         var focusStyle = pressed ? styles?.Pressed : styles?.Focused;

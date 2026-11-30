@@ -177,6 +177,21 @@ internal sealed partial class WidgetViewPresenter
                     var incoming = bindings[section.IncomingId].MotionHost!;
                     var size = new Vector2((float)incoming.ActualWidth, (float)incoming.ActualHeight);
                     var recipe = section.Page ? WidgetMotionPolicy.Page(options, size, section.Direction) : WidgetMotionPolicy.Section(options, size, section.Direction);
+                    var styles = presentation?.RenderStyles.GetValueOrDefault(section.IncomingId);
+                    if (recipe.Incoming.Duration > TimeSpan.Zero && styles?.IncomingMotion is { } entrance)
+                    {
+                        var reverse = section.Page && section.Direction < 0 &&
+                            declarations[section.IncomingId].Node.Transition?.Motion?.ReverseOnBack == true;
+                        var rest = WidgetMotionPose.Identity;
+                        var named = WidgetMotionRecipe.Named(entrance, options, rest, rest, reverse, size, section.Direction, page: section.Page);
+                        var exit = styles.OutgoingMotion is { } leave
+                            ? WidgetMotionRecipe.Named(leave, options, rest, rest, reverse, size, section.Direction, page: section.Page)
+                            : entrance.Frames[0].Outgoing != null
+                                ? WidgetMotionRecipe.Named(entrance, options, rest, rest, reverse, size, section.Direction, outgoing: true, page: section.Page)
+                            : new WidgetMotionRecipe(reverse ? rest with { Opacity = 0 } : rest,
+                                reverse ? rest : rest with { Opacity = 0 }, named.Duration);
+                        recipe = reverse ? new(exit, named) : new(named, exit);
+                    }
                     if (section.Page || commit.Retained.Any(binding => binding.Element is Media.MediaPlayerView) ||
                         bindings.Values.Any(binding => binding.Element is Media.MediaPlayerView))
                     {
@@ -195,6 +210,9 @@ internal sealed partial class WidgetViewPresenter
                         var prior = priorLayout.Bounds;
                         var recipe = WidgetMotionPolicy.Layout(options, new((float)(prior.X - current.X), (float)(prior.Y - current.Y)),
                             new((float)prior.Width, (float)prior.Height), new((float)current.Width, (float)current.Height), priorLayout.Selection);
+                        if (recipe.Duration > TimeSpan.Zero && presentation?.RenderStyles.GetValueOrDefault(id)?.IncomingMotion is { } motion &&
+                            WidgetMotionPolicy.SupportsUnclippedTarget(motion))
+                            recipe = WidgetMotionRecipe.Named(motion, options, recipe.From, recipe.To);
                         playbacks.Add(new(Target(host, false, priorLayout.Selection), recipe));
                     }
                 if (playbacks.Count == 0 && pages.Count == 0) { SettleTransitions(); return; }
