@@ -416,8 +416,10 @@ public sealed partial class PlayniteLibraryWidget : Widget
         if (route is PlayniteLibraryRoute.Library or PlayniteLibraryRoute.Browse or PlayniteLibraryRoute.Hidden)
             retained = local.FixedRows.All.Concat(retained);
         if (local.DetailsItem is { } details) retained = new[] { details }.Concat(retained);
-        if (route == PlayniteLibraryRoute.Library && PlayingId(local) is { } running && PlayingItem(running) is { } activeGame)
-            retained = retained.Prepend(activeGame);
+        // Now Playing reuses game details across tabs. Unpinning a registered
+        // cover retires its resolver while cached details still advertise it.
+        if (PlayingId(local) is { } running && playingDetails.GetSnapshot(running).Value is { } activeGame)
+            retained = retained.Prepend(PlayniteLibraryItem.From(activeGame.Item));
         if (local.LaunchSplash is { } splash) retained = retained.Prepend(splash);
         _application.PinArtworkHandles(retained
             .SelectMany(item => item.Presentation.Artwork.Items)

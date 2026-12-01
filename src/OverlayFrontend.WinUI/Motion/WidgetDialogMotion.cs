@@ -23,6 +23,7 @@ internal sealed class WidgetDialogMotion : IDisposable
     private bool exiting;
     private bool disposed;
     private Vector2 size;
+    internal bool FadeOnly { get; set; }
     internal Task<WidgetMotionOutcome>? Opening { get; private set; }
     internal Task<WidgetMotionOutcome>? Closing { get; private set; }
 
@@ -62,10 +63,10 @@ internal sealed class WidgetDialogMotion : IDisposable
         entered = true;
         dialog.LayoutUpdated -= LayoutReady;
         CreateTargets();
-        var recipe = role == WidgetDialogMotionRole.Dialog ? WidgetMotionPolicy.Dialog(options, true) :
+        var recipe = role == WidgetDialogMotionRole.Dialog ? WidgetMotionPolicy.Dialog(options, true, fadeOnly: FadeOnly) :
             WidgetMotionPolicy.Preview(options, role == WidgetDialogMotionRole.MediaPreview);
         Opening = motion!.PlayAsync(scrimTarget is null ? [new(dialogTarget!, recipe)] :
-            (WidgetMotionPlayback[])[new(dialogTarget!, recipe), new(scrimTarget, WidgetMotionPolicy.Dialog(options, true, scrim: true))]);
+            (WidgetMotionPlayback[])[new(dialogTarget!, recipe), new(scrimTarget, WidgetMotionPolicy.Dialog(options, true, scrim: true, fadeOnly: FadeOnly))]);
         _ = CompleteReadinessAsync(Opening);
     }
 

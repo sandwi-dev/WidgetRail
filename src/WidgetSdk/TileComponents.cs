@@ -242,6 +242,15 @@ public sealed record ActionSurfaceElement : WidgetElement
                 new ControllerShortcut(button, actionId ?? ActionId ?? throw new ArgumentException("Reading-surface shortcuts require an explicit action.", nameof(actionId)), phase, repeatPolicy, label),
             ],
         };
+    /// <summary>Display the existing labeled press shortcut at the lower-left of the focused surface.</summary>
+    public ActionSurfaceElement WithFocusBadge(ControllerButton button)
+    {
+        if (!Shortcuts.Any(shortcut => shortcut.Button == button && shortcut.Phase == ControllerEventPhase.Pressed && !string.IsNullOrWhiteSpace(shortcut.Label)))
+            throw new ArgumentException("A focus badge needs a labeled press shortcut.", nameof(button));
+        return this with { Shortcuts = Shortcuts.Select(shortcut => shortcut with
+            { ShowOnFocus = shortcut.Button == button && shortcut.Phase == ControllerEventPhase.Pressed }).ToArray() };
+    }
+
     public ActionSurfaceElement ContextAction(
         string actionId,
         string label,

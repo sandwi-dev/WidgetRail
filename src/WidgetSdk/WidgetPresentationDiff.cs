@@ -417,6 +417,7 @@ internal static class WidgetPresentationDiff
         Add(PresentationProperty.GridCell, before.GridCell, after.GridCell);
         Add(PresentationProperty.AnchoredPresentation, before.AnchoredPresentation, after.AnchoredPresentation);
         Add(PresentationProperty.ModalDismissal, before.ModalDismissal, after.ModalDismissal);
+        Add(PresentationProperty.ModalFadeOnly, before.ModalFadeOnly, after.ModalFadeOnly);
         Add(PresentationProperty.OverlayModal, before.OverlayModal, after.OverlayModal);
         Add(PresentationProperty.FocusPreview, before.FocusPreview, after.FocusPreview);
         Add(PresentationProperty.FocusPreviewSource, before.FocusPreviewSource, after.FocusPreviewSource);

@@ -916,14 +916,14 @@ internal static partial class PlayniteLibraryPresentation
             (availability.Launchable || PlayniteLibraryAvailabilityPresentation.IsUninstalled(current));
         if (canQuickPlay)
             tile = tile.Shortcut(ControllerButton.Y, actionId: PlayniteLibraryActions.QuickPlay,
-                label: PlayniteLibraryAvailabilityPresentation.IsUninstalled(current) ? "Install" : "Play");
+                label: PlayniteLibraryAvailabilityPresentation.IsUninstalled(current) ? "Install" : "Play").WithFocusBadge(ControllerButton.Y);
         WidgetElement result = tile;
         if (current is not null)
         {
             if (focusSummaryContext)
                 result = result.PresentOnFocus(FocusedGameSummary(
                     savedId, title, source, state, favorite, completionStatus,
-                    current, browseLayout, canQuickPlay));
+                    current, browseLayout));
             var focusedArtwork = current.Presentation.Artwork.Find(
                 WidgetAppLibraryArtworkRole.Hero) ?? current.Presentation.Artwork.Find(
                 WidgetAppLibraryArtworkRole.Tile);
@@ -941,14 +941,36 @@ internal static partial class PlayniteLibraryPresentation
             : UI.Text(title, id, title).Classes(textStyle);
 
     private static WidgetElement DefaultFocusedGameSummary() =>
-        UI.Stack("playnite-library.home.summary.default",
-                UI.Text("Choose a game", "playnite-library.home.summary.title",
-                        "Choose a game")
-                    .Classes("playnite-library-summary-title", "playnite-library-summary-title-home"),
-                UI.Text("Move across the poster rail to preview game details.",
-                        "playnite-library.home.summary.body", "Game summary")
-                    .Classes("playnite-library-summary-meta"))
-            .Classes("playnite-library-home-summary", "wrail-surface-raised");
+        HomeHeading(null, "Choose a game", "default", "Move across the poster rail to preview game details.");
+
+    internal static WidgetElement HomeHeading(WidgetAppLibraryPresentation? game, string title, string id,
+        string metadata, bool pending = false)
+    {
+        var expanded = UI.Stack("playnite-library.home.summary.expanded." + id,
+            GameTitle(game, title, "playnite-library.home.summary.game.title." + id, "playnite-library-summary-title-home",
+                "playnite-home-logo", pending).AddClasses("playnite-library-summary-title"),
+            UI.Text(metadata, "playnite-library.home.summary.game.meta." + id).Classes("playnite-home-meta"))
+            .Classes("playnite-home-heading").VisibleWhen(ResponsiveVisibility.ExpandedOnly);
+        var compact = UI.Stack("playnite-library.home.summary.compact." + id,
+            GameTitle(game, title, "playnite-library.home.summary.compact-title." + id,
+                "playnite-library-summary-compact-title", "playnite-compact-logo", pending).AddClasses("playnite-library-home-summary-text-compact"),
+            UI.Text(metadata, "playnite-library.home.summary.compact-meta." + id).Classes("playnite-library-summary-compact-meta", "playnite-library-home-summary-meta-compact"))
+            .Classes("playnite-library-summary-compact", "playnite-home-compact-heading").VisibleWhen(ResponsiveVisibility.CompactOnly);
+        var scrim = UI.Image(HeadingScrim, "playnite-library.home.summary.scrim." + id, "Heading backdrop", ImageFit.Fill)
+            .Classes("playnite-heading-scrim").AlignInGrid(GridCellAlignment.Start, GridCellAlignment.Stretch);
+        return UI.Grid("playnite-library.home.summary.game." + id, [GridTrack.Auto()], [GridTrack.Star()],
+            scrim, expanded, compact).Classes("playnite-library-home-summary");
+    }
+
+    private static readonly string HeadingScrim = ReadHeadingScrim();
+
+    private static string ReadHeadingScrim()
+    {
+        using var stream = typeof(PlayniteLibraryPresentation).Assembly.GetManifestResourceStream("Playnite.HomeHeadingScrim.png")!;
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return "data:image/png;base64," + Convert.ToBase64String(bytes.ToArray());
+    }
 
     private static string GameCount(int count) => count == 1 ? "1 game" : $"{count} games";
 
@@ -1044,19 +1066,20 @@ internal static partial class PlayniteLibraryPresentation
         string state,
         bool favorite,
         string? completionStatus,
-        PlayniteLibraryItem current, bool browseLayout, bool canQuickPlay, bool runningShelf = false, bool titlePending = false)
+        PlayniteLibraryItem current, bool browseLayout, bool runningShelf = false, bool titlePending = false)
     {
         var metadata = current.Presentation.Metadata;
         var details = new List<string>();
         var playtime = metadata?.PlaytimeMinutes is > 0 and <= 100_000_000
             ? PlayniteLibraryDetailsPresentation.Duration(metadata.PlaytimeMinutes.Value * 60) : null;
         var lastPlayed = metadata?.LastPlayedAtUnixMilliseconds is >= 0 and <= 253402300799999
-            ? DateTimeOffset.FromUnixTimeMilliseconds(metadata.LastPlayedAtUnixMilliseconds.Value).ToLocalTime().ToString("d") : null;
-        if (playtime is not null) details.Add(playtime + " played");
-        if (lastPlayed is not null) details.Add("Last played " + lastPlayed);
+            ? DateTimeOffset.FromUnixTimeMilliseconds(metadata.LastPlayedAtUnixMilliseconds.Value).LocalDateTime : (DateTime?)null;
+
         var id = PlayniteLibraryIdentity.Key(savedId).Value + (runningShelf ? ".playing" : "");
         if (browseLayout)
         {
+            if (playtime is not null) details.Add(playtime + " played");
+            if (lastPlayed is { } date) details.Add("Last played " + date.ToString("d"));
             var badges = new List<WidgetElement>();
             var availability = current.Presentation.Availability.State == WidgetAppLibraryAvailabilityState.Installed
                 ? "Installed" : PlayniteLibraryAvailabilityPresentation.IsUninstalled(current) ? "Not installed" : null;
@@ -1068,47 +1091,17 @@ internal static partial class PlayniteLibraryPresentation
             return BrowseSummary(title, string.Join(" · ", details), badges, current, id);
         }
 
-        var identity = "playnite-library.home.summary.game.";
-        var columns = new List<WidgetElement>
+        var running = runningShelf || state == "Running";
+        if (running) details.Add("Playing now");
+        else if (state != "Play" && state != PlayniteLibraryAvailabilityPresentation.Tile(current).Status)
+            details.Add(state);
+        if (!running && lastPlayed is { } played)
         {
-            UI.Stack(identity + "identity." + id,
-                GameTitle(current.Presentation, title, identity + "title." + id, "playnite-library-summary-title-home", "playnite-home-logo", titlePending).AddClasses("playnite-library-summary-title"))
-                .Classes("playnite-home-selected-game"),
-        };
-        if (canQuickPlay) columns.Insert(0, QuickPlayHint(current, "playnite-library.home.summary.play." + id));
-        if (lastPlayed is not null) columns.Add(Fact("last", "Last played", lastPlayed));
-        if (playtime is not null) columns.Add(Fact("playtime", "Playtime", playtime));
-        // Operational feedback still matters when a launch is pending or fails.
-        if (state != "Play" && state != PlayniteLibraryAvailabilityPresentation.Tile(current).Status)
-        {
-            columns.Add(UI.Text(state, identity + "feedback." + id).Classes("playnite-library-summary-meta"));
-            details.Insert(0, state);
+            var day = PlayniteLibraryWidget.EventDay(played);
+            details.Add("Last played " + (day is "Today" or "Yesterday" ? day.ToLowerInvariant() : day));
         }
-        var compact = new List<WidgetElement>
-        {
-            GameTitle(current.Presentation, title, "playnite-library.home.summary.compact-title." + id,
-                "playnite-library-summary-compact-title", "playnite-compact-logo", titlePending),
-        };
-        if (details.Count > 0)
-            compact.Add(UI.Text(string.Join(" · ", details), "playnite-library.home.summary.compact-meta." + id)
-                .Classes("playnite-library-summary-compact-meta"));
-        return UI.Stack("playnite-library.home.summary.game." + id,
-                UI.Row("playnite-library.home.summary.expanded." + id, columns.ToArray())
-                    .Classes("playnite-home-selected-strip")
-                    .VisibleWhen(ResponsiveVisibility.ExpandedOnly),
-                UI.Stack("playnite-library.home.summary.compact." + id, compact.ToArray())
-                    .Classes("playnite-library-summary-compact")
-                    .VisibleWhen(ResponsiveVisibility.CompactOnly))
-            .Classes("playnite-library-home-summary", "wrail-surface-raised");
-
-        WidgetElement Fact(string key, string label, string value)
-        {
-            var field = identity + key + "." + id;
-            return UI.Stack(field,
-                UI.Text(label, field + ".label").Classes("playnite-home-stat-label"),
-                UI.Text(value, field + ".value").Classes("playnite-home-stat-value"))
-                .Classes("playnite-home-stat");
-        }
+        if (playtime is not null) details.Add(playtime + (running ? " total" : " played"));
+        return HomeHeading(current.Presentation, title, id, string.Join(" · ", details), titlePending);
 
         WidgetElement SummaryBadge(string label, string suffix, bool accent = false)
         {

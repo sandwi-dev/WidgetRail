@@ -27,6 +27,9 @@ internal sealed partial class WidgetViewPresenter
         if (!presentationActive || !sameOwner || incomingModal || !IsLoaded || motionStage is null || options.Reduced || !options.AnimateDialogs) return null;
         var prior = declarations.Values.FirstOrDefault(d => d.Node.Kind == ViewNodeKind.ModalLayer);
         if (prior is null || bindings[prior.Node.Id].Element is not WidgetModalLayer layer || Bounds(layer) is not { } bounds) return null;
+        // A stationary entrance returns immediately to the live parent. Never show
+        // a retiring decoder or replace its last frame with an empty gallery.
+        if (prior.Node.ModalFadeOnly == true) return null;
         if (HasDialogSurface(prior.Node.Children[1])) return null;
         var parentId = prior.Node.Children[0].Id;
         // A close retains pixels only when the original parent survives this

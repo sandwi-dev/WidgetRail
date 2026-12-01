@@ -25,6 +25,9 @@ public sealed record WidgetModal(
     /// <summary>A primary click on the modal backdrop invokes DismissActionId. Defaults to true.</summary>
     public bool DismissOnBackdrop { get; init; } = true;
 
+    /// <summary>Keep dialog geometry stationary and fade its paint. Reduced motion takes precedence.</summary>
+    public bool FadeOnly { get; init; }
+
     /// <summary>Optional widget-local popover placement. Missing, stale or off-screen anchors use a centered panel.</summary>
     public AnchoredPresentation? AnchoredPresentation { get; init; }
     /// <summary>Opt-in overlay-relative placement. Omission preserves widget-local geometry.
@@ -45,7 +48,7 @@ internal sealed record ModalLayerElement : WidgetElement
 {
     internal ModalLayerElement(string id, WidgetElement background, string backgroundScope,
         WidgetElement dialog, WidgetModalDismissal dismissal, AnchoredPresentation? anchoredPresentation = null,
-        string? accessibleName = null, OverlayModalPresentation? overlay = null) : base(id)
+        string? accessibleName = null, OverlayModalPresentation? overlay = null, bool fadeOnly = false) : base(id)
     {
         Background = background;
         BackgroundScope = backgroundScope;
@@ -54,6 +57,7 @@ internal sealed record ModalLayerElement : WidgetElement
         AnchoredPresentation = anchoredPresentation;
         AccessibleName = accessibleName;
         Overlay = overlay;
+        FadeOnly = fadeOnly;
         RequiredStyleClasses = ["wrail-modal-layer"];
     }
 
@@ -61,6 +65,7 @@ internal sealed record ModalLayerElement : WidgetElement
     private string? AccessibleName { get; }
     private WidgetModalDismissal Dismissal { get; }
     private OverlayModalPresentation? Overlay { get; }
+    private bool FadeOnly { get; }
     private WidgetElement Background { get; }
     private string BackgroundScope { get; }
     private WidgetElement Dialog { get; }
@@ -85,6 +90,7 @@ internal sealed record ModalLayerElement : WidgetElement
             AnchoredPresentation = AnchoredPresentation,
             ModalDismissal = Dismissal,
             OverlayModal = Overlay,
+            ModalFadeOnly = FadeOnly ? true : null,
             StyleClasses = StyleClasses,
             Children = [background, Dialog.ToProtocolNode()],
         };

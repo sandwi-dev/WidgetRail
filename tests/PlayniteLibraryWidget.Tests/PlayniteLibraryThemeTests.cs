@@ -64,7 +64,7 @@ public sealed partial class PlayniteLibraryLayoutTests
                      "playnite-library-empty",
                  })
             Assert.AreEqual(surface, Resolve("stack", style).Get("background")?.Text, style);
-        foreach (var style in new[] { "playnite-library-home-actions", "playnite-library-home-summary", "playnite-library-browse-foreground" })
+        foreach (var style in new[] { "playnite-library-home-actions", "playnite-library-browse-foreground" })
         {
             var panel = Resolve("stack", style);
             // Both opaque modern themes and translucent legacy themes retain their RGB.
@@ -79,7 +79,7 @@ public sealed partial class PlayniteLibraryLayoutTests
         Assert.IsNull(posterRail.Get("background-material"), "Home posters float over the game artwork.");
         Assert.AreEqual(text, Resolve("button", "playnite-library-section-link").Get("color")?.Text);
         Assert.AreEqual("acrylic", Resolve("stack", "wrail-modal").Get("background-material")?.Text);
-        foreach (var panel in new[] { "playnite-library-home-actions", "playnite-library-home-summary",
+        foreach (var panel in new[] { "playnite-library-home-actions",
                      "playnite-library-browse-foreground" })
         {
             var material = Resolve("stack", panel);
@@ -232,13 +232,13 @@ public sealed partial class PlayniteLibraryLayoutTests
             PlayniteLibraryPrivateState.Empty, PlayniteLibraryRoute.Library, []));
         var rows = view.Ranges.SelectMany(range => range.Items).ToArray();
         var first = Nodes(rows.Single(row => row.Key == recent.Key.Value).Root.FocusPresentation!).ToArray();
-        CollectionAssert.AreEqual(new[] { "Last played", "Playtime" },
-            first.Where(node => node.StyleClasses.Contains("playnite-home-stat-label")).Select(node => node.Text).ToArray());
-        Assert.IsTrue(first.Any(node => node.Text == "1h 15m"));
+        var metadata = first.Single(node => node.StyleClasses.Contains("playnite-home-meta")).Text!;
+        StringAssert.StartsWith(metadata, "Last played ");
+        StringAssert.EndsWith(metadata, " · 1h 15m played");
         Assert.IsFalse(first.Any(node => node.Text == recent.Presentation.Metadata!.Description));
         var second = Nodes(rows.Single(row => row.Key == fresh.Key.Value).Root.FocusPresentation!).ToArray();
-        Assert.IsFalse(second.Any(node => node.StyleClasses.Contains("playnite-home-stat-label")));
-        Assert.IsTrue(second.Any(node => node.ControllerPrompt == ControllerPrompt.Y));
+        Assert.IsTrue(string.IsNullOrEmpty(second.Single(node => node.StyleClasses.Contains("playnite-home-meta")).Text));
+        Assert.IsFalse(second.Any(node => node.ControllerPrompt == ControllerPrompt.Y));
     }
 
     [TestMethod]

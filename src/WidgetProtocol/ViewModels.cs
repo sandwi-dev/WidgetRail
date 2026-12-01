@@ -352,7 +352,11 @@ public sealed record ControllerShortcut(
     string ActionId,
     ControllerEventPhase Phase = ControllerEventPhase.Pressed,
     ControllerActionRepeatPolicy RepeatPolicy = ControllerActionRepeatPolicy.None,
-    string? Label = null);
+    string? Label = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowOnFocus { get; init; }
+}
 
 /// <summary>
 /// Names the one exact control-capability operation a dashboard quick action may
@@ -563,6 +567,7 @@ public sealed record ViewNode
     public AnchoredPresentation? AnchoredPresentation { get; init; }
     /// <summary>Only valid on a modal layer. Omission preserves legacy keyboard/controller-only dismissal.</summary>
     public WidgetModalDismissal? ModalDismissal { get; init; }
+    public bool? ModalFadeOnly { get; init; }
     public OverlayModalPresentation? OverlayModal { get; init; }
     /// <summary>
     /// Optional author cap on responsive columns. Omitting it lets the host use

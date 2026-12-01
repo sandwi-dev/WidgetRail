@@ -6,7 +6,7 @@ namespace WidgetRail.Samples.PlayniteLibrary;
 public sealed partial class PlayniteLibraryWidget
 {
     private static WidgetArtworkHandle StoryIcon(string key) => new("playnite.story." + key);
-    private static string EventDay(DateTime local) => local.Date == DateTime.Today ? "Today" :
+    internal static string EventDay(DateTime local) => local.Date == DateTime.Today ? "Today" :
         local.Date == DateTime.Today.AddDays(-1) ? "Yesterday" : local.ToString(local.Year == DateTime.Today.Year ? "MMM d" : "MMM d, yyyy");
 
     private static WidgetElement HomeActivityCard(HomePost post, WidgetIndexedItemContext ids)

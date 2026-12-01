@@ -15,6 +15,7 @@ internal sealed partial class WidgetContextIndicator : Panel, IDisposable
     private readonly Control owner;
     private readonly Border badge;
     private readonly FontIcon glyph = new() { FontSize = 20 };
+    private readonly TextBlock? label;
     private Panel? parent;
     private Rect? viewport;
     private Rect bounds;
@@ -24,12 +25,25 @@ internal sealed partial class WidgetContextIndicator : Panel, IDisposable
     internal FontIcon Glyph => glyph;
     internal Rect BadgeBounds => bounds;
 
-    internal WidgetContextIndicator(Control owner)
+    internal WidgetContextIndicator(Control owner, bool labeled = false)
     {
         this.owner = owner;
         IsHitTestVisible = false;
         badge = new() { Width = 26, Height = 26, Padding = new Thickness(3), CornerRadius = new CornerRadius(6),
             Child = glyph, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        if (labeled)
+        {
+            label = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            badge.Child = null;
+            row.Children.Add(glyph);
+            row.Children.Add(label);
+            badge.Child = row;
+            badge.Width = double.NaN;
+            badge.MaxWidth = 140;
+            badge.Padding = new Thickness(6, 2, 8, 2);
+            AutomationProperties.SetAccessibilityView(label, AccessibilityView.Raw);
+        }
         foreach (var element in new FrameworkElement[] { this, badge, glyph })
             AutomationProperties.SetAccessibilityView(element, AccessibilityView.Raw);
         Children.Add(badge);
@@ -42,11 +56,16 @@ internal sealed partial class WidgetContextIndicator : Panel, IDisposable
         node.NativeContextMenuOnly != true && node.IsDisabled != true && node.IsBusy != true && node.ContextActions.Any(action => !action.IsDisabled && !action.IsBusy)
             ? node.ContextMenuButton ?? ControllerButton.Menu : null;
 
-    internal void Update(ControllerButton? prompt, Panel? contentHost = null)
+    internal static ControllerShortcut? FocusBadge(ViewNode node) =>
+        node.Kind == ViewNodeKind.ActionSurface && node.IsDisabled != true && node.IsBusy != true
+            ? node.Shortcuts.FirstOrDefault(shortcut => shortcut.ShowOnFocus) : null;
+
+    internal void Update(ControllerButton? prompt, Panel? contentHost = null, string? text = null)
     {
         if (disposed) return;
         requested = prompt is not null;
         ObserveLayout(requested && contentHost is not null);
+        if (label is not null && label.Text != text) label.Text = text ?? "";
         if (prompt is { } next) { button = next; UpdateGlyph(); }
         if (!requested) { ShowIfVisible(); return; }
         var host = contentHost;
@@ -64,6 +83,7 @@ internal sealed partial class WidgetContextIndicator : Panel, IDisposable
         }
         badge.Background = BackgroundFor(owner);
         glyph.Foreground = owner.Foreground;
+        if (label is not null) label.Foreground = owner.Foreground;
         InvalidateArrange(); ShowIfVisible();
     }
     private static Brush? BackgroundFor(DependencyObject element)
@@ -79,7 +99,7 @@ internal sealed partial class WidgetContextIndicator : Panel, IDisposable
     {
         if (disposed) return;
         if (!DispatcherQueue.HasThreadAccess) { DispatcherQueue.TryEnqueue(UpdateGlyph); return; }
-        var prompt = button switch { ControllerButton.X => ControllerPrompt.X, ControllerButton.Y => ControllerPrompt.Y, _ => ControllerPrompt.Menu };
+        var prompt = ControllerGuideModel.Prompt(button);
         WidgetGlyphs.Apply(glyph, new() { Id = "context-indicator", Kind = ViewNodeKind.ControllerGlyph,
             ControllerPrompt = prompt, AccessibilityLabel = "Options" }, WidgetControllerPrompts.PlayStation);
     }
@@ -94,20 +114,22 @@ internal sealed partial class WidgetContextIndicator : Panel, IDisposable
         badge.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
     protected override Size MeasureOverride(Size availableSize)
-    { badge.Measure(new Size(26, 26)); return new Size(); }
+    { badge.Child.Measure(new Size(label is null ? 26 : 126, 26)); badge.Measure(new Size(label is null ? 26 : 140, 26)); return new Size(); }
     protected override Size ArrangeOverride(Size finalSize)
     {
-        bounds = IndicatorBounds(finalSize.Width);
+        bounds = IndicatorBounds(finalSize);
         ShowIfVisible(); badge.Arrange(bounds); return finalSize;
     }
-    private Rect IndicatorBounds(double width)
+    private Rect IndicatorBounds(Size size)
     {
         // Indexed content can be centered or padded by the native presenter.
         // Use the actual control origin, rather than guessing its content inset.
-        var origin = contentInset && parent is not null && IsLoaded
-            ? owner.TransformToVisual(this).TransformPoint(new(owner.ActualWidth - 31, 5))
-            : new Point(width - 31, 5);
-        return new(origin.X, origin.Y, 26, 26);
+        var inset = contentInset && parent is not null && IsLoaded;
+        var width = inset ? owner.ActualWidth : size.Width;
+        var height = inset ? owner.ActualHeight : size.Height;
+        var origin = label is null ? new Point(width - 31, 5) : new Point(5, height - 31);
+        if (inset) origin = owner.TransformToVisual(this).TransformPoint(origin);
+        return new(origin.X, origin.Y, label is null ? 26 : Math.Min(140, badge.Child.DesiredSize.Width + 14), 26);
     }
     private void ObserveLayout(bool value)
     {
@@ -118,7 +140,7 @@ internal sealed partial class WidgetContextIndicator : Panel, IDisposable
     }
     private void LayoutChanged(object? sender, object args)
     {
-        if (!disposed && IsLoaded && IndicatorBounds(ActualWidth) != bounds) InvalidateArrange();
+        if (!disposed && IsLoaded && IndicatorBounds(new Size(ActualWidth, ActualHeight)) != bounds) InvalidateArrange();
     }
     public void Dispose()
     {

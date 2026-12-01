@@ -26,7 +26,9 @@ public static class ProtocolConstants
 {
     public const int MinimumSupportedVersion = 1;
     public const int BaselineVersion = 1;
-    public const int CurrentVersion = 149;
+    public const int CurrentVersion = 151;
+    public const int ModalFadeOnlyVersion = 151;
+    public const int FocusedShortcutBadgeVersion = 150;
     public const int NamedMotionVersion = 149;
     public const int LiveStatusTextVersion = 148;
     public const int BackgroundIntentVersion = 147;

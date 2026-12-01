@@ -100,3 +100,20 @@ Continue with [Routes](routes.md), [Collections](collections.md), or
 [Controller components](controller-ui-components.md).
 
 Focused artwork and summary retention share a per-surface policy; see [focus presentation retention](../developers/presentation-retention.md).
+
+## Focused shortcut badges and stationary dialogs
+
+An action surface can display one of its labeled press shortcuts while focused.
+The host draws the controller glyph and label inside the lower-left corner. The
+existing action handles input. The badge occupies no layout space or focus stop.
+
+```csharp
+var album = UI.PosterTile(title, "Ready", "album.details", "album")
+    .Shortcut(ControllerButton.Y, "Listen", actionId: "album.listen")
+    .WithFocusBadge(ControllerButton.Y);
+```
+
+For a media-rich dialog, set `WidgetModal.FadeOnly = true` (protocol 151).
+The panel and scrim fade in together at their final positions. Back restores
+the parent immediately, so a player can stop as soon as its dialog closes.
+Reduced motion and disabling modal animations both give an immediate open.

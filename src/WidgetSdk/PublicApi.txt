@@ -542,6 +542,7 @@ method WidgetRail.WidgetSdk.ActionSurfaceElement.Selected(bool selected = true) 
 method WidgetRail.WidgetSdk.ActionSurfaceElement.Shortcut(WidgetRail.WidgetProtocol.ControllerButton button, WidgetRail.WidgetProtocol.ControllerEventPhase phase = WidgetRail.WidgetProtocol.ControllerEventPhase.Pressed, string? actionId = null, WidgetRail.WidgetProtocol.ControllerActionRepeatPolicy repeatPolicy = WidgetRail.WidgetProtocol.ControllerActionRepeatPolicy.None) -> WidgetRail.WidgetSdk.ActionSurfaceElement
 method WidgetRail.WidgetSdk.ActionSurfaceElement.Shortcut(WidgetRail.WidgetProtocol.ControllerButton button, string label, WidgetRail.WidgetProtocol.ControllerEventPhase phase = WidgetRail.WidgetProtocol.ControllerEventPhase.Pressed, string? actionId = null, WidgetRail.WidgetProtocol.ControllerActionRepeatPolicy repeatPolicy = WidgetRail.WidgetProtocol.ControllerActionRepeatPolicy.None) -> WidgetRail.WidgetSdk.ActionSurfaceElement
 method WidgetRail.WidgetSdk.ActionSurfaceElement.ToString() -> string
+method WidgetRail.WidgetSdk.ActionSurfaceElement.WithFocusBadge(WidgetRail.WidgetProtocol.ControllerButton button) -> WidgetRail.WidgetSdk.ActionSurfaceElement
 method WidgetRail.WidgetSdk.BackgroundSurfaceElement.Equals(WidgetRail.WidgetSdk.WidgetElement? other) -> bool
 method WidgetRail.WidgetSdk.BackgroundSurfaceElement.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.BackgroundSurfaceElement.GetHashCode() -> int
@@ -3312,6 +3313,7 @@ property bool WidgetRail.WidgetSdk.WidgetMediaSession.CanPrevious { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetMediaSession.CanTogglePlayPause { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetMediaSession.IsCurrent { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetModal.DismissOnBackdrop { get; set; }
+property bool WidgetRail.WidgetSdk.WidgetModal.FadeOnly { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetModal.ScrollContent { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetModal.ShowHeader { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetModal.ShowScrollbar { get; set; }

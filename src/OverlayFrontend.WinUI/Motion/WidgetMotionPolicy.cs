@@ -213,12 +213,12 @@ internal static class WidgetMotionPolicy
         return new(hidden, shown, duration, WidgetMotionEasing.EaseOut);
     }
 
-    internal static WidgetMotionRecipe Dialog(WidgetMotionOptions options, bool opening, bool scrim = false)
+    internal static WidgetMotionRecipe Dialog(WidgetMotionOptions options, bool opening, bool scrim = false, bool fadeOnly = false)
     {
         var hidden = WidgetMotionPose.Identity with { Opacity = 0 };
-        if (!scrim) hidden = hidden with { Translation = new(0, 14, 0),
+        if (!scrim && !fadeOnly) hidden = hidden with { Translation = new(0, 14, 0),
             Scale = options.Modal == WidgetModalAnimation.Zoom ? new(.9f, .9f, 1) : Vector3.One };
-        var duration = options.Duration(options.AnimateDialogs ? 260 : 0);
+        var duration = options.AnimateDialogs ? options.Duration(fadeOnly ? 160 : 260) : TimeSpan.Zero;
         return opening ? new(hidden, WidgetMotionPose.Identity, duration) : new(WidgetMotionPose.Identity, hidden, duration);
     }
 

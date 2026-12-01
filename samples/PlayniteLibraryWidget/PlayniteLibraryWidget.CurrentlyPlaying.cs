@@ -78,6 +78,7 @@ public sealed partial class PlayniteLibraryWidget
         if (PlayingId(state) is not { } id) return null;
         var hidden = HiddenCards;
         if (hidden == PlayingCardKind.All) return null;
+        var identity = playingDetails.GetSnapshot(id);
         var item = PlayingItem(id);
         var key = Playing + id;
         var title = item?.Presentation.DisplayName ?? state.RunningNames?.GetValueOrDefault(id) ?? "Running game";
@@ -89,16 +90,16 @@ public sealed partial class PlayniteLibraryWidget
                     kind == PlayingCardKind.Achievements ? "Hide achievement cards" : "Hide this card")
                     .ContextAction(ManageCards, "Manage cards").ContextMenuShortcut(ControllerButton.X)));
         }
-        var hero = item?.Presentation.Artwork.Find(WidgetAppLibraryArtworkRole.Hero);
+        var hero = identity.Value?.Item.Presentation.Artwork.Find(WidgetAppLibraryArtworkRole.Hero);
         var started = state.RunningSince?.GetValueOrDefault(id) is > 0 and var stamp
             ? DateTimeOffset.FromUnixTimeMilliseconds(stamp).ToLocalTime() : (DateTimeOffset?)null;
         var entry = key + ".resume";
         var below = _indexedHome.Descriptor.Count > 0 ? PlayniteLibraryPresentation.HomeRailId : "playnite-library.home.view-library";
         if (!hidden.HasFlag(PlayingCardKind.Details))
         {
-            var cover = item?.Presentation.Artwork.Find(WidgetAppLibraryArtworkRole.Tile);
+            var cover = identity.Value?.Item.Presentation.Artwork.Find(WidgetAppLibraryArtworkRole.Tile);
             Add(PlayingCardKind.Details, PlayingResumeCard(entry, title, cover?.Handle == hero?.Handle ? null : cover?.Handle,
-                playingDetails.GetSnapshot(id).Value?.Game).FocusDown(below));
+                identity.Value?.Game).FocusDown(below));
         }
         if (!hidden.HasFlag(PlayingCardKind.Discord))
         {
@@ -161,14 +162,11 @@ public sealed partial class PlayniteLibraryWidget
                     Playing + game + ".switch", IsSelected: game == id)).ToArray();
             body.Add(UI.Select("Running games", options, key + ".games").FocusDown(below));
         }
-        var identity = playingDetails.GetSnapshot(id);
         var titlePending = identity.Value == null && identity.Error == null;
         var summary = item is null || identity.Error != null && identity.Value == null
-            ? UI.Stack(key + ".summary", PlayniteLibraryPresentation.GameTitle(null, title, key + ".name",
-                "playnite-library-summary-title-home", "playnite-home-logo", titlePending))
-                .Classes("playnite-library-home-summary")
+            ? PlayniteLibraryPresentation.HomeHeading(null, title, key, "Playing now", titlePending)
             : PlayniteLibraryPresentation.FocusedGameSummary(id, title, item.Presentation.Source.DisplayName,
-                "Running", HomeState.Publication?.Query.Source.Authority.FavoriteGameIds.Contains(id) == true, null, item, browseLayout: false, canQuickPlay: false, runningShelf: true, titlePending: titlePending);
+                "Running", HomeState.Publication?.Query.Source.Authority.FavoriteGameIds.Contains(id) == true, null, item, browseLayout: false, runningShelf: true, titlePending: titlePending);
         return new(UI.Stack(key + ".body", body.ToArray()).RememberChildFocus(entry).Classes("playing-body"), summary, entry,
             entry == key + ".help" || entry == key + ".discord", processKey);
 

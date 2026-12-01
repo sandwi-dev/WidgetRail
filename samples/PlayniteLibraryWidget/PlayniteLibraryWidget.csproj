@@ -13,6 +13,7 @@
     <Compile Remove="Application\**\*.cs" />
     <Compile Include="../Shared/DiscordActivityIntegration.cs" Link="Integrations/DiscordActivityIntegration.cs" />
     <Compile Include="..\YouTubeWidget\YouTubeLinkParser.cs" Link="Providers\YouTubeLinkParser.cs" />
+    <EmbeddedResource Include="assets/home-heading-scrim.png" LogicalName="Playnite.HomeHeadingScrim.png" />
     <None Include="manifest.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="styles\default.wrss" CopyToOutputDirectory="PreserveNewest" />
     <None Update="media\trailer.html" CopyToOutputDirectory="PreserveNewest" />

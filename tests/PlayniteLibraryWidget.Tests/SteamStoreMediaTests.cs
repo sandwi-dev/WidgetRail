@@ -88,6 +88,7 @@ public sealed partial class PlayniteLibraryTests
             await Bounded(widget.WhenDetailsIdleAsync(), "trailer-only details");
             var view = Snapshot(widget, 170002);
             var session = view.EmbeddedMediaSession!;
+            Assert.AreEqual(true, view.Root.ModalFadeOnly);
             var gallery = Nodes(view.Root).Single(n => n.Id == DetailAction + "store.gallery").MediaPlayer!;
             Assert.AreEqual(MediaPlayerSource.EmbeddedSession(session.Id, "6XGeJwsUP9c"), gallery.Gallery!.Single().Source);
             Assert.IsNull(session.PendingCommand);
@@ -153,7 +154,7 @@ public sealed partial class PlayniteLibraryTests
             CollectionAssert.AreEqual(new[] { "movie-2", "image-2" }, gallery.Select(item => item.Id).ToArray());
             Assert.IsTrue(gallery[0].Source.IsAdaptiveDash);
             Assert.IsTrue(gallery[0].Options is { AutoPlay: true, Muted: true });
-            Assert.AreEqual(stage.Id, snapshot.InitialFocusId);
+            Assert.AreEqual(DetailAction + "play", snapshot.InitialFocusId);
         }
         finally { release.TrySetResult(); await WidgetRail.WidgetSdk.WidgetTestHost.DestroyAsync(widget); }
     }

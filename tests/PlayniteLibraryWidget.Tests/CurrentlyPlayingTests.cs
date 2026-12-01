@@ -471,6 +471,14 @@ public sealed partial class PlayniteLibraryTests
         await feed.Writer.WriteAsync(batch);
         await WaitFor(() => Snapshot(widget, 3).FocusGroupEntryRequest?.TargetId == entry, "warm shelf entry");
         Assert.AreEqual(1, reads);
+        await widget.OnActionAsync(new(PlayniteLibraryActions.BrowseOpen, "open-library"));
+        Snapshot(widget, 4);
+        CollectionAssert.Contains(app.LastPinnedArtworkHandles, "cover",
+            "Library must retain the registered cover while the running game's details are cached.");
+        await widget.OnActionAsync(new(PlayniteLibraryActions.HomeOpen, "open-home"));
+        var returned = Nodes(Snapshot(widget, 5).Root).Single(n => n.Id == entry + ".art");
+        Assert.AreEqual("cover", returned.ArtworkHandle);
+        Assert.AreEqual(1, reads, "Returning to Home reuses the same registered artwork.");
         await feed.Writer.WriteAsync(batch with { RunningGames = [] });
         await WaitFor(() => widget.RenderState.Value.RunningGames?.Count == 0, "exit reconciliation");
         Assert.IsFalse(Nodes(Snapshot(widget, 4).Root).Any(n => n.Id == entry));

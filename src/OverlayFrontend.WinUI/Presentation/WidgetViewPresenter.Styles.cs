@@ -72,6 +72,7 @@ internal sealed partial class WidgetViewPresenter
         adapter.SupportsBackgroundMaterial = node.Kind is ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Grid or
             ViewNodeKind.Scroll or ViewNodeKind.FocusPresentationSurface;
         adapter.ContextHintButton = WidgetContextIndicator.Resolve(node);
+        adapter.FocusBadge = WidgetContextIndicator.FocusBadge(node);
         adapter.StretchComposedContent = node.Kind == ViewNodeKind.ActionSurface;
         adapter.SetFocusVisualTarget(FocusVisualTarget(node), node.FocusVisualTargetId is { } visualId
             ? presentation?.RenderStyles.GetValueOrDefault(visualId) : null);
@@ -249,6 +250,8 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
     private WidgetContextIndicator? contextIndicator;
     private WidgetScrollEdgeCues? scrollEdgeCues;
     internal WidgetScrollEdgeCues? ScrollEdgeCues => scrollEdgeCues;
+    private WidgetContextIndicator? shortcutIndicator;
+    internal ControllerShortcut? FocusBadge { get; set; }
     internal ControllerButton? ContextHintButton { get; set; }
     internal bool StretchComposedContent { get; set; }
     internal bool RequiresHitTestBackground { get; set; }
@@ -728,7 +731,11 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
     internal void RefreshContextIndicator()
     {
         if (disposed || element is not Control control) return;
-        var prompt = lastInteraction?.Focused == true && control.IsEnabled && ContextHintAdmitted?.Invoke() == true ? ContextHintButton : null;
+        var show = lastInteraction?.Focused == true && control.IsEnabled && ContextHintAdmitted?.Invoke() == true;
+        var badge = show ? FocusBadge : null;
+        if (badge is not null) shortcutIndicator ??= new(control, labeled: true);
+        shortcutIndicator?.Update(badge?.Button, ContextHintHost, badge?.Label);
+        var prompt = show ? ContextHintButton : null;
         if (prompt is not null) contextIndicator ??= new(control);
         contextIndicator?.Update(prompt, ContextHintHost);
     }
@@ -999,6 +1006,7 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
         BindTextScale(null);
         BindFocusRoot(null);
         scrollEdgeCues?.Dispose(); scrollEdgeCues = null;
+        shortcutIndicator?.Dispose(); shortcutIndicator = null;
         contextIndicator?.Dispose(); contextIndicator = null; ContextHintAdmitted = null; ContextHintHost = null;
         textStyle?.Dispose(); textStyle = null; styledText = null;
         scaleMotion?.Dispose(); scaleMotion = null;

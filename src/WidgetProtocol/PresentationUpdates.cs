@@ -106,6 +106,7 @@ public enum PresentationProperty
     NativeContextMenuOnly,
     ForegroundBackgroundProcessKey,
     FocusSelectionMotion,
+    ModalFadeOnly = 87,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PresentationUpdateOperationKind>))]
@@ -261,7 +262,7 @@ public static class PresentationPropertyMetadata
         PresentationProperty.Disclosure =>
             PresentationPropertyImpact.Authority | PresentationPropertyImpact.Interaction |
             PresentationPropertyImpact.Accessibility | PresentationPropertyImpact.MeasureLayout,
-        PresentationProperty.OverlayModal => PresentationPropertyImpact.MeasureLayout | PresentationPropertyImpact.Interaction,
+        PresentationProperty.ModalFadeOnly or PresentationProperty.OverlayModal => PresentationPropertyImpact.MeasureLayout | PresentationPropertyImpact.Interaction,
         PresentationProperty.ActionId or
         PresentationProperty.ModalDismissal or
         PresentationProperty.ValueChangedActionId or

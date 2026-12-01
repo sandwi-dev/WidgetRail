@@ -614,6 +614,10 @@ internal sealed class ProtocolVersionRequirements
             if (node.Transition?.Kind == WidgetTransitionKind.Page)
                 Add("page-navigation", ProtocolConstants.PageNavigationVersion,
                     $"{path}.transition", "Page navigation requires protocol version 80 or later.");
+            if (node.ModalFadeOnly is not null)
+                Add("stationary-modal-fade", ProtocolConstants.ModalFadeOnlyVersion, path, "Stationary modal fades require protocol version 151 or later.");
+            if (shortcuts.Any(shortcut => shortcut?.ShowOnFocus == true))
+                Add("focused-shortcut-badge", ProtocolConstants.FocusedShortcutBadgeVersion, path, "Focused shortcut badges require protocol version 150 or later.");
             if (node.FocusSelectionMotion is not null)
                 Add("focus-selection-motion", ProtocolConstants.NamedMotionVersion, $"{path}.focusSelectionMotion", "Inline selection motion requires protocol version 149 or later.");
             if (node.Transition?.Motion != null)

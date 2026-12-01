@@ -138,7 +138,11 @@ internal sealed partial class WidgetViewPresenter
             // need the page renderer's synchronized placement contract; until a
             // dialog has that contract, keep it stable instead of fading a live
             // swap chain or moving a WebView on a different clock.
-            layer.ApplyAppearance(HasDialogSurface(dialog) ? appearance with { AnimateWidgetModals = false } : appearance, systemAnimationsEnabled);
+
+            var synchronized = !HasUnsynchronizedSurface(dialog);
+            var fadeOnly = node.ModalFadeOnly == true && synchronized;
+            layer.ApplyAppearance(!fadeOnly && HasDialogSurface(dialog) ? appearance with { AnimateWidgetModals = false } : appearance,
+                systemAnimationsEnabled, fadeOnly);
             layer.OverlayPresentation = node.OverlayModal;
             layer.Configure(bindings[node.Children[0].Id].LayoutElement, bindings[dialog.Id].LayoutElement,
                 Length(dialog, "width") ?? 760,
@@ -148,6 +152,11 @@ internal sealed partial class WidgetViewPresenter
                 node.AnchoredPresentation, () => ResolvePresentationAnchor(node.AnchoredPresentation?.Anchor, this));
         }
     }
+    // Native player stages follow XAML ancestor clips on every presentation tick.
+    // Independently placed web and capture surfaces retain their stable presentation.
+    private static bool HasUnsynchronizedSurface(ViewNode node) => node.Kind is ViewNodeKind.CapturedMedia or
+        ViewNodeKind.MediaViewport or ViewNodeKind.WebBrowser or ViewNodeKind.WindowPreview || node.Children.Any(HasUnsynchronizedSurface);
+
     private static bool HasDialogSurface(ViewNode node) => node.Kind is ViewNodeKind.MediaPlayer or ViewNodeKind.CapturedMedia or
         ViewNodeKind.MediaViewport or ViewNodeKind.WebBrowser or ViewNodeKind.WindowPreview || node.Children.Any(HasDialogSurface);
 

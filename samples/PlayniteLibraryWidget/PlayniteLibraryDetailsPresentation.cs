@@ -56,8 +56,8 @@ internal static class PlayniteLibraryDetailsPresentation
         var completion = completionStatus ?? game?.CompletionStatus;
         var titleItems = new List<WidgetElement>
         {
-            PlayniteLibraryPresentation.GameTitle(extras.Full?.Item.Presentation, presentation.DisplayName, Prefix + "title",
-                "playnite-details-title", "playnite-details-logo", pending: loading && extras.Full == null),
+            PlayniteLibraryPresentation.GameTitle(extras.Full?.Item.Presentation ?? presentation, presentation.DisplayName, Prefix + "title",
+                "playnite-details-title", "playnite-details-logo", pending: loading && extras.Full == null && presentation.Artwork.Find(WidgetAppLibraryArtworkRole.Logo) is null),
         };
         if (!current || launching || launchState is not null)
             titleItems.Add(UI.Text(!current ? "Game no longer in the current results" : launchState == PlayniteLibraryLaunchState.Running ? "Running" : status,
@@ -227,10 +227,15 @@ internal static class PlayniteLibraryDetailsPresentation
             {
                 HeaderActions = UI.ControllerHint(ControllerButton.B, "Cancel", Prefix + "cancel.hint"),
             });
+        // The gallery's loading surface is replaced by a native player. Give Home a
+        // stable focus owner so that replacement cannot scroll the header out of view.
+        var entry = extras.Tab == PlayniteDetailsTab.Description && media is not null
+            ? (play.IsDisabled == true || busy ? back.Id : PlayId)
+            : media?.Id ?? navigation.CompactFocusId(tabName);
         var details = parent.WithModal(new WidgetModal(pageScope, presentation.DisplayName, frame,
-            captureReturn ?? media?.Id ?? navigation.CompactFocusId(tabName),
+            captureReturn ?? entry,
             sessions?.Back ?? PlayniteLibraryActions.DetailsClose)
-            { ShowHeader = false, ScrollContent = false, StyleClass = "playnite-game-details-dialog" });
+            { ShowHeader = false, ScrollContent = false, FadeOnly = true, StyleClass = "playnite-game-details-dialog" });
         if (trailer is not null) details = details with { EmbeddedMediaSession = trailer };
         if (extras.Tab == PlayniteDetailsTab.Captures && extras.CapturePageEntry is { } captureFocus &&
             captureReturn is not null && captureReturn == extras.CaptureReturnId)

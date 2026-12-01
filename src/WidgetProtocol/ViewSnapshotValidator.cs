@@ -1869,6 +1869,8 @@ public static class ViewSnapshotValidator
                         shortcut.Phase == ControllerEventPhase.Pressed && shortcut.ActionId == dismissal.ActionId) != true)
                     Add(path + ".modalDismissal", "modal_dismissal_action_mismatch", "Modal dismissal must match the dialog's B-pressed cancellation action.");
             }
+            if (node.ModalFadeOnly is not null && node.Kind != ViewNodeKind.ModalLayer)
+                Add(path, "invalid_modal_motion", "FadeOnly requires a modal layer.");
             if (node.OverlayModal is { } overlay && (node.Kind != ViewNodeKind.ModalLayer ||
                 node.AnchoredPresentation is not null || !double.IsFinite(overlay.MaximumWidth) ||
                 overlay.MaximumWidth is < 320 or > 1920 || !double.IsFinite(overlay.AspectRatio) ||
@@ -1919,6 +1921,10 @@ public static class ViewSnapshotValidator
                         "FocusPresentationSurface accepts only its ID, visibility, styles, default fragment, and one ordinary content child.");
             }
 
+            if (shortcuts.Any(shortcut => shortcut.ShowOnFocus) && (node.Kind != ViewNodeKind.ActionSurface ||
+                shortcuts.Count(shortcut => shortcut.ShowOnFocus) != 1 ||
+                shortcuts.Any(shortcut => shortcut.ShowOnFocus && (shortcut.Phase != ControllerEventPhase.Pressed || string.IsNullOrWhiteSpace(shortcut.Label)))))
+                Add(path, "invalid_shortcut_badge", "An action surface can show one labeled press shortcut on focus.");
             var shortcutButtons = new HashSet<(ControllerButton, ControllerEventPhase)>();
             for (var index = 0; index < shortcuts.Count; index++)
             {

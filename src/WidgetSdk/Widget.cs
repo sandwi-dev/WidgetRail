@@ -126,7 +126,7 @@ public sealed record WidgetView(
         {
             Root = new ModalLayerElement(StableIdentifier.Child(modal.Id, "layer"), Root,
                 RootScopeId(Root), dialog, new(modal.DismissActionId, modal.DismissOnBackdrop), modal.AnchoredPresentation,
-                modal.ShowHeader ? null : modal.Title, modal.OverlayPresentation),
+                modal.ShowHeader ? null : modal.Title, modal.OverlayPresentation, modal.FadeOnly),
             ActiveInputScopeId = scope,
             InitialFocusId = modal.InitialFocusId,
             QuickActions = [],

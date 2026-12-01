@@ -164,6 +164,7 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
             containerStyle.SetFocusVisualTarget(presenter!.FocusVisualTarget(row.Item.Root), row.Item.Root.FocusVisualTargetId is { } visualId
                 ? row.Lease.RenderStyles.GetValueOrDefault(visualId) : null);
             containerStyle.ContextHintButton = WidgetContextIndicator.Resolve(row.Item.Root);
+            containerStyle.FocusBadge = WidgetContextIndicator.FocusBadge(row.Item.Root);
             containerStyle.ContextHintAdmitted = () => !disposed && ReferenceEquals(Row, row) && row.Lease.IsCurrent &&
                 collection?.ContextHintsAdmitted == true && row.Owner.IsPresentationActive &&
                 row.Owner.Presentation.Scope == row.Lease.Range.ScopeId;

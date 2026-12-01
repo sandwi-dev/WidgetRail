@@ -340,7 +340,7 @@ public static class PresentationUpdateMaterializer
                 PresentationProperty.ActionSurfaceOrientation => Read<ActionSurfaceOrientation?>(change.Value),
                 PresentationProperty.ActionSurfacePresentation => Read<ActionSurfacePresentation?>(change.Value),
                 PresentationProperty.IsDisabled or PresentationProperty.IsSelected or
-                PresentationProperty.NativeContextMenuOnly or PresentationProperty.IsCommandMenu or PresentationProperty.IsBusy or
+                PresentationProperty.ModalFadeOnly or PresentationProperty.NativeContextMenuOnly or PresentationProperty.IsCommandMenu or PresentationProperty.IsBusy or
                 PresentationProperty.UsesFocusedDescendantArtwork or PresentationProperty.RetainLastPresentation => Read<bool?>(change.Value),
                 PresentationProperty.Disclosure => Read<WidgetDisclosure?>(change.Value),
                 PresentationProperty.Focus => Read<FocusNeighbors?>(change.Value),
@@ -502,6 +502,7 @@ public static class PresentationUpdateMaterializer
                 PresentationProperty.GridCell => node with { GridCell = Read<GridCellPlacement?>(change.Value) },
                 PresentationProperty.AnchoredPresentation => node with { AnchoredPresentation = Read<AnchoredPresentation?>(change.Value) },
                 PresentationProperty.ModalDismissal => node with { ModalDismissal = Read<WidgetModalDismissal?>(change.Value) },
+                PresentationProperty.ModalFadeOnly => node with { ModalFadeOnly = Read<bool?>(change.Value) },
                 PresentationProperty.OverlayModal => node with { OverlayModal = Read<OverlayModalPresentation?>(change.Value) },
                 PresentationProperty.FocusPreview => node with { FocusPreview = Read<FocusPreviewOptions?>(change.Value) },
                 PresentationProperty.FocusPreviewSource => node with { FocusPreviewSource = Read<IndexedCollectionDescriptor?>(change.Value) },

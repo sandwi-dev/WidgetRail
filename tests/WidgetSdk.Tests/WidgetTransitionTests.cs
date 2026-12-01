@@ -65,6 +65,18 @@ internal static class WidgetTransitionTests
             WidgetPresentationTransactionKind.IncrementalUpdate).Update;
         Check(delta != null && PresentationUpdateMaterializer.Apply(inline, delta, generation).Root.FocusSelectionMotion == "other",
             "an inline recipe change survives incremental publication");
+        var shortcut = UI.PosterTile("Example", "Ready", "open", "poster")
+            .Shortcut(ControllerButton.Y, "Launch", actionId: "launch").WithFocusBadge(ControllerButton.Y);
+        var stationary = new WidgetView(UI.Stack("home")).WithModal(new("details", "Details",
+            UI.Button("Done", "done", "done"), "done", "back") { FadeOnly = true }).CreateSnapshot("widget", 1);
+        Check(stationary.Root.ModalFadeOnly == true && stationary.ProtocolVersion == ProtocolConstants.ModalFadeOnlyVersion &&
+            ViewSnapshotValidator.Validate(stationary).Count == 0, "stationary modal transition is opt-in and versioned");
+        var badged = new WidgetView(shortcut).CreateSnapshot("widget", 1);
+        Check(badged.ProtocolVersion == ProtocolConstants.FocusedShortcutBadgeVersion &&
+            !ViewSnapshotValidator.Validate(badged).Any() && badged.Root.Shortcuts.Single() is
+                { ShowOnFocus: true, ActionId: "launch", Label: "Launch" }, "badge uses the declared shortcut");
+        Check(ViewSnapshotValidator.Validate(badged with { ProtocolVersion = ProtocolConstants.NamedMotionVersion }).Count != 0,
+            "older hosts cannot accept a focused shortcut badge");
         var plain = UI.Stack("plain", UI.Button("Play", "play", "play"));
         NavigationShellDestination[] destinations = [new("home", "Home", "home", WidgetGlyph.Play),
             new("library", "Library", "library", WidgetGlyph.Music)];

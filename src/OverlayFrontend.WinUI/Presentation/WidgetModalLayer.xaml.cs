@@ -36,6 +36,7 @@ internal sealed partial class WidgetModalLayer : Grid, IDisposable
     private WidgetModalPanel? materialPanel;
     private long backgroundChanged;
     private WidgetDialogMotion? motion;
+    private bool stationaryFade;
     internal Task<WidgetMotionOutcome>? OpeningMotion => motion?.Opening;
     internal Task<WidgetMotionOutcome> CloseAsync() => motion?.CloseAsync() ?? Task.FromResult(WidgetMotionOutcome.Completed);
     private AppearanceSettings appearance = AppearanceSettings.Default;
@@ -45,8 +46,10 @@ internal sealed partial class WidgetModalLayer : Grid, IDisposable
 #if ENABLE_WIDGET_VALIDATION
     internal Action<string>? PointerTrace { get; set; }
 #endif
-    internal void ApplyAppearance(AppearanceSettings value, bool animationsEnabled)
+    internal void ApplyAppearance(AppearanceSettings value, bool animationsEnabled, bool fadeOnly = false)
     {
+        stationaryFade = fadeOnly;
+        if (motion is not null) motion.FadeOnly = fadeOnly;
         appearance = value; systemAnimationsEnabled = animationsEnabled;
         motion?.ApplyAppearance(value, animationsEnabled);
     }
@@ -81,7 +84,7 @@ internal sealed partial class WidgetModalLayer : Grid, IDisposable
         {
             CancelBackdropGesture();
             motion?.Dispose();
-            motion = new(panel, Scrim, appearance, systemAnimationsEnabled);
+            motion = new(panel, Scrim, appearance, systemAnimationsEnabled) { FadeOnly = stationaryFade };
         }
         dialog = panel;
         ObserveMaterial(semanticDialog as WidgetModalPanel);

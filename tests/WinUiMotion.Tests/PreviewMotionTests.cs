@@ -24,6 +24,19 @@ public sealed class PreviewMotionTests
     }
 
     [TestMethod]
+    public void StationaryModalFadesTheScrimAndPanelTogetherAndRespectsReducedMotion()
+    {
+        var options = WidgetMotionOptions.From(AppearanceSettings.Default with { Motion = MotionPreference.Full }, true);
+        var panel = WidgetMotionPolicy.Dialog(options, opening: true, fadeOnly: true);
+        Assert.AreEqual(WidgetMotionPose.Identity with { Opacity = 0 }, panel.From);
+        Assert.AreEqual(WidgetMotionPose.Identity, panel.To);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(160), panel.Duration);
+        Assert.AreEqual(panel, WidgetMotionPolicy.Dialog(options, opening: true, scrim: true, fadeOnly: true));
+        Assert.AreEqual(TimeSpan.Zero, WidgetMotionPolicy.Dialog(options with { Reduced = true }, true, fadeOnly: true).Duration);
+        Assert.AreEqual(TimeSpan.Zero, WidgetMotionPolicy.Dialog(options with { AnimateDialogs = false }, true, fadeOnly: true).Duration);
+    }
+
+    [TestMethod]
     public void MediaPreviewFadesWithoutMovingOrScalingTheVideoPlane()
     {
         var options = WidgetMotionOptions.From(AppearanceSettings.Default with { Motion = MotionPreference.Full }, true);
