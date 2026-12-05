@@ -499,7 +499,10 @@ static void PlaynitePanelColors()
     Assert.EmptyErrors(parsed.Diagnostics);
     var compiled = WrssThemeCompiler.Compile([parsed.Document]);
     Assert.True(compiled.IsValid, Describe(compiled.Diagnostics));
-    foreach (var panel in new[] { "browse-foreground", "home-actions", "home-summary" })
+    var heading = compiled.Theme!.Resolve(new WrssElement("grid", StyleClasses: new HashSet<string>(["playnite-library-home-summary"])));
+    Assert.Equal("transparent", heading.Get("background")!.Text);
+    Assert.True(heading.Get("opacity") is null, "The transparent Home heading keeps its artwork and text fully opaque.");
+    foreach (var panel in new[] { "browse-foreground", "home-actions" })
     {
         var style = compiled.Theme!.Resolve(new WrssElement("stack", StyleClasses: new HashSet<string>(["playnite-library-" + panel])));
         Assert.Equal("rgba(23, 26, 34, 0.8232)", style.Get("background")!.Text);
