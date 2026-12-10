@@ -181,7 +181,8 @@ public sealed partial class CaptureReplayService
                 var application = completion.SourceApplication?.IsWellFormed() == true ? completion.SourceApplication :
                     new CaptureApplicationContext(completion.ApplicationName!, completion.ApplicationName!);
                 session = new(command.SessionId!, command.Widget, command.Settings, completion.Target!, application)
-                    { StartedAt = clock.GetUtcNow().ToUnixTimeMilliseconds() };
+                    { StartedAt = clock.GetUtcNow().ToUnixTimeMilliseconds(),
+                      OutputRecording = completion.Resolved?.Recording ?? command.Settings.Recording };
                 Publish(Status with { Phase = CaptureReplayPhase.Starting, SessionId = session.Id, Resolved = completion.Resolved, TargetName = application.ApplicationName,
                     BufferedDurationSeconds = 0, ResidentBytes = 0, DroppedFrames = 0, Saving = false, Issue = CaptureReplayIssue.None });
             }

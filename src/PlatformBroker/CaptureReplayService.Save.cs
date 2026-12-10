@@ -78,11 +78,12 @@ public sealed partial class CaptureReplayService
                     result = new(CaptureReplayOutcome.Unavailable, operation.RequestId, Issue: permission);
                 else
                 {
+                    var recording = operation.Session.OutputRecording;
                     if (encoded.Properties?.Encoder != CaptureEncoderMode.Hardware ||
-                        encoded.Properties.Audio != operation.Session.Settings.Recording.Audio ||
-                        encoded.Properties.RequestedFramesPerSecond != operation.Session.Settings.Recording.FramesPerSecond ||
+                        encoded.Properties.Audio != recording.Audio ||
+                        encoded.Properties.RequestedFramesPerSecond != recording.FramesPerSecond ||
                         encoded.ActualDurationSeconds > operation.Session.Settings.ReplayDurationSeconds ||
-                        encoded.Width > operation.Session.Settings.Recording.MaximumWidth || encoded.Height > operation.Session.Settings.Recording.MaximumHeight)
+                        encoded.Width > recording.MaximumWidth || encoded.Height > recording.MaximumHeight)
                         throw new BrokerException("capture_library_invalid_media", "Replay output does not match the admitted recording.");
                     var media = new CaptureAttachment(output.Id, "video/mp4", encoded.Width, encoded.Height, encoded.ByteLength,
                         encoded.ActualDurationSeconds, long.MaxValue)
@@ -95,6 +96,8 @@ public sealed partial class CaptureReplayService
         }
         catch (OperationCanceledException)
         { result = new(CaptureReplayOutcome.Cancelled, operation.RequestId, Issue: CaptureReplayIssue.Cancelled); }
+        catch (BrokerException error) when (error.Code is "capture_library_invalid_media" or "capture_library_codec_unavailable")
+        { result = new(CaptureReplayOutcome.Failed, operation.RequestId, Issue: CaptureReplayIssue.ConfigurationUnavailable); }
         catch (BrokerException error) when (error.Code == "capture_library_edit_busy")
         { result = new(CaptureReplayOutcome.Busy, operation.RequestId, Issue: CaptureReplayIssue.SaveInProgress); }
         catch (Exception error) when (error is not (OutOfMemoryException or StackOverflowException or AccessViolationException))

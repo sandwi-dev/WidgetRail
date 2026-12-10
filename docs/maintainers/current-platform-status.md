@@ -1,6 +1,6 @@
 # Current platform status
 
-Reviewed against source on 2026-12-05: application preview `0.1.0-preview.46`, development SDK/CLI
+Reviewed against source on 2026-12-10: application preview `0.1.0-preview.47`, development SDK/CLI
 `0.4.12-dev`. The current refinement source uses presentation protocol 151, including stationary modal fades, focused shortcut badges, named motion, opt-in live status text, addressed widget activity summaries, background intent delivery, preferred collection entry and
 remote-image/media galleries and explicit passive video animation in addition to backend web
 sessions, native capture, explicit modal dismissal, exact pin-selection identities,

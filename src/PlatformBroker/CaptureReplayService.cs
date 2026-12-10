@@ -42,6 +42,8 @@ public sealed partial class CaptureReplayService : IAsyncDisposable
         internal readonly string Id = id;
         internal readonly BrokerWidgetIdentity Owner = owner;
         internal readonly CaptureReplaySettings Settings = settings;
+        // Preferences may carry legacy defaults alongside a selection. Validate output against the admitted encoder.
+        internal required RecordingOptions OutputRecording { get; init; }
         internal readonly NativeWindowPreviewTarget Target = target;
         internal readonly CaptureApplicationContext Application = application;
         internal long StartedAt { get; init; }

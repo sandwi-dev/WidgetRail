@@ -19,6 +19,7 @@ var checks = new (string Name, Func<Task> Run)[]
     ("Replay save commits one complete output and deduplicates receipt", PolicyTests.AtomicSave),
     ("Accepted save drains while explicit stop disables recording", PolicyTests.StopDuringSave),
     ("Revoked save cannot publish delayed encoder output", PolicyTests.SaveRevocation),
+    ("Save uses resolved encoding for explicit and automatic replay choices", PolicyTests.ResolvedSave),
     ("Inspected duration cannot exceed requested replay", PolicyTests.StrictDuration),
     ("Asynchronous unsupported encoder does not retry automatically", PolicyTests.TerminalFailure),
     ("Save drain preserves terminal failure and suppresses automatic retry", PolicyTests.TerminalFailureDuringSave),
@@ -313,6 +314,45 @@ internal static class PolicyTests
             (await f.Library.ListAsync(0, default)).TotalCount == 0, "Revoked save published late output");
         Check(f.Service.Status.SessionId == start.SessionId, "Save-only revocation stopped capture authority");
     }
+    internal static async Task ResolvedSave()
+    {
+        foreach (var automatic in new[] { false, true })
+        {
+            var requested = new RecordingOptions(3840, 2160, 30, 21_000_000, Encoder: CaptureEncoderMode.Hardware, Audio: CaptureAudioMode.Application)
+            {
+                Selection = automatic ? new() : new()
+                {
+                    Resolution = CaptureRecordingResolution.Bounded, MaximumWidth = 3840, MaximumHeight = 2160,
+                    FramesPerSecond = 60, Bitrate = 40_000_000, Codec = CaptureVideoCodec.H264,
+                    PixelFormat = CaptureVideoPixelFormat.Yuv4208, RateControl = CaptureVideoRateControl.ConstantBitrate
+                }
+            };
+            await using var f = new ReplayFixture(enabled: true, automatic: true, recording: requested);
+            var start = (await f.Service.PollHostAsync()).Command!;
+            var resolved = requested with { Selection = null, MaximumWidth = 1920, MaximumHeight = 1080,
+                FramesPerSecond = 60, Bitrate = 40_000_000,
+                Encoding = new(CaptureVideoCodec.H264, CaptureVideoPixelFormat.Yuv4208, CaptureVideoRateControl.ConstantBitrate) };
+            Check(await f.Service.CompleteHostAsync(f.Started(start) with
+                { Resolved = new(resolved, new(new string('a', 32), "Test GPU", new string('b', 32)), 1920, 1080) }), "Start rejected");
+            await f.Report(start.SessionId!, CaptureReplayPhase.Recording);
+            foreach (var (fps, width) in new[] { (60, 1920), (30, 1920), (60, 3840) })
+            {
+                var saving = f.Service.SaveAsync(ReplayFixture.Actor, new(start.SessionId!, Guid.NewGuid().ToString("N")));
+                var command = await f.WaitSave();
+                await File.WriteAllBytesAsync(command.OutputPath!, ReplayFixture.Bytes);
+                await f.Service.CompleteHostAsync(f.Encoded(command) with { Width = width, Height = 1080,
+                    Properties = new(width, 1080, fps, fps * 2, 0, CaptureEncoderMode.Hardware, CaptureAudioMode.Application) });
+                var result = await saving.WaitAsync(TimeSpan.FromSeconds(5));
+                if (fps == 60 && width == 1920)
+                    Check(result.Outcome == CaptureReplayOutcome.Accepted, $"Valid 60 fps replay failed with {result.Issue}");
+                else
+                    Check(result.Outcome == CaptureReplayOutcome.Failed && result.Issue == CaptureReplayIssue.ConfigurationUnavailable,
+                        "Invalid output was accepted or misreported as a storage error");
+            }
+            Check(f.Configuration.Settings.Recording == requested && (await f.Library.ListAsync(0, default)).TotalCount == 1,
+                "Saving changed recording preferences or published invalid output");
+        }
+    }
     internal static async Task StrictDuration()
     {
         await using var f = new ReplayFixture(); f.InspectedDuration = 60.001;
@@ -480,13 +520,14 @@ internal sealed class ReplayFixture : IAsyncDisposable
     internal double? InspectedDuration;
     internal Func<CancellationToken, Task>? InspectBarrier;
     internal Action? BeforePersist;
-    internal ReplayFixture(bool enabled = false, bool automatic = false)
+    internal ReplayFixture(bool enabled = false, bool automatic = false, RecordingOptions? recording = null)
     {
         Root = Path.Combine(baseRoot, Guid.NewGuid().ToString("N"));
         Library = new(Path.Combine(Root, "index"), Path.Combine(Root, "captures"), null, null,
             async (path, media, token) => { token.ThrowIfCancellationRequested(); if (InspectBarrier is not null) await InspectBarrier(token); return media with
                 { ByteLength = new FileInfo(path).Length, DurationSeconds = InspectedDuration ?? media.DurationSeconds, Properties = null }; });
-        Configuration = new(0, new() { Enabled = enabled, AutoStart = automatic }, enabled ? Actor : null)
+        var settings = new CaptureReplaySettings { Enabled = enabled, AutoStart = automatic };
+        Configuration = new(0, recording is null ? settings : settings with { Recording = recording }, enabled ? Actor : null)
             { Approvals = enabled ? new([new(Application, "Fixture game")]) : ReplayApplicationApprovals.Empty };
         Service = new(Library, Configuration, (next, expected, token) =>
         { token.ThrowIfCancellationRequested(); BeforePersist?.Invoke(); if (PersistFails) throw new IOException("Injected storage failure"); if (Configuration.Revision != expected) throw new BrokerException("replay_settings_conflict", "Persistence revision mismatch"); Configuration = next; return Task.FromResult(next); },
