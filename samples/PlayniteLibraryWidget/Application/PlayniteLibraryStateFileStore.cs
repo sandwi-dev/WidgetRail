@@ -80,7 +80,7 @@ internal sealed class PlayniteLibraryStateFileStore
             throw new InvalidDataException("Playnite Library organization is invalid.");
         var bytes = new byte[checked((int)stream.Length)];
         await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-        var currentBytes = RetireLegacyPresentationIdentity(bytes);
+        var currentBytes = RemoveRetiredPresentationSettings(bytes);
         var document = JsonSerializer.Deserialize<StateDocument>(currentBytes, JsonOptions) ??
             throw new InvalidDataException("Playnite Library organization is invalid.");
         if (document.SchemaVersion != 1 || document.Revision <= 0 ||
@@ -128,16 +128,18 @@ internal sealed class PlayniteLibraryStateFileStore
     };
 
     /// <summary>
-    /// Removes the one inert presentation identity written by package version 0.2.0.
-    /// All organization data and the revision remain unchanged. Remove this
-    /// pre-release tombstone when that private-state generation is retired.
+    /// Retire only known presentation fields from 0.2.0 and the trailer preview
+    /// experiment. Keep strict validation for unknown organization data.
     /// </summary>
-    private static byte[] RetireLegacyPresentationIdentity(byte[] bytes)
+    private static byte[] RemoveRetiredPresentationSettings(byte[] bytes)
     {
         var root = JsonNode.Parse(bytes)?.AsObject()
             ?? throw new InvalidDataException("Playnite Library organization is invalid.");
         if (root["state"] is JsonObject state)
+        {
             state.Remove("experienceId");
+            state.Remove("playTrailerPreviews");
+        }
         return JsonSerializer.SerializeToUtf8Bytes(root);
     }
 

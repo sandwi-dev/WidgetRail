@@ -92,7 +92,7 @@ public sealed partial class CaptureReplayService
                 if (previous.Owner != configuration.Owner || previous.Settings != configuration.Settings)
                 {
                     CancelPendingControl();
-                    AbortRecording();
+                    AbortRecording(ReplayEvent.Configuration, CaptureReplayIssue.SettingsChanged);
                     Idle();
                 }
                 else

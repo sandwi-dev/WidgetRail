@@ -115,9 +115,9 @@ public sealed class PinnedPlacementTests
         Directory.CreateDirectory(path);
         try
         {
-            var compact = new PinnedPlacement("display", .1, .2, 480, 270, "compact", 65);
+            var compact = new PinnedPlacement("display", .1, .2, 480, 270, "compact", 65) { DesktopInput = true };
             var expanded = new PinnedPlacement("display", .8, .7, 720, 500, "expanded", 90);
-            var other = compact with { WidthDip = 600 };
+            var other = compact with { WidthDip = 600, DesktopInput = false };
             var preferences = PinnedPreferences.Empty.WithPlacement("spotify", compact)
                 .WithPlacement("spotify", expanded).WithPlacement("other", other);
             compact = compact with { WidthDip = 520, AnchorX = .3 };
@@ -130,6 +130,12 @@ public sealed class PinnedPlacementTests
             Assert.AreEqual(other, loaded.Find("other", "compact"));
             Assert.IsNull(loaded.Find("spotify", "new-layout"));
             Assert.AreEqual(3, loaded.Placements.Count);
+            var file = Path.Combine(path, "winui-pinned-state.json");
+            var original = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(file))!;
+            original["Placements"]!["spotify:compact"]!.AsObject().Remove("DesktopInput");
+            await File.WriteAllTextAsync(file, original.ToJsonString());
+            var legacy = await store.LoadAsync();
+            Assert.AreEqual(compact with { DesktopInput = false }, legacy.Find("spotify", "compact"));
         }
         finally { Directory.Delete(path, recursive: true); }
     }

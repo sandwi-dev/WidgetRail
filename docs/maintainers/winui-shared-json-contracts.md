@@ -37,27 +37,3 @@ collection/version properties and then reruns the same validator. Canonical SDK
 snapshots already emit these fields and do not take that additional parse path.
 Catalog and envelope omission defaults are similarly retained without accepting
 explicit null collections or unsupported protocol versions.
-
-## Evidence and remaining Release gate
-
-Checks completed in `codex/winui-shared-json-trimming`:
-
-- 247 presentation-session tests passed with ordinary reflection behavior.
-- 7 focused transport/codec tests passed with JSON reflection disabled, including
-  real named-pipe handshake, catalog, display, palette and shutdown requests.
-- All 25 settings checks and 5 widget-configuration checks passed with reflection
-  disabled. Their emitted runtimeconfig files confirm the false feature switch.
-- Analyzer-enabled Release publish with `TrimmerSingleWarn=false` reports no
-  WidgetRail trim diagnostics.
-
-Publish is still unsuccessful: 35 IL2081 errors remain in Windows SDK/WinRT
-generic marshalling fallback methods (`IAsyncOperation`, collection interfaces,
-and key/value pair helpers). Their `WinRT.Marshaler<T>.AbiType` values do not meet
-the target generic parameter's `PublicParameterlessConstructor` annotation.
-The inspected SDK projection comes from Microsoft.Windows.SDK.NET.Ref
-10.0.26100.57. These external diagnostics were not suppressed or rooted around.
-
-Detailed logs and unique binlogs are under `artifacts/winui-release-probe/` in the
-readiness worktree, particularly `shared-contracts-final.log`. This establishes
-the shared serialization correction, not successful Release packaging or native
-qualification. No frontend was deployed during this work.

@@ -466,6 +466,8 @@ internal static partial class GalleryTests
                 .WithHandler(WidgetNotificationCapabilities.Publish,(request,_)=>
                 {if(request.Notification is {} notification)Notifications.Enqueue(notification);return ValueTask.FromResult(new WidgetNotificationReceipt(true));})
                 .WithEventStream(WidgetCaptureReplayCapabilities.EncodingChanged,token=>{ReplaySubscriptions++;return replayChanges.Reader.ReadAllAsync(token);})
+                .WithHandler(WidgetCaptureReplayCapabilities.Interruption, (_, _) => ValueTask.FromResult(
+                    new ReplayInterruptionSummary(new(DateTimeOffset.UtcNow, CaptureReplayIssue.KeyframesUnavailable, true))))
                 .WithHandler(WidgetCaptureReplayCapabilities.DetailedGet,(_,_)=>{ReplayReads++;Check(ReplaySubscriptions>0,"Replay read preceded subscription");return ValueTask.FromResult(Replay);})
                 .WithHandler(WidgetCaptureReplayCapabilities.DetailedStart,(_,_)=>
                 {ReplayStarts++;if(ReplayStartOutcome!=CaptureReplayOutcome.Accepted)return ValueTask.FromResult(new CaptureReplayControlResult(ReplayStartOutcome,Replay));Replay=Replay with{Revision=Replay.Revision+1,Settings=Replay.Settings with{Enabled=true},Phase=CaptureReplayPhase.Recording,SessionId=new string('a',32),TargetName="Game"};return ValueTask.FromResult(new CaptureReplayControlResult(CaptureReplayOutcome.Accepted,Replay));})

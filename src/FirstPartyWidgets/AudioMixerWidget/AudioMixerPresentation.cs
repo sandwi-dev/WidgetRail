@@ -16,8 +16,6 @@ internal enum AudioMixerPreferredFocusTarget
 internal sealed record AudioMixerSessionPresentation(
     WidgetAudioSession Session,
     AudioMixerSessionControlIds Controls,
-    bool VolumePending,
-    bool MutePending,
     bool Starred = false);
 
 internal sealed record AudioMixerPresentationState(
@@ -323,7 +321,6 @@ internal static class AudioMixerPresentation
     {
         var session = item.Session;
         var controls = item.Controls;
-        var isPending = item.MutePending;
         var percent = VolumePercent(session.Volume);
         var mute = UI.Icon(
                 session.IsMuted ? WidgetGlyph.Muted : WidgetGlyph.Volume,
@@ -360,7 +357,7 @@ internal static class AudioMixerPresentation
                         .Classes("audio-volume-value"))
                     .Classes("audio-volume-control-row", "audio-session-controls"))
             .Shortcut(ControllerButton.Y, controls.Star, item.Starred ? "Unstar" : "Star")
-            .Classes("audio-session-card", isPending ? "is-pending" : "is-ready");
+            .Classes("audio-session-card", "is-ready");
     }
 
     private static WidgetElement SpatialControl(AudioMixerPresentationState state, WidgetAudioSpatial? spatial,

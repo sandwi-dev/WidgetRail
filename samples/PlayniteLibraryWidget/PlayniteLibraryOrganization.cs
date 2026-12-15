@@ -48,6 +48,10 @@ internal sealed record PlayniteLibraryPrivateState(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public PlayingCardKind HiddenPlayingCards { get; init; }
     public int NextActivityCount { get; init; } = DefaultNextActivityCount;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HideTrailers { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DisableTrailerAutoplay { get; init; }
     public IReadOnlyList<TrackedAchievement> TrackedAchievements { get; init; } = [];
     internal TrackedAchievement? TrackedFor(string game, PlayniteAchievements? data) =>
         TrackedAchievements.FirstOrDefault(track => track.Matches(game, data));
@@ -395,7 +399,7 @@ internal static class PlayniteLibraryOrganizationPolicy
         BoundedDisplay(item.Presentation.DisplayName, 96),
         BoundedDisplay(item.Presentation.Source.DisplayName, 64));
 
-    private static string BoundedDisplay(string value, int maximum)
+    internal static string BoundedDisplay(string value, int maximum)
     {
         if (value.Length <= maximum) return value;
         var length = char.IsHighSurrogate(value[maximum - 1]) ? maximum - 1 : maximum;

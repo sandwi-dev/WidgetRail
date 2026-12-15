@@ -35,12 +35,16 @@ branding. Publishing those artifacts is a separate step.
   completed plans and superseded candidate logs to Git history after preserving
   current contracts, reusable fixture commands and relevant acceptance coverage.
 
-The repository retains three operating and ownership documents:
-`docs/delivery-plan.md`, `docs/review-planner-goal.md`, and
-`docs/implementation-agent-goal.md`. They are not user guides or the public API
-contract. Keep an active implementation plan and its verification ledger until
-delivery is complete. Retire superseded plans after transferring current operational
-guidance and unresolved acceptance requirements; use Git history for old discussion.
+Check the worker response deadline with a delayed tray action. Verify admission,
+completion feedback and queue continuity independently. Exercise opening and
+closing the overlay while playback is changing. Record any worker retirement
+with its reason and the original action.
+
+For captures, qualify HDR-to-SDR highlights on real hardware, application audio,
+low disk space, permission loss, review and cancellation. Check Playnite
+linking with GameActivity missing and with an ended game session. Verify Discord
+voice reconnection, screen sharing and pin recovery with consenting test accounts.
+Record live checks separately from synthetic fixture results.
 
 ## Build the editions
 
@@ -56,7 +60,7 @@ From a clean committed checkout with the [development tools](building.md):
 pwsh -NoProfile -File .\scripts\Build-Release.ps1
 pwsh -NoProfile -File .\scripts\Get-InstallerCompiler.ps1
 pwsh -NoProfile -File .\scripts\Build-Installer.ps1 `
-  -ReleaseRoot .\artifacts\releases\0.1.0-preview.47 `
+  -ReleaseRoot .\artifacts\releases\0.1.0-preview.48 `
   -CompilerPath .\artifacts\tools\installer-compiler\package\tools\ISCC.exe
 ```
 

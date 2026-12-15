@@ -47,7 +47,7 @@ internal sealed partial class TextEntryValidationPage : Page, IAsyncDisposable
         Loaded += (_, _) =>
         {
             if (Environment.GetCommandLineArgs().Contains("--text-entry-preview"))
-            { maximumLength = 256; value = "Keyboard preview — move the caret with LB/RB"; Apply(); status.Text = "Text entry preview — activate the field"; }
+            { maximumLength = 256; value = "Hollow Knight"; Apply(); status.Text = "Text entry preview — activate the field"; }
             else run ??= RunAsync();
         };
     }
@@ -56,6 +56,7 @@ internal sealed partial class TextEntryValidationPage : Page, IAsyncDisposable
         try
         {
             Apply(); await Task.Delay(150);
+            await VerifyAdaptiveEditorAsync();
             var revokedOpener = (Button)Find(presenter, "Widget.entry")!;
             var peer = FrameworkElementAutomationPeer.CreatePeerForElement(revokedOpener);
             var valueProvider = (Microsoft.UI.Xaml.Automation.Provider.IValueProvider)peer.GetPattern(PatternInterface.Value);
@@ -220,6 +221,8 @@ internal sealed partial class TextEntryValidationPage : Page, IAsyncDisposable
         ((Button)FindDialog("Widget.TextEntry.Key.10")!).Focus(FocusState.Keyboard);
         Check(dialog.HandleKeyboardKey(Windows.System.VirtualKey.Space) && editor.Text == "q  " && presenter.HasTransientControl,
             "physical Space inserts a space instead of activating focused Q");
+        Check(dialog.IsCompact && FocusedId == "Widget.TextEntry.Editor", "Physical typing returns to the native editor");
+        await InvokeKey("ToggleKeyboard");
         await InvokeKey("Cancel"); await Closed();
         Check(actions.Count == count && editor.Text.Length == 0, "native Cancel activation clears edits without committing");
 
@@ -280,7 +283,8 @@ internal sealed partial class TextEntryValidationPage : Page, IAsyncDisposable
         var snapshot = new ViewSnapshot { WidgetInstanceId = "text.instance", Sequence = ++sequence,
             ActiveInputScopeId = otherScope ? "other" : "page", InitialFocusId = otherScope ? "other.button" : "entry",
             Root = new() { Id = "page", Kind = ViewNodeKind.Stack, Children = (ViewNode[])[
-                new() { Id = "entry", Kind = ViewNodeKind.TextEntry, AccessibilityLabel = "Text entry", TextEntryValue = value, TextEntryPlaceholder = "Enter text", TextEntryMaximumLength = maximumLength,
+                new() { Id = "entry", Kind = ViewNodeKind.TextEntry, AccessibilityLabel = Environment.GetCommandLineArgs().Contains("--text-entry-preview") ? "Search games" : "Text entry",
+                    TextEntryValue = value, TextEntryPlaceholder = "Enter text", TextEntryMaximumLength = maximumLength,
                     TextEntryInputKind = sensitive ? TextEntryInputKind.Sensitive : purpose, ActionId = action, IsDisabled = disabled },
                 new() { Id = "other", Kind = ViewNodeKind.Stack, InputScopeId = "other", Children = (ViewNode[])[
                     new() { Id = "other.button", Kind = ViewNodeKind.Button, Text = "Other", ActionId = "other" }] }

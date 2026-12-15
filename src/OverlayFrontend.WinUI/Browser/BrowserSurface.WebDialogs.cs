@@ -51,7 +51,7 @@ internal sealed partial class BrowserSurface
         WidgetTextEntryDialog? dialog = null;
         dialog = new(new ViewNode { Id = "browser.prompt", Kind = ViewNodeKind.TextEntry,
             TextEntryValue = value, TextEntryMaximumLength = 2048, AccessibilityLabel = label,
-            TextEntryInputKind = TextEntryInputKind.Ordinary }, commit => { accepted = commit; dialog!.Hide(); }, commitLabel: "Submit", description: message);
+            TextEntryInputKind = TextEntryInputKind.Ordinary }, commit => { accepted = commit; dialog!.Hide(); }, commitLabel: "Submit", description: message, compact: HasNativeKeyboardFocus);
         dialog.BindRoot(XamlRoot);
         dialog.ThemeLease = NativePopupTheme.Dialog(dialog, this);
         dialog.GuideChanged = () => InteractionChanged?.Invoke();

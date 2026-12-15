@@ -1,10 +1,5 @@
 # WinUI host-owned fullscreen media
 
-> Implementation and validation record. Pending work, candidate state and test
-> counts describe the checkpoint where they appear; later integration may
-> supersede them. Use [current platform status](current-platform-status.md) and
-> [WinUI authoring](../reference/winui-authoring.md) for the current release contract.
-
 The existing SDK action `host.embeddedMediaSession.enterFullscreen` remains the
 entry declaration. The widget declares `OverlayFullscreen` capability; it does
 not hold fullscreen state. A trusted host presentation scales the existing admitted
@@ -93,18 +88,6 @@ host operations. Pausing and seeking use command-sequence zero; resuming uses th
 existing trusted arm/activate handshake. The package's monotonic command lineage
 is not advanced by host controls, and busy commands are consumed without a queue.
 
-Validation: 189 session tests pass, including 13 fullscreen admission cases for
-compatible updates, genuine frames, unavailable bindings, shortcut resolution,
-scope/capability removal and reappearance, document retirement and disposal. This
-does not establish physical fullscreen acceptance. The integrated native media
-fixture passes 99 checks, including the actual fullscreen view, aspect fit, narrow
-guide layout, controls inside the real window, same-browser transfer, trusted
-pause/resume, capability loss, input deactivation and hide/reopen. Inspected
-fullscreen/popup screenshots and results are in `artifacts/winui-media/fullscreen-visible/`.
-The shell policy suite passes 24 tests and the analyzer build is clean. Real provider
-fullscreen, production shell routing/placement and physical controller acceptance
-remain to be verified together. Pinned ownership transfer remains separate work.
-
 ## Native browser failure while fullscreen
 
 A native browser failure closes its controller but does not invalidate the
@@ -124,13 +107,6 @@ playback-command replay on refresh. Existing checks then remove and replace the
 document and confirm fresh-browser recovery. Both analyzer builds had zero warnings
 and errors, and both fixture processes completed normal shutdown. Fullscreen and
 popup captures were inspected.
-
-Evidence: `artifacts/winui-media/fullscreen-fault/{red-native,green-native}` and
-the adjacent unique build binlogs and `evidence.json`. This uses the fixture's
-sealed assets and prohibited-navigation fault; it does not establish native
-process-crash/GPU-loss recovery, real-provider behavior, or physical acceptance.
-Production Retry placement/focus follows the source-reviewed shell callbacks;
-the native regression asserts the owner's notification and placement order.
 
 ## WebView process failure and automatic recovery
 
@@ -155,11 +131,3 @@ its own CoreWebView2Environment inventory and verifies msedgewebview2 before end
 only its owned GPU/browser subprocess. It does not target a system GPU driver,
 user browser, real provider or physical controller workflow. Normal media checks
 never inject process failures.
-
-Evidence: `artifacts/winui-shell/media-process-20260930/`. The baseline reproduces
-unnecessary media retirement on a genuine GPU exit; corrected native139 passes.
-GPU recovery preserves the same browser/document/admission and responsive rendered
-pixels. Fatal browser exit while fullscreen restores the ordinary recovery surface,
-does not replay commands, and explicit replacement creates one fresh ready browser.
-The existing resident-capacity and eight early-retirement checks also pass. This
-verifies native subprocess recovery, not arbitrary graphics-device removal.

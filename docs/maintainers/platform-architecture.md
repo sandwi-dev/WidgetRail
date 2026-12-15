@@ -45,7 +45,7 @@ worker receives the semantic action. If presentation changed in between, action
 admission must establish that the original target is still valid before delivery.
 
 An input cannot be redirected to a different widget just because another view
-now occupies the same screen position. See [Controller input](../reference/controller-input.md).
+now occupies the same screen position. See [controller input](../reference/controller-input.md), [displayed input admission](winui-displayed-ordinary-input.md) and [presentation layers](presentation-layers.md).
 
 ## Windows services
 

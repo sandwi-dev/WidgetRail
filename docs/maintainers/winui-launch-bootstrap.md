@@ -20,21 +20,6 @@ explicitly supplied. Conflicting/empty arguments are rejected. The existing
 `--shell-config=...` diagnostic route remains available but cannot be combined
 with root/widget overrides.
 
-Resolution and preflight have no filesystem writes. Native tests use the existing
-isolated payload/profile, never the installed native overlay or its settings.
-The config-free startup test verified the requested Playnite widget, four-widget
-catalog and exact Bridge executable path. The incomplete default-payload test
-verified recovery and absence of a Bridge child. Its first run exposed an uncaught
-`InvalidDataException`; WinUI crash triage identified the exception, and the
-corrected recovery filter passes the native check. All 78 managed shell checks
-and the analyzer-enabled frontend build pass.
-
-Evidence: `artifacts/winui-shell/config-free-startup-02/`,
-`bootstrap-recovery-fixed-native/`, and `bootstrap-managed.log`. The earlier
-`config-free-launch-01` attempted the full retention replay while Windows retained
-another process in foreground; the adapter recorded failed acquisition and correctly
-denied interaction. That attempt is not a passing replay or a bootstrap diagnosis.
-
 ## Current deployment
 
 Inno installs a coherent versioned unpackaged payload with the WinUI frontend,
@@ -67,14 +52,6 @@ after election. Configuration errors take the service-free recovery route;
 ownership failures still stop before creating services. The process activation
 endpoint is attached before initial presentation. See `winui-process-lifecycle.md`.
 
-Validation passes seven hidden-start/show/reopen checks and 17 packaged process
-activation checks, including hidden duplicate/no-show, normal duplicate/show,
-show-not-toggle, unchanged Bridge identity, child cleanup and process exit.
-Malformed-root recovery is also verified with `--hidden`. Evidence:
-`artifacts/winui-shell/{hidden-startup-integrated-02,process-activation-integrated-01,lifecycle-invalid-config-01}`.
-These checks do not replace physical Guide/foreground acceptance. All test
-profiles and payloads are isolated from the installed overlay.
-
 ## Private service runtime
 
 When the selected installation contains `dotnet/`, `BridgeProcessOptions` selects
@@ -87,13 +64,6 @@ retain their installed-runtime behavior.
 The Bridge's existing sandbox runtime admission uses the runtime actually
 hosting the Bridge, then grants its AppContainer worker access to that owned
 runtime. It does not grant access to an arbitrary inherited/global runtime.
-Historical runtime evidence: the 251-test checkpoint and trimmed external-content
-probe verified the loaded
-`coreclr.dll` module of both the real Bridge and its AppContainer worker under
-`external/dotnet/shared/Microsoft.NETCore.App/8.0.31/`. Source archives/hashes and
-Microsoft signatures were verified by `Get-ReleaseRuntimes.ps1`; nothing was
-installed globally. Evidence:
-`artifacts/winui-deployment-evaluation/private-runtime-check-08/result.json`.
 
 ## Development payload consistency
 
@@ -105,9 +75,3 @@ builds their own intermediate trees). After launch, run
 `scripts/Assert-WinUiCandidatePayload.ps1` against that qualified build directory
 and inspect real visible widget controls plus frontend errors. Process liveness
 and Bridge lifecycle success alone do not prove a usable widget.
-
-Historical tooling caution: do not use project-mode winapp --manifest with another identity as a way to run
-fixtures alongside the resident: the September 29 attempt updated the original
-registration despite returning the requested alternate AUMID. The live candidate
-was interrupted. Normal project-mode deployment needs an intentionally released
-frontend slot.

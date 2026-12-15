@@ -12,6 +12,8 @@ public sealed partial class CaptureReplayService : IAsyncDisposable
     private readonly Func<BrokerWidgetIdentity, string, CancellationToken, Task<CaptureReplayIssue>> authorize;
     private readonly Func<CancellationToken, Task<CaptureReplayConfiguration>>? reload;
     private readonly TimeProvider clock;
+    private readonly ReplayHistory history;
+    public ReplayInterruptionSummary Interruptions => history.Summary;
     private readonly CancellationTokenSource lifetime = new();
     private CaptureReplayConfiguration configuration;
     private CaptureReplayStatus status;
@@ -73,8 +75,9 @@ public sealed partial class CaptureReplayService : IAsyncDisposable
     public CaptureReplayService(CaptureLibraryStore library, CaptureReplayConfiguration configuration,
         Func<CaptureReplayConfiguration, long, CancellationToken, Task<CaptureReplayConfiguration>> persist,
         Func<BrokerWidgetIdentity, string, CancellationToken, Task<CaptureReplayIssue>> authorize, TimeProvider? time,
-        Func<CancellationToken, Task<CaptureReplayConfiguration>>? reload)
+        Func<CancellationToken, Task<CaptureReplayConfiguration>>? reload, string? historyPath = null)
     {
+        history = new ReplayHistory(historyPath);
         this.library = library; this.persist = persist; this.authorize = authorize; this.reload = reload; clock = time ?? TimeProvider.System;
         if (!configuration.IsWellFormed()) throw new ArgumentException("Invalid replay configuration.", nameof(configuration));
         configuration.Owner?.Validate(); this.configuration = configuration;
@@ -275,6 +278,8 @@ public sealed partial class CaptureReplayService : IAsyncDisposable
             if (disposed) return;
             disposed = true; lifetime.Cancel(); CancelPendingControl();
             lock (gate) { retiring = session; session = null; pendingSave = save?.Work; }
+            if (retiring is { Ended: false })
+                RecordReplayEvent(retiring.StopRequested ? ReplayEvent.Stop : ReplayEvent.Shutdown);
             retiring?.Lifetime.Cancel();
             save?.Output.TrySetCanceled(lifetime.Token);
         }

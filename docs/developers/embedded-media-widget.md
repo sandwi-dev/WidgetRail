@@ -60,7 +60,7 @@ steps, not automatic injection.
 | Removal, restart, eviction, adapter crash, or host shutdown | No retained contract | Treat as terminal; do not persist pending/browser authority. |
 
 The template's declared command matrix and its driver are checked by the same
-provider-neutral WIDGE-66 conformance gate used for repository media packages.
+provider-neutral conformance gate used for repository media packages.
 That gate derives adapter messages from the serialized public declaration and
 requires one successful or explicitly induced error terminal, exact command
 correlation, closed in-flight state, and rejection of unsolicited false

@@ -597,6 +597,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
                 break;
             case ViewNodeKind.Scroll:
                 children = new StackPanel { Spacing = 12 };
+                children.PointerWheelChanged += WidgetFocusRevealGrid.GuardInnerWheel;
                 var readingScroll = new ScrollViewer { Content = children, HorizontalContentAlignment = HorizontalAlignment.Stretch };
                 readingScrolls.Add(readingScroll,new(readingScroll,QueueReadingFocusRefresh));
                 element=readingScroll;

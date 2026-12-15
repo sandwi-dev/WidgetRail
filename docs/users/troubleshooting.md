@@ -57,13 +57,39 @@ switcher. Elevated games can also prevent foreground activation. See
 
 ## A widget stops responding
 
-Return to the tray and hold **Y** over that widget to reload it.
+Select the widget on the tray. Open **Menu → Widget → Restart widget**.
 Check Settings diagnostics for a failure message. Reloading can discard that
 widget's current transient page state.
 
 For service widgets, check the widget's setup instructions, authentication
 and the provider's availability before repeatedly retrying. Repeated requests
 can worsen rate limiting.
+
+## A quick action stalls or music starts over
+
+Watch the tray indicator while the command runs. An unavailable command can
+mean the selected device, queue or account changed. Reopen the widget and
+check the current target before trying again. A slow lookup can finish while
+the overlay is closed. Pressing Next again while a command is busy can be
+rejected.
+
+If playback starts over, note the time, widget, last queue edit and whether
+the overlay was open. Include those details in a [support report](../reference/support-reports.md).
+An empty queue after a worker restart and a skip caused by unavailable audio
+need different investigation. See [YouTube Music](../../samples/YtMusicWidget/README.md)
+and [Spotify playback](../../samples/SpotifyWidget/README.md).
+
+## Replay stopped or a clip is missing
+
+Open **Capture Library → Capture settings → Replay recording**. Check **Last
+interruption** for the recorded time, reason and whether automatic restart was
+blocked. The row appears only when an interruption was recorded. Confirm that
+one approved app has an eligible window before starting again. An application
+audio warning can appear while the video is still recording.
+
+If the clip is in Capture Library but missing in Playnite, check access and
+[game session matching](../reference/playnite-library.md#game-session-captures).
+Saving the file and associating it with a game are separate operations.
 
 ## A downloaded widget or theme will not install
 

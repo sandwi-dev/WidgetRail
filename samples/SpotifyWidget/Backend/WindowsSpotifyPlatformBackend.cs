@@ -83,11 +83,12 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
     internal WindowsSpotifyPlatformBackend(
         ISpotifyClientConfigurationStore configuration,
         ISpotifyRuntimeDiagnostics runtimeDiagnostics,
-        WidgetRail.WidgetSdk.WidgetWebSessionService? webSessions = null)
+        WidgetRail.WidgetSdk.WidgetWebSessionService? webSessions = null,
+        string? volumePreferencePath = null)
         : this(configuration, new WindowsCredentialSpotifyTokenVault(),
             new SpotifyHttpTransport(), new SpotifyBrowserLauncher(),
             new LoopbackSpotifyAuthorizationCallbackReceiver(), new SpotifyDelay(),
-            TimeProvider.System, runtimeDiagnostics: runtimeDiagnostics, webSessions: webSessions) { }
+            TimeProvider.System, runtimeDiagnostics: runtimeDiagnostics, webSessions: webSessions, volumePreferencePath: volumePreferencePath) { }
 
     internal WindowsSpotifyPlatformBackend(
         ISpotifyClientConfigurationStore configuration,
@@ -99,7 +100,8 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
         TimeProvider time,
         SpotifyLocalPlaybackManager? localPlayback = null,
         ISpotifyRuntimeDiagnostics? runtimeDiagnostics = null,
-        WidgetRail.WidgetSdk.WidgetWebSessionService? webSessions = null)
+        WidgetRail.WidgetSdk.WidgetWebSessionService? webSessions = null,
+        string? volumePreferencePath = null)
     {
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _vault = vault ?? throw new ArgumentNullException(nameof(vault));
@@ -113,7 +115,7 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
         _localPlayback = localPlayback ?? new SpotifyLocalPlaybackManager(
             () => webSessions?.IsAvailable == true, AcquireTrustedHostAccessTokenAsync,
             () => new SpotifyWebSessionClient(webSessions ?? throw new SpotifyPlaybackHostClientException(
-                "host_unavailable", "Hosted playback is unavailable.")), _runtimeDiagnostics, _time);
+                "host_unavailable", "Hosted playback is unavailable.")), _runtimeDiagnostics, _time, volumePreferencePath);
         var authorizedSender = new SpotifyAuthorizedRequestSender(
             SendAuthorizedRequestAsync);
         _playbackApi = new SpotifyPlaybackApi(authorizedSender);
@@ -1075,7 +1077,7 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
                 !playback.Actions.CanSeek, !playback.Actions.CanSkipNext,
                 !playback.Actions.CanSkipPrevious, !playback.Actions.CanSetRepeatContext,
                 !playback.Actions.CanSetRepeatTrack, !playback.Actions.CanSetShuffle),
-            playback.Attribution) { DeviceId = playback.DeviceId };
+            playback.Attribution) { DeviceId = playback.DeviceId, VolumePercent = playback.SupportsVolume ? playback.VolumePercent : null };
     }
 
     private static SpotifyProviderPlaybackCommand ToProviderCommand(SpotifyPlaybackCommand command) =>
@@ -1087,6 +1089,7 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
             SpotifyPlaybackOperation.Previous => SpotifyProviderPlaybackOperation.Previous,
             SpotifyPlaybackOperation.Seek => SpotifyProviderPlaybackOperation.Seek,
             SpotifyPlaybackOperation.SetRepeat => SpotifyProviderPlaybackOperation.SetRepeat,
+            SpotifyPlaybackOperation.SetVolume => SpotifyProviderPlaybackOperation.SetVolume,
             SpotifyPlaybackOperation.SetShuffle => SpotifyProviderPlaybackOperation.SetShuffle,
             _ => throw new SpotifyProviderException(
                 "invalid_request", "Spotify playback command is invalid."),
@@ -1101,7 +1104,7 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
             _ => throw new SpotifyProviderException(
                 "invalid_request", "Spotify repeat state is invalid."),
         },
-        command.Enabled) { DeviceId = command.DeviceId, ExpectedAccount = command.ExpectedAccount };
+        command.Enabled, command.VolumePercent) { DeviceId = command.DeviceId, ExpectedAccount = command.ExpectedAccount };
 
     private static async Task<T> ApplicationCallAsync<T>(Func<Task<T>> action)
     {

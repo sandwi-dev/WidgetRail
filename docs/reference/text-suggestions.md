@@ -5,7 +5,11 @@ search. This is whole-field completion: selecting a suggestion replaces all text
 leaves the keyboard open, and does not execute an action. Done sends the existing
 final-value action; Cancel sends nothing. Arrival never moves focus to a choice.
 
-Press **LS/L3** to fill the first current suggestion without leaving the keys.
+In compact mode, click a suggestion or press **Up** to enter the row, then
+**Enter** to accept a result and continue typing. Switching input modes keeps
+the current request and draft. The controller hints appear with the expanded keys.
+
+With the on-screen keyboard open, press **LS/L3** to fill the first current suggestion without leaving the keys.
 Its controller glyph appears on the first suggestion and in the controller guide
 only while a result is available. Selecting any suggestion with mouse or A has
 the same behavior; **RT/Done** still confirms the entry. **RS/R3** enters the
@@ -14,7 +18,7 @@ row and reveals overflow; R3 returns to the remembered keyboard key. Password
 entry retains R3 for showing/hiding the password.
 
 Suggestions use one horizontal row of content-sized buttons with capped label
-widths. A fixed R3 glyph precedes the row; the mouse wheel also scrolls overflow.
+widths. The expanded keyboard shows an R3 glyph before the row. The mouse wheel scrolls overflow.
 The area collapses when idle or after accepting a result. Its top edge animates
 briefly while the editor and keys stay anchored; reduced motion skips animation.
 Loading, unavailable, and no-match states use compact feedback.

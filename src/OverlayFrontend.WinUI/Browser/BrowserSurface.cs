@@ -93,7 +93,7 @@ internal sealed partial class BrowserSurface : Grid, IAsyncDisposable
     internal async Task EvaluateGestureFixtureAsync(string script)
     {
         using var result = JsonDocument.Parse(await core!.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
-            "{\"expression\":" + JsonSerializer.Serialize(script) + ",\"userGesture\":true}"));
+            "{\"expression\":\"" + JsonEncodedText.Encode(script) + "\",\"userGesture\":true}"));
         if (result.RootElement.TryGetProperty("exceptionDetails", out var error)) throw new InvalidOperationException("Fixture script failed: " + error);
     }
 #endif

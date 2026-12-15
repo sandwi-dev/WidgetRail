@@ -76,6 +76,50 @@ public sealed partial class PlayniteLibraryTests
     }
 
     [TestMethod]
+    public async Task LibrarySuggestionsUseAllVisibleGamesBeforeAndAfterSearching()
+    {
+        var provider = new FakeHost(1100)
+        {
+            ItemFactory = index => index switch
+            {
+                0 => WithPresentation(Item(index), displayName: "First game"),
+                1 => WithPresentation(Item(index), displayName: "Hidden game"),
+                1099 => WithPresentation(Item(index), displayName: "Zebra Quest"),
+                _ => Item(index),
+            },
+        };
+        provider.SetHidden(Item(1).SavedId, true);
+        var widget = Create(provider);
+        await Interactive(widget);
+        await Ready(widget, provider);
+        await widget.OnActionAsync(new(PlayniteLibraryActions.BrowseOpen, "library"));
+        await Bounded(widget.WhenLibraryIdleAsync(), "initial library");
+        var sequence = 151_000;
+        async Task<string[]> Suggest(string text)
+        {
+            var field = PageNodes(widget, Snapshot(widget, ++sequence).Root)
+                .Single(node => node.Id == "playnite-library.search");
+            var reads = provider.Queries.Count;
+            var result = await widget.OnSuggestTextAsync(new(field.Id, field.TextEntrySuggestions!.Key,
+                Guid.NewGuid().ToString("N"), 1, text, MaximumValueLength: WidgetAppLibraryQuery.MaximumSearchTextLength),
+                CancellationToken.None);
+            Assert.IsFalse(result.Unavailable);
+            Assert.AreEqual(reads, provider.Queries.Count);
+            return result.Items.Select(item => item.Value).ToArray();
+        }
+
+        CollectionAssert.AreEqual(new[] { "Zebra Quest" }, await Suggest("zeb"));
+        Assert.AreEqual(0, (await Suggest("hidden")).Length);
+        await widget.OnActionAsync(new(PlayniteLibraryActions.SearchCommit, "playnite-library.search")
+            { CommittedText = "Zebra" });
+        await Bounded(widget.WhenLibraryIdleAsync(), "filtered library");
+        Assert.AreEqual(1, widget.RenderState.Value.IndexedBrowse.Publication!.Query.Count);
+        CollectionAssert.AreEqual(new[] { "First game" }, await Suggest("first"));
+        Assert.AreEqual(0, (await Suggest("hidden")).Length);
+        await Background(widget);
+    }
+
+    [TestMethod]
     public async Task LocalTitleSuggestionsAreBoundedDeduplicatedAndDoNotQueryProvider()
     {
         var provider = new FakeHost(4)

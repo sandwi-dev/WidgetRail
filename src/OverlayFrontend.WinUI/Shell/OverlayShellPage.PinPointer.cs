@@ -15,6 +15,31 @@ internal sealed partial class OverlayShellPage
         !LocalInstallActive && !SystemFilePickerOpen && !nativeBrowserPickerActive &&
         !IsMediaFullscreen && !PinnedAdjustmentActive && ActiveControllerKeyboard is null;
 
+    // A desktop pin is a normal mouse/keyboard target. It never takes the
+    // overlay's selected pin, enters controller navigation or calls Activate().
+    private bool AllowsDesktopInput(PinnedSurface pin) =>
+        !retired && !PresentationVisible && !PinnedAdjustmentActive && pins.Contains(pin) &&
+        !pin.Window.Interactive && pinnedPreferences.Find(pin.WidgetId, pin.LayoutId)?.DesktopInput == true &&
+        CanInteractWithPin(pin);
+
+    private void RefreshDesktopInput(PinnedSurface pin)
+    {
+        var enabled = AllowsDesktopInput(pin);
+        if (pin.Window.DesktopInput == enabled) return;
+        var hadForeground = pin.HasForeground;
+        pin.Window.SetDesktopInput(enabled);
+        pin.SetInput(enabled, desktop: true);
+        if (!enabled)
+        {
+            pin.Presenter?.ResetPressedStyles();
+            if (hadForeground)
+            {
+                if (pin.Media is { } media) mediaOwner?.SetCompactInput(media, false);
+                _ = ReconcilePinnedLifecycleAsync(pin);
+            }
+        }
+    }
+
     private void RefreshPinPointerAdmission()
     {
         if(refreshingPinPointers)return;
@@ -28,6 +53,7 @@ internal sealed partial class OverlayShellPage
             }
             foreach(var target in pins)
             {
+                RefreshDesktopInput(target);
                 var allowed=AllowsPinPointerEntry&&target.IsCurrent&&target.Window.IsVisible&&!target.Window.Interactive;
                 target.Window.SetPointerActivation(allowed?manage=>
                 {

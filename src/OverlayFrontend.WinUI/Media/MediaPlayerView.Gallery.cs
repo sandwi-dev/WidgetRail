@@ -14,8 +14,8 @@ internal sealed partial class MediaPlayerView
 {
     private readonly Grid galleryControls = new() { ColumnSpacing = 8, Padding = new(0, 0, 0, 4),
         VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
-    private readonly Button galleryPrevious = new() { Content = new SymbolIcon(Symbol.Back), MinWidth = 44, MinHeight = 44 };
-    private readonly Button galleryNext = new() { Content = new SymbolIcon(Symbol.Forward), MinWidth = 44, MinHeight = 44 };
+    private readonly Button galleryPrevious = new() { Content = WidgetGlyphs.ToolbarIcon(Symbol.Back), MinWidth = 44, MinHeight = 44 };
+    private readonly Button galleryNext = new() { Content = WidgetGlyphs.ToolbarIcon(Symbol.Forward), MinWidth = 44, MinHeight = 44 };
     private readonly TextBlock galleryLabel = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
     private Control[] galleryButtons = [];
     private Brush? galleryChromeBackground;

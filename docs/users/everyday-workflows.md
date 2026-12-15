@@ -18,10 +18,26 @@ Catalogue. Start audio in an application so it has a session to adjust.
 The volume stays at its new value. To undo the change, reopen Audio Mixer and
 restore the previous volume. Hiding the overlay is not a mute command.
 
+## Save a replay and find it in Playnite
+
+1. In **Capture Library**, start replay for the game's window. To record on
+   later launches, approve the app and enable **Start automatically**.
+2. Assign **Save replay** under **Settings → Controllers → Tray quick actions**.
+   Use the assigned direction on the radial tray or the optional keyboard
+   shortcut. Wait for the save result before quitting WidgetRail.
+3. Look for the clip in Capture Library. For Playnite, allow capture read and
+   management access. If the game session could not be matched, choose
+   **Link to game…** from the clip's details.
+
+[Recording preferences](../reference/capture-library.md#replay-recording)
+explain buffer length and automatic starts. [Playnite's capture guide](../reference/playnite-library.md#game-session-captures)
+covers linking and unlinking.
+
 ## Launch or switch applications
 
-**Before you start:** Install **Games & Apps** or **Task Switcher** from Catalogue
-if missing. Grant the requested application/window access when using it.
+Task Switcher is available beside the clock in both editions. Games & Apps
+comes with Production and can be installed from Catalogue in Bare. Allow
+application or window access when prompted.
 
 1. In **Games & Apps**, choose an application from your library to launch it.
    Use **Running**, or open **Task Switcher**, to select an existing window.

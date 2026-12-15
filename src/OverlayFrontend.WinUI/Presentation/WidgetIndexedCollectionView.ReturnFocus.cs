@@ -8,6 +8,16 @@ internal sealed partial class WidgetIndexedCollectionView
 {
     private Control? returnRevealTarget;
 
+    internal bool FocusVisibleRow(Control target)
+    {
+        // The next direction can arrive in the same dispatch as pickup.
+        // Keep the pickup row's posted reveal from overriding its successor.
+        PrepareReturnFocusReveal(target);
+        if (target.Focus(FocusState.Keyboard)) return true;
+        CancelReturnFocusReveal();
+        return false;
+    }
+
     private void PrepareReturnFocusReveal(Control target)
     {
         CancelReturnFocusReveal();

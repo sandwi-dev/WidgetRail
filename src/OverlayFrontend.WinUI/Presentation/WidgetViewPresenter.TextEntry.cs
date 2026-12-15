@@ -21,18 +21,18 @@ internal sealed partial class WidgetViewPresenter
     private Button CreateTextEntry(WidgetElementIdentity identity, object token)
     {
         var button = new WidgetValueButton { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        button.Click += (_, _) => OpenTextEntry(identity, token);
+        WidgetTextEntryDialog.BindOpener(button, compact => OpenTextEntry(identity, token, compact));
         return button;
     }
 
-    private void OpenTextEntry(WidgetElementIdentity identity, object token)
+    private void OpenTextEntry(WidgetElementIdentity identity, object token, bool compact = false)
     {
         if (applying || disposed || presentationOnly || !presentationInputEnabled || frame is null || XamlRoot is null ||
             !bindings.TryGetValue(identity.Id, out var binding) || binding.Identity != identity ||
             !ReferenceEquals(binding.Token, token) || !Eligible(binding) || !binding.Element.IsLoaded) return;
         DismissTransientControl();
         var node = declarations[identity.Id].Node;
-        var dialog = new WidgetTextEntryDialog(node, commit => _ = CompleteTextEntryAsync(commit));
+        var dialog = new WidgetTextEntryDialog(node, commit => _ = CompleteTextEntryAsync(commit), compact: compact);
         dialog.GuideChanged = NotifyControllerGuideChanged;
         dialog.SetBinding(RequestedThemeProperty, new Microsoft.UI.Xaml.Data.Binding { Source = this, Path = new PropertyPath(nameof(ActualTheme)), Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay });
         dialog.BindRoot(XamlRoot);
@@ -50,7 +50,7 @@ internal sealed partial class WidgetViewPresenter
         try
         {
             if (previous is not null) await previous;
-            if (ReferenceEquals(textEntryPopup, popup) && TextEntryIsCurrent(popup)) await popup.Dialog.ShowKeyboardAsync(this);
+            if (ReferenceEquals(textEntryPopup, popup) && TextEntryIsCurrent(popup)) await popup.Dialog.ShowKeyboardAsync(this, popup.Owner.Element);
         }
         catch (Exception) { ReportFailure(new InvalidOperationException("Text entry could not be opened."), TextEntryIsCurrent(popup)); }
         finally

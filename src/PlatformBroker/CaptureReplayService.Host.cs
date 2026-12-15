@@ -36,7 +36,7 @@ public sealed partial class CaptureReplayService
                         // A reviewed update can replace the durable owner while
                         // this broker still holds its old runtime configuration.
                         // Retire old work; never retag a recorder or save lease.
-                        CancelPendingControl(); AbortRecording();
+                        CancelPendingControl(); AbortRecording(ReplayEvent.Configuration, CaptureReplayIssue.SettingsChanged);
                         configuration = observed; automaticStartBlocked = false;
                         nextAutomaticStart = lastHostContact.AddSeconds(1);
                         issue = configuration.Owner is { } replacement
@@ -46,7 +46,7 @@ public sealed partial class CaptureReplayService
                     }
                 }
                 if (issue == CaptureReplayIssue.HostUnavailable)
-                { authorityReady = false; CancelPendingControl(); AbortRecording(); Idle(issue); }
+                { authorityReady = false; CancelPendingControl(); AbortRecording(ReplayEvent.Authority, issue); Idle(issue); }
                 else if (issue != CaptureReplayIssue.None) await RevokeCoreAsync(issue, token).ConfigureAwait(false);
             }
             if (save is { } saving &&
@@ -62,11 +62,13 @@ public sealed partial class CaptureReplayService
                     await RevokeCoreAsync(CaptureReplayIssue.HostUnavailable, token).ConfigureAwait(false);
                 else
                 {
-                    active.Ended |= report.Ended;
-                    if (report.Ended)
+                    if (report.Ended && !active.Ended)
                     {
+                        active.Ended = true;
                         active.TerminalIssue = report.Issue;
                         if (report.Issue is not (CaptureReplayIssue.None or CaptureReplayIssue.TargetUnavailable or CaptureReplayIssue.Cancelled)) automaticStartBlocked = true;
+                        RecordReplayEvent(active.StopRequested ? ReplayEvent.Stop : ReplayEvent.Interruption,
+                            report.Issue, report.NativeError);
                     }
                     Publish(Status with { Phase = active.StopRequested || active.Ended ? CaptureReplayPhase.Stopping : report.Phase,
                         BufferedDurationSeconds = report.BufferedDurationSeconds, ResidentBytes = report.ResidentBytes,
@@ -139,6 +141,8 @@ public sealed partial class CaptureReplayService
             {
                 control = null; nextAutomaticStart = clock.GetUtcNow() + AutomaticDiscoveryInterval;
                 if (command.Automatic && completion.Issue is not (CaptureReplayIssue.TargetUnavailable or CaptureReplayIssue.Cancelled)) automaticStartBlocked = true;
+                if (command.Automatic && automaticStartBlocked)
+                    RecordReplayEvent(ReplayEvent.AutomaticStartFailed, completion.Issue, completion.NativeError);
                 Idle(completion.Issue);
                 pending.Completion.TrySetResult(Result(completion.Outcome, completion.Issue)); return true;
             }
@@ -156,7 +160,13 @@ public sealed partial class CaptureReplayService
                 approvals.Applications.Count >= ReplayApplicationApprovals.MaximumApplications && !approvals.Contains(applicationToRecord.Id)) ||
                 starts && (completion.Target is null || !ValidTarget(completion.Target) || !applicationToRecord.IsWellFormed() ||
                 command.Automatic && (!command.Approvals.Contains(applicationToRecord.Id) || !approvals.Contains(applicationToRecord.Id))))
-            { automaticStartBlocked = true; CancelPendingControl(); Idle(CaptureReplayIssue.TargetUnavailable); return false; }
+            {
+                automaticStartBlocked = true;
+                if (command.Automatic) RecordReplayEvent(ReplayEvent.AutomaticStartFailed, CaptureReplayIssue.TargetUnavailable);
+                CancelPendingControl();
+                Idle(CaptureReplayIssue.TargetUnavailable);
+                return false;
+            }
             var next = configuration with { Settings = command.Settings, Owner = command.Widget,
                 Approvals = completion.AddToApproved ? approvals.Add(applicationToRecord) : approvals };
             lock (gate)
@@ -172,9 +182,23 @@ public sealed partial class CaptureReplayService
             catch (OperationCanceledException) when (pending.Token.IsCancellationRequested || token.IsCancellationRequested || lifetime.IsCancellationRequested)
             { control = null; Idle(CaptureReplayIssue.Cancelled); pending.Completion.TrySetResult(Result(CaptureReplayOutcome.Cancelled, CaptureReplayIssue.Cancelled)); return false; }
             catch (BrokerException error) when (error.Code == "replay_settings_conflict")
-            { control = null; automaticStartBlocked = true; Idle(CaptureReplayIssue.SettingsChanged); pending.Completion.TrySetResult(Result(CaptureReplayOutcome.Conflict, CaptureReplayIssue.SettingsChanged)); return false; }
+            {
+                control = null;
+                automaticStartBlocked = true;
+                if (command.Automatic) RecordReplayEvent(ReplayEvent.AutomaticStartFailed, CaptureReplayIssue.SettingsChanged);
+                Idle(CaptureReplayIssue.SettingsChanged);
+                pending.Completion.TrySetResult(Result(CaptureReplayOutcome.Conflict, CaptureReplayIssue.SettingsChanged));
+                return false;
+            }
             catch
-            { control = null; automaticStartBlocked = true; Idle(CaptureReplayIssue.StorageUnavailable); pending.Completion.TrySetResult(Result(CaptureReplayOutcome.Failed, CaptureReplayIssue.StorageUnavailable)); throw; }
+            {
+                control = null;
+                automaticStartBlocked = true;
+                if (command.Automatic) RecordReplayEvent(ReplayEvent.AutomaticStartFailed, CaptureReplayIssue.StorageUnavailable);
+                Idle(CaptureReplayIssue.StorageUnavailable);
+                pending.Completion.TrySetResult(Result(CaptureReplayOutcome.Failed, CaptureReplayIssue.StorageUnavailable));
+                throw;
+            }
             control = null; automaticStartBlocked = false;
             if (starts)
             {
@@ -183,6 +207,7 @@ public sealed partial class CaptureReplayService
                 session = new(command.SessionId!, command.Widget, command.Settings, completion.Target!, application)
                     { StartedAt = clock.GetUtcNow().ToUnixTimeMilliseconds(),
                       OutputRecording = completion.Resolved?.Recording ?? command.Settings.Recording };
+                RecordReplayEvent(command.Automatic ? ReplayEvent.AutomaticStart : ReplayEvent.ManualStart);
                 Publish(Status with { Phase = CaptureReplayPhase.Starting, SessionId = session.Id, Resolved = completion.Resolved, TargetName = application.ApplicationName,
                     BufferedDurationSeconds = 0, ResidentBytes = 0, DroppedFrames = 0, Saving = false, Issue = CaptureReplayIssue.None });
             }
@@ -212,7 +237,8 @@ public sealed partial class CaptureReplayService
         {
             DemandAlive(); if (revision <= lastPowerRevision) return;
             lastPowerRevision = revision; hostSuspended = suspended;
-            CancelPendingControl(); AbortRecording(); automaticStartBlocked = false;
+            CancelPendingControl(); automaticStartBlocked = false;
+            AbortRecording(ReplayEvent.Power, CaptureReplayIssue.None);
             nextAutomaticStart = clock.GetUtcNow().AddSeconds(1); Idle();
         }
         finally { mutations.Release(); }
@@ -221,7 +247,7 @@ public sealed partial class CaptureReplayService
     {
         var previous = configuration;
         automaticStartBlocked = true; CancelPendingControl();
-        AbortRecording();
+        AbortRecording(ReplayEvent.Authority, issue);
         if (configuration.Settings.Enabled)
             try { await SaveConfigurationAsync(configuration with { Settings = configuration.Settings with { Enabled = false } }, token).ConfigureAwait(false); }
             catch (BrokerException error) when (error.Code == "replay_settings_conflict")
@@ -249,10 +275,11 @@ public sealed partial class CaptureReplayService
             }
         Idle(issue);
     }
-    private void AbortRecording()
+    private void AbortRecording(ReplayEvent reason, CaptureReplayIssue issue)
     {
         if (session is { } retiring)
         {
+            if (!retiring.Ended) RecordReplayEvent(retiring.StopRequested ? ReplayEvent.Stop : reason, issue);
             session = null; retiring.Lifetime.Cancel();
             if (save is null) retiring.Lifetime.Dispose();
         }

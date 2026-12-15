@@ -203,16 +203,7 @@ internal sealed partial class WidgetViewPresenter
                 // applies only to navigation between descendants, never pointer or entry.
                 if (declarations[owner.Identity.Id].Node is { Kind: ViewNodeKind.Scroll, DirectionalAnchor: { } anchor })
                 {
-                    // WinUI may deliver an earlier focus reveal after the next
-                    // repeat. Give the anchored move sole ownership of this viewport.
-                    if (target.Element is Control control && control is not WidgetIndexedCollectionView)
-                    {
-                        CancelPassiveScrollFocus();
-                        passiveScrollFocus = new(viewport, control, RetirePassiveScrollFocus);
-                    }
-                    if (!FocusBinding(target, direction, focusOrigin)) { CancelPassiveScrollFocus(); return; }
-                    if (!AnchorScrollTarget(viewport, target.Element, anchor, Horizontal(direction)))
-                        target.Element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                    FocusAnchoredTarget(viewport, target, anchor, direction, focusOrigin);
                     return;
                 }
                 break;
@@ -220,6 +211,20 @@ internal sealed partial class WidgetViewPresenter
             if (!FocusBinding(target, direction, focusOrigin)) return;
             target.Element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         }
+    }
+
+    private void FocusAnchoredTarget(ScrollViewer viewport, Binding target, DirectionalScrollAnchor anchor,
+        FocusNavigationDirection direction, FrameworkElement? origin)
+    {
+        // A delayed native focus reveal must not fight the authored alignment.
+        if (target.Element is Control control && control is not WidgetIndexedCollectionView)
+        {
+            CancelPassiveScrollFocus();
+            passiveScrollFocus = new(viewport, control, RetirePassiveScrollFocus);
+        }
+        if (!FocusBinding(target, direction, origin)) { CancelPassiveScrollFocus(); return; }
+        if (!AnchorScrollTarget(viewport, target.Element, anchor, Horizontal(direction)))
+            target.Element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
     }
 
     private bool AnchorScrollTarget(ScrollViewer viewport, FrameworkElement target, DirectionalScrollAnchor anchor, bool horizontal)

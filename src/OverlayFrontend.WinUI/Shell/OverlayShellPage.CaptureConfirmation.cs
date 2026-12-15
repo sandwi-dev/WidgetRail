@@ -16,7 +16,7 @@ internal sealed partial class OverlayShellPage
         if (hidden)
         {
             await ShowReplayNoticeAsync(recording ? "Open WidgetRail to confirm recording this clip." : "Open WidgetRail to confirm taking this screenshot.",
-                "tray-action", recording ? "Record clip" : "Take screenshot");
+                "tray-action", recording ? "Record clip" : "Take screenshot", widgetId: widgetId);
             return false;
         }
         HostChoiceDialog? confirmation = null;

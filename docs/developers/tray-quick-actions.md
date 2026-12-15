@@ -26,10 +26,33 @@ The desktop menu shows the action name and D-pad direction alongside a state ico
 
 An optional manifest `fallbackId` names one other action in the same package. The user can enable that fallback in the chooser. To make the alternate eligible, its current live offer must set `AvailableAsFallbackFor` to the primary action's ID. A fallback displays its own label before activation. A wake-enabled slot can declare a `statusOperation` to let the tray choose one hint from host state while the worker sleeps. Capture Library uses `capture.replay.start`, `capture.replay.save` and `capture.replay.stop`. The hint grants no permissions. A press must produce a matching live offer for the displayed operation and recorder session or revision. Background bindings without status metadata can display both configured labels. Each explicit press prepares a fresh offer, including when the worker is still in its reuse interval. Visible widget and pin offers retain their exact displayed target. A failed or stale command never invokes a second command automatically.
 
+## Responding before the worker deadline
+
+The bridge allows **2 seconds** for the worker to answer an input request.
+If it receives no reply, it can terminate the worker. A replacement worker
+loses in-memory state such as the playback queue.
+
+Validate the target immediately. Avoid `.Result`, `.Wait()`, blocking I/O and
+expensive preparation before the first incomplete `await`. Declaring an
+`async` method alone does not yield control. Pass the cancellation token
+through and bound the provider request separately.
+
+The host tracks completion for wake-enabled actions and for resident tray
+actions without a reserved broker command. A pending reply frees the input
+channel while the tray continues to show progress. The host accepts only one
+resident action at a time per worker. A delayed press must still match its
+original target. Do not retry an uncertain provider write automatically.
+
+An exact broker-authorized media command keeps its existing gesture and
+response path. Do not assume every request has deferred completion. A worker
+blocked before it replies remains subject to the watchdog.
+
 ## Background work
 
 Each action defaults to resident-only dispatch. Set `wakeOnInvoke` on an action that can run after a cold start. The host checks the installed generation, prepares the action in Background, and obtains a fresh offer. Override `PrepareTrayActionAsync` to refresh the state needed for an explicit press. Publish named offers through `WidgetQuickAction.ForTray`. The user assigns their directions.
 
-Return or await the actual work from `OnTrayActionAsync`. The SDK signals completion to the host. For a cold-woken worker, the five-second reuse interval starts once tracked work finishes. Opening the widget promotes that run to its ordinary lifecycle. When the user leaves, its normal idle delay starts. Outstanding work can keep the process alive beyond that deadline. A widget handing off a host-backed job can return after acceptance. For example, `CaptureToLibraryAsync` hands confirmation, file writing and final feedback to the host. An explicitly stopped provider stays stopped.
+Return or await the actual work from `OnTrayActionAsync`. The SDK signals completion to the host. Tracking completion does not enable cold starts.
+
+For a cold-woken worker, the five-second reuse interval starts once tracked work finishes. Opening the widget promotes that run to its ordinary lifecycle. When the user leaves, its normal idle delay starts. Outstanding work can keep the process alive beyond that deadline. A widget handing off a host-backed job can return after acceptance. For example, `CaptureToLibraryAsync` hands confirmation, file writing and final feedback to the host. An explicitly stopped provider stays stopped.
 
 Capture commands require the exact capture gesture and the package's existing permissions. Saving also requires capture-library save permission. Replay controls bind to the observed recorder revision or session. If a prepared offer sets `NeedsPermission`, the tray offers to open the widget for its ordinary permission flow.

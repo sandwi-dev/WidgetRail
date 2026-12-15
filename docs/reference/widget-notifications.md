@@ -63,6 +63,14 @@ acquisition and decoding use the shared byte/pixel limits, a bounded target size
 and cancellation; failed artwork leaves readable text and a placeholder. Provider
 content is not written to diagnostic logs.
 
+## Source attribution for shortcuts
+
+When a hidden shortcut needs a widget permission, a screenshot or clip
+confirmation, or the replay application chooser, the host publishes the prompt
+under the initiating widget's ID. The banner uses that widget's name, icon
+and notification preferences. It does not open a permission or window
+picker in the background. Generic shell notices have no initiating widget.
+
 ## Presentation and user control
 
 Both sources use the same host cards, passive banner window, notification panel,

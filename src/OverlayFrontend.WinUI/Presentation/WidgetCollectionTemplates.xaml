@@ -27,7 +27,7 @@
                           VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
                           AutomationProperties.AccessibilityView="Raw" />
     </ControlTemplate>
-    <!-- Button body and CommonStates follow Windows App SDK WinUI 2.3.9 DefaultButtonStyle. Keep native ThemeResource channels and AnimatedIcon states when updating this template. -->
+    <!-- Button body and CommonStates follow Windows App SDK WinUI 2.7.2 DefaultButtonStyle. Keep native ThemeResource channels and AnimatedIcon states when updating this template. -->
     <ControlTemplate
         x:Key="WidgetDepthButtonTemplate"
         TargetType="Button">

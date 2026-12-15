@@ -61,7 +61,7 @@ The standalone package currently supports Windows x64.
 - Choose **Start radio** to replace the queue with recommendations based on it.
 - Use **Queue** to select a different queued song. The current song stays highlighted while you browse.
 - Entering **Queue** scrolls to the playing song once, leaving controller focus on the navigation controls. Playback changes and queue edits do not repeatedly move your view.
-- In Queue, open a song's **Menu** and choose **Remove from queue**. Only that occurrence is removed, even if the song appears more than once. Removing the playing song advances to the next; paused playback stays paused. Removing the last song stops, unless Repeat All can wrap to a remaining song.
+- In Queue, open a song's **Menu** and choose **Remove from queue**. Only that occurrence is removed, even if the song appears more than once. Removing the next song prepares its replacement when possible. A tray shortcut that still points to the removed occurrence is rejected. Removing the playing song advances to the next; paused playback stays paused. Removing the last song stops, unless Repeat All can wrap to a remaining song.
 - Use the player on the left for playback, seeking, volume, shuffle and repeat while browsing on the right.
 - Pin **Compact now playing** to keep controls beside your game.
 - When connected, use the heart beside the seek slider or **Like song** in a song's Menu. An outlined heart means not liked; a filled heart confirms the saved rating. Choose it again to remove your like. This is YouTube Music's thumbs-up rating, separate from Add to library. The heart keeps focus while the request is pending.
@@ -113,7 +113,7 @@ It holds at most 512 URLs and 4 MB, with no audio downloads. Disconnecting clear
 You can also delete just this file after quitting WidgetRail; it rebuilds as needed.
 
 **Is the whole queue preloaded?** Only its metadata is loaded. The player buffers
-the current song and prepares the next song’s stream URL when possible; it does not
+the current song and can prepare the next stream URL and a small opening audio range in memory; it does not
 download audio for the whole queue.
 
 **Why does a song take time to start?** A new song needs a playable stream resolved

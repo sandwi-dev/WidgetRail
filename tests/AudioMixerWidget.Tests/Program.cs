@@ -167,7 +167,7 @@ static Task StarredSectionNavigation()
     {
         var sessions = new[] { Session("game", "Game", 0.5), Session("chat", "Chat", 0.6) };
         var state = new AudioMixerPresentationState(AudioMixerViewState.Ready,
-            sessions.Select((s, i) => new AudioMixerSessionPresentation(s, AudioMixerSessionControlIds.For(s), false, false, allStarred || i == 1)).ToArray(),
+            sessions.Select((s, i) => new AudioMixerSessionPresentation(s, AudioMixerSessionControlIds.For(s), allStarred || i == 1)).ToArray(),
             new(0.6, false), [], microphone ? new(0.5, false) : null,
             AudioOptionalSectionState.Empty, microphone ? AudioOptionalSectionState.Healthy : AudioOptionalSectionState.Empty,
             AudioMixerPreferredFocusTarget.MasterOutput, null, "Ready", false);
@@ -231,7 +231,7 @@ static Task PresentationIsRepeatable()
     var controls = AudioMixerSessionControlIds.For(session);
     var state = new AudioMixerPresentationState(
         AudioMixerViewState.Ready,
-        [new AudioMixerSessionPresentation(session, controls, VolumePending: true, MutePending: false)],
+        [new AudioMixerSessionPresentation(session, controls)],
         new WidgetAudioOutput(0.6, false),
         [],
         new WidgetAudioInput(0.5, false),
@@ -801,6 +801,8 @@ static async Task VolumeDuringPendingMute()
         "Mute activation did not route through the focused slider.");
     await WaitUntil(() => fake.MuteRequests.Count == 1);
     var mutePending = widget.RenderSnapshot("audio.test", 71);
+    Assert.True(Node(snapshot.Root, game + ".row").StyleClasses.SequenceEqual(Node(mutePending.Root, game + ".row").StyleClasses),
+        "A pending mute changed the session row style.");
     Assert.True(Node(mutePending.Root, sliderId).IsBusy is not true,
         "Pending mute generically blocked the entire slider.");
     Assert.True(await Route(widget, mutePending, ControllerButton.DPadRight, sliderId, 0.55),
@@ -1812,8 +1814,8 @@ static async Task ExportRendererFixture(string outputPath)
     var state = new AudioMixerPresentationState(
         AudioMixerViewState.Ready,
         [
-            new(game, AudioMixerSessionControlIds.For(game), false, false),
-            new(chat, AudioMixerSessionControlIds.For(chat), false, false),
+            new(game, AudioMixerSessionControlIds.For(game)),
+            new(chat, AudioMixerSessionControlIds.For(chat)),
         ],
         new WidgetAudioOutput(0.6, false),
         [

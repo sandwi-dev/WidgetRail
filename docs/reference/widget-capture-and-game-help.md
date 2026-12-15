@@ -134,8 +134,8 @@ counts, encoder mode and audio mode. Configured media requires protocol 79.
 Use `CopyContentToAsync(attachment, destination, token)` for bounded streaming;
 `ReadContentAsync` remains a convenience that allocates the whole encoded file.
 
-Configured captures have a requested byte budget up to 128 MiB, and recordings
-have a maximum duration up to 120 seconds. Admission checks estimated encoded
+Temporary captures allow up to 128 MiB per attachment. Disk-backed library
+recordings allow up to 2 GiB. A one-off recording can last up to 120 seconds. Admission checks estimated encoded
 size plus container overhead; the native writer and completion recheck actual
 size. Screenshot bounds preserve aspect ratio without upscaling; null dimensions
 request the exact original physical pixels, up to 33,554,432 pixels. The host
@@ -270,9 +270,7 @@ token limits or automatic summaries. Game Help's API-key link explicitly request
 Windows routing so it opens the default browser even when the Browser widget exists.
 
 Automated provider checks use synthetic responses and disposable capture windows;
-they do not make authenticated Gemini calls or upload user media. Real provider
-answers and visual design are being physically reviewed by the user. Current
-candidate versions and validation evidence are tracked in the implementation plan.
+they do not make authenticated Gemini calls or upload user media.
 
 ### Captured application context
 

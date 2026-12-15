@@ -120,6 +120,7 @@ var tests = new List<(string, Func<Task>)>
     ("Song banners opt in during setup and publish only track changes", MusicNotificationTests.Run),
     ("Playback recovery refreshes, skips, stops and rejects stale events", PlaybackRecoveryTests.Run),
     ("Volume preference survives restart and rejects provider defaults", VolumePreferenceTests.Run),
+    ("Removing next and using the background tray targets the replacement", QueueRemovalTests.BackgroundNextAfterRemoval),
     ("Queue removal preserves occurrence, shuffle, paused state and repeat semantics", QueueRemovalTests.Run),
     ("Song likes acknowledge writes, coalesce and reject old account responses", SongLikeTests.Run),
     ("Delayed playlist album and radio results cannot mutate another account queue", QueueAccountRaceTests.Run),

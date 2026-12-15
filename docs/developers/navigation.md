@@ -113,6 +113,12 @@ For API signatures and detailed targeting rules, see
 
 Use `UI.Grid(...).RevealBodyOnFocus()` for an artwork header or cover shelf above a browsable body. Give row zero an Auto track and put the body in the remaining rows. The grid needs a bounded height. When focus enters a body row, the native viewport scrolls the header away. Returning focus to a control in the header reveals it again. Body collections retain a bounded viewport and scroll independently. Declare the Up neighbor on the first body control when the intended header target is specific, such as Play or a remembered poster. Mouse and keyboard focus use the same layout and reduced motion selects the destination immediately. This opt-in requires protocol 138.
 
+Mouse wheels scroll freely within the visible section. At an inner boundary,
+another vertical wheel gesture can reveal the previous or next section.
+A continuous burst advances at most one section. The host uses the same
+measured stops as focus navigation, including shared stops for tabs and
+their content. Additional widget commands are unnecessary.
+
 ## Coordinated section transitions
 
 Page navigation and section selection are separate contracts. Use page navigation
@@ -138,7 +144,7 @@ outgoing fade before revealing the destination. Native media remains attached
 during exit; initializing a new decoder waits until entrance motion completes.
 Forward and Back reverse direction; Replace uses the same neutral fade-through.
 Normal duration is 200 ms, scaled by widget animation speed. Reduced motion or
-None skips retention and motion. Section preferences remain independent.
+None skips animated exit. Section preferences remain independent.
 
 The host keeps bounded focus and scroll memory for visited page keys and restores
 it on Back when the targets still exist. Pages may contain sibling section
@@ -198,9 +204,9 @@ moves pages horizontally; Paging, Vertical slide, Reveal, Cover slide and None
 are also available. Moving section presets use 208 ms at normal speed. Widget
 code declares semantic groups and keys, not animation frames.
 
-The presenter retains outgoing XAML presentation only for the transition,
-revokes its input/accessibility ownership, and gives the incoming page authority.
-It disposes the retained controls when the transition finishes or is superseded.
+The presenter revokes outgoing input and accessibility ownership immediately.
+It can retain outgoing visuals for an animation and separately cache an eligible
+page or tab for a later return. Neither case keeps old action authority.
 Same-key content updates do not start another transition. Native media players
 and image viewers can participate. A subtree with a live browser, embedded-media
 viewport or window-preview surface uses the non-retaining fallback; its independent
@@ -211,6 +217,20 @@ Content transition containers cannot be nested. Each group has one content
 container and at most one selected surface per responsive mode. Keep persistent
 players and toolbars outside the changing content container. Reduced motion,
 owner retirement and invalidated layout settle or retire obsolete motion.
+
+### Return navigation and caching
+
+Use stable region IDs, destination keys, and occurrence identities. The host
+can reuse compatible native trees for both `TransitionPage` and
+`TransitionContent`. A cache hit is an optimization. The widget must still
+publish current data, routes and actions when a destination returns.
+
+The WinUI cache holds at most two previous destinations per presenter and
+three across the host. A branch with more than 512 bindings or live browser,
+window-preview, media or modal controls is ineligible. Changed ownership or
+incompatible structure can require a rebuild. [Focus and viewport memory](../maintainers/winui-presentation-memory.md)
+remain useful after eviction. If a focused item was deleted, provide a valid
+surviving target. Never retain a stale action to keep its outline visible.
 
 ### Host animation policy
 
@@ -289,6 +309,13 @@ For a media viewer that supplies its own navigation, `ShowHeader = false` omits
 the standard title/action row. Keep a meaningful `Title`: it becomes the modal's
 accessible name. The input scope, B/Escape/backdrop dismissal, initial focus and
 return behavior remain unchanged. Other modals keep their header by default.
+
+For multi-step flows, keep a single modal scope. Use `TransitionPage` on
+its body, update the dismissal action to reflect the current step and return
+to the invoking control on Back. Playnite uses this pattern for browsing,
+reviewing and viewing captures. Set `DismissOnBackdrop = false` when an
+outside click should leave the dialog open. Escape and B still use its
+dismissal action. See [dialog ownership](../maintainers/winui-modal-control.md).
 
 Only the dialog's input scope accepts main-widget input. B closes the topmost
 host popup before reaching the dialog dismiss action. Background scroll offsets

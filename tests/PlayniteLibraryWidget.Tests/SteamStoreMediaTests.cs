@@ -71,6 +71,58 @@ public sealed class SteamStoreMediaTests
 public sealed partial class PlayniteLibraryTests
 {
     [TestMethod, Timeout(30000)]
+    public async Task TrailerPreferencesControlBothPlayersAndKeepScreenshots()
+    {
+        var host = new FakeHost(1);
+        var widget = Create(host, out TestApplicationService app);
+        app.DetailsHandler = async (id, token) => new((await app.ResolveSavedAsync([id], token)).Single(),
+            new(id, "Game", "Steam", true, false, false, null, [], [], [], 0, null) { SteamAppId = 42 });
+        const string asset = "https://cdn.steamstatic.com/media";
+        app.StoreHandler = (_, _) => ValueTask.FromResult(new SteamStoreMedia(
+            [new(1, "Launch", asset + ".jpg", null, null, asset + ".mp4", true)],
+            [new(2, asset + "-small.jpg", asset + "-large.jpg")]) { PublisherTrailerId = "6XGeJwsUP9c" });
+        await Interactive(widget);
+        try
+        {
+            await Ready(widget, host);
+            async Task Toggle(string name)
+            {
+                await widget.OnActionAsync(new(WidgetRail.Samples.PlayniteLibrary.PlayniteLibraryWidget.SettingsOpen, "playnite-library.library.menu"));
+                var settings = Snapshot(widget, 1100);
+                var control = Nodes(settings.Root).Single(n => n.Id == "playnite.settings." + name);
+                Assert.IsFalse(control.IsDisabled == true);
+                await widget.OnActionAsync(new(control.ActionId!, control.Id, InputScopeId: settings.ActiveInputScopeId));
+                var updated = Snapshot(widget, 1101);
+                Assert.AreEqual(widget.Organization.HideTrailers, Nodes(updated.Root).Single(n => n.Id == "playnite.settings.autoplay").IsDisabled == true);
+                var back = Nodes(updated.Root).Single(n => n.Id == "playnite.settings.back");
+                await widget.OnActionAsync(new(back.ActionId!, back.Id, InputScopeId: updated.ActiveInputScopeId));
+            }
+            async Task CheckGallery(bool visible, bool autoplay)
+            {
+                var game = PageNodes(widget, Snapshot(widget, 1102).Root).First(n => n.ActionId == PlayniteLibraryActions.DetailsOpen);
+                await widget.OnActionAsync(new(game.ActionId!, game.Id));
+                await Bounded(widget.WhenDetailsIdleAsync(), "store preferences");
+                var view = Snapshot(widget, 1103);
+                Assert.AreEqual(0, ViewSnapshotValidator.Validate(view).Count);
+                var items = Nodes(view.Root).Single(n => n.Id == DetailAction + "store.gallery").MediaPlayer!.Gallery!;
+                Assert.AreEqual(visible, view.EmbeddedMediaSession is not null);
+                Assert.AreEqual(visible ? 3 : 1, items.Count);
+                Assert.AreEqual("image-2", items.Last().Id);
+                Assert.IsTrue(items.SkipLast(1).All(item => item.Options?.AutoPlay == autoplay));
+                await widget.OnActionAsync(new(PlayniteLibraryActions.DetailsClose, "close"));
+            }
+            await CheckGallery(true, true);
+            await Toggle("autoplay");
+            await CheckGallery(true, false);
+            await Toggle("trailers");
+            await CheckGallery(false, false);
+            await Toggle("trailers");
+            await CheckGallery(true, false);
+        }
+        finally { await WidgetRail.WidgetSdk.WidgetTestHost.DestroyAsync(widget); }
+    }
+
+    [TestMethod, Timeout(30000)]
     public async Task GameWithOnlyAnExplicitTrailerPublishesOneMatchingPrivateSession()
     {
         var host = new FakeHost(1);

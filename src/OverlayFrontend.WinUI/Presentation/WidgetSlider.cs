@@ -19,6 +19,11 @@ internal sealed partial class WidgetSlider : Slider
     }
     internal WidgetSlider()
     {
+        // Subscribe before insertion. On dynamic button-to-slider replacement
+        // WinUI can otherwise leave a measured slider reporting IsLoaded=false,
+        // which correctly excludes it from directional navigation. Recheck its
+        // themed inset when the control joins the live tree.
+        Loaded += (_, _) => UpdateInset();
         RegisterPropertyChangedCallback(PaddingProperty, (_, _) => UpdateInset());
     }
     protected override void OnApplyTemplate()

@@ -194,7 +194,8 @@ public sealed partial class PlayniteLibraryWidget
                 var current = _model.Value;
                 if (!operation.IsCurrent || current.DetailsItem is null || current.DetailsExtras.Tab != PlayniteDetailsTab.Captures ||
                     RelatedCaptureKey(current) != query) return;
-                UpdateDetails(state.DetailsGeneration, value => value with { CapturePickerOffset = 0, BrowsingLinkedCaptures = browse, CapturePageEntry = null,
+                UpdateDetails(state.DetailsGeneration, value => value with { CapturePickerOffset = 0, BrowsingLinkedCaptures = browse,
+                    CaptureNavigation = WidgetNavigationOperation.Forward, CapturePageEntry = CreateFocusRequest(),
                     CaptureReturnId = RelatedCapturePrefix + (browse ? ".linked" : ".link"), CaptureLinkMessage = null });
             }, WidgetOperationLifetime.Active);
             return true;
@@ -249,7 +250,7 @@ public sealed partial class PlayniteLibraryWidget
         {
             Operations.Cancel(SessionLinks(query.Opening));
             if (next is null) capturePicker.Reset();
-            var pageEntry = next.HasValue && next != query.PickerOffset ? CreateFocusRequest() : null;
+            var pageEntry = next != query.PickerOffset ? CreateFocusRequest() : null;
             UpdateDetails(state.DetailsGeneration, value => value with { CapturePickerOffset = next, BrowsingLinkedCaptures = next is not null && query.BrowseLinked,
                 CapturePageEntry = pageEntry, CaptureLinkMessage = message,
                 CaptureReturnId = next.HasValue ? null : RelatedCapturePrefix + (query.BrowseLinked ? ".linked" : ".link") });

@@ -72,3 +72,5 @@ Start with [`PlatformBroker`](../../src/PlatformBroker/) and the relevant
 
 Native media and preview presentation also involves the host. Follow the
 [architecture map](platform-architecture.md) rather than moving UI ownership into a provider.
+
+See [Windows compatibility boundaries](windows-compatibility.md) for private interfaces, fallback behavior and native lifetime checks.

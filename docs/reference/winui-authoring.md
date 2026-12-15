@@ -135,7 +135,7 @@ scrolling. Editors, open menus and sliders being adjusted retain their own input
 | `UI.Text`, `UI.Button`, `UI.ActionSurface`, `UI.PosterTile` | TextBlock or Button with trusted content templates. A card's presentation children do not introduce extra action targets. |
 | `UI.Slider`, `UI.Scrubber` | Native Slider and shared value reconciliation. `RequireControllerActivation()` enables A-to-adjust interaction. Emit absolute requested values; retain the provider's confirmed state and report pending work accurately. |
 | `UI.Select` | A host-owned value button and themed MenuFlyout options, with native automation support and cyclic controller navigation. This is not an arbitrary editable ComboBox. |
-| `UI.TextEntry`, `UI.SensitiveTextEntry` | A host-owned entry dialog, native editor and controller keyboard. Sensitive values do not enter published presentation state. |
+| `UI.TextEntry`, `UI.SensitiveTextEntry` | An [adaptive host editor](../maintainers/winui-text-entry.md) with compact desktop input and expandable controller keys. Sensitive values do not enter published presentation state. |
 | Progress/loading declarations | Native ProgressBar/ProgressRing. Publish progress state, not animation frames. |
 | Images, icons, controller glyphs | Native image/font/vector presentation behind validated assets and artwork handles. Supply useful accessible names for icon-only actions. |
 | Background/focus presentation surfaces | Shared retained native presentation with declaration-scoped source ownership. Background continuity does not grant retained actions or worker authority. |

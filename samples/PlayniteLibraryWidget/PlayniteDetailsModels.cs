@@ -11,6 +11,7 @@ internal sealed record PlayniteGameDetails(WidgetAppLibraryItem Item, PlayniteBr
 }
 internal sealed record PlayniteStoreLookup(uint? AppId, string Name, string? Website, string? LinkedTrailer)
 {
+    internal bool IncludeTrailers { get; init; } = true;
     internal static PlayniteStoreLookup? From(PlayniteBridgeGame? game)
     {
         if (game is null) return null;
@@ -64,6 +65,7 @@ internal sealed record PlayniteDetailsExtras
     internal PlayniteGameDetails? Full { get; init; }
     internal SteamStoreMedia? StoreMedia { get; init; }
     internal bool StoreMediaLoading { get; init; }
+    internal bool AutoplayTrailers { get; init; } = true;
     internal PlayniteSetupView AddonSetup { get; init; } = new();
     internal string? UnavailablePublisherTrailer { get; init; }
     // A confirmed mutation wins over a detail read that may already be in flight.
@@ -80,6 +82,7 @@ internal sealed record PlayniteDetailsExtras
     internal string? TimelineFocusKey { get; init; }
     internal string? CaptureAchievementId { get; init; }
     internal string? CaptureAchievementName { get; init; }
+    internal WidgetNavigationOperation CaptureNavigation { get; init; } = WidgetNavigationOperation.Forward;
     internal int? CapturePickerOffset { get; init; }
     internal bool BrowsingLinkedCaptures { get; init; }
     internal WidgetFocusRequest? CapturePageEntry { get; init; }

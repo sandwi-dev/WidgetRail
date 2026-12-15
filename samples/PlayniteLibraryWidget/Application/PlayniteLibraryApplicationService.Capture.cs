@@ -24,7 +24,7 @@ internal sealed partial class PlayniteLibraryApplicationService
             var (catalog, stale) = await LoadCatalogLockedAsync(refresh, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var games = Array.AsReadOnly(ApplyQuery(catalog.Games, query, context).Select(FreezeGame).ToArray());
-            var authority = ProjectAuthority(catalog.Games, catalog.Categories);
+            var authority = ProjectAuthority(catalog);
             authority = authority with
             {
                 FavoriteGameIds = Array.AsReadOnly(authority.FavoriteGameIds.ToArray()),

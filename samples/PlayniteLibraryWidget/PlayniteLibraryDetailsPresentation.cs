@@ -175,7 +175,7 @@ internal static class PlayniteLibraryDetailsPresentation
         var trailerId = extras.StoreMedia?.PublisherTrailerId;
         var trailer = trailerId is null || trailerId == extras.UnavailablePublisherTrailer || extras.StoreMediaLoading ? null :
             PlayniteTrailerPresentation.Session(trailerId, presentation.DisplayName, generation);
-        WidgetElement? media = StoreGallery(extras.StoreMedia, presentation.DisplayName, trailer);
+        WidgetElement? media = StoreGallery(extras.StoreMedia, presentation.DisplayName, trailer, extras.AutoplayTrailers);
         if (media is null && extras.StoreMediaLoading)
             media = UI.ReadingSurface(Prefix + "store.gallery", "Loading game media", ActionSurfaceOrientation.Vertical,
                 UI.Grid(Prefix + "store.loading-stage", [GridTrack.Star()], [GridTrack.Star()],
@@ -232,13 +232,11 @@ internal static class PlayniteLibraryDetailsPresentation
         var entry = extras.Tab == PlayniteDetailsTab.Description && media is not null
             ? (play.IsDisabled == true || busy ? back.Id : PlayId)
             : media?.Id ?? navigation.CompactFocusId(tabName);
-        var details = parent.WithModal(new WidgetModal(pageScope, presentation.DisplayName, frame,
-            captureReturn ?? entry,
-            sessions?.Back ?? PlayniteLibraryActions.DetailsClose)
-            { ShowHeader = false, ScrollContent = false, FadeOnly = true, StyleClass = "playnite-game-details-dialog" });
+        var details = DetailsWindow(parent, pageScope, presentation.DisplayName, frame, captureReturn ?? entry,
+            sessions?.Back ?? PlayniteLibraryActions.DetailsClose, "overview", WidgetNavigationOperation.Back);
         if (trailer is not null) details = details with { EmbeddedMediaSession = trailer };
         if (extras.Tab == PlayniteDetailsTab.Captures && extras.CapturePageEntry is { } captureFocus &&
-            captureReturn is not null && captureReturn == extras.CaptureReturnId)
+            captureReturn is not null && (captureReturn == extras.CaptureReturnId || extras.RemovedLink is null))
             return details with { FocusGroupEntryRequest = captureFocus.FocusElement(Prefix + "frame", captureReturn) };
         if (sessions?.Focus is { } sessionFocus) return details with { FocusGroupEntryRequest = sessionFocus };
         return extras.TabFocus is { } focus
@@ -246,11 +244,18 @@ internal static class PlayniteLibraryDetailsPresentation
             : details;
     }
 
+    internal static WidgetView DetailsWindow(WidgetView parent, string scope, string title, WidgetElement frame,
+        string entry, string back, string page, WidgetNavigationOperation operation) =>
+        parent.WithModal(new WidgetModal(scope, title, frame.TransitionPage(Prefix + "pages", page, operation), entry, back)
+        {
+            ShowHeader = false, ScrollContent = false, FadeOnly = true, StyleClass = "playnite-game-details-dialog",
+        });
+
     internal static string CompletionAction(long generation, string status) =>
         Prefix + "completion." + generation.ToString(CultureInfo.InvariantCulture) + "." +
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(status))).ToLowerInvariant();
 
-    private static MediaPlayerElement? StoreGallery(SteamStoreMedia? media, string gameName, EmbeddedMediaSession? embedded)
+    private static MediaPlayerElement? StoreGallery(SteamStoreMedia? media, string gameName, EmbeddedMediaSession? embedded, bool autoplay)
     {
         if (media is null && embedded is null) return null;
         media ??= SteamStoreMedia.Empty;
@@ -261,11 +266,11 @@ internal static class PlayniteLibraryDetailsPresentation
                 trailer.Mp4 is not null ? MediaPlayerSource.PublicFile(trailer.Mp4) : null;
             if (source is null) continue;
             items.Add(new($"movie-{trailer.Id}", trailer.Name, source,
-                new(AutoPlay: true, Muted: true)) { PublicThumbnail = trailer.Thumbnail });
+                new(AutoPlay: autoplay, Muted: true)) { PublicThumbnail = trailer.Thumbnail });
         }
         if (embedded is not null && media.PublisherTrailerId is { } videoId)
             items.Add(new("publisher-trailer", "Game trailer on YouTube", MediaPlayerSource.EmbeddedSession(embedded.Id, videoId),
-                new(AutoPlay: true, Muted: true)) { PublicThumbnail = $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg",
+                new(AutoPlay: autoplay, Muted: true)) { PublicThumbnail = $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg",
                     PublicPreviewImage = $"https://i.ytimg.com/vi/{videoId}/maxresdefault.jpg" });
         for (var i = 0; i < media.Screenshots.Count && items.Count < MediaPlayerDefinition.MaximumGalleryItems; i++)
         {

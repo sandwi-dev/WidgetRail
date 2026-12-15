@@ -1,4 +1,6 @@
 using System.Text.Json;
+using WidgetRail.WidgetSdk;
+using WidgetRail.WidgetProtocol;
 using WidgetRail.Samples.YtMusicWidget.Standalone;
 
 internal static class QueueRemovalTests
@@ -81,12 +83,56 @@ internal static class QueueRemovalTests
         Check(service.State.Queue.Count == 0 && !service.State.Connected, "Old account occurrence cannot affect disconnected queue");
     }
 
+    internal static async Task BackgroundNextAfterRemoval()
+    {
+        var backend = new Process();
+        var player = new Process { IsPlayer = true };
+        var service = new MusicService(AppContext.BaseDirectory, .5, (_, _) => backend,
+            _ => Task.FromResult<IMusicProcess>(player));
+        var widget = new StandaloneMusicWidget(service);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = timeout.Token;
+        try
+        {
+            await WidgetTestHost.InitializeAsync(widget);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            while (widget.Render().FocusGroupEntryRequest is null) await Task.Delay(10, token);
+            await service.PlayAsync([new("first", "song", "First"), new("removed", "song", "Removed"),
+                new("third", "song", "Third")], 0, token);
+            await widget.OnActionAsync(new("tab.queue", "test"));
+            using var host = WidgetTestHost.CreateIndexedCollectionHost(widget, "music.removal");
+            var initial = host.CurrentSnapshot;
+            var next = initial.QuickActions.Single(action => action.TrayOffer?.Id == "next");
+            var collection = Walk(initial.Root).Single(node => node.IndexedCollection is not null);
+            using (var lease = await host.AcquireAsync(collection.Id, 1, 1))
+            {
+                var row = lease.Range.Items.Single();
+                Check(lease.RouteAction(row.Key, ControllerButton.A, contextActionOwnerId: row.Root.Id,
+                    contextActionId: "remove.1") == WidgetOperationAdmission.Enqueued, "Queue removal was rejected");
+            }
+            while (service.State.Queue.Count != 2) await Task.Delay(10, token);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+            Check(!(await WidgetTestHost.InvokeTrayActionAsync(widget, initial, next, token)).Handled, "Stale next press was accepted");
+            var updated = host.PublishSnapshot();
+            Check(ViewSnapshotValidator.Validate(updated).Count == 0, "Invalid background queue");
+            var fresh = updated.QuickActions.Single(action => action.TrayOffer?.Id == "next");
+            Check((await WidgetTestHost.InvokeTrayActionAsync(widget, updated, fresh, token)).Handled, "Current next press failed");
+            Check(player.Loads == 2 && service.State.Current?.Id == "third" && service.State.Player.Playing,
+                "Wrong track or interrupted playback after removing next");
+            Check(backend.Prefetches.SequenceEqual(["removed", "third"]), "Replacement song was not prefetched");
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+
+        static IEnumerable<ViewNode> Walk(ViewNode root) => new[] { root }.Concat(root.Children.SelectMany(Walk));
+    }
+
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 
     private sealed class Process : IMusicProcess
     {
         public bool IsPlayer;
         public int Loads, Stops;
+        public List<string> Prefetches { get; } = [];
         public TaskCompletionSource<JsonElement>? PendingStop;
         private long generation;
         private string track = "";
@@ -96,6 +142,7 @@ internal static class QueueRemovalTests
         public Task<JsonElement> CallAsync(string method, object? parameters, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            if (method == "prefetch") Prefetches.Add(JsonSerializer.SerializeToElement(parameters).GetProperty("videoId").GetString()!);
             if (IsPlayer && method == "load")
             {
                 var data = JsonSerializer.SerializeToElement(parameters);
@@ -116,6 +163,7 @@ internal static class QueueRemovalTests
             return Task.FromResult(JsonSerializer.SerializeToElement(method switch
             {
                 "status" => (object)new { connected = true },
+                "browse" => new MusicPage("Home", [new("first", "song", "First")]),
                 "resolve" => new { url = "http://127.0.0.1/fixture" },
                 _ => new { }
             }));

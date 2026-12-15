@@ -195,9 +195,3 @@ unavailable control or unconfirmed action must not be treated as a successful
 join/share. Stop calls and sharing before clearing browsing data or uninstalling.
 Sign out through Discord's page when needed; uninstalling a widget does not delete
 your Discord account. See [lifecycle and saved data](lifecycle.md).
-
-On 2026-10-28 the user accepted the merged behavior for continued everyday testing:
-it was working for them, with further issues to be assessed through use. This is
-not a claim that every audio device, controller, game or long-running session has
-been exhaustively qualified. The desktop-client migration was cancelled; the
-WebView2 integration described here is the maintained direction.

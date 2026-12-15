@@ -134,6 +134,7 @@ public sealed partial class PlayniteLibraryWidget
             RetireCurrentQueryAuthorityLocked(PlayniteLibraryRoute.Browse);
             _hasLivePlayniteAuthority = false;
             _livePlayniteAuthority = _presentationAuthority = PlayniteLibraryAuthorityProjection.Empty;
+            gameSuggestions = null;
             _createdCategoriesPendingReconciliation.Clear();
             _launchGeneration.Invalidate(); _launchStates.Clear(); _launchStateRecency.Clear();
             PublishHomeContent(new(PlayniteLibraryHomeQuery.Empty), replace: true);

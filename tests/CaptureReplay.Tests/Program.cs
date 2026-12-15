@@ -21,6 +21,7 @@ var checks = new (string Name, Func<Task> Run)[]
     ("Revoked save cannot publish delayed encoder output", PolicyTests.SaveRevocation),
     ("Save uses resolved encoding for explicit and automatic replay choices", PolicyTests.ResolvedSave),
     ("Inspected duration cannot exceed requested replay", PolicyTests.StrictDuration),
+    ("Recording history survives recovery and distinguishes manual stops and power changes", PolicyTests.Interruptions),
     ("Asynchronous unsupported encoder does not retry automatically", PolicyTests.TerminalFailure),
     ("Save drain preserves terminal failure and suppresses automatic retry", PolicyTests.TerminalFailureDuringSave),
     ("Stop still ends recording when settings storage fails", PolicyTests.StopStorageFailure),
@@ -363,6 +364,37 @@ internal static class PolicyTests
         Check((await saving.WaitAsync(TimeSpan.FromSeconds(5))).Outcome != CaptureReplayOutcome.Accepted &&
             (await f.Library.ListAsync(0, default)).TotalCount == 0, "Container overrun crossed strict replay bound");
     }
+    internal static async Task Interruptions()
+    {
+        await using var f = new ReplayFixture(enabled: true, automatic: true);
+        var start = await f.Start();
+        var ended = new HostReplayReport(start.SessionId!, CaptureReplayPhase.Error, 0, 0, 0,
+            CaptureReplayIssue.KeyframesUnavailable, Ended: true, NativeError: -99);
+        await f.Service.PollHostAsync(ended);
+        await f.Service.PollHostAsync(ended);
+        var failure = f.Service.Interruptions.Last;
+        Check(failure is { Issue: CaptureReplayIssue.KeyframesUnavailable, AutomaticRestartBlocked: true },
+            "Automatic restart suppression was not explained");
+        var history = Path.Combine(f.Root, "history.json");
+        using (var entries = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(history)))
+        {
+            Check(entries.RootElement.GetArrayLength() == 2 && entries.RootElement[1].GetProperty("NativeError").GetInt32() == -99,
+                "Duplicate termination or missing native error");
+            Check(!entries.RootElement.GetRawText().Contains("Fixture"), "Recording history persisted target information");
+        }
+        await using var restored = new CaptureReplayService(f.Library, f.Configuration,
+            (next, _, _) => Task.FromResult(next), (_, _, _) => Task.FromResult(CaptureReplayIssue.None), f.Clock, null, history);
+        Check(restored.Interruptions.Last == failure, "Restart lost the previous interruption");
+        var manual = await f.Start();
+        await f.Service.StopAsync(manual.SessionId);
+        await f.Report(manual.SessionId!, CaptureReplayPhase.Off, ended: true);
+        Check(f.Service.Interruptions.Last == failure, "Deliberate stop replaced the error");
+        await f.Start();
+        await f.Service.SetHostPowerStateAsync(1, true);
+        Check(f.Service.Interruptions.Last is { PowerChange: true, AutomaticRestartBlocked: false },
+            "Suspend was misreported as a recording fault");
+    }
+
     internal static async Task TerminalFailure()
     {
         await using var f = new ReplayFixture(enabled: true, automatic: true);
@@ -487,6 +519,8 @@ internal static class PolicyTests
         f.Clock.Advance(TimeSpan.FromMinutes(1));
         Check((await f.Service.PollHostAsync()).Command is null && f.Service.Status.Issue == CaptureReplayIssue.StorageUnavailable,
             "Storage failure repeatedly respawned automatic workers");
+        Check(f.Service.Interruptions.Last is { Issue: CaptureReplayIssue.StorageUnavailable, AutomaticRestartBlocked: true },
+            "Missing explanation for blocked startup after a storage failure");
     }
     internal static async Task DurableRemoval()
     {
@@ -533,7 +567,7 @@ internal sealed class ReplayFixture : IAsyncDisposable
         { token.ThrowIfCancellationRequested(); BeforePersist?.Invoke(); if (PersistFails) throw new IOException("Injected storage failure"); if (Configuration.Revision != expected) throw new BrokerException("replay_settings_conflict", "Persistence revision mismatch"); Configuration = next; return Task.FromResult(next); },
             (actor, capability, _) => Task.FromResult(!CatalogReady ? CaptureReplayIssue.HostUnavailable : Removed || ActiveIdentity is not null && actor != ActiveIdentity ? CaptureReplayIssue.FeatureRemoved :
                 capability == PlatformCapabilities.WindowCaptureV1 && !CaptureAllowed || capability == PlatformCapabilities.CaptureLibrarySaveV1 && !SaveAllowed
-                    ? CaptureReplayIssue.PermissionRevoked : CaptureReplayIssue.None), Clock, _ => Task.FromResult(Configuration));
+                    ? CaptureReplayIssue.PermissionRevoked : CaptureReplayIssue.None), Clock, _ => Task.FromResult(Configuration), Path.Combine(Root, "history.json"));
     }
     internal async Task<HostReplayCommand> Start(object? owner = null)
     {

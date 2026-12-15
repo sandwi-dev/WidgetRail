@@ -10,6 +10,7 @@ internal sealed partial class MediaFullscreenView
     private MediaControlsVisibility controlsVisibility = null!;
     private readonly Button videoFocus = new() { Width = 1, Height = 1, Opacity = 0, IsTabStop = false, IsHitTestVisible = false };
     private bool controlsInteractive = true;
+    private bool desktopInput;
 
     internal bool ControlsVisible => commands.Visibility == Visibility.Visible;
 
@@ -23,9 +24,18 @@ internal sealed partial class MediaFullscreenView
         controlsVisibility = new([commands, progress, title], () => controlsInteractive && Visibility == Visibility.Visible, ParkControlFocus,
             () => Input.PointerCaptureLifetime.HasCaptureWithin(commands) || Input.PointerCaptureLifetime.HasCaptureWithin(progress), hideWhileHovered: true);
         controlsVisibility.Initialize();
-        PointerMoved += (_, args) => { if (controlsVisibility.PointerMoved(args)) RevealControls(); };
-        PointerPressed += (_, _) => { if (controlsInteractive && !controlsVisibility.Entered) Enter(); else RevealControls(); };
-
+        PointerMoved += (_, args) =>
+        {
+            if (!controlsVisibility.PointerMoved(args)) return;
+            if (desktopInput && !controlsVisibility.Entered) RevealDesktopControls();
+            else RevealControls();
+        };
+        PointerPressed += (_, _) =>
+        {
+            if (desktopInput) RevealDesktopControls();
+            else if (controlsInteractive && !controlsVisibility.Entered) Enter();
+            else RevealControls();
+        };
 
         KeyDown += (_, args) =>
         {
@@ -40,6 +50,12 @@ internal sealed partial class MediaFullscreenView
         };
     }
 
+    private void RevealDesktopControls()
+    {
+        controlsVisibility.Enter();
+        title.Visibility = Visibility.Collapsed;
+    }
+
     internal void RevealControls()
     {
         if (!controlsInteractive || !controlsVisibility.Entered || Visibility != Visibility.Visible) return;
@@ -49,10 +65,11 @@ internal sealed partial class MediaFullscreenView
 
     private void ParkControlFocus()
     {
-        if (controlsInteractive && XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is Button focused && actions.ContainsKey(focused))
+        if (controlsInteractive && !desktopInput && XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is Button focused && actions.ContainsKey(focused))
             FocusVideo();
     }
-    private void FocusControls() => (remembered is { IsEnabled: true } ? remembered : back).Focus(FocusState.Keyboard);
+    private void FocusControls() => (remembered is { IsEnabled: true, Visibility: Visibility.Visible }
+        ? remembered : desktopInput ? play : back).Focus(FocusState.Keyboard);
 
     internal void FocusPresentation()
     {

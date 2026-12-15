@@ -44,7 +44,7 @@ use `Close-WinUiTestShell.ps1`, which verifies the explicitly supplied process o
 the frontend HWND and posts WM_CLOSE into normal owned shutdown. No invisible
 debug button or process kill is retained for testing.
 
-## Validation and remaining parity
+## Validation
 
 The pure shell suite covers rail/status capacity, content constraints and short
 viewports. `--validate-production-shell` uses the actual shell XAML/presenter and
@@ -52,23 +52,3 @@ checks stationary guide/rail bounds across Compact/Wide/FillAvailable surfaces,
 three zoom levels and three placement settings; it also checks native square
 items, overflow focus, recovery visibility and accessible icon identity.
 Provider-backed shell/reorder/cleanup checks remain distinct from that fixture.
-
-Recorded gates: analyzer build clean; 49 managed shell tests; 82 native geometry
-checks; five real catalog tray/menu/reorder checks; six production catalog,
-selection, screenshot and owned-process cleanup checks. Native keyboard Up was
-observed entering widget interaction and a desktop mouse click dismissed an empty
-shell region; the hidden frontend then completed normal WM_CLOSE cleanup.
-Capture-screen screenshots were inspected. Evidence: `artifacts/product-shell`.
-Initial driver repairs corrected PowerShell's unsupported `nint` type name,
-explicit HWND selection with the separate backdrop, and hidden-window discovery.
-The fixture's label assertion now checks effective ancestor visibility. These
-were test-driver/fixture failures, distinct from the guide-width correction found
-by inspecting production pixels. Synthetic touch delivery was inconclusive and
-is not counted as physical pointer acceptance.
-
-The semantic guide and passive status view are now integrated; their contextual
-input and observation lifetimes are documented in `winui-semantic-controller-guide.md`
-and `winui-shell-status.md`.
-Radial switching, native bottom selection-marker styling and physical controller,
-mixed-monitor and live-surface acceptance remain explicitly outstanding. This
-checkpoint does not claim complete product parity and makes no pinned changes.

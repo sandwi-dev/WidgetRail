@@ -105,17 +105,29 @@ public sealed partial class MainWindow
                 browser.HandleButton(ControllerButton.A, ControllerEventPhase.Pressed);
                 browser.HandleButton(ControllerButton.A, ControllerEventPhase.Released);
                 await Until(() => browser.FixtureEditor is { IsLoaded: true });
-                var automaticContent = (ScrollViewer)browser.FixtureEditor!.Content;
-                ((TextBox)((StackPanel)automaticContent.Content).Children[0]).Text = "trim-auto edit";
-                browser.HandleButton(ControllerButton.RightTrigger, ControllerEventPhase.Pressed);
-                await Until(() => !browser.HasDialog && browser.CurrentTitle == "trim-auto edit");
-                await browser.EvaluateFixtureAsync("document.body.innerHTML='<input value=original oninput=\"document.title=this.value\">'; document.querySelector('input').focus();");
-                browser.HandleButton(ControllerButton.RightStick, ControllerEventPhase.Pressed);
+                await ReplaceLiveText("trim-auto edit");
+                if (browser.HandleButton(ControllerButton.RightStick, ControllerEventPhase.Pressed))
+                    throw new InvalidOperationException("Browser intercepted the enclosing widget's right-stick shortcut.");
+                browser.HandleButton(ControllerButton.RightStick, ControllerEventPhase.Released);
+                await browser.EvaluateFixtureAsync("document.body.innerHTML='<textarea style=\"position:fixed;inset:0;width:100%;height:100%\" oninput=\"document.title=this.value\">original</textarea>';");
+                browser.HandleButton(ControllerButton.A, ControllerEventPhase.Pressed);
+                browser.HandleButton(ControllerButton.A, ControllerEventPhase.Released);
                 await Until(() => browser.FixtureEditor is { IsLoaded: true });
-                var editContent = (ScrollViewer)browser.FixtureEditor!.Content;
-                ((TextBox)((StackPanel)editContent.Content).Children[0]).Text = "trim-safe edit";
-                browser.HandleButton(ControllerButton.RightTrigger, ControllerEventPhase.Pressed);
-                await Until(() => !browser.HasDialog && browser.CurrentTitle == "trim-safe edit");
+                await ReplaceLiveText("trim-safe edit");
+
+                async Task ReplaceLiveText(string value)
+                {
+                    var editor = browser.FixtureEditor!;
+                    if (!editor.IsLive) throw new InvalidOperationException("Expected a live browser editor.");
+                    browser.HandleButton(ControllerButton.Y, ControllerEventPhase.Pressed);
+                    browser.HandleButton(ControllerButton.Y, ControllerEventPhase.Released);
+                    editor.InsertForValidation(value);
+                    await editor.WaitForLiveInputAsync();
+                    await Until(() => browser.CurrentTitle == value);
+                    browser.HandleButton(ControllerButton.RightTrigger, ControllerEventPhase.Pressed);
+                    browser.HandleButton(ControllerButton.RightTrigger, ControllerEventPhase.Released);
+                    await Until(() => !browser.HasDialog && browser.CurrentTitle == value);
+                }
                 browser.HandleButton(ControllerButton.B, ControllerEventPhase.Pressed);
                 if (browser.IsBrowsing || browser.IsInteracting) throw new InvalidOperationException("Embedded browser did not leave interaction.");
                 // Retire the borrowed native surface before replacing its XAML
@@ -154,22 +166,31 @@ public sealed partial class MainWindow
                 attribution.HandleButton(ControllerButton.Y, ControllerEventPhase.Pressed);
                 await Task.Delay(50);
                 if (attribution.HasDialog) throw new InvalidOperationException("Provider document exposed an address editor.");
-                await attribution.EvaluateFixtureAsync("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-                await attribution.EvaluateFixtureAsync("window.events=[];for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,e=>events.push({type,x:e.clientX,y:e.clientY,target:e.target.tagName}));");
+                // Restricted documents have page scripts disabled. Query the native
+                // DOM hit target instead of waiting for a page script callback.
+                var deadline = Environment.TickCount64 + 10000;
+                while (await attribution.EvaluateFixtureAsync("document.elementFromPoint(innerWidth/2,innerHeight/2)?.tagName === 'A'") != "true")
+                {
+                    if (Environment.TickCount64 >= deadline) throw new TimeoutException("Provider link did not reach the pointer.");
+                    await Task.Delay(25);
+                }
+                attribution.MovePointer(.05, 0);
                 attribution.HandleButton(ControllerButton.A, ControllerEventPhase.Pressed);
+                await Task.Delay(90);
                 attribution.HandleButton(ControllerButton.A, ControllerEventPhase.Released);
                 await Task.Delay(250);
                 File.WriteAllLines(result + ".provider-trace.txt", new[] { "url=" + attribution.CurrentUrl, "opened=" + providerLink,
                     "interacting=" + attribution.IsInteracting, "ready=" + attribution.IsReady,
                     "pointer=" + string.Join(";", attribution.FixturePointerTrace),
-                    await attribution.EvaluateFixtureAsync("JSON.stringify({width:innerWidth,height:innerHeight,events,anchor:document.querySelector('a').getBoundingClientRect().toJSON()})") });
+                    await attribution.EvaluateFixtureAsync("JSON.stringify({width:innerWidth,height:innerHeight,anchor:document.querySelector('a').getBoundingClientRect().toJSON()})") });
                 await Until(() => providerLink is not null);
                 if (providerLink != "https://www.google.com/search?q=fixture" || attribution.CurrentUrl != providerDocument.Url)
                     throw new InvalidOperationException("Provider link changed its destination.");
                 attribution.HandleButton(ControllerButton.B, ControllerEventPhase.Pressed);
                 attribution.HandleButton(ControllerButton.B, ControllerEventPhase.Released);
                 if (attribution.IsInteracting) throw new InvalidOperationException("Provider interaction did not exit.");
-                File.WriteAllText(result, "PASS: slider/value-button/artwork projections; lazy browser; mouse click; native zoom in/out; HTML drag-and-drop; automatic A-click keyboard and exact-field R3 dialog with generated JSON; embedded Back; provided capture fixture native playback; restricted provider documents, generated JSON, controller links and Back in trimmed Release.");
+                File.WriteAllText(result, "PASS: slider/value-button/artwork projections; lazy browser; mouse click; native zoom in/out; HTML drag-and-drop; live input and textarea edits, R3 handoff, embedded Back, restricted provider documents and controller links in trimmed Release." +
+                    (Shell.FrontendArguments.Value(arguments, "--capture-fixtures") is null ? "" : " Native capture playback passed."));
                 async Task UntilScript(string condition)
                 {
                     var deadline = Environment.TickCount64 + 10000;

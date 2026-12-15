@@ -210,7 +210,13 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
             view.ItemClick += Clicked;
             view.ContainerContentChanging += ContainerChanged;
             view.SizeChanged += NativeViewportSizeChanged;
-            view.Loaded += (_, _) => UpdateGridWidth();
+            view.Loaded += (_, _) =>
+            {
+                // A replacement list/grid can realize its scroll template
+                // after Apply, without reloading the collection wrapper.
+                UpdateGridWidth();
+                AttachViewportObservation();
+            };
             Content = CreateSelectionContent(view, declaration.IndexedSelection is not null);
         }
         if (rebaseSource)

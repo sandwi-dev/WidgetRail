@@ -4,9 +4,6 @@
 
 This document covers the implementation and its compatibility checks. Installation and everyday workflows are documented in the overview and user guide.
 
-The [editor capability audit](../../docs/pob-editor-capability-audit.md) maps the
-pinned upstream dialogs to delivered controls and records remaining omissions.
-
 ## Preview data and lifetime
 
 Candidate rows publish preview keys through the shared `WidgetFocusPreviewSource`.

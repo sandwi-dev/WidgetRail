@@ -7,8 +7,9 @@ internal static class PlaybackRecoveryTests
     {
         var backend = new FakeProcess();
         var player = new FakeProcess();
+        var failures = new List<MusicFailure>();
         await using var service = new MusicService(AppContext.BaseDirectory, 0,
-            (_, _) => backend, _ => Task.FromResult<IMusicProcess>(player));
+            (_, _) => backend, _ => Task.FromResult<IMusicProcess>(player), reportFailure: failures.Add);
         var tracks = Enumerable.Range(0, 6).Select(i => new MusicItem($"{i:00000000000}", "song", "Song " + i)).ToArray();
         Check(service.GetTrayOffer(service.State, "play-pause") is null, "No transport before playback");
         await service.PlayAsync(tracks, 0, default);
@@ -92,6 +93,13 @@ internal static class PlaybackRecoveryTests
         await Until(() => service.State.Index == 2);
         Check(service.State.Player.Error is null && service.State.PlaybackNotice!.Contains("Skipped"),
             "ordinary resolution failure on automatic next uses bounded retry and skip");
+        Check(failures.Contains(MusicFailure.StreamUnavailable) && failures.Contains(MusicFailure.MediaUnsupported),
+            "Provider resolution and media-element errors were not distinguished");
+        player.Emit(new { @event = "failed" });
+        Check(failures.Last() == MusicFailure.PlayerDisconnected && !service.State.Player.Playing,
+            "A player disconnect was not diagnosed");
+        backend.Emit(new { @event = "failed" });
+        Check(failures.Last() == MusicFailure.HelperDisconnected, "A helper exit was not diagnosed");
         backend.UnavailableId = null;
         backend.HelperFailed = true;
         try { await service.PlayAsync(tracks, 0, default); throw new Exception("Helper failure was swallowed"); }

@@ -75,6 +75,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Opening the widget never starts OAuth", OpeningNeverConnects),
     ("Disconnected copy and paired actions remain bounded and centered", DisconnectedLayoutContract),
     ("Primary actions keep theme-safe fill and focus contrast", PrimaryActionContrast),
+    ("Volume is available per device, coalesced and guarded against stale input", VolumeControls),
+    ("Tray rejects concurrent duplicate toggles and a superseded account", TrayConcurrency),
     ("Tray playback pins the account and device and rejects a changed device", TrayDevice),
     ("Unconfigured state provides safe exact setup guidance", UnconfiguredSetup),
     ("Setup is a nested B-dismissible input scope", NestedSetupBack),
@@ -255,6 +257,77 @@ static async Task DisconnectedLayoutContract()
     await StopAsync(widget);
 }
 
+static async Task VolumeControls()
+{
+    var harness = SpotifyHarness.Ready();
+    harness.AccountPartition = Guid.NewGuid().ToString("N");
+    harness.Playback = harness.Playback with { DeviceId = "device-one", VolumePercent = 55 };
+    var widget = await StartAsync(harness);
+    try
+    {
+        await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
+        var view = widget.RenderSnapshot("spotify.volume-test", 1);
+        WidgetRail.Tests.RendererFixtureExporter.WriteCollectionFixture("Spotify-Volume", view);
+        var slider = Find(view.Root, "spotify.volume");
+        Assert.Equal(55D, slider.Value!.Value);
+        var row = Find(view.Root, "spotify.volume.row");
+        var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss");
+        var rowStyle = theme.Resolve(new WrssElement("row", StyleClasses: row.StyleClasses.ToHashSet()));
+        var sliderStyle = theme.Resolve(new WrssElement("slider", StyleClasses: slider.StyleClasses.ToHashSet()));
+        Assert.Equal("100%", rowStyle?.Get("width")?.Text);
+        Assert.Equal("1", sliderStyle?.Get("flex-grow")?.Text);
+        foreach (var percent in new[] { 40, 35, 30 })
+            await widget.OnActionAsync(new(slider.ValueChangedActionId!, slider.Id, RequestedValue: percent));
+        await WaitUntil(() => harness.Commands.Count > 0);
+        var volume = harness.Commands.Single();
+        Assert.Equal(SpotifyPlaybackOperation.SetVolume, volume.Operation);
+        Assert.Equal(30, volume.VolumePercent);
+        Assert.Equal("device-one", volume.DeviceId);
+        Assert.Equal(harness.AccountPartition, volume.ExpectedAccount);
+        harness.Playback = harness.Playback with { DeviceId = "device-two", VolumePercent = 65 };
+        await widget.OnActionAsync(new("spotify.refresh", "spotify.refresh"));
+        await widget.OnActionAsync(new(slider.ValueChangedActionId!, slider.Id, RequestedValue: 80));
+        await Task.Delay(200);
+        Assert.Equal(1, harness.Commands.Count);
+        harness.Playback = harness.Playback with { VolumePercent = null };
+        await widget.OnActionAsync(new("spotify.refresh", "spotify.refresh"));
+        Assert.True(!ContainsId(widget.RenderSnapshot("spotify.volume-test", 2).Root, "spotify.volume"),
+            "Unsupported device still has a volume slider");
+    }
+    finally { await StopAsync(widget); }
+}
+
+static async Task TrayConcurrency()
+{
+    var harness = new SpotifyHarness { AccountPartition = Guid.NewGuid().ToString("N") };
+    harness.Playback = harness.Playback with { DeviceId = "stereo", IsPlaying = true };
+    var widget = await StartAsync(harness);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    try
+    {
+        await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
+        var frame = widget.RenderSnapshot("spotify.tray", 1);
+        var toggle = frame.QuickActions.Single(action => action.TrayOffer?.Id == "play-pause");
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+        harness.ControlWait = release.Task;
+        var first = WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle);
+        await WaitUntil(() => harness.Commands.Count == 1);
+        var second = WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle);
+        release.SetResult();
+        Assert.True((await first).Handled && !(await second).Handled, "Concurrent duplicate bypassed SDK admission");
+        Assert.Equal(SpotifyPlaybackOperation.Pause, harness.Commands.Single().Operation);
+        Assert.True((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle)).Handled,
+            "The next deliberate press was blocked after completion");
+        Assert.Equal(SpotifyPlaybackOperation.Play, harness.Commands.Last().Operation);
+        harness.AccountPartition = Guid.NewGuid().ToString("N");
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        await widget.OnActionAsync(new("spotify.refresh", "spotify.refresh"));
+        Assert.True(!(await WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle)).Handled, "Account switch reused a stale offer");
+        Assert.Equal(2, harness.Commands.Count);
+    }
+    finally { release.TrySetResult(); await StopAsync(widget); }
+}
+
 static async Task TrayDevice()
 {
     var harness = new SpotifyHarness { AccountPartition = Guid.NewGuid().ToString("N") };
@@ -266,13 +339,28 @@ static async Task TrayDevice()
         var frame = widget.RenderSnapshot("spotify.tray", 1);
         var next = frame.QuickActions.Single(action => action.TrayOffer?.Id == "next");
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+        var toggle = frame.QuickActions.Single(action => action.TrayOffer?.Id == "play-pause");
+        harness.Playback = harness.Playback with { IsPlaying = !harness.Playback.IsPlaying };
+        var expected = harness.Playback.IsPlaying ? SpotifyPlaybackOperation.Pause : SpotifyPlaybackOperation.Play;
+        Assert.True((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle)).Handled, "External playback change invalidated the toggle.");
+        Assert.Equal(expected, harness.Commands.Single().Operation);
         harness.Playback = harness.Playback with { DeviceId = "device-two" };
         Assert.True(!(await WidgetTestHost.InvokeTrayActionAsync(widget, frame, next)).Handled, "A changed Spotify device accepted a tray action.");
-        Assert.Equal(0, harness.Commands.Count);
-        harness.Playback = harness.Playback with { DeviceId = "device-one" };
-        Assert.True((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, next)).Handled, "The selected Spotify device rejected its tray action.");
-        Assert.Equal("device-one", harness.Commands.Single().DeviceId);
-        Assert.Equal(harness.AccountPartition, harness.Commands.Single().ExpectedAccount);
+        Assert.Equal(1, harness.Commands.Count);
+        var refreshed = widget.RenderSnapshot("spotify.tray", 2);
+        var current = refreshed.QuickActions.Single(action => action.TrayOffer?.Id == "next");
+        Assert.True((await WidgetTestHost.InvokeTrayActionAsync(widget, refreshed, current)).Handled, "The refreshed device rejected its tray action.");
+        Assert.Equal("device-two", harness.Commands.Last().DeviceId);
+        Assert.Equal(harness.AccountPartition, harness.Commands.Last().ExpectedAccount);
+        var currentToggle = refreshed.QuickActions.Single(action => action.TrayOffer?.Id == "play-pause");
+        harness.Playback = harness.Playback with { IsAvailable = false, DeviceId = null };
+        var reads = harness.PlaybackCalls;
+        Assert.True(!(await WidgetTestHost.InvokeTrayActionAsync(widget, refreshed, currentToggle)).Handled,
+            "A missing active device accepted a write");
+        Assert.Equal(reads + 1, harness.PlaybackCalls);
+        Assert.Equal(2, harness.Commands.Count);
+        Assert.True(widget.RenderSnapshot("spotify.tray", 3).QuickActions.All(action => action.TrayOffer is null),
+            "A missing device kept its tray shortcut");
     }
     finally { await StopAsync(widget); }
 }
@@ -3237,6 +3325,7 @@ internal sealed class SpotifyHarness : ISpotifyApplicationService, ISpotifyLocal
         if (ControlWait is not null) await ControlWait.WaitAsync(cancellationToken);
         Playback = request.Operation switch
         {
+            SpotifyPlaybackOperation.SetVolume => Playback with { VolumePercent = request.VolumePercent },
             SpotifyPlaybackOperation.Play => Playback with { IsPlaying = true },
             SpotifyPlaybackOperation.Pause => Playback with { IsPlaying = false },
             SpotifyPlaybackOperation.SetShuffle => Playback with

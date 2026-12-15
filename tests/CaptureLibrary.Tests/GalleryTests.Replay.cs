@@ -33,6 +33,7 @@ internal static partial class GalleryTests
         await fixture.Action("capture-library.settings"); await fixture.Action("capture-library.section.Replay.open");
         await fixture.Until(() => fixture.Node("capture-library.settings.back") is not null && Shortcut(ControllerButton.RightBumper) is not null);
         CheckHints();
+        await fixture.Until(() => fixture.Node("capture-library.replay.last-interruption")?.Text?.Contains("Automatic restart was blocked") == true);
         await fixture.Action("capture-library.settings.back");
         await fixture.Until(() => fixture.Node("capture-library.settings.back") is null && Shortcut(ControllerButton.RightBumper) is not null);
         await fixture.Action(staleStop);

@@ -8,6 +8,28 @@ public sealed partial class PlayniteLibraryWidget
     internal const string SettingsOpen = "playnite.settings.open";
     private const string CheckIntegrations = "playnite.settings.check";
 
+    private const string ShowTrailers = "playnite.settings.trailers";
+    private const string AutoplayTrailers = "playnite.settings.autoplay";
+
+    private async ValueTask<bool> HandleTrailerPreferenceAsync(string action, CancellationToken token)
+    {
+        if (action is not (ShowTrailers + ".on" or ShowTrailers + ".off" or AutoplayTrailers + ".on" or AutoplayTrailers + ".off"))
+            return false;
+        var route = _navigation.Value;
+        if (route.Route != PlayniteLibraryRoute.Settings || LifecycleState != WidgetLifecycleState.Interactive) return true;
+        var saved = await SaveStateAsync(state => action switch
+        {
+            ShowTrailers + ".on" => PlayniteLibraryStateMutation.Apply(state with { HideTrailers = false }),
+            ShowTrailers + ".off" => PlayniteLibraryStateMutation.Apply(state with { HideTrailers = true }),
+            _ when state.HideTrailers => PlayniteLibraryStateMutation.Reject(state),
+            _ => PlayniteLibraryStateMutation.Apply(state with { DisableTrailerAutoplay = action == AutoplayTrailers + ".off" }),
+        }, token);
+        if (!saved.Saved && !route.RouteCancellationToken.IsCancellationRequested)
+            ShowActionToast("Game trailers", "Could not save this change. Try again.", false);
+        Invalidate();
+        return true;
+    }
+
     private WidgetView RenderSettings(WidgetNavigationSnapshot<PlayniteLibraryRoute> navigation, PlayniteLibraryRenderState state)
     {
         const string id = "playnite.settings";
@@ -19,6 +41,11 @@ public sealed partial class PlayniteLibraryWidget
             UI.ResponsiveGrid(id + ".cards", 220, 2, switches).Classes("playing-card-switches"),
             NextActivityCountSetting(),
             UI.Button("Allow Discord activity", DiscordPermissionAction, id + ".discord-access"),
+            UI.SectionHeader("Game Details", id + ".details.title"),
+            UI.Switch("Show trailers", !_organization.HideTrailers,
+                ShowTrailers + (_organization.HideTrailers ? ".on" : ".off"), ShowTrailers),
+            UI.Switch("Autoplay trailers", !_organization.DisableTrailerAutoplay && !_organization.HideTrailers,
+                AutoplayTrailers + (_organization.DisableTrailerAutoplay ? ".on" : ".off"), AutoplayTrailers, _organization.HideTrailers),
             UI.SectionHeader("Playnite integrations", id + ".integrations.title"),
             UI.Row(id + ".bridge", UI.Text("WidgetRail for Playnite", id + ".bridge.name").Classes("playnite-library-setup-stage"),
                 UI.Text(connectionStatus, id + ".bridge.status").Classes("playnite-library-setup-hint")).Classes("playnite-settings-heading"),

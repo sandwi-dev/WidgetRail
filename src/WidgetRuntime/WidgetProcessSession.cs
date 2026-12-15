@@ -19,15 +19,20 @@ internal sealed class WidgetProcessSession(
 
     private readonly Dictionary<long, TaskCompletionSource<TrayActionResult>> _trayWork = [];
     private TaskCompletionSource? _trayDrained;
+    private long? _residentTraySequence;
     internal Task TrayWorkDrained { get { lock (_terminalGate) return _trayDrained?.Task ?? Task.CompletedTask; } }
 
-    internal Task<TrayActionResult> BeginTrayWork(long sequence)
+    internal Task<TrayActionResult>? TryBeginTrayWork(long sequence, bool resident)
     {
         lock (_terminalGate)
         {
+            // Resident transport controls are exclusive across action IDs. Wake-enabled
+            // work can overlap other wake-enabled actions, subject to SDK admission.
+            if (_residentTraySequence is not null || resident && _trayWork.Count != 0) return null;
             var work = new TaskCompletionSource<TrayActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (_terminalTask is not null || _trayWork.Count >= 16 || !_trayWork.TryAdd(sequence, work))
                 throw new WidgetProcessException("Tray work could not be admitted.");
+            if (resident) _residentTraySequence = sequence;
             if (_trayWork.Count == 1) _trayDrained = new(TaskCreationOptions.RunContinuationsAsynchronously);
             return work.Task;
         }
@@ -38,6 +43,7 @@ internal sealed class WidgetProcessSession(
         lock (_terminalGate)
         {
             if (!_trayWork.Remove(sequence, out var work)) return;
+            if (_residentTraySequence == sequence) _residentTraySequence = null;
             work.TrySetResult(result);
             if (_trayWork.Count == 0) _trayDrained?.TrySetResult();
         }
@@ -232,8 +238,12 @@ internal sealed class WidgetProcessSession(
         }
     }
 
-    internal void Terminate()
+    private string? _terminationReason;
+    internal string? TerminationReason => Volatile.Read(ref _terminationReason);
+
+    internal void Terminate(string reason = "host-termination")
     {
+        if (ExitCode is null) Interlocked.CompareExchange(ref _terminationReason, reason, null);
         var job = WindowsJob;
         if (job is not null)
         {
@@ -314,6 +324,7 @@ internal sealed class WidgetProcessSession(
         {
             foreach (var pending in _trayWork.Values) pending.TrySetResult(TrayActionResult.Unavailable("The widget stopped before the action finished."));
             _trayWork.Clear();
+            _residentTraySequence = null;
             _trayDrained?.TrySetResult();
         }
         PendingRequests.FailAll(new WidgetProcessException("Widget session ended."));

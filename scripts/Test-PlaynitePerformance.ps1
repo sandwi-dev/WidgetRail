@@ -12,6 +12,7 @@ param(
     [switch]$HeapSnapshot,
     [switch]$NavigationChecks,
     [switch]$NavigationOnly,
+    [switch]$WheelNavigation,
     [switch]$ScrollDirectionChecks,
     [ValidateSet('stick','wheel-input')][string]$WheelComparison,
     [ValidateRange(1,4)][int]$CacheLength,
@@ -99,6 +100,7 @@ try {
     if($HeapSnapshot){$frontendArguments+='--playnite-performance-heap-pause'}
     if($NavigationChecks){$frontendArguments+='--playnite-performance-navigation'}
     if($NavigationOnly){$frontendArguments+='--playnite-navigation-only'}
+    if($WheelNavigation){$frontendArguments+='--playnite-wheel-navigation'}
     if($ScrollDirectionChecks){$frontendArguments+='--playnite-scroll-direction'}
     if($WheelComparison){$frontendArguments+="--playnite-wheel-comparison=$WheelComparison"}
     if($CacheLength){$frontendArguments+="--playnite-cache-length=$CacheLength"}

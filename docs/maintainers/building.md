@@ -10,7 +10,7 @@ and isolated managed widget services.
 - Visual Studio or Build Tools with Desktop development with C++, MSVC x64 tools, and a Windows SDK.
 - Network access for audited NuGet restore.
 
-The frontend uses Windows App SDK. GameInput supplies the controller backend;
+The frontend ships Windows App SDK 2.7.2 self-contained. GameInput supplies the controller backend;
 embedded web media uses WebView2. Building does not install or register runtimes,
 change certificate trust, or install controller drivers.
 

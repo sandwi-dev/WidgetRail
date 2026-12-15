@@ -46,6 +46,11 @@ receipt admits the request; use the handle's selection lifetime to start the
 receiver only once that layout is actually selected. See
 [direct pin requests](../reference/pinned-layouts.md#open-a-pin-from-a-widget-action).
 
+Users can disable [click-through](../users/pinning.md#use-a-pin-with-the-overlay-closed)
+per interactive layout. Ordinary pinned commands can then arrive while the
+main overlay is closed. Use the existing action bindings. Keep display-only
+layouts passive, and expect host dialogs to require the overlay.
+
 The `media` template demonstrates **Compact media** and **Media and queue**
 layouts. The `embedded-media` template demonstrates a player with host-owned
 presentation. Start from these examples before managing a media session from scratch.

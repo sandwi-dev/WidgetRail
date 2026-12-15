@@ -1,12 +1,10 @@
 # Displayed ordinary input admission
 
-## Defect and deterministic proof
+Capture the presented control before awaiting a lifecycle change. A newer
+snapshot can arrive while the worker becomes interactive. The session must
+distinguish an unrelated refresh from a new command at the same position.
 
-A presenter captures the displayed frame, then waits for the worker's Interactive lifecycle acknowledgment. An unrelated publication can arrive before that acknowledgment. The previous authority-only `SendActionAsync` and `SendControllerInputAsync` both require equality with the latest admitted authority, so they reject the unchanged control with `presentation_stale`.
-
-`AuthorityOnlyInputRejectsUnchangedControlAfterSnapshotDuringLifecycleAcknowledgment` reproduces that exact order over the real session transport: frame 1, pending lifecycle request, frame 2 with only unrelated text changed, lifecycle acknowledgment, attempted action/controller input. The existing strict overloads intentionally retain their original behavior.
-
-## Additive session API
+## Session API
 
 ```csharp
 Task<WidgetOperationAdmission> SendActionAsync(
@@ -17,7 +15,7 @@ Task<bool> SendControllerInputAsync(
     CancellationToken cancellationToken = default);
 ```
 
-The new overloads require the exact frame object published by this session. Copying its record/authority does not establish provenance. Current widget instance/runtime/presentation/local session identity and active input scope must match. Original and current bindings must both resolve to the same actionable owner, kind, keyed occurrence path and focused occurrence. Changed or unavailable controls cannot acquire input from old pixels.
+The displayed-frame overloads require the exact frame object published by this session. Copying its record/authority does not establish provenance. Current widget instance/runtime/presentation/local session identity and active input scope must match. Original and current bindings must both resolve to the same actionable owner, kind, keyed occurrence path and focused occurrence. Changed or unavailable controls cannot acquire input from old pixels.
 
 Actions compare their relevant contract: direct activation; the nearest declared shortcut; slider range and step; text input kind and maximum length; Select option identity/content/availability; or contextual action and menu trigger. Unrelated text/layout changes and slider values do not retarget a captured explicit command. The existing shared shortcut resolver and slider validation math are reused.
 
@@ -27,7 +25,7 @@ Typed action transport remains the existing `BridgeActionRequest` with the origi
 
 ## Frontend wiring
 
-The integration frontend now carries the displayed frame through ordinary actions,
+The frontend carries the displayed frame through ordinary actions,
 Select, text commit, slider commit and context actions. Controller dispatch keeps
 its origin sequence through the Interactive barrier. The production shell consumes
 stale-input rejections without showing a widget failure or replaying the input.
@@ -39,7 +37,7 @@ The following rules also apply to new control adapters:
 4. In ordinary controller routing, capture the frame before the barrier, construct input against its authority, then call the displayed-frame overload. Never read new native focus after waiting.
 5. Treat `ordinary_input_stale` as a consumed/dropped interaction, like indexed/snapshot/scope retirement. It is not a widget runtime failure and must not become host Back navigation or show Retry.
 
-The barrier still owns visibility, foreground and selection intent cancellation. The new session overloads do not promote the widget or replace that barrier. Existing indexed input and resource/media APIs are unchanged.
+The barrier still owns visibility, foreground and selection intent cancellation. The session overloads do not promote the widget or replace that barrier. Existing indexed input and resource/media APIs are unchanged.
 
 ## Validation
 

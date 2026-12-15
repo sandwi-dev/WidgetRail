@@ -47,11 +47,6 @@ UniformToFill may expose an ActualWidth wider than the layout slot; the slot and
 the containing clip are the relevant geometric boundaries. Shared native surface paint, rounded clipping, depth and control scale are
 implemented; see [style mapping](winui-styles.md) and [motion](winui-motion.md).
 
-`WidgetStylesValidationPage` includes real native checks for responsive branches,
-focus continuity, static grid reflow and poster artwork/copy placement. The
-36-check checkpoint is fixture correctness, not production Playnite performance
-or complete WRSS compatibility.
-
 `presenter.ScrollBy(horizontalDelta, verticalDelta)` accepts finite DIP movement
 from the existing input owner. It targets the focused scroll viewport, then an
 active-scope viewport fallback, and applies native bounded ChangeView without an
@@ -79,20 +74,6 @@ extent, decoded poster placement after focus reveal, all navigation tabs and nar
 resize wrapping. Artwork uses a known opaque test image; game text is synthetic.
 The fixture supplements actual real-widget captures; it does not establish Home
 rail geometry or the separate Library layout-cycle correction.
-
-The Library cycle was separate: a shrink-wrapped GridView fed its own ActualWidth
-back into item width. Native high tracing showed a fixed 1050.4-DIP measurement
-constraint while the ScrollViewer grew 956 → 962.4 → 968 → 974.4 across layout
-iterations. Full-width declarations now map to native Stretch in their cross axis;
-adaptive item width derives from native viewport space minus authored padding.
-Navigation consumes that same column count. Native default GridViewItem margins
-are removed because authored fragment margins already supply item spacing; the
-default extra two DIPs per edge otherwise caused six requested columns to wrap as
-five actual columns. New native checks inspect the realized container coordinates
-and actual Down navigation, not only MaximumRowsOrColumns. The combined native
-style/grid/production-details run passes 46 checks, including repeated sizing and
-resize. Real Library browsing remains a separate root integration check.
-
 
 ### Playnite indexed presentation fixtures
 

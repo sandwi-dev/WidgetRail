@@ -370,6 +370,8 @@ class MusicService:
         self.stream_keys = {}
         self.resolving = {}
         self.prefetch_work = None
+        self.next_prefetch = None
+        self.audio_prefix = None  # One exact stream in the current account generation.
         self.foreground_resolver = ResolverLane()
         self.prefetch_resolver = ResolverLane()
         self.stopping = threading.Event()
@@ -405,6 +407,8 @@ class MusicService:
                 self.cache.clear()
                 self.suggestion_cache.clear()
                 self.suggestion_next_request = 0.0
+                self.next_prefetch = None
+                self.audio_prefix = None
                 self.streams.clear()
                 self.stream_keys.clear()
                 self.url_cache.reset(self.auth)
@@ -484,6 +488,8 @@ class MusicService:
                         self.cache.clear()
                         self.suggestion_cache.clear()
                         self.suggestion_next_request = 0.0
+                        self.next_prefetch = None
+                        self.audio_prefix = None
                         self.streams.clear()
                         self.stream_keys.clear()
                         self.url_cache.reset(self.auth)
@@ -755,10 +761,30 @@ class MusicService:
                     return
                 with service.lock:
                     stream = service.streams.get(parts[2])
+                    prefix = service.audio_prefix
                 if not stream:
                     self.send_error(404)
                     return
                 requested_range = self.headers.get("Range", "")
+                if prefix is not None and prefix[0] is stream and stream["expires"] > time.time():
+                    # Chromium reads seekable media in byte ranges. Supply the warm
+                    # range immediately; later ranges use the ordinary streaming path.
+                    match = re.fullmatch(r"bytes=(\d{1,18})-(\d{0,18})", requested_range)
+                    if match:
+                        start = int(match[1])
+                        data, total, content_type = prefix[1:]
+                        end = min(int(match[2]) if match[2] else total - 1, len(data) - 1)
+                        if start <= end:
+                            self.send_response(206)
+                            self.send_header("Content-Type", content_type)
+                            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                            self.send_header("Content-Length", str(end - start + 1))
+                            self.send_header("Accept-Ranges", "bytes")
+                            self.send_header("Cache-Control", "no-store")
+                            self.send_header("Access-Control-Allow-Origin", "https://ytmusic.widgetrail.internal")
+                            self.end_headers()
+                            self.wfile.write(data[start:end + 1])
+                            return
                 try:
                     for attempt in range(2):
                         headers = dict(stream["headers"])
@@ -806,16 +832,58 @@ class MusicService:
         if method == "prefetch":
             # One speculative track cannot occupy foreground request workers.
             with self.lock:
-                if self.prefetch_work is None or self.prefetch_work.done():
-                    self.prefetch_work = self.prefetch.submit(self.safe_prefetch, dict(args))
+                video = args.get("videoId")
+                if isinstance(video, str) and VIDEO_ID.fullmatch(video) and not self.stopping.is_set():
+                    self.next_prefetch = video
+                    if self.prefetch_work is None or self.prefetch_work.done():
+                        self.prefetch_work = self.prefetch.submit(self.drain_prefetch)
             return {}
         if method not in {"status", "signin", "cancel_signin", "disconnect", "browse", "resolve", "song_like", "search_suggestions"}:
             raise ValueError("unknown_method")
         return getattr(self, method)(args)
 
+    def drain_prefetch(self):
+        # Rapid skips replace the pending choice. Never queue an extraction per skip.
+        while True:
+            with self.lock:
+                video, self.next_prefetch = self.next_prefetch, None
+                if video is None or self.stopping.is_set():
+                    self.prefetch_work = None
+                    return
+            self.safe_prefetch({"videoId": video})
+
     def safe_prefetch(self, args):
-        try: self.resolve(args, speculative=True)
-        except Exception: pass
+        try:
+            import requests
+            result = self.resolve(args, speculative=True)
+            key = result["url"].rsplit("/", 1)[-1]
+            with self.lock:
+                stream = self.streams.get(key)
+                if stream is None or (self.audio_prefix is not None and self.audio_prefix[0] is stream):
+                    return
+            limit = 256 * 1024
+            headers = {**stream["headers"], "Range": f"bytes=0-{limit - 1}", "Accept-Encoding": "identity"}
+            with requests.get(stream["url"], headers=headers, stream=True, timeout=(4, 5), allow_redirects=False) as response:
+                if response.status_code != 206 or response.headers.get("Content-Encoding", "identity") != "identity":
+                    return
+                span = re.fullmatch(r"bytes 0-(\d{1,18})/(\d{1,18})", response.headers.get("Content-Range", ""))
+                if not span:
+                    return
+                size, total = int(span[1]) + 1, int(span[2])
+                if not 0 < size == min(limit, total):
+                    return
+                data = response.raw.read(size)
+                if len(data) != size:
+                    return
+                content_type = response.headers.get("Content-Type", "application/octet-stream")
+                if len(content_type) > 256 or not content_type.isprintable():
+                    return
+            with self.lock:
+                if self.streams.get(key) is stream and not self.stopping.is_set():
+                    self.audio_prefix = (stream, data, total, content_type)
+        except Exception:
+            # A speculative read never fails the playing track.
+            pass
 
     def close(self):
         self.auth_cancel.set()

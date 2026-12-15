@@ -174,7 +174,7 @@ internal sealed partial class OverlayShellPage
         }
     }
 
-    private static async Task CaptureSettingsListAsync(FrameworkElement element, string path)
+    internal static async Task CaptureSettingsListAsync(FrameworkElement element, string path)
     {
         // Render only the synthetic XAML control, never desktop/window pixels.
         var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();

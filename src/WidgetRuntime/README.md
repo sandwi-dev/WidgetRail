@@ -206,11 +206,14 @@ capabilities in Background. On Windows, trusted host policy separately assigns
 the complete worker process tree to one accounting Job before resume and keeps
 kill-on-close cleanup for every worker generation.
 
-The planned policy choices are `keep-alive` (default),
-`suspend-when-hidden`, and `unload-after-idle`. The latter two must be explicit
-manifest/user choices. The supervisor must never infer idle unload from a timer
-or resource heuristic. The current manifest's `none`/`suspend` strings remain
-validated metadata rather than enforcement of these final policy names.
+The bridge applies the declared [residency policy](../../docs/reference/widget-residency.md)
+independently of activation. The supported policies are keep-alive,
+suspend-when-hidden and unload-after-idle. A widget cannot promote itself.
+
+For [tray actions](../../docs/developers/tray-quick-actions.md), the runtime
+can acknowledge pending work before its terminal result. The input deadline
+still applies before acknowledgment. See [completion and retirement](../../docs/maintainers/winui-tray-commands.md)
+for the worker lifetime and concurrency rules.
 
 `WidgetBridge` is the narrow native-facing sidecar around
 `WidgetProcessClient`. Windows workers are created suspended. Their token is
@@ -220,8 +223,7 @@ kill-on-close, die-on-unhandled-exception, and basic UI restrictions. It does
 not impose an arbitrary private-memory or one-process ceiling. Win32k system-call
 disable was tested but is not enabled because CoreCLR failed DLL initialization
 with `0xC0000142`. CPU quotas, disk/profile quotas and profile cleanup,
-publisher verification/revocation, audit UI, and lifecycle residency-policy
-enforcement are not claimed by this transport.
+publisher verification and audit UI are outside this transport.
 
 `WidgetProcessOptions.CompanionSessionFactory` is trusted host policy invoked
 afresh for every worker start/restart. The bridge uses it to create an

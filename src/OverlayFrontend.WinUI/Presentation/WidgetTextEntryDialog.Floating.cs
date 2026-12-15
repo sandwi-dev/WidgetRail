@@ -11,6 +11,7 @@ internal sealed partial class WidgetTextEntryDialog
 {
     private Popup? keyboardPopup;
     private FrameworkElement? keyboardOrigin;
+    private FrameworkElement? fieldOrigin;
     private bool arrangingKeyboard;
     private double floatingWidth;
     internal bool IsFloating => keyboardPopup is not null;
@@ -20,10 +21,11 @@ internal sealed partial class WidgetTextEntryDialog
     // Presentation varies; keys, editing, focus, repeat and theme remain in the
     // same control. A native Popup can extend beyond a small XAML island without
     // creating another controller owner or resizing the underlying WebView.
-    internal async Task ShowKeyboardAsync(FrameworkElement origin)
+    internal async Task ShowKeyboardAsync(FrameworkElement origin, FrameworkElement? field = null)
     {
         if (XamlRoot is not { } root || completed) return;
         keyboardOrigin = origin;
+        fieldOrigin = field;
         CaptureFocusOwner(origin);
         var host = new Grid();
         var popup = new Popup { XamlRoot = root, Child = host, ShouldConstrainToRootBounds = false,
@@ -61,6 +63,7 @@ internal sealed partial class WidgetTextEntryDialog
             popup.Child = null;
             keyboardPopup = null;
             keyboardOrigin = null;
+            fieldOrigin = null;
         }
     }
 
@@ -82,8 +85,17 @@ internal sealed partial class WidgetTextEntryDialog
             var available = new Rect((work.X - screen.X) / dpi + 16, (work.Y - screen.Y) / dpi + 16,
                 Math.Max(1, work.Width / dpi - 32), Math.Max(1, work.Height / dpi - 32));
             var owner = origin.TransformToVisual(root.Content).TransformBounds(new(0, 0, origin.ActualWidth, origin.ActualHeight));
-            var minimumWidth = Math.Max(440 * interfaceScale, FontSize * 27.5);
-            var desiredWidth = Math.Clamp(owner.Width, minimumWidth, Math.Max(minimumWidth, 688 * interfaceScale));
+            // The presenter remains the focus owner. Only the positioning
+            // reference follows the actual initiating field as layout changes.
+            Rect? field = null;
+            if (fieldOrigin is { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 } element &&
+                ReferenceEquals(element.XamlRoot, root))
+                field = element.TransformToVisual(root.Content).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
+            var minimumWidth = IsCompact ? Math.Max(360 * interfaceScale, FontSize * 20)
+                : Math.Max(440 * interfaceScale, FontSize * 27.5);
+            var desiredWidth = IsCompact
+                ? Math.Clamp(field?.Width ?? owner.Width, minimumWidth, Math.Max(minimumWidth, 560 * interfaceScale))
+                : Math.Clamp(owner.Width, minimumWidth, Math.Max(minimumWidth, 688 * interfaceScale));
             var width = Math.Min(desiredWidth, available.Width);
             if (Math.Abs(floatingWidth - width) >= .5)
             {
@@ -111,6 +123,22 @@ internal sealed partial class WidgetTextEntryDialog
             var anchor = FieldAnchor ?? owner;
             var x = Math.Clamp(anchor.X + (anchor.Width - width) / 2, available.Left, Math.Max(available.Left, available.Right - width));
             var y = anchor.Y + (anchor.Height - baseHeight) / 2;
+            if (field is { } target && FieldAnchor is null)
+            {
+                var gap = 8 * interfaceScale;
+                var below = target.Bottom + gap;
+                var above = target.Top - baseHeight - gap;
+                var reserve = suggestionRegion is null ? 0 : 40 * interfaceScale + body.Spacing;
+                // A small pin or clipped field gets a centered popup. Keep
+                // room above the editor for suggestions without a later jump.
+                if (owner.Width >= minimumWidth && target.Left >= available.Left && target.Right <= available.Right &&
+                    target.Top >= available.Top && target.Bottom <= available.Bottom &&
+                    (below + baseHeight <= available.Bottom || above >= available.Top + reserve))
+                {
+                    x = Math.Clamp(target.X + (target.Width - width) / 2, available.Left, Math.Max(available.Left, available.Right - width));
+                    y = below + baseHeight <= available.Bottom ? Math.Max(below, available.Top + reserve) : above;
+                }
+            }
             if (FieldAnchor is not null)
             {
                 var below = available.Bottom - anchor.Bottom - 8;

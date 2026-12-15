@@ -58,6 +58,9 @@ internal static class BrokerTests
         broker.SetLifecycle(BrokerLifecycleState.Background);
         PolicyTests.Check((await Request(PlatformCapabilities.CaptureLibraryReadV1, "capture.replay.get", new { })).Deserialize<CaptureReplayStatus>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!.Phase == CaptureReplayPhase.Off,
             "Replay state was not a background read");
+        var history = await Request(PlatformCapabilities.CaptureLibraryReadV1, "capture.replay.interruption", new { });
+        PolicyTests.Check(history.Deserialize<ReplayInterruptionSummary>(new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Last is null,
+            "An unused recorder exposed a spurious interruption");
         await Reject(() => Request(PlatformCapabilities.WindowCaptureV1, "capture.replay.start", new { }), "lifecycle_denied");
         await using var subscription = await broker.SubscribeAsync(PlatformCapabilities.CaptureLibraryReadV1, "capture.replay.changed");
         broker.SetLifecycle(BrokerLifecycleState.Interactive);

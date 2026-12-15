@@ -64,17 +64,6 @@ checked as a preview before focus entry, so native focus cannot mask missing dem
 Two 1.5-second
 inspection phases allow before/after desktop screenshots without physical input.
 
-Validation passed 20 checks for each real list/grid recreation, the existing
-20-check indexed sequence, and 150 native style checks including ordinary group
-focus and ScrollViewer recreation. Before/after pixels were inspected; identical
-layout requires matching first-visible identity/fraction and native anchor Y/height
-within 2 DIPs. Raw virtual scroll offsets may change after eviction because native
-estimates for unmeasured rows differ; restoring those offsets would be incorrect.
-
-The real Playnite eviction regression additionally compares the focused tile's
-X/Y/width/height after cycling through three other widgets, then opens its details
-and verifies modal retention. A reproduced 48–52-pixel vertical shift disappeared
-after retaining the native measurement item; the tested tile returned to identical
-physical bounds. This check keeps its original three-pixel tolerance.
-The expanded recreation probes pass 22 list and 23 grid checks, including the
-inactive source's first viewport alongside independent measurement retention.
+To test eviction in Playnite, record the focused tile's bounds and query,
+cycle through three other widgets, return and open its details. Check the
+returned position and visible focus before and after closing the modal.

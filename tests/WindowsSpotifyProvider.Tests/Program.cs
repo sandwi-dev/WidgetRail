@@ -53,6 +53,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Disconnect clears cached credentials and stops local playback", DisconnectClearsSession),
     ("Canceled local playback startup releases the host and resets Starting", LocalPlaybackCancellation),
     ("Local playback maps reauthorization premium and SDK errors", LocalPlaybackErrorStates),
+    ("Local Spotify volume survives restart, mute and failed writes", LocalVolumeSurvivesRestart),
     ("Provider disposal tears down an active local playback host", LocalPlaybackBackendDisposal),
     ("Application boundary maps typed Spotify data without exposing tokens", ApplicationContractMapping),
     ("Incremental scopes are explicit and closed", IncrementalScopes),
@@ -538,6 +539,13 @@ static async Task PlaybackProjection()
     Assert.Equal("Artist A, Artist B", playback.Subtitle);
     Assert.Equal("Spotify", playback.Attribution);
     Assert.Equal(73, playback.VolumePercent);
+    Assert.True(!playback.SupportsVolume);
+    Assert.True(SpotifyResponseParser.ParsePlayback(body.Replace("\"volume_percent\":73",
+        "\"volume_percent\":73,\"supports_volume\":true")).SupportsVolume);
+    Assert.True(!SpotifyResponseParser.ParsePlayback(body.Replace("\"volume_percent\":73",
+        "\"volume_percent\":73,\"supports_volume\":true,\"is_restricted\":true")).SupportsVolume);
+    Assert.True(SpotifyResponseParser.ParsePlayback(body.Replace("\"volume_percent\":73",
+        "\"volume_percent\":null")).VolumePercent is null);
     Assert.True(!playback.Actions.CanSkipNext && !playback.Actions.CanSeek);
     Assert.True(playback.Actions.CanPause && playback.Actions.CanSkipPrevious);
 }
@@ -1125,6 +1133,11 @@ static async Task LocalPlaybackStateAuthority()
         client.Raise("player_state_changed", frame);
         var local = await backend.GetSpotifyPlaybackAsync(identity, default);
         Assert.Equal("Local track", local.Item!.Title);
+        Assert.True(local.LocalVolume);
+        await backend.ControlSpotifyPlaybackAsync(identity, new(SpotifyPlaybackOperation.SetVolume)
+            { VolumePercent = 38, DeviceId = local.DeviceId }, default);
+        Assert.Equal(0.38, client.Commands.Last(value => value.Type == "set_volume").Payload.GetProperty("volume").GetDouble());
+        Assert.Equal(38, (await backend.GetSpotifyPlaybackAsync(identity, default)).VolumePercent);
         Assert.Equal("Local artist", local.Item.Subtitle);
         Assert.Equal("Local album", local.Item.ContextName);
         Assert.Equal("https://i.scdn.co/image/local", local.Item.ArtworkUrl);
@@ -1552,6 +1565,39 @@ static async Task LocalPlaybackCancellation()
         Assert.True(!client.IsRunning);
     }
     finally { File.Delete(hostPath); }
+}
+
+static async Task LocalVolumeSurvivesRestart()
+{
+    var path = Path.Combine(Path.GetTempPath(), $"spotify-volume-{Guid.NewGuid():N}.txt");
+    var identity = Identity();
+    try
+    {
+        async Task Restart(double expected, int? set = null, bool reject = false)
+        {
+            var client = new FakeLocalPlaybackHostClient("volume-device");
+            await using var manager = new SpotifyLocalPlaybackManager(() => true,
+                (_, _, _) => Task.FromResult(new TrustedHostSpotifyAccessToken(
+                    "initial-token", DateTimeOffset.UtcNow.AddMinutes(10), LocalPlaybackScopes())),
+                () => client, volumePreferencePath: path);
+            await manager.StartAsync(identity, default);
+            Assert.Equal(expected, client.ConnectOptions!.InitialVolume);
+            if (set is not { } percent) return;
+            if (reject)
+            {
+                client.FailCommandType = "set_volume";
+                await Assert.ThrowsAsync<SpotifyProviderException>(() => manager.SetVolumeAsync(identity, percent, default), "sdk_command_failed");
+            }
+            else await manager.SetVolumeAsync(identity, percent, default);
+        }
+        await Restart(.8, 35);
+        await Restart(.35, 90, reject: true);
+        await Restart(.35, 0);
+        await Restart(0);
+        await File.WriteAllTextAsync(path, "invalid");
+        await Restart(.8);
+    }
+    finally { File.Delete(path); }
 }
 
 static async Task LocalPlaybackBackendDisposal()

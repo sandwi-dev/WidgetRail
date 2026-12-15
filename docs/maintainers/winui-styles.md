@@ -96,14 +96,6 @@ The previous host's `NativeTextLayout.cpp` uses WRAP for normal and
 EMERGENCY_BREAK for anywhere. Native TextBlock remains the layout owner; no
 custom line breaker is added to imitate the unavailable legacy mode.
 
-Typography checkpoint validation: analyzer build has no warnings/errors; the
-native style fixture passes 164 checks, the ordinary control fixture passes 16,
-the four native control fixtures pass 104, and package icons pass 36. Evidence is
-under `artifacts/typography-parity`. Initial typography-fixture failures were fixed
-by awaiting queued focus styling and using the real indexed `ApplyFragment` entry
-point; production code did not change during those repairs. These are automated
-native checks, not physical controller or full-product acceptance.
-
 ## State and reset ownership
 
 Each native element has one style owner. It remembers local values only when a
@@ -178,14 +170,6 @@ Technique reference: [CommunityToolkit AttachedCardShadow](https://github.com/Co
 CompositionMaskBrush mode. The WidgetRail implementation uses native composition
 resources directly and adds no toolkit or Win2D dependency.
 
-The native depth gate passes 146 style checks, 36 modal checks and the 20-check
-indexed sequence. The style fixture retains list/grid specimens for screen capture:
-`Styles.Depth.Row` and `Styles.Depth.Poster` can receive focus to inspect authored
-scale, exterior shadows and independent focus outlines. Native template identity,
-foreign visual ownership, independent decoration retirement, unload/reload and
-High Contrast are asserted separately. Pixel review confirmed the mask keeps
-translucent content untinted and leaves the authored border/focus strokes visible.
-
 Other Button/SelectorItem template state brushes are overridden in a resource wrapper,
 so native hover/pressed visual states do not replace authored colors. The original
 ResourceDictionary remains intact and is restored by identity when overrides leave.
@@ -247,14 +231,6 @@ held-state preservation, removal, native resource wrapping/restoration, contrast
 modal ThemeResource restoration and later theme changes, indexed root isolation,
 glyph font preservation and owner retirement. It changes no OS setting and starts
 no controller owner. Root owns routing/deployment and the native runtime slot.
-
-Integrated native validation passes 24 checks. Desktop execution exposed two API
-ownership defects that the analyzer did not catch: AccessibilitySettings event
-subscription requires a UWP window, and a ResourceDictionary cannot have two parents.
-The host now uses the documented Win32 ThemeSettings API, and detaches/restores resource
-dictionaries in ownership order. The opacity check uses floating-point tolerance;
-native WinUI exposes 0.8 as 0.800000011920929. Evidence is in
-artifacts/winui-surfaces/styles-precision-native-result.json.
 
 Reference: https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.system.themesettings
 No OS contrast preference was changed during validation; actual theme switching remains

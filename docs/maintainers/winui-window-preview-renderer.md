@@ -120,22 +120,6 @@ The device reset action tests resource recreation on a healthy adapter; it does
 not simulate an actual driver reset. Production shell wiring and physical
 controller acceptance are separate from this owned-window graphics fixture.
 
-The implementation checkpoint passed 15 native policy checks, 26 fixture
-assertions and 19 state/pixel stages on a desktop at 125% scaling. The blocked
-expiry capture contained zero source-color pixels while the fixture still
-reported its dispatcher-blocked phase; afterward the authored magenta placeholder
-returned. Eight-source admission was exercised across two renderer instances.
-The frontend analyzer build completed without warnings or errors. These results
-cover the owned fixture, not arbitrary user applications or real driver removal.
-
-The combined production-presenter checkpoint passes 24 state/pixel stages and 41
-fixture assertions, including compatible updates, identity replacement, removal,
-reappearance and three idle-work assertions. Screenshots were inspected at 125%
-scaling (`artifacts/winui-preview/presenter-integration`). Production shell browse
-regressions also pass six Playnite Library/tray/details checks and five YouTube
-Music checks; these do not establish Task Switcher physical acceptance. Managed
-session and shell suites pass 189 and 24 tests respectively.
-
 ## Inactive preparation and activation regression
 
 Production prepares presenters while inactive. On activation the renderer now
@@ -151,8 +135,3 @@ capacity recovery and successful native retirement after suspension. Teardown
 checks await the pump and verify released native callback ownership, revoked
 demand, stopped binding timer and empty XAML slot. The last published capture
 statistics are intentionally not a live post-disposal query.
-
-Evidence: `artifacts/winui-shell/preview-resume-green-05/`; the analyzer-enabled
-Debug build has zero warnings/errors. Earlier red fixtures reproduced both
-production defects before their fixes. This is an owned-window lifecycle test,
-not physical controller acceptance or arbitrary application capture qualification.

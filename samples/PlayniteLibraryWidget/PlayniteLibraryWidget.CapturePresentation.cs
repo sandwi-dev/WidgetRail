@@ -168,22 +168,54 @@ public sealed partial class PlayniteLibraryWidget
         catch (WidgetCapabilityException) { return null; }
     }
 
-    private WidgetModal? CaptureDialog(PlayniteLibraryRenderState state)
+    private sealed record CapturePage(string Key, string Title, WidgetElement Content, string Entry, string Back);
+
+    private WidgetView RenderCapturePage(WidgetView parent, PlayniteLibraryRenderState state, string scope)
     {
         const string id = RelatedCapturePrefix;
-        if (state.DetailsExtras.CaptureViewer is { Count: > 0 } media)
+        const string frameId = DetailsPrefix + "frame";
+        var extras = state.DetailsExtras;
+        CapturePage page;
+        if (extras.CaptureViewer is { Count: > 0 } media)
         {
-            var player = UI.MediaGallery(media,id+".player","Game captures",new(Muted:true)).Classes("playnite-capture-viewer");
-            return new(id+".viewer","Game captures",UI.Grid(id+".stage",[GridTrack.Star()],[GridTrack.Star()],player.InGrid()).Classes("playnite-capture-stage"),
-                id+".player",state.DetailsExtras.CaptureViewerFromHome ? PlayniteLibraryActions.DetailsClose : id+".viewer.back")
-                { ScrollContent=false, ShowHeader=false, OverlayPresentation=new() };
+            var player = UI.MediaGallery(media, id + ".player", "Game captures", new(Muted: true))
+                .Classes("playnite-capture-viewer");
+            var stage = UI.Grid(id + ".stage", [GridTrack.Star()], [GridTrack.Star()], player.InGrid())
+                .Classes("playnite-capture-stage");
+            if (extras.CaptureViewerFromHome)
+                return parent.WithModal(new(id + ".viewer", "Game captures", stage, player.Id, PlayniteLibraryActions.DetailsClose)
+                    { ScrollContent = false, ShowHeader = false, OverlayPresentation = new() });
+            page = new("viewer", "Game captures", stage, player.Id, id + ".viewer.back");
         }
-        if (state.DetailsExtras.CapturePickerOffset is not { } offset) return null;
-        if (state.DetailsExtras.ReviewSession is { } review) return ReviewDialog(state, review);
+        else if (extras.ReviewSession is { } review) page = SessionReviewPage(review);
+        else page = CapturePickerPage(state);
+
+        var heading = UI.Grid(id + ".heading", [GridTrack.Auto()], [GridTrack.Auto(), GridTrack.Star(), GridTrack.Auto()],
+            UI.IconButton(PlayniteIcons.Back, page.Back, id + ".back", "Back", size: IconButtonSize.Medium)
+                .Disabled(extras.ReviewSession is not null && Operations.IsBusy(ReviewLinkWork)),
+            UI.Text(page.Title + " · " + RelatedCaptureLabel(state.DetailsItem!.Presentation.DisplayName, 120),
+                id + ".heading.title").Classes("playnite-capture-title").InGrid(column: 1),
+            UI.ControllerHint(ControllerButton.B, "Back", id + ".back.hint").InGrid(column: 2)).Spacing(0, 16);
+        var frame = UI.Grid(frameId, [GridTrack.Auto(), GridTrack.Star()], [GridTrack.Star()],
+            heading, page.Content.InGrid(row: 1)).Spacing(12, 0).Classes("playnite-library-details-layout")
+            .RememberChildFocus(page.Entry);
+        var view = PlayniteLibraryDetailsPresentation.DetailsWindow(parent, scope, page.Title, frame,
+            page.Entry, page.Back, page.Key, extras.CaptureNavigation);
+        if (extras.CapturePageEntry is not { } request) return view;
+        if (extras.ReviewSession is not null)
+            return view with { FocusGroupEntryRequest = request.EnterCollection(sessionRows, page.Entry) };
+        if (extras.CaptureViewer is null && !capturePicker.GetSnapshot(RelatedCaptureKey(state)).HasValue) return view;
+        return view with { FocusGroupEntryRequest = request.FocusElement(frameId, page.Entry) };
+    }
+
+    private CapturePage CapturePickerPage(PlayniteLibraryRenderState state)
+    {
+        const string id = RelatedCapturePrefix;
+        var offset = state.DetailsExtras.CapturePickerOffset ?? 0;
         var snapshot = capturePicker.GetSnapshot(RelatedCaptureKey(state));
         var children = new List<WidgetElement>();
         var back = id+".picker.back";
-        var entry = back;
+        var entry = id + ".back";
         var linked = state.DetailsExtras.BrowsingLinkedCaptures;
         if (snapshot.Value is { Reference: not null, NeedsPermission: false } page && (linked || page.CanLink))
         {
@@ -205,7 +237,11 @@ public sealed partial class PlayniteLibraryWidget
             else if (page.Runs is { } runs) AddRunChoices(children, page, runs);
             else foreach (var item in page.Items)
                 children.Add(CaptureRow(item,PickAction(page,item),pick:true));
-            if (!linked && page.Items.FirstOrDefault() is { } choice) entry = id + ".picker.item." + choice.Id;
+            if (!linked && page.Items.FirstOrDefault() is { } choice)
+            {
+                var target = page.Items.FirstOrDefault(item => id + ".picker.item." + item.Id == state.DetailsExtras.CaptureReturnId);
+                entry = id + ".picker.item." + (target ?? choice).Id;
+            }
             if (page.Items.Count == 0) children.Add(UI.Text(linked ? "No captures on this page." : "No more captures to link.",id+".picker.empty"));
             var paging = new List<WidgetElement>();
             if (offset > 0) paging.Add(UI.Button("Previous captures",id+".picker.previous",id+".picker.previous"));
@@ -214,32 +250,36 @@ public sealed partial class PlayniteLibraryWidget
         }
         else children.Add(UI.Text(snapshot.Error?.Message ?? (snapshot.Value is null ? "Loading captures…" : "Capture linking is unavailable."),id+".picker.status"));
         if (state.DetailsExtras.CaptureLinkMessage is { } message) children.Add(UI.Text(message, id+".picker.feedback"));
-        children.Add(UI.Button("Back to game captures",back,back));
-        var body = UI.Stack(id+".picker",children.ToArray()).RememberChildFocus(entry).Classes("playnite-capture-content");
+        var body = UI.VerticalScroll(id + ".picker", children.ToArray()).Classes("playnite-capture-content", "playnite-library-details-scroll");
         if (snapshot.Value is { } loaded)
         {
             if (offset > 0) body = body.Shortcut(ControllerButton.LeftBumper,id+".picker.previous","Previous captures");
             if (loaded.HasMore) body = body.Shortcut(ControllerButton.RightBumper,id+".picker.next","More captures");
         }
-        var title = (linked ? "Captures · " : "Link captures to ") + RelatedCaptureLabel(state.DetailsItem!.Presentation.DisplayName,120);
-        return new(id + (linked ? ".linked-gallery" : ".choose"),title,body,entry,back)
-            { StyleClass = offset == 0 && snapshot.Value is { HasMore: false, Items.Count: <= 3 } ? "playnite-short-capture-dialog" : null };
+        return new(linked ? "linked" : "link", linked ? "All captures" : "Link captures", body, entry, back);
     }
 
     private bool HandleCaptureViewer(string action,PlayniteLibraryRenderState state)
     {
         if (action == RelatedCapturePrefix+".viewer.back")
-        { UpdateDetails(state.DetailsGeneration,extras=>extras with { CaptureViewer=null }); return true; }
+        {
+            if (state.DetailsExtras.CaptureViewer is not null)
+                UpdateDetails(state.DetailsGeneration, extras => extras with { CaptureViewer = null, CapturePageEntry = CreateFocusRequest(),
+                    CaptureNavigation = WidgetNavigationOperation.Back });
+            return true;
+        }
+        if (state.DetailsExtras.CaptureViewer is not null) return true;
         if (!action.StartsWith(RelatedCapturePrefix+".view.",StringComparison.Ordinal)) return false;
         var query = RelatedCaptureKey(state);
         var page = ResourceFor(query).GetSnapshot(query).Value;
-        if (page is null || query.PickerOffset is not null && !query.BrowseLinked) return true;
+        if (page?.Query != query || query.PickerOffset is not null && !query.BrowseLinked) return true;
         var items = page.Items.Where(item=>item.Available).ToList();
         var index = items.FindIndex(item=>ViewAction(page,item)==action);
         if (index < 0) return true;
         var media = items.Skip(index).Concat(items.Take(index)).Select(item => new MediaPlayerGalleryItem(item.Id,
             CaptureType(item)+" · "+CaptureTime(item),MediaPlayerSource.FromSavedCapture(item.Id,item.Revision))).ToArray();
-        UpdateDetails(state.DetailsGeneration, extras => extras with { CaptureViewer=media,CaptureReturnId=CardId(items[index]) });
+        UpdateDetails(state.DetailsGeneration, extras => extras with { CaptureViewer = media, CaptureReturnId = CardId(items[index]),
+            CapturePageEntry = CreateFocusRequest(), CaptureNavigation = WidgetNavigationOperation.Forward });
         return true;
     }
 }

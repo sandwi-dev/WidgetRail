@@ -166,14 +166,9 @@ public sealed partial class AudioMixerWidget : Widget
             for (var index = 0; index < _sessions.Count; index++)
             {
                 var session = _sessions[index];
-                var pending = _sessionPending.TryGetValue(session.SessionId, out var value)
-                    ? value
-                    : null;
                 sessions[index] = new AudioMixerSessionPresentation(
                     session,
                     _sessionControls[session.SessionId],
-                    pending?.VolumeIsPending ?? false,
-                    pending?.MuteIsPending ?? false,
                     _starredApplications.Contains(session.DisplayName));
             }
 

@@ -31,6 +31,16 @@ the original context.
 Add to queue is limited to individual tracks. Adding an entire album or playlist
 would require a queue write for each track; the widget does not perform that bulk action.
 
+## Device volume and tray actions
+
+The widget exposes a volume slider for its local player and supported Connect
+devices. A missing device ID or unavailable volume removes the control.
+The local player restores its last acknowledged volume at connect time.
+Remote device volume remains provider-owned. The tray toggle resolves Play or Pause from fresh playback on the original
+account and device. A device change invalidates that press. See the
+[control guide](../../samples/SpotifyWidget/README.md#volume-and-shortcuts)
+and [command ordering](../../samples/SpotifyWidget/DEVELOPMENT.md#volume-and-tray-commands).
+
 ## Requests and caching
 
 Local UI ticks and interpolated progress are not automatically Web API requests.

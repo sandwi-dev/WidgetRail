@@ -39,7 +39,8 @@ internal sealed partial class BrowserSurface
         for (var i = 0; i < (isPopup ? 12 : 10); ++i) header.ColumnDefinitions.Add(new() { Width = i == 2 ? new(1, GridUnitType.Star) : GridLength.Auto });
         back = Add("Previous page", "Browser.Back", Symbol.Back, 0, () => { if (CanNavigateBack) core!.GoBack(); });
         forward = Add("Forward", "Browser.Forward", Symbol.Forward, 1, () => { if (CanNavigateForward) core!.GoForward(); });
-        addressButton = Add("Search Google or enter a URL", "Browser.Address", Symbol.Globe, 2, () => Run(EditAddressAsync));
+        addressButton = Add("Search Google or enter a URL", "Browser.Address", Symbol.Globe, 2, () => Run(EditAddressAsync),
+            compact => Run(() => EditAddressAsync(compact)));
         addressButton.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         addressButton.Content = address; address.Text = document.Url == WidgetProtocol.WebBrowserDocument.StartPage ? "Search Google or enter a URL" : new Uri(document.Url).IdnHost;
         reload = Add("Reload", "Browser.Reload", Symbol.Refresh, 3, Reload);
@@ -74,9 +75,9 @@ internal sealed partial class BrowserSurface
         UpdateChrome();
     }
 
-    private Button Add(string label, string id, Symbol symbol, int column, Action command)
+    private Button Add(string label, string id, Symbol symbol, int column, Action command, Action<bool>? edit = null)
     {
-        var button = new Button { Content = new SymbolIcon(symbol), MinWidth = 32, MinHeight = 32, Padding = new(8, 4, 8, 4),
+        var button = new Button { Content = WidgetGlyphs.ToolbarIcon(symbol), MinWidth = 32, MinHeight = 32, Padding = new(8, 4, 8, 4),
             HorizontalAlignment = HorizontalAlignment.Stretch, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new(0) };
         chromeCommands[button] = command;
         button.UseSystemFocusVisuals = true;
@@ -87,7 +88,8 @@ internal sealed partial class BrowserSurface
             button.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
             DrawCursor(); InteractionChanged?.Invoke();
         };
-        button.Click += (_, _) => { if (input && !retired && !HasDialog) command(); };
+        if (edit is null) button.Click += (_, _) => { if (input && !retired && !HasDialog) command(); };
+        else WidgetTextEntryDialog.BindOpener(button, compact => { if (input && !retired && !HasDialog) edit(compact); });
         AutomationProperties.SetName(button, label); AutomationProperties.SetAutomationId(button, id);
         ToolTipService.SetToolTip(button, label); SetColumn(button, column); header.Children.Add(button); buttons.Add(button);
         return button;

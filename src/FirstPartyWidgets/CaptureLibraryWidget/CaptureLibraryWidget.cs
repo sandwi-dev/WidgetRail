@@ -33,6 +33,12 @@ public sealed partial class CaptureLibraryWidget : Widget
         gallery = CreateGallery();
         gallery.SelectionChanged+=GallerySelectionChanged;
         captureSources = CreateSourcesResource();
+        replayInterruption = CreateResource<ReplayInterruptionSummary>("capture-library.replay.interruption", new()
+        {
+            Load = token => HostServices.Capture.Replay.GetLastInterruptionAsync(token),
+            MapError = _ => new("replay_history_unavailable", "Replay history is unavailable."),
+            RetainLastGoodValue = false,
+        });
         approvedApplications = CreateQueryResource<long, ReplayApprovalList>("capture-library.approvals.list", new()
         {
             Load = (_, token) => HostServices.Capture.Replay.GetApprovedApplicationsAsync(token),

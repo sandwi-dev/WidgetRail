@@ -131,7 +131,8 @@ internal static class Program
                 (next, expected, token) => CaptureReplayPreferencesAdapter.SaveAsync(settingsStore, next, expected, token),
                 (actor, capability, token) => replayAuthority?.AuthorizeReplayFeatureAsync(actor, capability, token) ??
                     Task.FromResult(WidgetRail.WidgetProtocol.CaptureReplayIssue.HostUnavailable), TimeProvider.System,
-                async token => CaptureReplayPreferencesAdapter.Read((await settingsStore.LoadAsync(token).ConfigureAwait(false)).ReplayCapture));
+                async token => CaptureReplayPreferencesAdapter.Read((await settingsStore.LoadAsync(token).ConfigureAwait(false)).ReplayCapture),
+                Path.Combine(settingsPaths.RootDirectory, "diagnostics", "replay-history.json"));
             await using var platformBackend = new CompositePlatformBrokerBackend(
                 new WindowsAudioPlatformBackend(),
                 new WindowsNetworkPlatformBackend(),

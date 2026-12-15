@@ -15,8 +15,9 @@ internal sealed partial class PlayniteLibraryApplicationService
         var media = SteamStoreMedia.Empty;
         if (lookup.AppId is uint appId)
         {
+            var filters = lookup.IncludeTrailers ? "basic,movies,screenshots" : "basic,screenshots";
             var url = new Uri(FormattableString.Invariant(
-                $"https://store.steampowered.com/api/appdetails?appids={appId}&filters=basic,movies,screenshots"));
+                $"https://store.steampowered.com/api/appdetails?appids={appId}&filters={filters}"));
             try
             {
                 var bytes = await storeClient.DownloadAsync(url, PublicMediaPolicy.SameOrigin(url),
@@ -27,6 +28,7 @@ internal sealed partial class PlayniteLibraryApplicationService
             { scope.Token.ThrowIfCancellationRequested(); }
         }
         scope.Token.ThrowIfCancellationRequested();
+        if (!lookup.IncludeTrailers) return media with { Trailers = [], PublisherTrailerId = null };
         if (lookup.LinkedTrailer is { } linked) return media with { PublisherTrailerId = linked };
         if (media.HasNativeTrailer ||
             PlaynitePublisherTrailers.Website(media.PublisherWebsite ?? lookup.Website) is not { } publisher ||

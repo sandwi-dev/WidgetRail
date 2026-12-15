@@ -53,6 +53,24 @@ on another device is refreshed periodically through Spotify.
 
 ![Spotify player pinned over Hollow Knight Silksong](../../docs/images/widgets/spotify-pinned.png)
 
+## Volume and shortcuts
+
+The speaker icon and slider appear below the playback controls when the
+active device supports volume changes. Drag the slider, or focus it and press
+**A** to adjust with Left and Right in five-point steps. **This overlay**
+changes the local Spotify player. On a supported Spotify Connect device the
+slider changes that device's volume. It does not change Windows master volume.
+
+**Play here** remembers the last local volume you set successfully, including
+0%, across widget and WidgetRail restarts. The first local session starts at
+80% if no valid preference exists. Changing volume on a remote device does
+not change the next local session.
+
+Tray **Play or pause** checks the current playback state on the same account
+and device. If playback moved to another device, select the intended device
+before trying again. Next and Previous can change the queue position, so wait
+for the current command to finish before repeating it.
+
 ## Verify and disconnect
 
 After connecting, open **Devices**, choose a playback device and try one track.

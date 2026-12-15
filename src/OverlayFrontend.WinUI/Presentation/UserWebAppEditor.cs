@@ -48,10 +48,10 @@ internal sealed class UserWebAppEditor : IDisposable
         body.Children.Add(heading);
         body.Children.Add(new TextBlock { Text = "Keep a website in your widget rail. Sign-in and browser preferences are remembered.", TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = "Website address" });
-        addressButton = Add("", "Address", () => EditAsync(true));
+        addressButton = AddEdit("Address", true);
         Add("Paste address", "Paste", PasteAsync);
         body.Children.Add(new TextBlock { Text = "Name" });
-        nameButton = Add("", "Name", () => EditAsync(false));
+        nameButton = AddEdit("Name", false);
         if (existing is not null)
         {
             enabledChoice = new CheckBox { Content = "Enabled", IsChecked = existing.Enabled, MinHeight = 44 };
@@ -80,15 +80,21 @@ internal sealed class UserWebAppEditor : IDisposable
         Refresh(); Arrange();
     }
 
-    private Button Add(string label, string id, Func<Task> action)
+    private Button AddEdit(string id, bool addressField)
     {
-        Button button = id is "Address" or "Name" ? new WidgetValueButton() : new Button { Content = label };
+        var button = Add("", id, () => EditAsync(addressField, false), field: true);
+        WidgetTextEntryDialog.BindOpener(button, compact => _ = RunAsync(() => EditAsync(addressField, compact)));
+        return button;
+    }
+    private Button Add(string label, string id, Func<Task> action, bool field = false)
+    {
+        Button button = field ? new WidgetValueButton() : new Button { Content = label };
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
-        button.HorizontalContentAlignment = id is "Address" or "Name" ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        button.HorizontalContentAlignment = field ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         button.MinHeight = 44;
         AutomationProperties.SetAutomationId(button, "WebApp.Editor." + id);
         actions.Add(button, action); body.Children.Add(button);
-        button.Click += async (_, _) => await RunAsync(action);
+        if (!field) button.Click += async (_, _) => await RunAsync(action);
         return button;
     }
     internal Task<UserWebApp?> ShowAsync()
@@ -147,19 +153,19 @@ internal sealed class UserWebAppEditor : IDisposable
         }
         finally { busy = false; if (!closed) { Refresh(); if (restore is { IsLoaded: true, IsEnabled: true }) restore.Focus(FocusState.Keyboard); } }
     }
-    private async Task EditAsync(bool editAddress)
+    private async Task EditAsync(bool editAddress, bool compact)
     {
         var accepted = false;
         WidgetTextEntryDialog? keyboard = null;
         keyboard = new(new ViewNode { Id = "webapp.edit", Kind = ViewNodeKind.TextEntry,
             AccessibilityLabel = editAddress ? "Website address" : "Webapp name", TextEntryValue = editAddress ? address : name,
             TextEntryMaximumLength = editAddress ? 2048 : 80,
-            TextEntryInputKind = editAddress ? TextEntryInputKind.Url : null }, commit => { accepted = commit; keyboard!.Hide(); });
+            TextEntryInputKind = editAddress ? TextEntryInputKind.Url : null }, commit => { accepted = commit; keyboard!.Hide(); }, compact: compact);
         keyboard.BindRoot(root); keyboard.ThemeLease = NativePopupTheme.Dialog(keyboard, origin);
         keyboard.GuideChanged = () => Changed?.Invoke(); Keyboard = keyboard; Changed?.Invoke();
         try
         {
-            await keyboard.ShowKeyboardAsync(panel);
+            await keyboard.ShowKeyboardAsync(panel, editAddress ? addressButton : nameButton);
             if (accepted && !closed)
             {
                 if (editAddress) address = keyboard.TakeValue(); else name = keyboard.TakeValue();

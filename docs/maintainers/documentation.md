@@ -20,25 +20,22 @@ dotnet run --project tests/Documentation.Tests/Documentation.Tests.csproj -c Rel
 ```
 
 This repository uses a small console checker for documentation, not a test-runner
-assembly. It checks local Markdown links/images, SDK topic mapping and selected
+assembly. It checks local Markdown links/images, SDK topic mapping, retired notes, the tray response deadline and selected
 source/documentation contracts. It does not fetch external links, exercise the
 app or prove every prose claim. Review changed UI labels and service requirements
 against source before release; use [the release checklist](release-checklist.md).
 
-## Retire old notes
+## Keep the tree current
 
-Keep current contracts and reproducible diagnostic procedures. Completed task
-plans, temporary candidate paths, speculative alternatives and per-iteration logs
-belong in Git history. Do not maintain an archive tree duplicating that history.
-The owner-requested `docs/archive/capture-library-improvements-2026-11-17.md`
-is the explicit exception: the current capture/chat goal links it as historical
-evidence. Preserve it while that owner-maintained plan requires it; it is not
-current product documentation or permission to archive unrelated notes.
-Transfer unresolved qualification categories to release preparation without
-claiming that a removed checklist was passed.
+Keep plans and experiment journals outside the maintained documentation. Before
+retiring a note, transfer current behavior, failure handling and repeatable
+checks to the guide for that feature. Put unresolved hardware or live-service
+checks in the [release checklist](release-checklist.md). Keep raw measurements
+with the build artifacts. Preserve media credits and dependency notices.
 
-The three owner-maintained delivery/agent documents remain separate from public
-guides. Preserve local edits to them; a documentation cleanup does not change
-their task ownership or authorize application changes.
+Git history holds older work. To find a retired note, run
+`git log --all -- docs/<old-name>.md` and read the revision before deletion with
+`git show <commit>^:docs/<old-name>.md`. Check the source at that revision before
+reusing an old command.
 
-For examples/screenshots, follow the [demonstration inventory](demonstrations.md).
+For examples and screenshots, follow the [demonstration inventory](demonstrations.md).

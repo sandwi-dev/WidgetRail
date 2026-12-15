@@ -9,9 +9,9 @@ The widget and website also have their own playback/session policies.
 | Leave a widget | Another widget receives input. The previous widget follows its background policy; a visible pin can retain its content. | Saved settings remain. Transient page/scroll state is retained only while supported by the widget/session. |
 | Stop widget | Ends that widget's worker, playback, hosted pages, pop-outs and pin. Other widgets are unaffected. | Settings, permissions, persistent sign-ins and pin placement preferences remain. Stop is remembered across restarts until Start/Reload. |
 | Disable widget | Removes it from the chooser and stops its running content. | Keeps saved data and the remembered stopped state. Re-enable in Settings. |
-| Unpin | Removes the pinned surface. A live browser page returns to its widget; other widgets control their playback behavior. | Keeps saved data and placement preferences. Unpin is not a general Stop command. |
+| Unpin | Removes the pinned surface. A live browser page returns to its widget; other widgets control their playback behavior. | Keeps saved data, placement and click-through preferences. Unpin is not a general Stop command. |
 | Restart widget | Ends its current session and starts it again. Transient state may be lost. | Keeps saved data and persistent sign-ins. |
-| Quit WidgetRail | Ends its widgets, live pages, playback and pending notification session. Playnite keeps running independently. | Saved settings/sign-ins remain. Pins and live calls are not restored automatically. |
+| Quit WidgetRail | Ends its widgets, live pages, playback and pending notification session. Playnite keeps running independently. | Saved settings/sign-ins remain. Live calls end. [Opted-in pins](pinning.md) can reopen when their widget becomes available again. |
 | Clear local data | Resets and restarts the selected widget. | Deletes host-owned state, configuration and browser data; separately stored integration credentials and downloaded/external files remain. |
 | Remove a webapp / uninstall a widget | Ends its sessions and removes it. | Deletes its host-owned saved state and browser profiles as part of removal. Does not delete remote accounts or arbitrary add-on-owned credentials/files. |
 

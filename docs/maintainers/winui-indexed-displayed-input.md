@@ -24,11 +24,6 @@ retain their existing independent admission checks.
 Strict authority-only methods are unchanged. Ordinary action/artwork handling
 and indexed context-menu callers were not changed in this bounded correction.
 
-Validation: the new test failed against baseline with 84 existing session tests
-green; after correction all 88 session cases pass. New coverage includes an
-unchanged displayed activation, altered shortcuts, a newly disabled collection,
-fabricated frame copies and missing item identities. Existing modal/query tests
-also exercise the displayed-frame overload. All 16 indexed bridge checks pass,
-including a real worker action dispatched from an older displayed frame across
-an unrelated publication. WinUI analyzer build passes. No UI deployment or
-physical controller acceptance is claimed by this checkpoint.
+Exercise displayed-frame activation across an unrelated publication, then
+change a shortcut, disable the collection or replace the query. Reject a copied
+frame without session provenance and reject stale item identities.

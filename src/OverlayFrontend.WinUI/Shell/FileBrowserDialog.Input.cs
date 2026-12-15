@@ -14,6 +14,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 internal sealed partial class FileBrowserDialog
 {
     private TextBox? editField;
+    private bool compactEdit;
     private bool initialized;
     internal IReadOnlyList<ControllerGuideHint> Guide => Keyboard is { } keyboard ? WidgetViewPresenter.CaptureKeyboardGuide(keyboard) :
         request.Mode == FileBrowserMode.Multiple ? (ControllerGuideHint[])[new(ControllerPrompt.A,"Select",ControllerButton.A),
@@ -99,7 +100,7 @@ internal sealed partial class FileBrowserDialog
         {
             Id = "files.edit", Kind = ViewNodeKind.TextEntry, AccessibilityLabel = prompt,
             TextEntryValue = field.Text, TextEntryMaximumLength = field == location ? 32760 : field == filename || field == folderName ? 255 : 256
-        }, commit => { accepted = commit; keyboard!.Hide(); });
+        }, commit => { accepted = commit; keyboard!.Hide(); }, compact: compactEdit);
         keyboard.BindRoot(origin.XamlRoot);
         keyboard.ThemeLease = NativePopupTheme.Dialog(keyboard, origin);
         Keyboard = keyboard;
@@ -113,18 +114,19 @@ internal sealed partial class FileBrowserDialog
         finally { Keyboard = null; keyboard.Erase(); GuideChanged?.Invoke(); }
     }
 
-    private void BeginNewFolder()
+    private void BeginNewFolder(bool compact = false)
     {
         if (!newFolder.IsEnabled || closed || page is null) return;
         folderName.Text = "";
-        Edit(folderName);
+        Edit(folderName, compact);
     }
 
-    private void Edit(TextBox field)
+    private void Edit(TextBox field, bool compact = false)
     {
         if (closed || committing)
             return;
         editField = field;
+        compactEdit = compact;
         Admission.Reset();
         Hide();
     }
@@ -317,6 +319,7 @@ internal sealed partial class FileBrowserDialog
                 BeginLocationEdit();
                 Edit(location);
             }
+            else if (ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), newFolder)) BeginNewFolder();
             else if (FocusManager.GetFocusedElement(XamlRoot) is TextBox field)
                 Edit(field);
             else if (FocusedRow() is { } row)

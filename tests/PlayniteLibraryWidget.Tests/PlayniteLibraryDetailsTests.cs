@@ -820,6 +820,15 @@ public sealed partial class PlayniteLibraryLayoutTests
         var home = new PresentationWidget(new WidgetView(summary)).RenderSnapshot("home.wordmark", 1);
         Assert.AreEqual(2, Nodes(home.Root).Count(node => node.ArtworkHandle == "wordmark"), "Compact and expanded title slots");
         Assert.IsFalse(Nodes(home.Root).Any(node => node.Text == "Example game"));
+        var theme = CompileStyles();
+        var expanded = Nodes(home.Root).Single(node => node.StyleClasses.Contains("playnite-home-logo"));
+        var logo = theme.Resolve(new("image", expanded.Id, expanded.StyleClasses.ToHashSet()));
+        var text = theme.Resolve(new("text", expanded.Id,
+            new HashSet<string>(["playnite-library-summary-title", "playnite-library-summary-title-home"])));
+        Assert.AreEqual("92px", logo.Get("height")?.Text);
+        Assert.AreEqual(logo.Get("height")?.Text, text.Get("min-height")?.Text,
+            "The title fallback should reserve the same vertical space as the expanded logo.");
+        Assert.AreEqual("contain", logo.Get("object-fit")?.Text);
     }
 
     [TestMethod]

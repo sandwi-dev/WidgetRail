@@ -104,6 +104,13 @@ internal sealed partial class PlaynitePerformanceValidationPage : Page
             }
             await session.EstablishPresentationAsync(session.GetTarget(WidgetId),WidgetLifecycleState.Interactive,lifetime.Token);
             await Until(()=>session.GetState(WidgetId)?.LastGood?.Snapshot is {} snapshot&&Nodes(snapshot.Root).Any(n=>n.ActionId=="playnite-library.browse.open"));
+            var wheelNavigation = Environment.GetCommandLineArgs().Contains("--playnite-wheel-navigation");
+            if (wheelNavigation)
+            {
+                await Until(() => foreground.IsOverlayForeground && Descendants(presenter).OfType<ListView>().Any(list =>
+                    list.Items.Count > 10 && list.ContainerFromIndex(0) is Control { IsEnabled: true, IsLoaded: true }));
+                await CheckWheelNavigationAsync(Descendants(presenter).OfType<ListView>().First(list => list.Items.Count > 10), true);
+            }
             var frame=session.GetState(WidgetId)!.LastGood!;
             var browse=Nodes(frame.Snapshot.Root).First(n=>n.ActionId=="playnite-library.browse.open");
             await session.SendActionAsync(frame.Authority,new(browse.ActionId!,browse.Id,InputScopeId:frame.Snapshot.ActiveInputScopeId),lifetime.Token);
@@ -112,6 +119,11 @@ internal sealed partial class PlaynitePerformanceValidationPage : Page
             await Until(()=>foreground.IsOverlayForeground);
             await Until(()=>presenter.IsGuidePresentationReady(requireFocus:false));
             Sample("ready");
+            if (wheelNavigation)
+            {
+                await CheckWheelNavigationAsync(View()!, false);
+                return;
+            }
             if (Shell.FrontendArguments.Value(Environment.GetCommandLineArgs(), "--playnite-wheel-comparison") is { } wheelMode)
             {
                 await CompareWheelAsync(wheelMode);

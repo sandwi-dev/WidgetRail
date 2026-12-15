@@ -24,9 +24,10 @@ Do not combine all of them into one unexplained average.
 | Drawing | Damaged regions, composition, images, and animation |
 | Input | Queueing, admission, focus targeting, and scroll demand |
 
-A complete snapshot is not a requirement to prepare or redraw everything.
-Use the existing presentation-impact and damage paths. Retain unchanged styles,
-text layouts, painted layers and GPU surfaces with correct invalidation. See [Renderer preparation](renderer-preparation-retention.md).
+Compare new and retained elements in the WinUI presenter. Check which styles,
+artwork and indexed ranges changed, whether a page was retained, and whether
+focus restoration waited for layout. See [presentation memory](winui-presentation-memory.md),
+[artwork demand](winui-artwork-demand.md) and [indexed collections](winui-indexed-collections.md).
 
 ## Common causes
 

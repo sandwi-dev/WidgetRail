@@ -1,26 +1,11 @@
-# Discord WebView2 feasibility prototype
+# Discord capture and web session tools
 
-This directory contains capture/adapter tooling and the original standalone
-validation host. The current integrated widget is in
-`samples/DiscordWebViewWidget`, with controller controls, voice/stream pins and
-host-owned capture consent. It remains isolated from the production overlay.
-See `docs/discord-webview-prototype-plan.md` for the current candidate and evidence;
-the standalone build instructions below are for diagnostic fixtures.
-
-The current isolated candidate uses widget0.0.14 / adapter20,
-`artifacts/discord-webview/production-candidate-8`, and
-`artifacts/discord-webview/improvements-runtime-1/Launch-Candidate.ps1`.
-It adds participant audio, voice-device settings, favorite/recent channels,
-connection status and remembered Smoothness/Clarity. The exact-source advertised
-quality correction is verified against the live native receiver's1440p60 label;
-actual encoded dimensions match the smaller selected source window.
-The measured60FPS-source capture now delivers about59FPS locally, while the
-encoder still adapts1440p to720p; see `QUALITY.md` for this remaining limitation.
+The [shipping widget](../../samples/DiscordWebViewWidget/README.md) uses the
+shared native capture transport. This directory also contains a standalone
+test host and synthetic local transport fixtures. Use a matching native host
+payload. See [worker ownership](CAPTURE-WORKER.md) and [quality checks](QUALITY.md).
 
 ## Build and launch
-
-Use a native host payload built from a compatible checkout. The current experiment
-uses the installed preview.40 native DLLs; neither production DLL has changed.
 
 ```powershell
 ./tools/DiscordWebViewPrototype/Build-Prototype.ps1 -NativeHostDirectory '<absolute host payload directory>'
@@ -71,9 +56,7 @@ its old title-based `-SelfTest` route now directs callers to the owned-source ru
 node --test tools/DiscordWebViewPrototype/*.test.mjs samples/DiscordWebViewWidget/web/provider/adapter.test.mjs
 ```
 
-## Boundaries and remaining work
-
-### Background-session contract fixture
+## Background-session contract fixture
 
 Build a validation-enabled candidate with `Build-Prototype.ps1`, then run:
 
@@ -86,19 +69,3 @@ documents. Each run gets a fresh profile and an atomic `result.json` under
 `artifacts/discord-webview/backend-runs/`. It checks startup and cancellation,
 main-world versus isolated-world behavior, origin boundaries, navigation and
 teardown. It does not open Discord or touch the signed-in prototype profile.
-
-### Media prototype boundaries
-
-- WebView2's capture event cannot accept a selected native window. This experiment
-  instead supplies generated tracks backed by Windows Graphics Capture and process
-  loopback audio. It blocks the browser's separate screen chooser.
-- Raw frames use bounded shared buffers, not JSON/base64, screenshots, or recordings.
-  The prototype still performs GPU readback and CPU copies; it is not zero-copy.
-- The source PID, creation time, HWND and class are validated. Protected capture
-  sources are rejected. A stale source never switches to another window.
-- Application audio means the selected process tree, potentially including other
-  windows belonging to that application. It never falls back to system audio.
-- Discord internals are unsupported and feature-probed. Missing/changed APIs fail
-  closed. Credentials stay in the browser profile.
-- This is not a finished production SDK contract. See the plan for live evidence,
-  unresolved limitations and the framework ownership assessment.

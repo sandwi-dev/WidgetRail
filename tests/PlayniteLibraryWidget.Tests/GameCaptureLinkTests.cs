@@ -79,7 +79,12 @@ public sealed partial class PlayniteLibraryTests
                 WidgetRail.Tests.RendererFixtureExporter.Write(fixture,Snapshot(widget, 9230),theme);
             }
             var target = prefix + ".item." + last.Id;
+            var details = Snapshot(widget, 9230);
+            var detailsScope = details.ActiveInputScopeId;
             await Activate(prefix + ".linked");
+            await WaitFor(() => Current().Any(node => node.Id == prefix + ".picker.next"), "Linked gallery");
+            var linkedPage = Snapshot(widget, 9230);
+            Assert.AreEqual(detailsScope, linkedPage.ActiveInputScopeId);
             await Activate(prefix + ".picker.next");
             await WaitFor(() => Current().Any(node => node.Id == target), "Last page");
             var finalPage = Snapshot(widget, 9231);
@@ -87,7 +92,16 @@ public sealed partial class PlayniteLibraryTests
             Assert.AreEqual(0, ViewSnapshotValidator.Validate(finalPage).Count);
             await Activate(target);
             Assert.AreEqual(last.Id, Current().Single(node => node.Id == prefix + ".player").MediaPlayer!.Gallery!.Single().Id);
-            await widget.OnActionAsync(new(prefix + ".viewer.back", prefix + ".viewer"));
+            var viewer = Snapshot(widget, 9232);
+            Assert.AreEqual(detailsScope, viewer.ActiveInputScopeId);
+            Assert.IsNull(viewer.Root.OverlayModal);
+            Assert.AreEqual(prefix + ".player", viewer.FocusGroupEntryRequest?.TargetId);
+            Assert.AreEqual(prefix + ".viewer.back", viewer.Root.ModalDismissal?.ActionId);
+            Assert.AreEqual(0, ViewSnapshotValidator.Validate(viewer).Count);
+            Assert.IsTrue(await Route(widget, viewer, ControllerButton.B, prefix + ".player"));
+            await WaitFor(() => Current().Any(node => node.Id == target), "Back to last page");
+            var returned = Snapshot(widget, 9233);
+            Assert.AreEqual(target, returned.FocusGroupEntryRequest?.TargetId);
             var oldAction = Current().Single(node => node.Id == target).ContextActions.Single().ActionId;
             await widget.OnActionAsync(new(oldAction,target));
             await WaitFor(() => Current().Any(node => node.Text == "No captures on this page."), "Last item removed");
@@ -100,9 +114,28 @@ public sealed partial class PlayniteLibraryTests
             Assert.AreEqual(3, groupRevision, "A superseded unlink must not change the restored destination.");
             await Activate(prefix + ".picker.previous");
             await WaitFor(() => Current().Any(node => node.Text == "1–12 of 13"), "Previous page");
-            await Activate(prefix + ".picker.back");
+            var firstPage = Snapshot(widget, 9234);
+            Assert.IsTrue(await Route(widget, firstPage, ControllerButton.B, firstPage.InitialFocusId!));
             await WaitFor(() => Current().Any(node => node.Id == prefix + ".linked"), "Back to timeline");
-            Assert.AreEqual(prefix + ".linked", Snapshot(widget, 9231).InitialFocusId);
+            var capturesTab = Snapshot(widget, 9235);
+            Assert.AreEqual(prefix + ".linked", capturesTab.InitialFocusId);
+            Assert.AreEqual(prefix + ".linked", capturesTab.FocusGroupEntryRequest?.TargetId);
+            if (Environment.GetEnvironmentVariable("WRAIL_PLAYNITE_CAPTURE_NAVIGATION") is { Length: > 0 } directory)
+            {
+                Directory.CreateDirectory(directory);
+                var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss");
+                var frames = new[] { details, linkedPage, finalPage, viewer, returned, firstPage, capturesTab };
+                var captureFrames = Enumerable.Range(0, frames.Length).Select(i => $"capture-{i}.json").ToArray();
+                for (var i = 0; i < frames.Length; i++)
+                {
+                    // The standalone renderer has no session for the inactive library's indexed grid.
+                    // Preserve both input scopes and the complete active Game Details presentation.
+                    var root = frames[i].Root;
+                    var stage = root with { Children = [root.Children[0] with { Children = [] }, root.Children[1]] };
+                    WidgetRail.Tests.RendererFixtureExporter.Write(Path.Combine(directory, captureFrames[i]), frames[i] with { Root = stage }, theme);
+                }
+                File.WriteAllText(Path.Combine(directory, "capture-pages.json"), System.Text.Json.JsonSerializer.Serialize(new { captureFrames }));
+            }
         }
         finally { await WidgetTestHost.DestroyAsync(widget); }
     }
@@ -444,7 +477,10 @@ public sealed partial class PlayniteLibraryTests
             var viewer = Snapshot(widget,5006);
             Assert.AreEqual(0,ViewSnapshotValidator.Validate(viewer).Count,string.Join(", ",ViewSnapshotValidator.Validate(viewer)));
             Assert.AreEqual(2,Nodes(viewer.Root).Single(n=>n.Id==prefix+".player").MediaPlayer!.Gallery!.Count);
-            await widget.OnActionAsync(new(prefix+".viewer.back",prefix+".viewer"));
+            Assert.AreEqual(picker.ActiveInputScopeId, viewer.ActiveInputScopeId);
+            Assert.IsNull(viewer.Root.OverlayModal);
+            await widget.OnActionAsync(new(viewer.Root.ModalDismissal!.ActionId, prefix+".back"));
+            Assert.AreEqual(card.Id, Snapshot(widget,5007).FocusGroupEntryRequest?.TargetId);
             Assert.IsTrue(Nodes(Snapshot(widget,5007).Root).Any(n=>n.Id==card.Id));
             var remove = card.ContextActions.Single(c => c.Label == "Unlink from this game");
             await widget.OnActionAsync(new(remove.ActionId, card.Id));

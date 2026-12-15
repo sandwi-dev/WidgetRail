@@ -135,7 +135,11 @@ public sealed partial class PlayniteLibraryTests
         Assert.AreEqual(ViewNodeKind.ModalLayer, modal.Root.Kind);
         Assert.AreEqual(0, host.Launches.Count, "Opening details must not launch a game.");
         Assert.AreEqual(page.Root.Id, modal.Root.Children[0].Id);
-        Assert.IsFalse(Nodes(modal.Root).Any(node => node.Transition?.Kind == WidgetTransitionKind.Page));
+        // Opening details keeps the library in place. Only the inside of the dialog owns capture navigation.
+        Assert.IsFalse(Nodes(modal.Root.Children[0]).Any(node => node.Transition?.Kind == WidgetTransitionKind.Page));
+        var frame = Nodes(modal.Root).Single(node => node.Transition?.Kind == WidgetTransitionKind.Page);
+        Assert.AreEqual("playnite-library.details.frame", frame.Id);
+        Assert.AreEqual("overview", frame.Transition!.Key);
         Assert.AreEqual(page.Surface, modal.Surface);
         Assert.IsFalse(await Route(widget, modal, ControllerButton.A, game.Id), "Background controls cannot activate.");
         Assert.IsTrue(await Route(widget, modal, ControllerButton.B, modal.InitialFocusId!));
@@ -2607,7 +2611,7 @@ public sealed partial class PlayniteLibraryTests
         {
             "_application", "_setupService", "_gate", "_launchGeneration", "_launchStateRecency",
             "_launchStates", "_indexedHome", "_indexedBrowse", "homePosts", "homeRecentActivity", "homeCaptures",
-            "suggestionOwner", "suggestionSource", "gameSuggestions", "achievementBrowse", "achievementRows", "_hiddenRows", "_model", "_navigation", "_organization",
+            "gameSuggestions", "achievementBrowse", "achievementRows", "_hiddenRows", "_model", "_navigation", "_organization",
             "progressPin", "progressData", "playingNews", "playingDetails", "playingAwards", "playingCaptures", "playingAuthority",
             "discordDemand", // Identifies the subscription visit. The visible roster and modal are model-owned.
             // SDK resource/collection owners and their immutable publication cache; controls live in the model.
@@ -4739,10 +4743,12 @@ public sealed partial class PlayniteLibraryTests
             Queries.Add(request);
             NextQueryStarted?.TrySetResult();
             var source = Enumerable.Range(0, _count)
-                .Select(index => (Index: index, Item: ItemFactory(index)));
-            var authority = _authority.Value;
-            source = Filter(source, query, context, authority);
-            var values = source.ToArray();
+                .Select(index => (Index: index, Item: ItemFactory(index))).ToArray();
+            var authority = _authority.Value with
+            {
+                GameTitles = source.Select(value => (value.Item.SavedId, value.Item.Presentation.DisplayName)).ToArray(),
+            };
+            var values = Filter(source, query, context, authority).ToArray();
             var offset = request.Cursor is null ? 0 : int.Parse(
                 request.Cursor.AsSpan(request.Cursor.LastIndexOf('.') + 1),
                 System.Globalization.CultureInfo.InvariantCulture);
@@ -4794,6 +4800,9 @@ public sealed partial class PlayniteLibraryTests
             else
                 items = items.Where(value => !authority.HiddenGameIds.Contains(
                     value.Item.SavedId, StringComparer.Ordinal));
+            if (!string.IsNullOrWhiteSpace(query.SearchText))
+                items = items.Where(value => value.Item.Presentation.DisplayName.Contains(
+                    query.SearchText, StringComparison.OrdinalIgnoreCase));
             if (context.Scope == PlayniteLibraryQueryScope.Category)
             {
                 var members = authority.Categories.FirstOrDefault(category =>

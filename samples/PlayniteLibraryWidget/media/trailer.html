@@ -31,11 +31,16 @@ async function confirm(command, change, observed) {
 }
 function startPlayer() {
   if (!pending || !key) return;
+  const autoplay = pending.autoplay;
   player = new YT.Player("player", {
     host:"https://www.youtube-nocookie.com", videoId:key, width:"100%", height:"100%",
-    playerVars:{autoplay:1,mute:1,playsinline:1,controls:0,disablekb:1,fs:0,rel:0,origin:location.origin},
+    playerVars:{autoplay:autoplay ? 1 : 0,mute:1,playsinline:1,controls:0,disablekb:1,fs:0,rel:0,origin:location.origin},
     events:{
-      onReady(e) { e.target.mute(); e.target.playVideo(); },
+      onReady(e) {
+        e.target.mute();
+        if (autoplay) e.target.playVideo();
+        else { state = "ready"; finish(); }
+      },
       onStateChange(e) {
         state = ({0:"ended",1:"playing",2:"paused",3:"loading",5:"ready"})[e.data] || "loading";
         if (state === "playing" && pending) finish();
@@ -57,18 +62,10 @@ const adapter = WidgetRailEmbeddedMediaAdapter.create({
     playbackRate:1,muted:player?.isMuted?.() ?? true,loop:false}),
   driver:{
     load(command) {
-      if (!/^[A-Za-z0-9_-]{11}$/.test(command.mediaKey)) throw WidgetRailEmbeddedMediaAdapter.error("invalid-trailer");
-      key = command.mediaKey;
-      state = "loading";
-      return new Promise((resolve,reject) => {
-        pending = {resolve,reject,deadline:setTimeout(() => fail("trailer-timeout"),12000)};
-        command.signal.addEventListener("abort",() => { finish("authority-replaced"); player?.destroy?.(); },{once:true});
-        window.onYouTubeIframeAPIReady = startPlayer;
-        const script = document.createElement("script");
-        script.src = "https://www.youtube.com/iframe_api";
-        script.onerror = () => fail("trailer-api-unavailable");
-        document.head.appendChild(script);
-      });
+      return openTrailer(command, true);
+    },
+    cue(command) {
+      return openTrailer(command, false);
     },
     toggle(command) {
       const pause = player.getPlayerState() === 1;
@@ -83,4 +80,18 @@ const adapter = WidgetRailEmbeddedMediaAdapter.create({
     seekForward() { player.seekTo(Math.min(player.getDuration(),player.getCurrentTime()+5),true); }
   }
 });
+function openTrailer(command, autoplay) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(command.mediaKey)) throw WidgetRailEmbeddedMediaAdapter.error("invalid-trailer");
+  key = command.mediaKey;
+  state = "loading";
+  return new Promise((resolve,reject) => {
+    pending = {resolve,reject,autoplay,deadline:setTimeout(() => fail("trailer-timeout"),12000)};
+    command.signal.addEventListener("abort",() => { finish("authority-replaced"); player?.destroy?.(); },{once:true});
+    window.onYouTubeIframeAPIReady = startPlayer;
+    const script = document.createElement("script");
+    script.src = "https://www.youtube.com/iframe_api";
+    script.onerror = () => fail("trailer-api-unavailable");
+    document.head.appendChild(script);
+  });
+}
 </script></body></html>

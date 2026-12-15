@@ -27,11 +27,11 @@ internal sealed partial class OverlayShellPage
         internal string PopupPlacementId { get; init; }=PopupPinLayout;
         internal string LayoutId => Selection?.LayoutId ?? (Popup is null ? CompactMediaLayout : PopupPlacementId);
         internal bool IsCurrent => Selection?.IsCurrent ?? Popup?.IsCurrent ?? MediaCurrent?.Invoke() == true;
-        internal void SetInput(bool enabled)
+        internal void SetInput(bool enabled, bool desktop = false)
         {
             Presenter?.SetPresentationInputEnabled(enabled);
-            Presenter?.SetAutomaticFocusEnabled(enabled);
-            MediaView?.SetInteraction(enabled);
+            Presenter?.SetAutomaticFocusEnabled(enabled && !desktop);
+            MediaView?.SetInteraction(enabled, desktop);
             if (Popup is { } popup) { popup.Slot.AcceptsInput = enabled; popup.Slot.PlacementChanged?.Invoke(); }
         }
         internal void Enter()
@@ -98,6 +98,8 @@ internal sealed partial class OverlayShellPage
     {
         var main = !retired && visible && (id == activeWidget || switching && preparingSurface?.Descriptor.Id == id);
         var pin = !retired && pins.Any(current=>current.Window.IsVisible && current.WidgetId==id);
+        if (!retired && !PresentationVisible && pins.Any(current => current.WidgetId == id && current.Window.DesktopInput &&
+            current.HasForeground && AllowsDesktopInput(current))) return WidgetLifecycleState.Interactive;
         if (main && id == activeWidget && !switching && interactive && (foreground || SystemFilePickerOpen) && !PinnedInputActive || pin && PinnedInputActive && pinned?.WidgetId==id)
             return WidgetLifecycleState.Interactive;
         return main || pin || id == pendingPinWidget ? WidgetLifecycleState.Visible : WidgetLifecycleState.Background;
@@ -444,6 +446,8 @@ internal sealed partial class OverlayShellPage
 
     private async Task<bool> EnsurePinnedInteractionAsync(PinnedSurface surface, WidgetPresentationAuthority authority, CancellationToken token)
     {
+        var desktop = surface.Window.DesktopInput;
+        var session = visibleSince;
         if (!Current()) return false;
         await transitions.WaitAsync(token);
         try
@@ -456,8 +460,11 @@ internal sealed partial class OverlayShellPage
             return Current();
         }
         finally { transitions.Release(); }
-        bool Current() => !retired && visible && ReferenceEquals(pinned, surface) && CanInteractWithPin(surface) &&
-            pinnedAdjustment is null && !savingPinnedAdjustment && surface.Window.Interactive && surface.HasForeground && authority.WidgetId == surface.WidgetId;
+        bool Current() => !retired && visibleSince == session && surface.Window.DesktopInput == desktop &&
+            surface.HasForeground && authority.WidgetId == surface.WidgetId &&
+            (desktop ? AllowsDesktopInput(surface) :
+                visible && ReferenceEquals(pinned, surface) && CanInteractWithPin(surface) &&
+                !PinnedAdjustmentActive && surface.Window.Interactive);
     }
 
     private async Task EnterPinnedAsync(bool pointerActivation=false)
@@ -519,14 +526,13 @@ internal sealed partial class OverlayShellPage
         current.Presenter?.ResetPressedStyles(); current.Presenter?.DismissTransientControl();
         current.Window.SetInteraction(false);
         surface?.SetAutomaticFocusEnabled(MainFocusEnabled);
-        _ = ReconcilePinnedLifecycleAsync();
+        _ = ReconcilePinnedLifecycleAsync(current);
         PublishControllerGuide();
         if (restoreMain && visible && !retired) ReturnFromPinnedRequested?.Invoke();
     }
 
-    private async Task ReconcilePinnedLifecycleAsync()
+    private async Task ReconcilePinnedLifecycleAsync(PinnedSurface current)
     {
-        if (pinned is not { } current) return;
         var failureCurrent = CapturePinnedFailureGuard(current);
         try
         {
@@ -589,6 +595,7 @@ internal sealed partial class OverlayShellPage
             if (projection.Interaction == PinnedInteractionMode.Passive && ReferenceEquals(pinned,current))
                 ExitPinnedInteraction(restoreMain:true);
             current.Presenter!.ApplyPinned(current.Selection!, projection);
+            RefreshDesktopInput(current);
             var appearance = projection.Snapshot.Surface?.Appearance ?? WidgetSurfaceAppearance.Theme;
             if (current.Appearance != appearance) { current.Appearance = appearance; ApplyPinnedAppearance(current); }
         }
@@ -649,11 +656,13 @@ internal sealed partial class OverlayShellPage
         UpdateDiagnostics();
     }
 
-    private async Task SavePinnedAsync(PinnedSurface current, bool required = false,bool opacityOnly=false)
+    private async Task SavePinnedAsync(PinnedSurface current, bool required = false, bool preserveGeometry = false, bool? clickThrough = null)
     {
-        var placement=opacityOnly && pinnedPreferences.Find(current.WidgetId,current.LayoutId) is { } saved
+        var saved = pinnedPreferences.Find(current.WidgetId, current.LayoutId);
+        var placement = preserveGeometry && saved is not null
             ? saved with {OpacityPercent=current.Window.OpacityPercent}
             : PinnedPlacementPolicy.Capture(current.Window.Bounds,current.Monitor,current.Limits,current.LayoutId,current.Window.OpacityPercent);
+        placement = placement with { DesktopInput = !clickThrough ?? saved?.DesktopInput ?? false };
         var next=pinnedPreferences.WithPlacement(current.WidgetId,placement);
         if (required && pinnedStore is null) throw new InvalidOperationException("Pinned placement storage is unavailable.");
         if (pinnedStore is not null)
@@ -663,6 +672,7 @@ internal sealed partial class OverlayShellPage
             { System.Diagnostics.Trace.WriteLine("Pinned placement could not be saved: " + error.GetType().Name); return; }
         }
         pinnedPreferences = next;
+        RefreshPinPointerAdmission();
     }
 
     private async Task RevokePinSelectionAsync(WidgetPinnedSelection selection, WidgetPresentationFrame frame)

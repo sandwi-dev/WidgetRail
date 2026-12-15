@@ -29,6 +29,13 @@ internal sealed partial class OverlayShellPage
         current.Window.ForegroundChanged+=focused=>
         {
             current.HasForeground=focused;
+            if (current.Window.DesktopInput)
+            {
+                if (current.Media is { } media) mediaOwner?.SetCompactInput(media, focused && AllowsDesktopInput(current));
+                if (!focused) current.Presenter?.ResetPressedStyles();
+                _ = ReconcilePinnedLifecycleAsync(current);
+                return;
+            }
             if(focused)
             {
                 ClearBorrowedBrowserFocus(current);

@@ -19,7 +19,7 @@ internal interface IReplayCaptureBackendFactory
 }
 
 internal sealed record ReplayBackendState(CaptureReplayPhase Phase,double BufferedDurationSeconds,long ResidentBytes,
-    long DroppedFrames,CaptureReplayIssue Issue=CaptureReplayIssue.None,bool Ended=false,bool Saving=false);
+    long DroppedFrames,CaptureReplayIssue Issue=CaptureReplayIssue.None,bool Ended=false,bool Saving=false,int NativeError=0);
 
 internal sealed record ReplayBackendSaveResult(int Width,int Height,double ActualDurationSeconds,long ByteLength,
     CaptureMediaProperties Properties);

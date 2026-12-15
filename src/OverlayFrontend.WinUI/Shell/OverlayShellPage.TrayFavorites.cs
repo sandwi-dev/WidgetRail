@@ -303,7 +303,7 @@ internal sealed partial class OverlayShellPage
         {
             if (hiddenShortcut)
             {
-                await ShowReplayNoticeAsync("Open WidgetRail to review permission for this action.", "tray-action", label);
+                await ShowReplayNoticeAsync("Open WidgetRail to review permission for this action.", "tray-action", label, widgetId: provider.Id);
                 return;
             }
             var selection = selectionVersion;

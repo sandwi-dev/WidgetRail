@@ -9,6 +9,42 @@ namespace WidgetRail.OverlayFrontend.WinUI.Validation;
 
 internal sealed partial class PlaynitePerformanceValidationPage
 {
+    private async Task CheckWheelNavigationAsync(ListViewBase view, bool horizontal)
+    {
+        var mode = horizontal ? "Home" : "Library";
+        var scroll = Descendants(view).OfType<ScrollViewer>().First();
+        var stride = view.ItemsPanelRoot is ItemsWrapGrid grid ? grid.MaximumRowsOrColumns : 1;
+        await Until(() => view.ContainerFromIndex(0) is Control { IsEnabled: true, IsLoaded: true });
+        ((Control)view.ContainerFromIndex(0)).Focus(FocusState.Keyboard);
+        await Task.Delay(450, lifetime.Token);
+        using var wheel = new NativeWheelProbe(scroll);
+        double Offset() => horizontal ? scroll.HorizontalOffset : scroll.VerticalOffset;
+        foreach (var delta in new[] { -120, -360, 120, -240, 120 })
+        {
+            var before = Offset();
+            wheel.Send(delta);
+            await Task.Delay(600, lifetime.Token);
+            var offset = Offset();
+            var actual = FocusedIndex(view);
+            navigationOffsets.Add(new { mode, delta, actual, before, offset });
+            if (Math.Sign(offset - before) != -Math.Sign(delta))
+                throw new InvalidOperationException($"{mode} wheel {delta} failed to move from {before} to {offset}");
+            if (actual is > 0) throw new InvalidOperationException($"{mode} wheel moved focus to {actual}");
+        }
+        await Until(() => presenter.SettleScrollFocus());
+        var start = FocusedIndex(view) ?? throw new InvalidOperationException("No visible starting game");
+        presenter.MoveFocus(horizontal ? FocusNavigationDirection.Right : FocusNavigationDirection.Down);
+        await Until(() => FocusedIndex(view) == start + stride);
+        await Task.Delay(400, lifetime.Token);
+        var item = (Control)view.ContainerFromIndex(start + stride);
+        var bounds = item.TransformToVisual(scroll).TransformBounds(new(0, 0, item.ActualWidth, item.ActualHeight));
+        var visible = Presentation.WidgetScrollViewport.ContentBounds(scroll);
+        var distance = Presentation.WidgetScrollViewport.AnchorDistance(
+            new(WidgetRail.WidgetProtocol.FocusAnchorPoint.Center, horizontal ? 50 : 45), visible, bounds, horizontal);
+        if (Offset() > 1 && distance > 3) throw new InvalidOperationException($"{mode} controller drift after wheel {distance}");
+        navigationChecks.Add($"{mode} scrolls freely, reverses and returns to directional alignment");
+    }
+
     private async Task CompareWheelAsync(string mode)
     {
         if (mode is not ("stick" or "wheel-input"))
@@ -31,9 +67,11 @@ internal sealed partial class PlaynitePerformanceValidationPage
             if (mode.StartsWith("wheel", StringComparison.Ordinal))
             {
                 var before = scroll.VerticalOffset;
-                input.Send(-120);
-                await Task.Delay(1000, lifetime.Token);
-                pixelsPerNotch = scroll.VerticalOffset - before;
+                // Measure a fractional wheel packet after native scrolling settles.
+                input.Send(-60);
+                await Until(() => scroll.VerticalOffset > before + 1);
+                await Task.Delay(500, lifetime.Token);
+                pixelsPerNotch = 2 * (scroll.VerticalOffset - before);
                 await File.WriteAllTextAsync(Path.Combine(output, "wheel-admission.json"),
                     JsonSerializer.Serialize(new { mode, pixelsPerNotch, wheelEvents, wheelDelta, position = input.Position }), lifetime.Token);
                 if (pixelsPerNotch < 1) throw new InvalidOperationException("Targeted wheel input did not scroll the native viewport.");
@@ -97,16 +135,19 @@ internal sealed partial class PlaynitePerformanceValidationPage
                 // Outside the timed comparison: wheel ownership must retire
                 // controller settlement without stopping the newly admitted wheel.
                 var before = scroll.VerticalOffset;
-                var focused = FocusedIndex(view);
-                presenter.ScrollBy(0, 400);
-                await Until(() => scroll.VerticalOffset > before + 5);
+                // A sustained run can exhaust even a large fixture. Exercise the
+                // handoff in the direction with room to move at either boundary.
+                var sign = before > scroll.ScrollableHeight / 2 ? -1 : 1;
+                presenter.ScrollBy(0, sign * 400);
+                await Until(() => sign * (scroll.VerticalOffset - before) > 5);
                 var admitted = wheelEvents;
-                input.Send(-120);
+                input.Send(-120 * sign);
                 await Until(() => wheelEvents > admitted);
-                if (!presenter.SettleScrollFocus() || FocusedIndex(view) != focused)
-                    throw new InvalidOperationException("Wheel input inherited controller focus settlement.");
                 await Task.Delay(800, lifetime.Token);
-                if (scroll.VerticalOffset <= before + 10)
+                var focused = FocusedIndex(view);
+                if (focused is null || !presenter.SettleScrollFocus() || FocusedIndex(view) != focused)
+                    throw new InvalidOperationException("Wheel input inherited controller focus settlement.");
+                if (sign * (scroll.VerticalOffset - before) <= 10)
                     throw new InvalidOperationException("Retiring controller ownership cancelled native wheel motion.");
                 navigationChecks.Add("Native wheel takes over controller motion without controller focus settlement");
             }

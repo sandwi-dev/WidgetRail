@@ -523,11 +523,11 @@ class ServiceTests(unittest.TestCase):
         try:
             self.service.handle("prefetch", {"videoId": "M7lc1UVf-VE"})
             self.assertTrue(entered.wait(3))
-            for i in range(50): self.service.handle("prefetch", {"videoId": "other" + str(i)})
+            for i in range(50): self.service.handle("prefetch", {"videoId": f"{i:011d}"})
         finally:
             release.set()
             self.service.prefetch.shutdown(wait=True)
-        self.assertEqual(["M7lc1UVf-VE"], calls)
+        self.assertEqual(["M7lc1UVf-VE", "00000000049"], calls)
 
     def test_resolver_reuses_separate_foreground_and_prefetch_instances(self):
         instances = []
@@ -682,6 +682,42 @@ class ServiceTests(unittest.TestCase):
         with patch.object(music, "make_downloader", side_effect=OSError("helper installation failure")):
             with self.assertRaises(OSError):
                 self.service.resolve({"videoId": "BBBBBBBBBBB"})
+
+    def test_prefetched_audio_serves_the_opening_range_without_a_second_upstream_request(self):
+        import io
+        from unittest.mock import MagicMock
+        args = {"videoId": "AAAAAAAAAAA"}
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 206
+        response.headers = {"Content-Range": "bytes 0-4/5", "Content-Type": "audio/mp4"}
+        response.raw = io.BytesIO(b"audio")
+        with patch.object(music, "make_downloader", return_value=FakeDownloader({})), patch("requests.get", return_value=response) as upstream:
+            self.service.safe_prefetch(args)
+            url = self.service.resolve(args)["url"]
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-"}), timeout=3) as served:
+                self.assertEqual("bytes 0-4/5", served.headers["Content-Range"])
+                self.assertEqual(b"audio", served.read())
+            self.assertEqual(1, upstream.call_count)
+
+    def test_prefetch_discarded_after_disconnect_and_on_invalid_range(self):
+        import io
+        from unittest.mock import MagicMock
+        args = {"videoId": "AAAAAAAAAAA"}
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 206
+        response.headers = {"Content-Range": "bytes 1-5/6"}
+        response.raw = io.BytesIO(b"audio")
+        with patch.object(music, "make_downloader", return_value=FakeDownloader({})), patch("requests.get", return_value=response):
+            self.service.safe_prefetch(args)
+            self.assertIsNone(self.service.audio_prefix)
+            response.headers = {"Content-Range": "bytes 0-4/5"}
+            response.raw = MagicMock()
+            response.raw.read.side_effect = lambda size: (self.service.disconnect({}), b"audio")[1]
+            self.service.safe_prefetch(args)
+            response.raw.read.assert_called_once_with(5)
+            self.assertIsNone(self.service.audio_prefix)
 
     def test_revoked_cached_url_refreshes_once_and_keeps_range_requests(self):
         instances = []

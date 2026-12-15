@@ -7,7 +7,9 @@ internal sealed partial class OverlayShellPage
     private void OpenPinnedAdjustmentToolbar()
     {
         var adjustment=pinnedAdjustment??throw new InvalidOperationException("No pin adjustment is active.");
-        var toolbar=new PinnedAdjustmentToolbar((nint)hostWindow);
+        var pin = adjustment.Surface;
+        var toolbar = new PinnedAdjustmentToolbar((nint)hostWindow, CanInteractWithPin(pin)
+            ? pinnedPreferences.Find(pin.WidgetId, pin.LayoutId)?.DesktopInput != true : null);
         pinAdjustmentToolbar=toolbar;
         bool Current()=>ReferenceEquals(pinAdjustmentToolbar,toolbar)&&ReferenceEquals(pinnedAdjustment,adjustment)&&
             pins.Contains(adjustment.Surface)&&adjustment.Surface.IsCurrent;

@@ -11,31 +11,24 @@ internal sealed partial class WidgetViewPresenter
     {
         RoutedEventHandler focused = (_, _) =>
         {
-            if (scrollGesture is { NativeWheel: true } wheelGesture && !ReferenceEquals(FocusedBinding()?.Element, wheelGesture.Owner.Element))
-                scrollGesture = null;
             RememberFocus(); RefreshScrollFocusOutline(); NotifyControllerGuideChanged();
         };
         Windows.Foundation.TypedEventHandler<UIElement,LosingFocusEventArgs> departing=(_,args)=>ObserveDeferredRevealFocus(args.NewFocusedElement);
         PointerEventHandler pressed = (_, _) => { CancelPassiveScrollFocus(); CancelGroupEntry(); CancelScrollReveal(); scrollGesture=null;directionalScroll=null;RefreshScrollFocusOutline(); };
-        PointerEventHandler wheel = (_, args) =>
-        {
-            CancelPassiveScrollFocus();
-            CancelGroupEntry();
-            CancelScrollReveal();
-            // Retire controller motion without cancelling the wheel already
-            // admitted by WinUI. Retain the same generic scroll ownership so a
-            // page publication cannot replay parked offscreen item focus.
-            if (scrollGesture is { } gesture) gesture.Animated = false;
-            scrollGesture = null;
-            if (args.OriginalSource is DependencyObject origin &&
-                (origin as ScrollViewer ?? NearestScroll(origin)) is { } viewport &&
-                FindBinding(viewport) is { Element: WidgetIndexedCollectionView } owner && owner.Identity.Scope == activeScope)
-                scrollGesture = new(viewport, owner, activeScope) { NativeWheel = true };
-        };
+        PointerEventHandler wheel = (_, args) => TrackWheel(args);
         KeyEventHandler key = (_, args) =>
         {
             if (Input.GamepadKeyBoundary.Owns(this, args)) return;
             if (args.Key == Windows.System.VirtualKey.Tab && scrollGesture is { NativeWheel: true }) scrollGesture = null;
+            if (args.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space &&
+                scrollGesture is { NativeWheel: true } && !HasTransientControl &&
+                FocusManager.GetFocusedElement(XamlRoot) is Control previous and not (TextBox or PasswordBox or RichEditBox))
+            {
+                // A routed key retains its original target even after Focus().
+                // Only let it activate a control that was already visible.
+                if (!SettleScrollFocus() || !ReferenceEquals(previous, FocusManager.GetFocusedElement(XamlRoot)))
+                { args.Handled = true; return; }
+            }
             if (args.Key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down or
                 Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right &&
                 AwaitingDirectionalEntry()) return;
@@ -48,7 +41,16 @@ internal sealed partial class WidgetViewPresenter
         root.ContextRequested += NativeContextRequested;
         root.PreviewKeyDown += NativeContextKeyDown;
         root.GotFocus += focused;
-        root.GettingFocus += OnGettingFocus;
+        // GotFocus is asynchronous and can describe a focus move from before
+        // the current wheel gesture. Retire ownership at the actual transfer.
+        void TrackFocus(UIElement sender, GettingFocusEventArgs args)
+        {
+            OnGettingFocus(sender, args);
+            if (!args.Cancel && scrollGesture is { NativeWheel: true } gesture &&
+                !ReferenceEquals(FindBinding(args.NewFocusedElement)?.Element, gesture.Owner.Element))
+                scrollGesture = null;
+        }
+        root.GettingFocus += TrackFocus;
         root.LosingFocus += departing;
         // Cancel the previous intent before this key starts a new one. Doing
         // this on bubbling KeyDown cancels the collection entry just queued by
@@ -75,7 +77,7 @@ internal sealed partial class WidgetViewPresenter
         return new InputRootLease(() =>
         {
             root.ContextRequested -= NativeContextRequested; root.PreviewKeyDown -= NativeContextKeyDown;
-            root.GotFocus -= focused; root.GettingFocus -= OnGettingFocus; root.LosingFocus-=departing;root.PreviewKeyDown -= key; root.PreviewKeyDown -= DirectionalKeyDown;
+            root.GotFocus -= focused; root.GettingFocus -= TrackFocus; root.LosingFocus-=departing;root.PreviewKeyDown -= key; root.PreviewKeyDown -= DirectionalKeyDown;
             root.KeyDown -= ModalKeyDown;
             root.RemoveHandler(PointerPressedEvent, pressed); root.RemoveHandler(PointerWheelChangedEvent, wheel);
             if (portal)

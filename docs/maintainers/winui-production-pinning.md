@@ -11,9 +11,11 @@ manufactures a main frame to represent the pin.
 Main-widget selection, pin selection and teardown share the shell transition
 semaphore. Widget lifecycle is the union of visible main/pinned ownership: hiding
 the main overlay suspends its native presenter, while a visible pin keeps the
-worker Visible. Pin interaction requires explicit entry, the current selection,
-the same widget incarnation, a visible overlay and native foreground ownership
-of the pin. Passive UI Automation action attempts fail the admission callback.
+worker Visible. Opening a pin from the overlay requires explicit entry. With
+the overlay closed, an interactive layout can opt into native mouse and keyboard
+input through the user's saved placement preference. Dispatch still checks
+native foreground ownership, the current selection, widget incarnation and
+displayed action binding. Passive UI Automation attempts fail admission.
 
 The existing controller stream routes to the selected input surface. View enters
 or leaves the sole pin. With several pins, View from main opens a named chooser.
@@ -23,7 +25,12 @@ another controller reader. Main-window deactivation is not pin deactivation:
 transferring focus between the two HWNDs must not cancel entry. The pin's own
 activation event relinquishes interaction when its native focus is lost.
 
-Closing/hiding the main overlay ends pin interaction and leaves the pin passive.
+Closing the overlay ends controller interaction. After the exit animation,
+`RefreshPinPointerAdmission` enables direct input only for current, visible,
+opted-in interactive layouts. The host does not call `Activate` on their behalf.
+Native focus can move on click. Reopening revokes desktop input before the
+usual first-click activation and adjustment paths resume. Desktop input never
+selects a controller destination or installs a keyboard hook.
 WinUI retains logical focus independently in each window's XamlRoot. A weak,
 root-scoped presentation policy suppresses focused/pressed computed states and
 native focus visuals whenever the pin lacks interaction or native foreground.
@@ -40,9 +47,12 @@ replacement and failed pin publications retire the corresponding surface.
 
 `winui-pinned-state.json` belongs to the explicit settings profile. It records
 bounded placement entries: logical dimensions, monitor identity, relative
-work-area position and opacity. `PinnedPreferences` contains only a version and
-placement dictionary, not a selected widget/layout. Creating a new pin can reuse
-its placement; starting WidgetRail does not recreate a pin.
+work-area position, opacity and `DesktopInput`. Missing or false means
+click-through. Save commits this switch with the other adjustments. A
+switch-only save keeps the preferred monitor and geometry. The shell separately records opted-in layouts marked `IndependentSelection`
+and `RestoreWhenAvailable`. It checks installed identity and a current layout
+declaration before reopening a remembered pin. See [user-facing pin behavior](../users/pinning.md)
+and [pinned layout contracts](../reference/pinned-layouts.md).
 
 If the preferred rectangle is occupied, opening chooses the nearest available
 placement on that monitor. Automatic displacement preserves the saved geometry.
@@ -69,28 +79,21 @@ the tray. The tray offers Replace pin first for an eligible different widget,
 followed by Unpin, Adjust pin and Interact. Multiple authored
 layouts use the chooser; cancellation and stale selections preserve the old pin.
 
-## Historical validation checkpoints
+## Desktop input coverage
 
-`Test-WinUiProductionPin.ps1` drives the actual shell menu and peer window using
-an isolated bundled Now Playing workspace. It covers creation, native focus
-transfer, returning to main, unpin and main-hide retention, without invoking media
-playback. Presenter-specific control/action coverage is separate in
-`Test-WinUiPinnedWidget.ps1`; click-through/opacity checks are in
-`Test-WinUiPinnedWindow.ps1`.
+| Surface | Host behavior |
+| --- | --- |
+| Native controls in Spotify, YouTube Music, Discord voice, Media Sessions, SDK Gallery and media templates | Use the presenter's existing pinned action and slider dispatch. |
+| Browser, full widget, webapp and pop-out | The current browser slot receives input. Its document and profile stay attached. |
+| YouTube and the embedded media sample | The existing compact player handles transport commands from the foreground pin. |
+| Discord screen shares and participants, Playnite achievement progress, passive SDK Gallery readout | Always click-through. The toolbar omits the switch. |
+| Notifications and adjustment tools | Separate host windows. No saved desktop input mode. |
 
-The initial coordinator checkpoint below predates media transfer, placement
-controls and the removal of cross-restart pin restoration. Its passive-restore
-result does not describe the current contract. At that checkpoint: Compact media
-transfer, opacity controls and
-per-pin display-specific appearance resolution remain. Full-widget pinning is
-not offered for an embedded-media session until its transfer ownership exists.
-Physical Guide/controller/mixed-monitor acceptance remains separate from UIA.
-
-Recorded checkpoint: analyzer build clean, 40 shell tests, five production native
-checks plus a fresh-process passive-restore check. The native peer window
-regression passes all 14 checks after the scale/appearance/accessibility wrapper
-changes. Screenshots were inspected. Evidence:
-`artifacts/winui-pinned-production/native-03` and `window-regression`.
+The `--validate-desktop-pin` fixture exercises SDK Gallery in a dedicated
+profile. Add `--desktop-browser-input` with Browser as the initial widget for
+a local WebView page. The embedded media fixture supports
+`--embedded-sample-pin-only --desktop-media-input` to test transport commands
+without contacting a streaming service.
 
 ## Controller placement adjustment
 
@@ -134,21 +137,6 @@ The toolbar and notification windows also use the native peer placement helper.
 They get the position-only move optimization, while snap and stick travel
 apply only to an active pin adjustment.
 
-The isolated Performance Monitor run on November 22, 2026 verified all six
-snap positions, save and cancel. Full stick travel covered 2,160 physical
-pixels in 860 ms over 46 distinct window positions using normalized controller
-samples. The shell suite passed 418 tests. Native evidence is in
-`E:/WidgetRail/interaction-plan/pin-travel/final-result.json`.
-
-The recorded `--validate-pinned-placement=<path>` probe required `--shell-no-controller`
-and an isolated profile with a saved pin. Its startup-pin
-assumption predates the session-only policy and is not a current launch recipe.
-That probe exercised the real coordinator, native bounds, Save/Cancel, profile
-persistence, same selection, passive input, subsequent rail navigation and hide
-cancellation, then restored the original placement. Consult the
-specialized-surfaces progress document for those historical results and the
-subsequent removal of startup-pin restoration.
-
 ## Independent display appearance (2026-09-30)
 
 Ordinary and compact-media pins resolve saved interface/text scale from their own
@@ -164,11 +152,3 @@ Changing one window's text size cannot overwrite the other's. Native controls ke
 their identities and scope subscriptions are released on unload/disposal. The
 existing placement policy still separates interface zoom from monitor pixel DPI;
 temporary reconciliation does not persist geometry without an explicit user edit.
-
-Production pin41, native styles460, embedded media130 and actual local sample33
-checks pass. Sample includes fullscreen/compact browser transfer, playback continuity,
-input return, adjustment, opacity and unpin; captured pin/media images were inspected.
-Evidence: `artifacts/winui-shell/pin-display-20260930/`. Independent monitor IDs/scales
-are synthetic within the native tests; physical mixed-monitor acceptance is pending.
-This supersedes the early checkpoint's missing compact-media/opacity/display-scale
-items; it does not claim physical Guide/mixed-DPI or real-provider acceptance.

@@ -300,9 +300,6 @@ process audio. Use `tools/DiscordWebViewPrototype/Measure-WebCapture.ps1` for bo
 motion/static runs and CPU, private memory and optional per-process GPU counters.
 The GPU measurement excludes work attributed to DWM/system processes.
 
-The user accepted the merged behavior for continued use on 2026-10-28 and will
-report issues as they use it. This does not establish exhaustive audio-device,
-controller, game or sustained-frame-rate coverage. Motion quality/FPS limitations
-remain documented. The accepted main baseline is being packaged for local
-installers; higher-bitrate/codec experiments and the cancelled desktop-client
-adapter are excluded. See the [verification record](../../docs/discord-webview-prototype-plan.md).
+Use [Discord setup and limitations](../../docs/users/discord.md) for the current
+provider requirements. Local capture probes do not establish end-to-end stream
+quality under game load or compatibility with a particular account or device.

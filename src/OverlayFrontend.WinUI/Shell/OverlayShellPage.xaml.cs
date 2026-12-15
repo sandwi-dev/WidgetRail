@@ -589,6 +589,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         DismissRadialWhileHidden();
         if (!retainingExitPresentation) return;
         retainingExitPresentation = false;
+        RefreshPinPointerAdmission();
         CloseUtilityPanel(cancelSwitch: false);
         if (retired || visible) return;
         openingIndicator?.Clear();

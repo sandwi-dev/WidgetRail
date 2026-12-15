@@ -168,6 +168,9 @@ internal sealed partial class WidgetViewPresenter
         return hints;
     }
     internal static IReadOnlyList<ControllerGuideHint> CaptureKeyboardGuide(WidgetTextEntryDialog keyboard) =>
+        keyboard.IsCompact ? (ControllerGuideHint[])[new(ControllerPrompt.A, "Show keyboard", ControllerButton.A),
+            new(ControllerPrompt.RightTrigger, keyboard.CommitLabel, ControllerButton.RightTrigger),
+            new(ControllerPrompt.B, keyboard.DismissLabel, ControllerButton.B)] :
         (ControllerGuideHint[])[new(ControllerPrompt.LeftStickMove, "Navigate"),
                 new(ControllerPrompt.A, keyboard.SuggestionsFocused ? "Use suggestion" : "Type (hold to repeat)", ControllerButton.A),
                 .. (keyboard.CanAcceptFirstSuggestion ? (ControllerGuideHint[])[new(ControllerPrompt.LeftStickPress,

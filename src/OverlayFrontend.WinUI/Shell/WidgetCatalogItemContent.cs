@@ -99,11 +99,7 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
             icon = new() { Width = IconSize, Height = IconSize, FontSize = IconSize };
             panel.Children.Insert(0, icon);
         }
-        var asset = captured.IconAssets.FirstOrDefault(candidate => candidate.AssetId == captured.PackageIcon?.AssetId);
-        var generation = $"{captured.Id}|{captured.InstanceId}|{captured.RuntimeGeneration}|{captured.PresentationGeneration}|{captured.PackageContentDigest}|{asset?.SourceSha256}|{asset?.NormalizedSha256}";
-        icon.Update(new() { Id = "catalog.icon", Kind = ViewNodeKind.Icon, Glyph = captured.Icon,
-            PackageIcon = captured.PackageIcon, AccessibilityLabel = captured.Name },
-            (reference, token) => resolve(captured, reference.AssetId, token), generation, null);
+        icon.UpdateCatalogIcon(captured, resolve);
         ApplyWebAppIcon?.Invoke(icon, captured);
     }
 
@@ -132,4 +128,18 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     }
 
     public void Dispose() { if (disposed) return; disposed = true; ReleaseIcon(); DetachSelection(); item = null; }
+}
+
+internal static class CatalogIconPresentation
+{
+    // An unmounted banner can measure the semantic glyph without requesting package assets.
+    internal static void UpdateCatalogIcon(this WidgetPackageIconView icon, BridgeWidgetDescriptor captured,
+        Func<BridgeWidgetDescriptor, string, CancellationToken, Task<WidgetPresentationPackageIcon>>? resolve)
+    {
+        var asset = captured.IconAssets.FirstOrDefault(candidate => candidate.AssetId == captured.PackageIcon?.AssetId);
+        var generation = $"{captured.Id}|{captured.InstanceId}|{captured.RuntimeGeneration}|{captured.PresentationGeneration}|{captured.PackageContentDigest}|{asset?.SourceSha256}|{asset?.NormalizedSha256}";
+        icon.Update(new() { Id = "catalog.icon", Kind = ViewNodeKind.Icon, Glyph = captured.Icon,
+            PackageIcon = resolve is null ? null : captured.PackageIcon, AccessibilityLabel = captured.Name },
+            resolve is null ? null : (reference, token) => resolve(captured, reference.AssetId, token), generation, null);
+    }
 }

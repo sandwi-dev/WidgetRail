@@ -36,7 +36,11 @@ internal sealed partial class TextEntryValidationPage
             var shown = dialog.ShowKeyboardAsync(presenter);
             try
             {
-                await Ready(() => dialog.IsLoaded && dialog.InitialFocusForValidation);
+                try { await Ready(() => dialog.IsLoaded && dialog.InitialFocusForValidation); }
+                catch (TimeoutException error)
+                {
+                    throw new InvalidOperationException($"Enter test opening failed: live={live}, loaded={dialog.IsLoaded}, focus={FocusedId}, status={shown.Status}", error);
+                }
                 Check(dialog.HandleKeyboardKey(Windows.System.VirtualKey.Enter, shift: true),
                     (live ? "Live" : "Buffered") + " multiline Shift+Enter inserts a newline from a virtual key");
                 await dialog.WaitForLiveInputAsync();

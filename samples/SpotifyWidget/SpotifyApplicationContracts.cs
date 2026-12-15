@@ -100,6 +100,8 @@ public sealed record SpotifyPlaybackSummary(
     SpotifyPlaybackDisallowedActions DisallowedActions,
     string Attribution)
 {
+    public int? VolumePercent { get; init; }
+    public bool LocalVolume { get; init; }
     public string? DeviceId { get; init; }
 }
 
@@ -112,6 +114,7 @@ public enum SpotifyPlaybackOperation
     Seek,
     SetRepeat,
     SetShuffle,
+    SetVolume,
 }
 
 public sealed record SpotifyPlaybackCommand(
@@ -120,6 +123,7 @@ public sealed record SpotifyPlaybackCommand(
     SpotifyRepeatState? RepeatState = null,
     bool? Enabled = null)
 {
+    public int? VolumePercent { get; init; }
     public string? DeviceId { get; init; }
     public string? ExpectedAccount { get; init; }
 }

@@ -16,6 +16,21 @@ internal static class WidgetGlyphs
     private static readonly FontFamily Guide = new("ms-appx:///Assets/Fonts/guide.ttf#WidgetRail Controller Guide");
     private static readonly FontFamily SystemIcons = new("Segoe Fluent Icons");
 
+    private const int LeftChevron = 0xE76B;
+    private const int RightChevron = 0xE76C;
+
+    // History buttons share the same compact chevrons as widget fallbacks.
+    // Keep the native SymbolIcon width so hover, focus and touch targets stay put.
+    internal static IconElement ToolbarIcon(Symbol symbol, double size = 16) =>
+        symbol is Symbol.Back or Symbol.Forward
+            ? new FontIcon
+            {
+                FontFamily = SystemIcons, FontSize = size, Width = Math.Max(20, size),
+                Glyph = char.ConvertFromUtf32(symbol == Symbol.Back ? LeftChevron : RightChevron),
+                IsHitTestVisible = false, MirroredWhenRightToLeft = false,
+            }
+            : new SymbolIcon(symbol);
+
     // Same existing, licensed assets and character mapping as ControllerPrompt.h.
     internal static void Apply(FontIcon icon, ViewNode node, bool playStation)
     {
@@ -44,15 +59,15 @@ internal static class WidgetGlyphs
                 WidgetGlyph.Connection => (int)Symbol.Link, WidgetGlyph.Volume => (int)Symbol.Volume,
                 WidgetGlyph.Muted => (int)Symbol.Mute, WidgetGlyph.Microphone => (int)Symbol.Microphone,
                 WidgetGlyph.Wifi => 0xE701, WidgetGlyph.Ethernet => 0xE839,
-                WidgetGlyph.Rewind => (int)Symbol.Back, WidgetGlyph.FastForward => (int)Symbol.Forward,
+                WidgetGlyph.Rewind => 0xEB9E, WidgetGlyph.FastForward => 0xEB9D,
                 WidgetGlyph.Fullscreen => (int)Symbol.FullScreen,
-                WidgetGlyph.Back => (int)Symbol.Back, WidgetGlyph.Forward => (int)Symbol.Forward,
+                WidgetGlyph.Back or WidgetGlyph.ChevronLeft => LeftChevron,
+                WidgetGlyph.Forward or WidgetGlyph.ChevronRight => RightChevron,
                 WidgetGlyph.Share => (int)Symbol.Share, WidgetGlyph.Favorite => 0xE734, WidgetGlyph.FavoriteFilled => 0xE735,
                 WidgetGlyph.Edit => (int)Symbol.Edit, WidgetGlyph.Delete => (int)Symbol.Delete,
                 WidgetGlyph.Save => (int)Symbol.Save, WidgetGlyph.Folder => 0xE8B7,
                 WidgetGlyph.Open => (int)Symbol.OpenFile, WidgetGlyph.Attach => (int)Symbol.Attach,
                 WidgetGlyph.Send => (int)Symbol.Send, WidgetGlyph.Close => (int)Symbol.Cancel,
-                WidgetGlyph.ChevronLeft => 0xE76B, WidgetGlyph.ChevronRight => 0xE76C,
                 _ => throw new ArgumentOutOfRangeException(nameof(node)),
             });
             AutomationProperties.SetName(icon, node.AccessibilityLabel ?? glyph.ToString());

@@ -6,6 +6,7 @@ namespace WidgetRail.FirstPartyWidgets.CaptureLibrary;
 
 public sealed partial class CaptureLibraryWidget
 {
+    private readonly WidgetResource<ReplayInterruptionSummary> replayInterruption;
     private const string ReplayOperation="capture-library.replay.command";
     private void WatchReplay()=>Operations.RunLatest("capture-library.replay.watch",async context=>
     {
@@ -32,6 +33,9 @@ public sealed partial class CaptureLibraryWidget
     {
         var change = model.Update(state=>state.Replay is {} current&&current.Revision>status.Revision?state:
             state with{Replay=status,ReplaySavedSeconds=state.Replay?.SessionId==status.SessionId?state.ReplaySavedSeconds:null});
+        if (change.Current.Settings && change.Current.ExpandedSettings.HasFlag(SettingsSection.Replay) &&
+            (change.Current.Replay?.Phase != change.Previous.Replay?.Phase || change.Current.Replay?.SessionId != change.Previous.Replay?.SessionId))
+            replayInterruption.EnsureLoaded(forceRefresh: true);
         if (showApprovals && change.Current.Replay?.SettingsRevision is { } revision && revision != change.Previous.Replay?.SettingsRevision)
             approvedApplications.EnsureLoaded(revision);
     }
@@ -205,11 +209,35 @@ public sealed partial class CaptureLibraryWidget
         if(!state.Settings && state.ReplayNotice is {} notice)content.Add(UI.Text(notice,"capture-library.replay.notice").Classes("capture-help","capture-replay-warning"));
         return UI.Stack("capture-library.replay.panel",content.ToArray()).Classes("capture-replay-deck");
     }
+    private static string InterruptionLabel(ReplayInterruption last)
+    {
+        var reason = last.PowerChange ? "Windows changed power state" : last.Issue switch
+        {
+            CaptureReplayIssue.TargetUnavailable => "The application window closed or became unavailable",
+            CaptureReplayIssue.HardwareEncoderUnavailable => "The hardware encoder became unavailable",
+            CaptureReplayIssue.KeyframesUnavailable => "The encoder stopped providing keyframes",
+            CaptureReplayIssue.OutputOrderUnsupported => "The encoder returned frames in an unsupported order",
+            CaptureReplayIssue.HostUnavailable => "The recording service became unavailable",
+            CaptureReplayIssue.AudioUnavailable => "Application audio became unavailable",
+            CaptureReplayIssue.StorageUnavailable => "Storage was unavailable",
+            CaptureReplayIssue.ConfigurationUnavailable => "The recording settings were unsupported",
+            CaptureReplayIssue.PermissionRevoked => "Recording permission was removed",
+            CaptureReplayIssue.FeatureRemoved => "The recording widget became unavailable",
+            CaptureReplayIssue.SettingsChanged => "Recording settings changed",
+            CaptureReplayIssue.Cancelled => "Recording was cancelled",
+            _ => "The recorder stopped without reporting a cause",
+        };
+        return $"Last interruption · {last.OccurredAt.ToLocalTime():g} · {reason}." +
+            (last.AutomaticRestartBlocked ? " Automatic restart was blocked." : "");
+    }
+
     private IReadOnlyList<WidgetElement> ReplaySettings(State state)
     {
         var items=new List<WidgetElement>{ReplayToolbar(state)};
         if(state.Replay is {} status)
         {
+            if (replayInterruption.Snapshot.Value?.Last is { } last)
+                items.Add(UI.Text(InterruptionLabel(last), "capture-library.replay.last-interruption").Classes("capture-help"));
             var settings=status.Settings;var locked=Operations.IsBusy(ReplayOperation)||ReplaySettingsLocked(status);
             var busy=locked||CurrentRecordingDraft(true,state) is not null;
             if(status.Resolved is {} resolved)

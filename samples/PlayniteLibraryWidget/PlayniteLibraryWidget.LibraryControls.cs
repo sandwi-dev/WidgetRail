@@ -5,25 +5,42 @@ namespace WidgetRail.Samples.PlayniteLibrary;
 
 public sealed partial class PlayniteLibraryWidget
 {
-    private PlayniteLibraryPrivateState? suggestionOwner;
-    private string suggestionSource = "playnite.games.initial";
-    private TextSuggestion[] gameSuggestions = [];
+    private GameSuggestionSource? gameSuggestions;
+
+    private sealed class GameSuggestionSource(
+        IReadOnlyList<(string Id, string Name)> titles,
+        IReadOnlyList<string> hiddenIds,
+        IReadOnlyList<PlayniteLibraryTitleOverride> overrides)
+    {
+        private TextSuggestionCatalog? catalog;
+        internal string Key { get; } = "playnite.games." + Guid.NewGuid().ToString("N");
+        internal TextSuggestionCatalog Catalog => LazyInitializer.EnsureInitialized(ref catalog, Build);
+
+        internal bool Matches(PlayniteLibraryAuthorityProjection authority, PlayniteLibraryPrivateState organization) =>
+            ReferenceEquals(titles, authority.GameTitles) &&
+            (ReferenceEquals(hiddenIds, authority.HiddenGameIds) || hiddenIds.SequenceEqual(authority.HiddenGameIds)) &&
+            (ReferenceEquals(overrides, organization.TitleOverrides) || overrides.SequenceEqual(organization.TitleOverrides));
+
+        private TextSuggestionCatalog Build()
+        {
+            var hidden = hiddenIds.ToHashSet(StringComparer.Ordinal);
+            var renamed = overrides.ToDictionary(item => item.SavedId, item => item.Title, StringComparer.Ordinal);
+            const int limit = WidgetAppLibraryQuery.MaximumSearchTextLength;
+            var entries = titles.Where(game => !hidden.Contains(game.Id))
+                .Select(game => (game.Id, Title: PlayniteLibraryOrganizationPolicy.BoundedDisplay(
+                    renamed.GetValueOrDefault(game.Id, game.Name), limit)))
+                .DistinctBy(game => game.Title, StringComparer.OrdinalIgnoreCase)
+                .Select(game => new TextSuggestion(PlayniteLibraryIdentity.Key(game.Id).Value, game.Title, game.Title))
+                .Where(item => TextSuggestionContract.IsValid(new([item]), 1, limit));
+            return new(entries, TextSuggestionMatchField.Value);
+        }
+    }
 
     private string PrepareGameSuggestions()
     {
-        if (ReferenceEquals(suggestionOwner, _organization)) return suggestionSource;
-        suggestionOwner = _organization;
-        var hidden = _organization.ExcludedSavedIds.ToHashSet(StringComparer.Ordinal);
-        gameSuggestions = PlayniteLibraryTitlePolicy.Project(_organization).Items
-            .Where(game => !hidden.Contains(game.SavedId) && !string.IsNullOrWhiteSpace(game.DisplayName))
-            .DistinctBy(game => game.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(game => game.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .Take(PlayniteLibraryPrivateState.MaximumItems)
-            .Select(game => new TextSuggestion(PlayniteLibraryIdentity.Key(game.SavedId).Value,
-                game.DisplayName,
-                game.DisplayName)).ToArray();
-        suggestionSource = "playnite.games." + Guid.NewGuid().ToString("N");
-        return suggestionSource;
+        if (gameSuggestions?.Matches(_presentationAuthority, _organization) != true)
+            gameSuggestions = new(_presentationAuthority.GameTitles, _presentationAuthority.HiddenGameIds, _organization.TitleOverrides);
+        return gameSuggestions.Key;
     }
 
     public override ValueTask<TextSuggestionResult> OnSuggestTextAsync(TextSuggestionQuery query, CancellationToken cancellationToken)
@@ -32,32 +49,24 @@ public sealed partial class PlayniteLibraryWidget
         if (query.FieldId == GameSearchField) return SuggestCaptureGames(query, cancellationToken);
         if (query.FieldId == Hub + ".search") return SuggestHubGames(query, cancellationToken);
         if (query.FieldId == PlayniteAchievementBrowse.SearchId) return SuggestAchievements(query, cancellationToken);
-        TextSuggestion[] catalog;
+        bool Current(GameSuggestionSource source) =>
+            LifecycleState == WidgetLifecycleState.Interactive && _navigation.Value.Route == PlayniteLibraryRoute.Browse &&
+            _model.Value.DetailsItem is null && _model.Value.FilterDraft is null &&
+            query.FieldId == "playnite-library.search" && query.SourceKey == source.Key &&
+            ReferenceEquals(source, gameSuggestions) && source.Matches(_presentationAuthority, _organization);
+
+        GameSuggestionSource source;
         lock (_gate)
         {
-            if (LifecycleState != WidgetLifecycleState.Interactive || _navigation.Value.Route != PlayniteLibraryRoute.Browse ||
-                _model.Value.DetailsItem is not null || _model.Value.FilterDraft is not null ||
-                query.FieldId != "playnite-library.search" || query.SourceKey != suggestionSource)
+            if (gameSuggestions is not { } active || !Current(active))
                 return ValueTask.FromResult(TextSuggestionResult.NotAvailable);
-            catalog = gameSuggestions;
+            source = active;
         }
-        var text = query.Text.Trim();
-        if (text.Length == 0) return ValueTask.FromResult(TextSuggestionResult.Empty);
-        var matches = new List<TextSuggestion>(Math.Clamp(query.MaximumResults, 1, TextSuggestionContract.MaximumResults));
-        var limit = Math.Clamp(query.MaximumResults, 1, TextSuggestionContract.MaximumResults);
-        for (var pass = 0; pass < 2 && matches.Count < limit; ++pass)
-            foreach (var game in catalog)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (game.Value.Length > query.MaximumValueLength) continue;
-                var prefix = game.Value.StartsWith(text, StringComparison.OrdinalIgnoreCase);
-                if (pass == 0 ? !prefix : prefix || !game.Value.Contains(text, StringComparison.OrdinalIgnoreCase)) continue;
-                matches.Add(game);
-                if (matches.Count >= limit) break;
-            }
+
+        var result = string.IsNullOrWhiteSpace(query.Text) ? TextSuggestionResult.Empty :
+            source.Catalog.Search(query, cancellationToken);
         lock (_gate)
-            return ValueTask.FromResult(query.SourceKey == suggestionSource && ReferenceEquals(catalog, gameSuggestions)
-                ? new TextSuggestionResult(matches.ToArray()) : TextSuggestionResult.NotAvailable);
+            return ValueTask.FromResult(Current(source) ? result : TextSuggestionResult.NotAvailable);
     }
 
     private bool TryHandleLibraryControls(WidgetActionEvent action)

@@ -20,6 +20,7 @@ process architecture to use WidgetRail or write your first widget.
 | Banners and pending updates | [Notifications](users/notifications.md) |
 | Add browser capabilities per profile | [Browser extensions](users/extensions.md) |
 | Accounts, keys and companions | [Integration setup and recovery](users/integrations.md) |
+| Screenshots, clips and replays | [Capture Library](reference/capture-library.md) |
 | Voice chat, screen sharing and Discord pins | [Discord setup and limitations](users/discord.md) |
 | What survives hiding, stopping or removal | [Lifecycle and saved data](users/lifecycle.md) |
 
@@ -41,12 +42,14 @@ Start with [Your first widget](developers/widget-quickstart.md). Then follow the
 | [Navigation and scrolling](developers/navigation.md) | Focus IDs, shortcuts, routes, and paged collections |
 | [Styling and themes](developers/styling.md) | How your widget fits the user's theme |
 | [Loading data and lifecycle](developers/data-and-lifecycle.md) | When to fetch, refresh, and stop background work |
+| [Tray quick actions](developers/tray-quick-actions.md) | Offer commands, acknowledge input and report completion |
 | [Media and pinned layouts](developers/media-and-pinning.md) | Videos, compact views, and live window previews |
 | [Package and share](developers/publishing-and-installation.md) | How to distribute a widget for manual installation |
 
 Explore [SDK Gallery](../samples/SdkGalleryWidget/README.md),
 [Playnite](../samples/PlayniteLibraryWidget/README.md),
-[Spotify](../samples/SpotifyWidget/README.md), and
+[Spotify](../samples/SpotifyWidget/README.md),
+[YouTube Music](../samples/YtMusicWidget/README.md), and
 [YouTube](../samples/YouTubeWidget/README.md) for complete examples.
 
 ## Look something up

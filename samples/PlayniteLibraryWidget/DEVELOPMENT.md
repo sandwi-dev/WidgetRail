@@ -90,6 +90,13 @@ last, only after complete query membership is known. Browse displays its exact
 logical query count. Neither page builds a full poster tree: the native frontend
 requests bounded random-access ranges and owns realization, scrolling and focus.
 
+Library search suggestions use the full catalog of game IDs and names before
+filtering. The widget excludes hidden IDs, applies title overrides, and builds
+the SDK `TextSuggestionCatalog` on first use. Changing the displayed results
+does not narrow suggestions. Replacing the catalog, changing visibility or
+renaming games retires the old source. Typing requires no Bridge reads or
+poster realization.
+
 Actions and artwork capture the exact item and query owner. Same-membership content
 updates preserve logical focus identity; a semantic query or membership/order change
 publishes a new query generation. Home refreshes once on activation and return from
@@ -138,7 +145,7 @@ The journal carries plugin/target identity; interrupted work must recover first.
 Rollback restores our files/settings while preserving unrelated settings changed
 after startup. Original Bridge files/auth/disabled-state are outside that transaction.
 See [setup decisions](SETUP-DECISIONS.md) and the
-[API and validation plan](../../docs/playnite-local-integration-plan.md).
+[integration contract](../../docs/reference/playnite-library.md).
 
 ## Data and authority
 

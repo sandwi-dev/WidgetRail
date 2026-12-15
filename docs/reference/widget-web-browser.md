@@ -206,7 +206,8 @@ their commit/cancel semantics and share keys, focus, repeat, theming and input l
 Windows-owned file pickers and WebView-native screen sharing retain their own
 presentation paths.
 
-Dialogs and the controller keyboard remain available inside an interactive pin.
+While the overlay is open, dialogs and the controller keyboard remain available
+inside an interactive pin.
 View dismisses the pin's host choice dialog and leaves pin interaction; B dismisses
 the dialog while staying in the pin. Losing pin interaction or hiding the overlay
 also dismisses its transient framework UI, so a passive pin cannot retain a
@@ -341,7 +342,8 @@ Hidden browser pages and visible, non-interactive browser pins request WebView2'
 also covers hosted pop-outs, provider documents and sealed embedded media. Entering a pin restores Normal
 synchronously when input is enabled; returning a page to the main/expanded
 presentation also restores Normal. Closing the overlay leaves a passive pin
-eligible for Low. Quick switches cancel the delayed reduction, and repeated
+eligible for Low. A browser pin with [click-through turned off](../users/pinning.md#use-a-pin-with-the-overlay-closed)
+accepts desktop input and keeps the same page at Normal. Quick switches cancel the delayed reduction, and repeated
 placement updates do not restart its deadline. The delay is defined in
 `HostedWebViewMemoryPolicy.IdleDelay`.
 

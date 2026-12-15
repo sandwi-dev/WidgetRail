@@ -32,8 +32,14 @@ internal sealed partial class WidgetIndexedCollectionView
         var horizontal = axis == ScrollAxis.Horizontal;
         var previous = horizontal ? args.PreviousSize.Width : args.PreviousSize.Height;
         var next = horizontal ? args.NewSize.Width : args.NewSize.Height;
-        if ((next >= previous - 0.5 && lastDirectionalAnchor is null) || viewportRevealQueued || disposed ||
+        QueueFocusAlignment(shrinking: next < previous - .5);
+    }
+
+    private void QueueFocusAlignment(bool shrinking)
+    {
+        if ((!shrinking && lastDirectionalAnchor is null) || viewportRevealQueued || disposed ||
             pendingIndex is not null || FocusedIndex() is not { } index) return;
+        var horizontal = axis == ScrollAxis.Horizontal;
         var capturedView = view;
         var capturedSource = source;
         viewportRevealQueued = true;
@@ -48,7 +54,7 @@ internal sealed partial class WidgetIndexedCollectionView
                 view?.ContainerFromIndex(index) is not FrameworkElement item || FindNativeScroll(view) is not { } scroll) return;
             var anchor = lastDirectionalAnchor is { } remembered && remembered.Index == index && MatchesQuery(remembered) &&
                 ReferenceEquals(RetainedFocusTarget(remembered), item) ? source?.Declaration.DirectionalAnchor : null;
-            if (anchor is null && next >= previous - .5) return;
+            if (anchor is null && !shrinking) return;
             var bounds = anchor is null ? item.TransformToVisual(scroll).TransformBounds(new(0, 0, item.ActualWidth, item.ActualHeight))
                 : LayoutBoundsInScroll(item, scroll);
             var visible = WidgetScrollViewport.ContentBounds(scroll);
@@ -270,12 +276,21 @@ internal sealed partial class WidgetIndexedCollectionView
         CancelEntry();
         var current = pendingIndex ?? FocusedIndex();
         if (current is null) return false;
+        var handled = TryStep(current.Value, direction, out var next);
+        if (next != current) NavigateTo(next, direction);
+        return handled;
+    }
+
+    private bool TryStep(int index, FocusNavigationDirection direction, out int next)
+    {
+        next = index;
+        if (view is null || source is null || index < 0 || index >= view.Items.Count) return false;
         var grid = view.ItemsPanelRoot as ItemsWrapGrid;
         var columns = grid is null ? 1 : Math.Max(1, grid.MaximumRowsOrColumns);
         int target;
         if (groups is not null)
         {
-            if (GroupedTarget(current.Value, direction, columns) is not { } groupedTarget)
+            if (GroupedTarget(index, direction, columns) is not { } groupedTarget)
                 return pendingIndex is not null && direction is FocusNavigationDirection.Up or FocusNavigationDirection.Down;
             target = groupedTarget;
         }
@@ -285,13 +300,13 @@ internal sealed partial class WidgetIndexedCollectionView
             {
                 FocusNavigationDirection.Up when axis != ScrollAxis.Horizontal => -columns,
                 FocusNavigationDirection.Down when axis != ScrollAxis.Horizontal => columns,
-                FocusNavigationDirection.Left when axis == ScrollAxis.Horizontal || grid is not null && current % columns > 0 => -1,
-                FocusNavigationDirection.Right when axis == ScrollAxis.Horizontal || grid is not null && current % columns < columns - 1 => 1,
+                FocusNavigationDirection.Left when axis == ScrollAxis.Horizontal || grid is not null && index % columns > 0 => -1,
+                FocusNavigationDirection.Right when axis == ScrollAxis.Horizontal || grid is not null && index % columns < columns - 1 => 1,
                 _ => 0,
             };
             if (delta == 0) return false;
-            target = current.Value + delta;
-            if (target >= view.Items.Count && delta > 1 && current.Value / columns < (view.Items.Count - 1) / columns) target = view.Items.Count - 1;
+            target = index + delta;
+            if (target >= view.Items.Count && delta > 1 && index / columns < (view.Items.Count - 1) / columns) target = view.Items.Count - 1;
             if (target >= view.Items.Count && !source.ContinuationPaused && !source.ContinuationFailed && source.Declaration.IndexedCollection?.Discovery is
                 { HasMore: true, Status: DiscoveredCollectionStatus.Ready or DiscoveredCollectionStatus.Loading })
             {
@@ -305,12 +320,17 @@ internal sealed partial class WidgetIndexedCollectionView
             if (target < 0 || target >= view.Items.Count)
                 return RequestAdjacentBoundary(target<0?IndexedCollectionBoundary.Before:IndexedCollectionBoundary.After) || pendingIndex is not null;
         }
+        next = target;
+        return true;
+    }
+
+    private void NavigateTo(int target, FocusNavigationDirection direction)
+    {
         pendingIndex = target;
         revealPendingOffset = null;
         RetainHeldNavigationTarget(target);
         pendingDirection = direction;
         QueueNavigation();
-        return true;
     }
 
     internal bool HandleEndpointKey(KeyRoutedEventArgs args)
@@ -524,7 +544,7 @@ internal sealed partial class WidgetIndexedCollectionView
                         ? 0 : viewportEnd - viewportStart - (itemEnd - itemStart);
                 var memory = new IndexedViewportMemento(new(source.ActiveScope, source.Declaration.Id, ViewNodeKind.IndexedCollection, ""),
                     query.SourceId, query.QueryGeneration, layoutKind!.Value, axis!.Value, index, slot.Key!, 0, desiredLeading);
-                if (!RestoreViewportGeometry(memory,revealTarget,scroll,ref revealPendingOffset)) return;
+                if (!RestoreViewportGeometry(memory, revealTarget, scroll, ref revealPendingOffset)) return;
             }
             if(scrollOnly){CancelNavigation();return;}
         }
@@ -559,7 +579,12 @@ internal sealed partial class WidgetIndexedCollectionView
                 if(!entering && !scrollOnly)QueueHeldSelection(index,row.Item.Key);
                 TraceNavigation("focused-target", index, row, target);
                 var keepEnd = entering && entryFallbackStep < 0 && index == source.Items.Count - 1;
+                var align = AnchorDirectionalMove && ReferenceEquals(focusTarget, target);
                 CancelNavigation(keepReturnReveal:true);
+                // The native list can finish rounding/rebasing its scroll
+                // offset after Focus returns. Verify once on settled geometry
+                // with the same item, query and focus. A new gesture cancels it.
+                if (align) QueueFocusAlignment(shrinking: false);
                 if (keepEnd && FindNativeScroll(view) is { } viewport) AnchorKeyboardEnd(viewport, target, row);
             }
             else CancelReturnFocusReveal();
@@ -571,7 +596,10 @@ internal sealed partial class WidgetIndexedCollectionView
     private void CancelNavigation(bool keepReturnReveal=false)
     {
         cancelKeyboardEnd?.Invoke();
-        if (!keepReturnReveal) CancelReturnFocusReveal();
+        if (!keepReturnReveal)
+        {
+            CancelReturnFocusReveal();
+        }
         preserveEntryViewport = false;
         navigationRequestExtent=null;
         revealPendingOffset = null;

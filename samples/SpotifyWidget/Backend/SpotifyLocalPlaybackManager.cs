@@ -45,7 +45,8 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
     private long _observationRevision;
     internal event EventHandler? TransportChanged;
     private long _routingDecisionGeneration;
-    private int _volumePercent = 80;
+    private readonly WidgetRail.Samples.Shared.PlaybackVolumePreference _volumePreference;
+    private int _volumePercent;
     private string? _message;
     private TaskCompletionSource<string>? _ready;
     private long _startTimestamp;
@@ -57,8 +58,11 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
             Task<TrustedHostSpotifyAccessToken>> tokenProvider,
         Func<ISpotifyPlaybackHostClient> clientFactory,
         ISpotifyRuntimeDiagnostics? runtimeDiagnostics = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        string? volumePreferencePath = null)
     {
+        _volumePreference = new(volumePreferencePath);
+        _volumePercent = (int)Math.Round(_volumePreference.Read(.8) * 100);
         _hostAvailable = hostAvailable ?? throw new ArgumentNullException(nameof(hostAvailable));
         _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
         _clientFactory = clientFactory ?? throw new ArgumentNullException(nameof(clientFactory));
@@ -179,7 +183,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                 track.Name, artists.Length == 0 ? "Spotify" : artists, track.AlbumName, track.ArtworkUrl, track.Uri),
             new(blocked.Pausing, blocked.Resuming, blocked.Seeking, blocked.SkippingNext,
                 blocked.SkippingPrevious, blocked.TogglingRepeatContext, blocked.TogglingRepeatTrack,
-                blocked.TogglingShuffle), "Spotify") { DeviceId = _spotifyDeviceId });
+                blocked.TogglingShuffle), "Spotify") { DeviceId = _spotifyDeviceId, VolumePercent = _volumePercent, LocalVolume = true });
     }
 
     internal SpotifyLocalPlaybackSummary GetSummary(SpotifyIntegrationIdentity identity)
@@ -303,7 +307,9 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
 
             try
             {
+                Record("local-playback-start", "opening-web-session", started);
                 await client.StartAsync(cancellationToken).ConfigureAwait(false);
+                Record("local-playback-start", "sdk-loaded", started);
                 var connect = client.ConnectAsync(new(
                     DeviceName,
                     _volumePercent / 100d,
@@ -320,12 +326,14 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                     commandAcknowledged = true;
                 }
                 var deviceId = await readyTask.ConfigureAwait(false);
+                Record("local-playback-start", "device-ready", started);
                 if (!commandAcknowledged)
                 {
                     await connect.ConfigureAwait(false);
                 }
                 await client.SendAsync("activate_element", new { }, readyLifetime.Token)
                     .ConfigureAwait(false);
+                Record("local-playback-start", "element-activated", started);
                 SetState(identity, SpotifyLocalPlaybackState.Ready,
                     "Ready to play through this PC.", deviceId);
                 return new(deviceId, GetSummary(identity));
@@ -403,7 +411,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
 
     internal async Task SetVolumeAsync(
         SpotifyIntegrationIdentity identity, int volumePercent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? expectedDevice = null)
     {
         ThrowIfDisposed();
         if (volumePercent is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(volumePercent));
@@ -411,9 +419,20 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
         try
         {
             var client = RequireOwnedClient(identity);
+            lock (_stateGate)
+                if (expectedDevice is not null && (!_routingEligible || _spotifyDeviceId != expectedDevice))
+                    throw new SpotifyProviderException("resource_not_found", "The local Spotify device changed.");
             await client.SendAsync("set_volume", new { volume = volumePercent / 100d },
                 cancellationToken).ConfigureAwait(false);
-            lock (_stateGate) _volumePercent = volumePercent;
+            lock (_stateGate)
+            {
+                // Only an acknowledged write to this local player changes the startup level.
+                if (!ReferenceEquals(client, _client) || _owner != identity) return;
+                _volumePercent = volumePercent;
+                _volumePreference.Set(volumePercent / 100d);
+                if (_transportObservation is { } observation)
+                    _transportObservation = observation with { Playback = observation.Playback with { VolumePercent = volumePercent } };
+            }
         }
         catch (SpotifyPlaybackHostClientException exception)
         {
@@ -440,6 +459,12 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                 _state is SpotifyLocalPlaybackState.Active or
                     SpotifyLocalPlaybackState.AutoplayBlocked ? _client : null;
         if (client?.IsRunning != true) return false;
+
+        if (command.Operation == SpotifyProviderPlaybackOperation.SetVolume && command.VolumePercent is int percent)
+        {
+            await SetVolumeAsync(identity, percent, cancellationToken, command.DeviceId).ConfigureAwait(false);
+            return true;
+        }
 
         string? operation = command.Operation switch
         {
@@ -476,6 +501,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
             _gate.Release();
             _gate.Dispose();
             _lifetime.Dispose();
+            await _volumePreference.DisposeAsync().ConfigureAwait(false);
         }
     }
 

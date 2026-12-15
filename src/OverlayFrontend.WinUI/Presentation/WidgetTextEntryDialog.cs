@@ -39,6 +39,9 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     private Button? rememberedKey;
     private Action<bool>? finish;
     internal IDisposable? ThemeLease { get; set; }
+#if ENABLE_WIDGET_VALIDATION || ENABLE_TRIMMED_CONTROL_VALIDATION
+    internal void InsertForValidation(string value) => Insert(value);
+#endif
     internal bool IsSensitive => password is not null;
     internal bool PasswordVisible { get; private set; }
     private readonly bool multiline;
@@ -50,7 +53,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     internal Action? GuideChanged { get; set; }
 
     internal WidgetTextEntryDialog(ViewNode node, Action<bool> finish, bool multiline = false, bool allowSubmit = false, string commitLabel = "Done", string? description = null,
-        Func<KeyboardEdit, Task<KeyboardTextState>>? liveEdit = null)
+        Func<KeyboardEdit, Task<KeyboardTextState>>? liveEdit = null, bool compact = false)
     {
         this.liveEdit = liveEdit;
         inputKind = node.TextEntryInputKind ?? TextEntryInputKind.Ordinary;
@@ -127,16 +130,23 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         ConfigureInputLayout();
         body.Children.Add(keys);
         InitializeCaret();
+        InitializeAdaptiveEditor(compact);
         keyboardLayout.Children.Add(body);
         Content = new ScrollViewer { Content = keyboardLayout, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         ApplyPopupMetrics(1, 16, new() { Weight = 400 }, null);
         GettingFocus += (_, args) =>
         {
-            if (needsInitialFocus && !keyboardInputStarted && !completed && args.TrySetNewFocusedElement(DefaultKey)) needsInitialFocus=false;
+            if (needsInitialFocus && !keyboardInputStarted && !completed && args.TrySetNewFocusedElement(InitialTarget)) needsInitialFocus=false;
         };
         Opened += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        { if(needsInitialFocus)FocusInitialKey(); needsInitialFocus = false; });
+        {
+            // TrySetNewFocusedElement can inherit Programmatic or Pointer focus
+            // from the previous popup. A controller key needs keyboard visuals.
+            if (needsInitialFocus || (!IsCompact && DefaultKey.FocusState is FocusState.Pointer or FocusState.Programmatic))
+                FocusInitialKey();
+            needsInitialFocus = false;
+        });
         GotFocus += (_, _) =>
         {
             if (FocusManager.GetFocusedElement(XamlRoot) is Button key && commands.ContainsKey(key))
@@ -159,8 +169,12 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         CharacterReceived += (_, args) =>
         {
             // Space is handled once on key-down, never as virtual-key activation.
-            if (!completed && args.Character > 32 && (IsLive || FocusManager.GetFocusedElement(XamlRoot) is Button key && (commands.ContainsKey(key) || suggestionButtons.Contains(key))))
-            { Insert(char.ConvertFromUtf32((int)args.Character)); args.Handled = true; }
+            if (!completed && args.Character > 32 && (IsLive || FocusManager.GetFocusedElement(XamlRoot) is Button key && (commands.ContainsKey(key) || suggestionButtons.Contains(key) || DesktopActionFocused)))
+            {
+                Insert(char.ConvertFromUtf32((int)args.Character));
+                SwitchEditor(true);
+                args.Handled = true;
+            }
         };
         completionDeclaration=node;
     }
@@ -175,6 +189,8 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         keyboardInputStarted = true;
         ResetRepeat();
         if (key == Windows.System.VirtualKey.Escape) { Complete(false); return true; }
+        if (key == Windows.System.VirtualKey.Space && DesktopActionFocused) return false;
+        if (key == Windows.System.VirtualKey.Enter && (DesktopActionFocused || IsCompact && SuggestionsFocused)) return false;
         if (key == Windows.System.VirtualKey.Enter)
         {
             if (shift && multiline) Insert("\n");
@@ -183,18 +199,23 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         }
         if (HandleLiveKey(key, control, shift)) return true;
         if (HandleSuggestionKey(key)) return true;
-        if (key == Windows.System.VirtualKey.Space && !editorFocused) { Insert(" "); return true; }
-        // The controller keyboard owns initial focus. A physical paste shortcut
-        // should still reach the native editor, without reading or logging the
-        // clipboard ourselves. Focused editors retain native paste/selection behavior.
+        if (!IsLive && !IsCompact && editorFocused &&
+            (key is Windows.System.VirtualKey.Back or Windows.System.VirtualKey.Delete or Windows.System.VirtualKey.Space ||
+             key is >= Windows.System.VirtualKey.Number0 and <= Windows.System.VirtualKey.Z ||
+             key is >= Windows.System.VirtualKey.NumberPad0 and <= Windows.System.VirtualKey.Divide))
+            SwitchEditor(true);
+        if (key == Windows.System.VirtualKey.Space && !editorFocused) { Insert(" "); SwitchEditor(true); return true; }
+        // A physical paste from a virtual key should still use native paste
+        // without reading or logging the clipboard here.
         if (!editorFocused && (control && key == Windows.System.VirtualKey.V || shift && key == Windows.System.VirtualKey.Insert))
         {
-            ((Control?)text ?? password!).Focus(FocusState.Keyboard);
+            SwitchEditor(true);
+            NativeEditor.Focus(FocusState.Keyboard);
             if (text is not null) text.PasteFromClipboard();
             else password!.PasteFromClipboard();
             return true;
         }
-        if (key == Windows.System.VirtualKey.Back && !editorFocused) { Backspace(); return true; }
+        if (key == Windows.System.VirtualKey.Back && !editorFocused) { Backspace(); SwitchEditor(true); return true; }
         if (!editorFocused && !control && !shift && key is Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right)
         { MoveCaret(key == Windows.System.VirtualKey.Left ? -1 : 1); return true; }
         return false;
@@ -236,6 +257,22 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         Resources["ContentDialogMinWidth"] = 320 * zoom;
         Resources["ContentDialogPadding"] = new Thickness((IsLive ? 12 : 24) * zoom);
         Resources["ContentDialogTitleMargin"] = new Thickness(0, 0, 0, 12 * zoom);
+        if (!IsLive)
+        {
+            editorHost.ColumnSpacing = desktopActions.ColumnSpacing = 8 * zoom;
+            keyboardToggle.MinWidth = keyboardToggle.MinHeight = 36 * zoom;
+            keyboardToggle.Padding = new Thickness(6 * zoom);
+            ((FontIcon)keyboardToggle.Content).FontSize = size;
+            foreach (var button in new[] { cancelEdit, acceptEdit })
+            {
+                button.MinHeight = 36 * zoom;
+                button.Padding = new Thickness(8 * zoom, 4 * zoom, 8 * zoom, 4 * zoom);
+                button.FontSize = size;
+                button.FontWeight = weight;
+                if (family is null) button.ClearValue(FontFamilyProperty);
+                else button.FontFamily = family;
+            }
+        }
         keys.ColumnSpacing = keys.RowSpacing = 4 * zoom;
         body.Spacing = 12 * zoom;
         heading.FontSize = size * 1.25;
@@ -272,6 +309,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     internal void Erase()
     {
         repeat.Reset();
+        reveal?.Stop(); reveal = null;
         RetireSuggestions();
         RetireCaret();
         ThemeLease?.Dispose(); ThemeLease = null;
@@ -292,20 +330,20 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         var editor=(Control?)text??password!;
         if(ReferenceEquals(focused,editor)){editor.Focus(FocusState.Keyboard);return;}
         if (focused is Button key && (commands.ContainsKey(key) || suggestionButtons.Contains(key))) key.Focus(FocusState.Keyboard);
-        else DefaultKey.Focus(FocusState.Keyboard);
+        else if (!DesktopActionFocused) InitialTarget.Focus(FocusState.Keyboard);
     }
     private void FocusInitialKey()
     {
         // A late native opening callback must not undo navigation that the user
         // already made while the entrance animation was finishing.
-        if (!completed && DefaultKey.IsLoaded && !keyboardInputStarted)
-            DefaultKey.Focus(FocusState.Keyboard);
+        if (!completed && InitialTarget.IsLoaded && !keyboardInputStarted)
+            InitialTarget.Focus(FocusState.Keyboard);
     }
     internal void MoveFocus(FocusNavigationDirection direction)
     {
-        if (completed) return;
+        if (completed || direction == FocusNavigationDirection.None) return;
         keyboardInputStarted = true;
-        if (NavigateSuggestions(direction)) return;
+        if (ExpandForController() || NavigateSuggestions(direction)) return;
         if (FocusManager.GetFocusedElement(XamlRoot) is not Button key || !commands.ContainsKey(key))
         { (rememberedKey ?? DefaultKey).Focus(FocusState.Keyboard); return; }
         var row = Grid.GetRow(key);
@@ -329,12 +367,22 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     internal void Activate()
     {
         keyboardInputStarted = true;
-        if (!completed && ActivateSuggestion()) return;
+        if (completed || ExpandForController() || ActivateSuggestion()) return;
         if (!completed && FocusManager.GetFocusedElement(XamlRoot) is Button key && commands.TryGetValue(key, out var action)) action();
     }
     internal void Handle(ControllerButton button, ControllerEventPhase phase, bool byWord = false)
     {
         if (completed || phase == ControllerEventPhase.Released) return;
+        if (IsCompact)
+        {
+            if (textCompositionActive || phase != ControllerEventPhase.Pressed) return;
+            if (button == ControllerButton.B) { Complete(false); return; }
+            if (button == ControllerButton.RightTrigger) { Complete(true); return; }
+            if (button is ControllerButton.Menu or ControllerButton.View) return;
+            ExpandForController();
+            waitForControllerRelease = true;
+            return;
+        }
         if (phase == ControllerEventPhase.Repeated && button is not (ControllerButton.A or ControllerButton.X or ControllerButton.LeftBumper or ControllerButton.RightBumper or ControllerButton.DPadUp or ControllerButton.DPadDown or ControllerButton.DPadLeft or ControllerButton.DPadRight)) return;
         if (button is ControllerButton.X or ControllerButton.LeftBumper or ControllerButton.RightBumper) FocusControllerKey();
         switch (button)
@@ -534,9 +582,16 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     internal void SampleHeldButtons(ushort down, ushort pressed, long now)
     {
         if (completed) { ResetRepeat(); return; }
+        if (waitForControllerRelease)
+        {
+            waitForControllerRelease = down != 0;
+            ResetRepeat();
+            return;
+        }
         if(utilityShortcuts.Sample(down,pressed) is {} utility)
         {
             repeat.Reset();
+            if (ExpandForController()) return;
             if(utility==ControllerButton.Menu)Insert(" ");else _=PasteAsync();
         }
         if((down&0x30)!=0){repeat.Reset();return;}

@@ -14,7 +14,8 @@ internal sealed partial class BrowserSurface
     internal bool HasDialog => AttachedPopup?.HasDialog == true || webDialogPending || editPending || editDialog is not null || libraryDialog is not null;
 
     // Address entry remains a draft: typing must not navigate after each letter.
-    private async Task EditAddressAsync()
+    private Task EditAddressAsync() => EditAddressAsync(compact: false);
+    private async Task EditAddressAsync(bool compact)
     {
         if (!CanEditAddress) return;
         if (!input || retired || HasDialog || core is not { } current || faulted || XamlRoot is null) return;
@@ -30,12 +31,12 @@ internal sealed partial class BrowserSurface
             dialog = new(new ViewNode { Id = "browser.address", Kind = ViewNodeKind.TextEntry,
                 TextEntryValue = BrowserAddressInput.EditorValue(current.Source), TextEntryMaximumLength = WebBrowserDocument.MaximumUrlLength, TextEntryInputKind=TextEntryInputKind.Url,
                 AccessibilityLabel = "Address or Google search", TextEntryPlaceholder = "Search Google or enter a URL" },
-                commit => { accepted = commit; dialog!.Hide(); }, commitLabel: "Open");
+                commit => { accepted = commit; dialog!.Hide(); }, commitLabel: "Open", compact: compact);
             dialog.BindRoot(XamlRoot);
             dialog.GuideChanged = () => InteractionChanged?.Invoke();
             dialog.ThemeLease = NativePopupTheme.Dialog(dialog, this);
             editDialog = dialog; editPending = false;
-            await dialog.ShowKeyboardAsync(this);
+            await dialog.ShowKeyboardAsync(this, addressButton);
             if (!accepted || !Current()) return;
             var entered = dialog.TakeValue();
             if (string.IsNullOrWhiteSpace(entered)) return;

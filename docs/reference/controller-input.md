@@ -7,7 +7,7 @@ meaningful actions for the currently active view.
 
 | Context | Behavior |
 |---|---|
-| Overlay hidden | View + Menu or the selected Guide shortcut opens it |
+| Overlay hidden | View + Menu or Guide opens the overlay. Registered keyboard shortcuts can invoke eligible tray actions. |
 | Tray | Navigation selects widgets; supported dashboard actions may be available |
 | Open widget | Focus, controls, scoped shortcuts, and Back operate within the widget |
 | Pin controls | Placement and size actions follow the pin-control guide |
@@ -26,6 +26,10 @@ installed. Recording suppresses the toggle and can capture the already-registere
 combination without temporarily releasing its ownership. Native reserved keys and
 external conflicts are reported in the editor; controller and tray opening remain
 available. Changes apply without restarting.
+Each tray direction can have its own global keyboard binding. See
+[tray action admission and deadlines](../developers/tray-quick-actions.md#responding-before-the-worker-deadline)
+and [shortcut configuration](../users/controls.md#run-a-quick-action-without-opening-the-overlay).
+
 Settings also lets the user choose one controller opening shortcut at a time;
 View + Menu is the default.
 

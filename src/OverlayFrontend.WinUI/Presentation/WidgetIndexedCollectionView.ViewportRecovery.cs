@@ -28,6 +28,7 @@ internal sealed partial class WidgetIndexedCollectionView
     private readonly string viewportId = Guid.NewGuid().ToString("N");
     private long viewportSequence;
     private ScrollViewer? observedScroll;
+    internal ScrollViewer? NativeViewport => observedScroll ?? (view is null ? null : FindNativeScroll(view));
     private ViewportWork? queuedViewportObservation;
     private ViewportWork? lastViewportObservation;
     private Task? viewportObservationPump;
@@ -55,12 +56,22 @@ internal sealed partial class WidgetIndexedCollectionView
         var next = view is null ? null : FindNativeScroll(view);
         if (ReferenceEquals(next, observedScroll)) return;
         DetachViewportObservation(); observedScroll = next;
-        if (next is not null) { next.ViewChanging += ObservedViewportChanging; next.ViewChanged += ObservedViewportChanged; }
+        if (next is not null)
+        {
+            next.ViewChanging += ObservedViewportChanging;
+            next.ViewChanged += ObservedViewportChanged;
+            if (next.Content is UIElement child) child.PointerWheelChanged += WidgetFocusRevealGrid.GuardInnerWheel;
+        }
         QueueViewportObservation();
     }
     private void DetachViewportObservation()
     {
-        if (observedScroll is not null) { observedScroll.ViewChanging -= ObservedViewportChanging; observedScroll.ViewChanged -= ObservedViewportChanged; }
+        if (observedScroll is not null)
+        {
+            observedScroll.ViewChanging -= ObservedViewportChanging;
+            observedScroll.ViewChanged -= ObservedViewportChanged;
+            if (observedScroll.Content is UIElement child) child.PointerWheelChanged -= WidgetFocusRevealGrid.GuardInnerWheel;
+        }
         observedScroll = null;
     }
     private void ObservedViewportChanging(object? sender, ScrollViewerViewChangingEventArgs args)
@@ -68,7 +79,11 @@ internal sealed partial class WidgetIndexedCollectionView
     private void ObservedViewportChanged(object? sender, ScrollViewerViewChangedEventArgs args)
     {
         if (scrollOnly && pendingIndex is not null) QueueNavigation(scrollIntoView: false);
-        if (!args.IsIntermediate) { nativeViewportChanging = false; RefreshHeldViewportAfterScroll(); }
+        if (!args.IsIntermediate)
+        {
+            nativeViewportChanging = false;
+            RefreshHeldViewportAfterScroll();
+        }
         QueueViewportObservation();
     }
 

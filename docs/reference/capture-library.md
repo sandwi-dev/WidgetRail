@@ -47,7 +47,7 @@ not need to initialize every quality/audio combination before confirmation.
   When more than 256 captures match, **Select first 256 matches** follows the current filter and sort order.
   Cancelling confirmation keeps the selection. After confirmation, progress shows the number processed.
   **Stop remaining** cancels outstanding work and keeps changes Windows has already made. If the host loses a receipt, the widget
-  stops sending changes. **Review batch results** identifies unavailable files, changes awaiting
+  stops sending changes. **Review batch failures** identifies unavailable files, changes awaiting
   confirmation and items skipped. Select remaining captures again to retry.
 - **Open folder** opens the saved location in Windows Explorer through the host's
   normal release-aware foreground handoff. No separate export copy or file picker
@@ -74,8 +74,8 @@ or because the clip must begin on a decodable keyframe. **Stop** ends recording.
 Capture settings contain duration, memory budget, hardware quality, application
 audio, cursor and optional automatic start for approved applications.
 Stop an active session before changing those settings; changes never silently
-discard its buffer. Defaults are 60 seconds, 128 MiB and hardware 720p at 30 fps with application
-audio. There is no continuous software fallback. Unsupported encoder/audio
+discard its buffer. The default buffer holds up to 60 seconds and 128 MiB of compressed data. The
+resolved encoder profile depends on the settings and target. There is no continuous software fallback. Unsupported encoder/audio
 configuration fails visibly. Minimize pauses the active recording timeline;
 sleep retires the buffer. When an application exits, the host finishes its session before considering
 another application for automatic recording. Auto-start requires one open
@@ -107,6 +107,20 @@ displayed session ID, so stale controls cannot affect a replacement session.
 Save returns a validated library item and actual duration, rather than a shortcut
 dispatch acknowledgment. Do not automatically retry ambiguous save side effects.
 
+### Diagnose a stopped recording
+
+Open **Capture settings → Replay recording** to see **Last interruption** when
+the host has a record. Check whether the app exited, Windows changed power
+state, permissions changed, or the encoder became unavailable. If automatic
+restart was blocked, review the cause before starting again. Saving a clip
+does not stop the current recording.
+
+With library read access, `GetLastInterruptionAsync` returns the latest recorded interruption,
+including its time, reason, power-state context and whether automatic restart was blocked.
+The result has a null `Last` when there is no retained interruption. Capture Library reads
+it when the Replay recording settings section opens. The broker retains 32 lifecycle
+events in the profile's `diagnostics/replay-history.json`. Native error numbers stay local.
+
 Instant replay keeps buffering the selected window if its application audio becomes unavailable. The Capture Library shows an audio warning, preserves earlier sound and fills the missing interval with silence. It retries audio capture for the same application in the background and clears the warning when audio packets are accepted again. A quiet application needs no restart.
 
 ## External Windows captures
@@ -133,7 +147,7 @@ are not reliable game or achievement identifiers.
 |---|---|---|
 | Full-resolution screenshot | Lossless PNG, exact window pixel dimensions including odd sizes | 33,554,432 pixels; 16,384 per dimension; 128 MiB encoded |
 | Context screenshot | PNG, no upscaling | At most 1920×1080 and 8 MiB |
-| Newly recorded library clip | H.264 MP4, optional application AAC audio and cursor | Runtime-qualified profiles up to 4K30 or 1080p60, up to 120 seconds and 128 MiB; combined video/audio bitrate and duration must fit the byte budget |
+| Newly recorded library clip | MP4 with a qualified encoder, optional application AAC audio and cursor | Up to 120 seconds and 2 GiB on disk. Runtime profiles, bitrate, duration, audio and available space constrain the actual selection |
 | Game Help clip | H.264 MP4, silent | Five seconds, 1280×720, 15 fps, target 3 Mbps, 8 MiB |
 | Existing linked video | Windows-decodable MP4 | Up to 8 hours and 64 GiB; these playback/import limits do not enlarge recording budgets |
 
@@ -144,8 +158,7 @@ content. Target changes/loss, resize, cancellation, or reopening the overlay
 still terminate a pending recording rather than substituting another window.
 
 Saved captures have no fixed item-count or aggregate-byte quota. Saves check free
-disk space and report write failures without evicting existing files. Total capture
-count and size appear in Capture settings, not above the gallery. Per-capture and
+disk space and report write failures without evicting existing files. The gallery shows the matching count. Capture settings include storage details. Per-capture and
 temporary-attachment bounds remain separate from saved storage.
 Original files remain unchanged when a consumer requests a context-sized rendition.
 Game Help requests that smaller rendition to fit its existing API payload budget.
@@ -296,29 +309,24 @@ readback path. At a 3 Mbps target, five seconds is approximately 1.8 MiB before
 container/VBR variation. Available profiles come from runtime encoder probes;
 choosing a longer duration/higher bitrate must also fit the requested byte budget.
 The settings page shows estimated clip size and rejects combinations that exceed
-the attachment budget before capture. Only runtime-advertised audio modes appear;
+the selected output budget before capture. Only runtime-advertised audio modes appear;
 these are **No audio** and, after successful process-loopback/AAC probes,
 **Application audio**. Application audio captures the app and its child processes;
 it includes no microphone or other applications. It uses 48 kHz stereo AAC at
-128 kbps, adding about 16 KB/s before container overhead. Audio stays off by
-default, and its saved preference is retained if temporarily unsupported. Review
-shows actual frame rate, encoder and audio mode, and reports missed frames. Clips
-with audio start unmuted when the user plays their preview; they do not autoplay.
-Use the [release checklist](../maintainers/release-checklist.md) to qualify capture
-against the exact release, hardware and audio mode being shipped.
+128 kbps, adding about 16 KB/s before container overhead.
 
-Synthetic animated 4K-window validation delivered all requested output slots for
-hardware 720p15, 1080p30, 1080p60 and 4K30. Encoder-only tests also decoded every
-generated frame and checked dimensions, colors, ordered timestamps and no audio.
-This establishes functional support and local collection cost, not in-game GPU/FPS
-impact. Do not extrapolate these generated-window measurements to loaded games.
+## Recording quality and color
 
-Automated checks cover native geometry, a real Windows-codec odd-sized 4K rendition,
-original preservation, storage lifecycle, quotas, corruption, linked paths,
-permission/ownership, controller presentation and Game Help's explicit-send boundary.
-Physical capture in actual games, HDR color fidelity (the current pipeline remains 8-bit BGRA), protected content, memory/encoding behavior
-under game load, preview controls/scaling and export locations remain acceptance
-checks. No private desktop/game screenshot was taken for these automated tests.
+For **Auto**, WidgetRail resolves the source size and compatible encoder
+settings for the selected output. A one-off library clip uses disk staging.
+Replay uses a bounded compressed buffer. A temporary attachment has its own
+size limit. Changing one budget does not increase another.
+
+On an HDR display, the Windows capture path uses floating-point frames and
+tone maps highlights to SDR before encoding. The conversion uses display
+luminance information when available. The output is SDR. Enabling HDR on the
+display does not create an HDR file, and highlights already clipped in a saved
+recording cannot be recovered by changing playback settings.
 
 For widget authors, ReadContentAsync allocates the encoded attachment size (up to 128 MiB for an original image), so size the worker budget appropriately. The library's own preview/export flows do not materialize the original in widget memory; Game Help reads only its bounded context copy.
 
@@ -332,7 +340,7 @@ invalidate artwork after edits. Recognized renames while the host is running are
 followed, and missing files become unavailable entries. Externally edited media
 is re-inspected when preview/artwork is requested, within the same media bounds.
 
-The new index, metadata and thumbnail cache live in the profile's
+The index, metadata and thumbnail cache live in the profile's
 `capture-library-v2` directory. There is no migration of the old private library:
 old files remain untouched, and new captures use the public folder. The gallery
 indexes explicitly saved captures, not arbitrary files copied into Pictures.
@@ -341,8 +349,6 @@ compatibility; it no longer creates another copy. New code should use
 `OpenFolderAsync`. `RefreshAsync` explicitly reconciles external changes;
 ordinary `ListAsync` reads indexed pages. Include each item's `Revision` in artwork
 handles so a changed file cannot keep showing cached pixels.
-
-LB/RB change pages in Capture Library and Game Help's saved-capture picker. Page changes explicitly focus and reveal the first new row; the footer also shows the page number.
 
 Opening a saved capture or Capture settings uses the host's page-navigation
 transition; Back reverses it and restores the library's selected item and scroll

@@ -271,15 +271,16 @@ RequireLink(Path.Combine(repository, "samples", "YtMusicWidget", "README.md"),
 // Public learning paths must stay discoverable independently of detailed contracts.
 foreach (var topic in new[] { "concepts", "navigation", "styling", "data-and-lifecycle", "media-and-pinning" })
     RequireLink(Path.Combine(repository, "docs", "README.md"), $"developers/{topic}.md");
-foreach (var plan in new[] { "delivery-plan.md", "review-planner-goal.md", "implementation-agent-goal.md" })
-    if (!File.Exists(Path.Combine(repository, "docs", plan))) failures.Add($"Missing retained plan: {plan}");
-foreach (var removed in new[] { "archive", "history" })
-    if (Directory.Exists(Path.Combine(repository, "docs", removed)) &&
-        Directory.EnumerateFiles(Path.Combine(repository, "docs", removed), "*", SearchOption.AllDirectories)
-            // The owner explicitly requested this active goal's old plan be
-            // archived on Nov17. This is not a general archive exemption.
-            .Any(file => Path.GetRelativePath(repository, file).Replace('\\', '/') != "docs/archive/capture-library-improvements-2026-11-17.md"))
-        failures.Add($"Retired notes remain: {removed}");
+// Retired plans have no special exemptions from the ordinary link check.
+foreach (var name in new[] { "delivery-plan.md", "review-planner-goal.md", "implementation-agent-goal.md" })
+    if (File.Exists(Path.Combine(repository, "docs", name)))
+        failures.Add($"Retired workflow file returned: {name}");
+foreach (var name in new[] { "archive", "history" })
+{
+    var path = Path.Combine(repository, "docs", name);
+    if (Directory.Exists(path) && Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Any())
+        failures.Add($"Retired notes remain: {name}");
+}
 foreach (var screenshot in new[] { "audio-mixer", "youtube-pinned" })
     RequireLink(Path.Combine(repository, "README.md"), $"docs/images/widgets/{screenshot}.png");
 RequireLink(Path.Combine(repository, "docs", "users", "controls.md"), "../images/overview-games-apps-radial.png");
@@ -297,6 +298,13 @@ var protocol = Regex.Match(protocolSource, @"public const int CurrentVersion = (
 var status = File.ReadAllText(Path.Combine(repository, "docs", "maintainers", "current-platform-status.md"));
 if (protocol.Length == 0 || !status.Contains($"protocol {protocol}", StringComparison.Ordinal))
     failures.Add("Current platform status must match the source presentation protocol.");
+
+var trayGuide = File.ReadAllText(Path.Combine(repository, "docs", "developers", "tray-quick-actions.md"));
+var bridge = File.ReadAllText(Path.Combine(repository, "src", "WidgetBridge", "WidgetBridgeServer.cs"));
+var timeoutSeconds = Regex.Match(bridge, @"RequestTimeout\s*=\s*TimeSpan\.FromSeconds\((\d+)\)").Groups[1].Value;
+if (timeoutSeconds.Length == 0 || !trayGuide.Contains($"**{timeoutSeconds} seconds**", StringComparison.Ordinal) ||
+    !trayGuide.Contains("OnTrayActionAsync", StringComparison.Ordinal))
+    failures.Add("Review tray acknowledgment and timeout guidance against the bridge request deadline.");
 
 foreach (var (source, label) in new[]
 {
@@ -353,12 +361,8 @@ static string FindRepositoryRoot(string start)
 static bool HasIgnoredSegment(string root, string path)
 {
     var relative = Path.GetRelativePath(root, path);
-    // Owner-retained working plans are not public guides; preserve their text,
-    // including historical links, while validating every public Markdown page.
-    if (relative.Replace('\\', '/') is "docs/implementation-agent-goal.md" or
-        "docs/review-planner-goal.md" or "docs/delivery-plan.md") return true;
     return relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-        .Any(segment => segment is ".git" or "bin" or "obj" or "node_modules" or "artifacts" or "history" or "archive" or "logs");
+        .Any(segment => segment is ".git" or "bin" or "obj" or "node_modules" or "artifacts" or "logs");
 }
 
 

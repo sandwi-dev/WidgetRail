@@ -191,8 +191,12 @@ internal sealed partial class WidgetViewPresenter
         if (FocusedBrowser?.Scroll(horizontalDelta, verticalDelta) == true) return true;
         directionalScroll = null;
         CancelGroupEntry();
-        ScrollViewer? target = null;
-        for (var current = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject; current is not null && !ReferenceEquals(current, this);
+        // A wheel can expose another section while native focus remains on
+        // the previous section. Never send right-stick input behind that stop.
+        if (scrollGesture is { NativeWheel: true, Owner.Element: WidgetFocusRevealGrid } && !SettleScrollFocus()) return true;
+        ScrollViewer? target = scrollGesture is { NativeWheel: true } wheel && wheel.Scope == activeScope &&
+            ReferenceEquals(bindings.GetValueOrDefault(wheel.Owner.Identity.Id), wheel.Owner) && CanScroll(wheel.Viewport) ? wheel.Viewport : null;
+        for (var current = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject; target is null && current is not null && !ReferenceEquals(current, this);
              current = VisualTreeHelper.GetParent(current))
             if (current is ScrollViewer viewer && CanScroll(viewer)) { target = viewer; break; }
         // A panel can keep its actions fixed above a scrolling document. Prefer
@@ -282,6 +286,32 @@ internal sealed partial class WidgetViewPresenter
         { scrollGesture = null; return true; }
         gesture.Observe();
         if (gesture.Animated && (gesture.Intermediate || gesture.Horizontal.IsPending || gesture.Vertical.IsPending)) return false;
+        if (owner.Element is WidgetFocusRevealGrid sections)
+        {
+            // Resolve on handoff so replacement rows and delayed loads use the
+            // current bindings. Never realize a row just to scroll with a mouse.
+            var targetOwner = bindings.Values.FirstOrDefault(item => item.Identity.Scope == activeScope &&
+                (item.Element is ScrollViewer { IsLoaded: true } || NavigationTarget(item)) &&
+                IsDescendant(item.Identity.Id, owner.Identity.Id) && sections.InActiveSection(item.Element));
+            if (targetOwner is null)
+            {
+                // An empty section has no target. Restore the focused section
+                // without activating its hidden button or trapping navigation.
+                scrollGesture = null;
+                sections.RevealFocusedSection();
+                return false;
+            }
+            if (targetOwner.Element is not (WidgetIndexedCollectionView or ScrollViewer))
+            {
+                scrollGesture = null;
+                return FocusBinding(targetOwner);
+            }
+            var nested = targetOwner.Element is WidgetIndexedCollectionView indexed
+                ? indexed.NativeViewport : (ScrollViewer)targetOwner.Element;
+            if (nested is not { IsLoaded: true }) return false;
+            owner = targetOwner;
+            scrollGesture = gesture = new(nested, owner, activeScope) { NativeWheel = true };
+        }
         var scroll = gesture.Viewport;
         var visible = WidgetScrollViewport.ContentBounds(scroll);
         if (visible.Width <= 0 || visible.Height <= 0) return false;
@@ -325,7 +355,9 @@ internal sealed partial class WidgetViewPresenter
         {
             CancelPassiveScrollFocus();
             passiveScrollFocus = new(scroll, control, RetirePassiveScrollFocus);
-            if (!control.Focus(FocusState.Keyboard)) { CancelPassiveScrollFocus(); return false; }
+            var accepted = owner.Element is WidgetIndexedCollectionView list
+                ? list.FocusVisibleRow(control) : control.Focus(FocusState.Keyboard);
+            if (!accepted) { CancelPassiveScrollFocus(); return false; }
             scrollGesture = null;
             return true;
         }

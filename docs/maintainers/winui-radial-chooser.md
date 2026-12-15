@@ -20,8 +20,9 @@ chooser does not acquire that additional gate.
 
 Pages contain up to eight widgets. Browsing a page changes chrome only; it does
 not select or load a widget. Selecting an item uses existing preview selection;
-A opens it. B returns to the current widget. Existing Y reorder/500 ms hold Task Switcher,
-Menu actions, catalog authority and persisted order are reused. Context menus
+A opens it. B returns to the current widget. Tap Y to reorder. A 300 ms hold enters
+Notifications when there are pending entries and Task Switcher otherwise.
+Menu actions use the same catalog authority and persisted order as the rail. Context menus
 can anchor at the hub when the selected widget is on another browsed page.
 
 ## Native presentation
@@ -61,19 +62,6 @@ Live controller-free production probing additionally exercises real package icon
 Playnite/YouTube preview switching and tray context-menu anchors. Physical controller
 acceptance and the combined switching-readiness integration remain separate gates.
 
-The isolated automated run passed 72 managed shell checks and four native matrix
-cases with actual icon-pixel validation. Review found that its nominal 200%
-interface-scale case was clamped to the supported 125% maximum. That result is
-not evidence of 200% interface-scale coverage. The corrected matrix uses 50%,
-100% and 125%, plus 200% text scale at 125% interface scale, and asserts that the
-requested scale was actually applied. Windows display DPI is independent and
-requires separate monitor-aware qualification.
-
 `scripts/Test-WinUiRadial.ps1` verifies visible glyph pixels in every slot after
 bounded compositor readiness polling. UIA dimensions alone previously passed
 with blank icons. Physical controller acceptance remains separate.
-
-The corrected matrix passed on the combined frontend with Windows SDK projection
-10.0.26100.87: four cases, 101 native assertions each, plus all eight icon-center
-pixel checks. Both the 50% and 200%-text captures were inspected. Evidence:
-`artifacts/winui-shell/radial-supported-scale-01/`.

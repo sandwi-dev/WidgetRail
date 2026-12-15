@@ -12,9 +12,17 @@ public sealed partial class PlayniteLibraryWidget
     private readonly WidgetQueryResource<DetailsQuery, PlayniteActivity> _detailsActivity;
     private readonly record struct StoreQuery(DetailsQuery Game, PlayniteStoreLookup Lookup);
     private readonly WidgetQueryResource<StoreQuery, SteamStoreMedia> storeMedia;
-    private static StoreQuery? StoreKey(PlayniteLibraryRenderState state) =>
-        state.DetailsItem is not null && state.DetailsExtras.Full?.StoreLookup is { } lookup &&
-        !state.DetailsExtras.CaptureViewerFromHome ? new(DetailsKey(state), lookup) : null;
+    private StoreQuery? StoreKey(PlayniteLibraryRenderState state)
+    {
+        if (state.DetailsItem is null || state.DetailsExtras.CaptureViewerFromHome ||
+            state.DetailsExtras.Full?.StoreLookup is not { } lookup) return null;
+        if (Organization.HideTrailers)
+        {
+            if (lookup.AppId is null) return null;
+            lookup = lookup with { IncludeTrailers = false, LinkedTrailer = null, Website = null };
+        }
+        return new(DetailsKey(state), lookup);
+    }
 
     private void LoadStoreMedia(PlayniteLibraryRenderState state, CancellationToken route)
     {
@@ -53,7 +61,9 @@ public sealed partial class PlayniteLibraryWidget
             AchievementsLoading = achievements.Status is WidgetResourceStatus.Loading or WidgetResourceStatus.Refreshing,
             AchievementsError = achievements.Error?.Message,
             Activity = activity.Value,
-            StoreMedia = store?.Value,
+            StoreMedia = _organization.HideTrailers && store?.Value is { } media
+                ? media with { Trailers = [], PublisherTrailerId = null } : store?.Value,
+            AutoplayTrailers = !_organization.DisableTrailerAutoplay,
             AddonSetup = state.Setup,
             StoreMediaLoading = state.DetailsLoading || store?.Status is WidgetResourceStatus.NotLoaded or WidgetResourceStatus.Loading,
             ActivityLoading = activity.Status is WidgetResourceStatus.Loading or WidgetResourceStatus.Refreshing,
@@ -189,8 +199,7 @@ public sealed partial class PlayniteLibraryWidget
     {
         var query = RelatedCaptureKey(state);
         var route = _navigation.Value.RouteCancellationToken;
-        // The native dialog retains its parent. Keep the selected gallery data
-        // and its focus targets alive while the picker browses another query.
+        // The picker uses another query. Retain the gallery for Back and focus restoration.
         relatedCaptures.EnsureLoaded(query.Timeline, route, refresh);
         if (query.PickerOffset is not null) capturePicker.EnsureLoaded(query, route, refresh);
     }

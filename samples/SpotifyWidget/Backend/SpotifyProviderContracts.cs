@@ -68,6 +68,7 @@ public sealed record SpotifyProviderPlayback(
     SpotifyProviderPlaybackActions Actions,
     string Attribution = "Spotify")
 {
+    public bool SupportsVolume { get; init; }
     public string? DeviceId { get; init; }
 }
 

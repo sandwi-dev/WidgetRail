@@ -167,7 +167,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                     using (publication)
                         ReportFailure(WidgetFailureReason.ProtocolViolation, exception);
                 }
-                request.Session.Terminate();
+                request.Session.Terminate("host-invalid-presentation");
                 throw new WidgetProtocolViolationException(
                     "Worker returned an invalid presentation.", exception);
             }
@@ -414,8 +414,19 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         var outcome = default(TrayActionResult);
         try
         {
-            // Keep the exact task before sending. A worker can finish before the request continuation resumes.
-            if (input.TrackTrayWork) completion = session.BeginTrayWork(input.Sequence);
+            // Network-backed resident actions can take longer than the input RPC deadline.
+            // Use the existing pending/terminal exchange without granting cold-start eligibility
+            // or changing dispatch for gestures with an exact broker capability reservation.
+            var resident = input is { Context: ControllerInputContext.TrayQuickAction, TrackTrayWork: false,
+                TrayOffer: { CaptureCommand: null, MediaCommand: null } } && authority is null;
+            if (input.TrackTrayWork || resident)
+            {
+                // Register before sending. A terminal can race the admission reply.
+                completion = session.TryBeginTrayWork(input.Sequence, resident);
+                if (completion is null)
+                    return new(false, Task.FromResult(TrayActionResult.Unavailable("A tray action is already in progress.")));
+                if (resident) input = input with { TrackTrayWork = true };
+            }
             var response = await RequestConnectedAsync(
                     session, MessageTypes.ControllerInput, input, cancellationToken)
                 .ConfigureAwait(false);
@@ -626,7 +637,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 using (publication)
                     ReportFailure(WidgetFailureReason.RequestTimedOut, exception);
             }
-            session.Terminate();
+            session.Terminate("host-request-timeout");
             throw exception;
         }
     }
@@ -647,7 +658,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 throw new WidgetProcessException("Widget restart limit has been reached.");
 
             var previousSession = Volatile.Read(ref _session);
-            previousSession?.Terminate();
+            previousSession?.Terminate("host-replacement");
             await DisposeSessionAsync(previousSession, cancellationToken).ConfigureAwait(false);
             _stopping = false;
             Interlocked.Exchange(ref _failureReported, 0);
@@ -1114,7 +1125,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
             WidgetProcessLifetimeEventKind.ProcessExited,
             session: session,
             exitCode: exitCode,
-            failureCode: _stopping ? "cooperative-stop" : "unexpected-exit");
+            failureCode: session.TerminationReason ?? (_stopping ? "cooperative-stop" : "unexpected-exit"));
         if (_stopping) return;
         if (TryBeginCurrentPublication(session, "process-exited", out var publication))
         {
@@ -1274,7 +1285,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 using (publication)
                     ReportFailure(WidgetFailureReason.TransportFailure, exception);
             }
-            session.Terminate();
+            session.Terminate("host-companion-failure");
             throw new WidgetProcessException("Widget companion lifecycle update failed.", exception);
         }
     }

@@ -53,7 +53,47 @@ managed allocation/GC statistics, native tile/slot/image counts, sampled visible
 artwork coverage, composition callback gaps, dispatcher delays, and test
 results. These are validation-only diagnostics, not permanent production logs.
 
+## Compare XAML settings
+
+Use a prepared workspace with artwork and at least 100 games. Pass a staged
+installation root containing the bridge and built-in catalog. The validation
+frontend opens a fresh Settings profile, then loads the synthetic Playnite
+library. The runner closes only its own test shell.
+
+```powershell
+$trial = @{
+    FrontendExecutable = 'src/OverlayFrontend.WinUI/bin/x64/Release/net10.0-windows10.0.26100.0/win-x64/OverlayFrontend.WinUI.exe'
+    InstallationRoot = Join-Path $candidate 'build'
+    Workspace = 'artifacts/performance/reproduction'
+}
+& scripts/Measure-WinUiXaml.ps1 @trial -RunName baseline
+& scripts/Measure-WinUiXaml.ps1 @trial -RunName icons -Change IconNoGridOptimization
+```
+
+The control leaves runtime defaults intact. The runner verifies that all four
+changes are off in the control or that only the requested change is on.
+Other options are `DeferContextFlyoutInit`, `OptimizeApplyStyles` and
+`DefaultStyleOptimizations`. These switches exist only in validation builds.
+Use new run names and alternate the order across rounds.
+
+Compare `result.json` alongside `provenance.json`. Startup includes process
+creation through focused Settings and the next rendering callback. It can
+benefit from a warm filesystem cache. Reopens, widget switches and navigation
+also wait for focus and a rendering callback. Scroll intervals measure XAML
+callbacks, which can differ from frames presented by the display. Per-phase
+measurements include elapsed seconds, UI thread CPU milliseconds, UI thread
+and process-wide managed allocations in bytes, working set and private bytes.
+Divide allocated bytes by phase seconds to compare rates. Memory belongs to
+the frontend process and excludes the bridge and widget workers.
+
 ## Scroll and focus regression checks
+
+Use `-WheelNavigation` with the prepared fixture to check native mouse wheel
+input on the Home rail and Library grid. This checks free wheel travel,
+reversal and directional alignment after handoff on the production widget
+layout with a synthetic game catalog.
+The native shelf and indexed wheel fixtures also exercise mixed-width cards,
+grouped activity, free scrolling and handoff to directional navigation.
 
 Use `-ScrollDirectionChecks` for held-stick direction checks, or
 `-WheelComparison stick` / `-WheelComparison wheel-input` for matched native

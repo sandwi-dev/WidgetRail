@@ -29,7 +29,7 @@ internal static class BridgeIndexedEndToEndScenarios
 
     internal static async Task ServeValidationAsync(string pipe)
     {
-        var theme = WrssThemeCompiler.Compile([WrssParser.Parse("image { width: 48px; height: 48px; } text { font-size: 16px; }", "native-validation.wrss").Document]);
+        var theme = WrssThemeCompiler.Compile([WrssParser.Parse("image { width: 48px; height: 48px; } text { font-size: 16px; } .wheel-game { height: 72px; focus-snap-end: 72px; }", "native-validation.wrss").Document]);
         if (!theme.IsValid) throw new InvalidOperationException("Native validation styles are invalid.");
         var configured = new ConfiguredWidget
         {
@@ -211,6 +211,7 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
     private int inlineApplied;
     private double inlineVolume = 50;
     private bool grid;
+    private string? wheelMode;
     private bool grouped;
     private int headerRevision;
     private bool repartitioned;
@@ -449,6 +450,17 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
         if (inlinePreviewMode) return RenderInlinePreview();
         if (returnProbe is not null) return RenderReturnProbe();
         if (loadedProbe is not null) return RenderLoadedProbe();
+        if (wheelMode == "wheel-sections")
+        {
+            var posts = UI.CollectionGrid("items", source, 220, 100, "Activity", 2)
+                .WithDirectionalAnchor(FocusAnchorPoint.Leading, 25)
+                .Grouped(new("today", "Today", 8), new("older", "Earlier", 92)).FocusUp("games");
+            var sections = UI.Grid("root", [GridTrack.Auto(), GridTrack.Auto(), GridTrack.Star()], [GridTrack.Star()],
+                UI.Button("Playing", "parent", "playing").FocusDown("games"),
+                UI.Button("Games", "parent", "games").FocusUp("playing").FocusDown("items").Classes("wheel-game").InGrid(row: 1),
+                posts.InGrid(row: 2)).Spacing(12, 0).RevealBodyOnFocus();
+            return new(sections, "items");
+        }
         var parent = RenderParent();
         if (modalItem is not { } item) return parent;
         return parent.WithModal(new($"details.{item}.{modalOpening}", $"Item {item} details revision {modalRevision}",
@@ -461,6 +473,14 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
     }
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
+        if (action.ActionId is "wheel-list" or "wheel-group" or "wheel-grid" or "wheel-rail" or "wheel-free" or "wheel-sections")
+        {
+            wheelMode = action.ActionId;
+            source.PublishQuery(wheelMode == "wheel-sections" ? 10 : 110, 100);
+            Volatile.Write(ref status, wheelMode);
+            Invalidate();
+            return ValueTask.CompletedTask;
+        }
         if(HandlePreferredProbe(action.ActionId))return ValueTask.CompletedTask;
         if(action.ActionId.StartsWith("refresh-probe-",StringComparison.Ordinal))
         {
@@ -739,6 +759,23 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
     }
     private WidgetElement Collection()
     {
+        if (wheelMode is not null)
+        {
+            var items = wheelMode switch
+            {
+                "wheel-rail" => UI.CollectionList("items", source, 150, "Games", ScrollAxis.Horizontal)
+                    .WithDirectionalAnchor(FocusAnchorPoint.Center, 50),
+                "wheel-grid" => UI.CollectionGrid("items", source, 180, 100, "Library", 5)
+                    .WithDirectionalAnchor(FocusAnchorPoint.Center, 45),
+                "wheel-group" => UI.CollectionList("items", source, 64, "Activity by date")
+                    .WithDirectionalAnchor(FocusAnchorPoint.Leading, 25)
+                    .Grouped(new("today", "Today", 3), new("yesterday", "Yesterday", 4), new("older", "Earlier", 93)),
+                "wheel-list" => UI.CollectionList("items", source, 64, "Activity")
+                    .WithDirectionalAnchor(FocusAnchorPoint.Leading, 25),
+                _ => UI.CollectionList("items", source, 64, "Free scroll"),
+            };
+            return UI.FocusPresentationSurface(items, UI.Text("Default summary", "default-summary"), "summary-surface");
+        }
         if(preferredProbeKey is {} preferred)return UI.CollectionList("items",source,64,"Preferred items").PreferredEntry(new(preferred));
         if(entryRebaseMode)return UI.CollectionList("items",entryRebaseSource,64,"Items",entryRebaseHorizontal?ScrollAxis.Horizontal:ScrollAxis.Vertical);
         if(refreshProbeMode)return UI.CollectionGrid("items",source,160,80,"Refresh items",4);

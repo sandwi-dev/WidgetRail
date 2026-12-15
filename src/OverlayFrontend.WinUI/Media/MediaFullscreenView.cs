@@ -19,11 +19,12 @@ internal sealed partial class MediaFullscreenView : Grid
     internal Windows.Foundation.Rect VideoBounds => SurfaceHost.TransformToVisual(this)
         .TransformBounds(new(0, 0, SurfaceHost.ActualWidth, SurfaceHost.ActualHeight));
     private int commandColumns;
+    private bool playing;
     private readonly TextBlock title = new() { TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
     private readonly List<(FontIcon Icon, ControllerPrompt Prompt)> prompts = [];
     private readonly Dictionary<Button, Action> actions = [];
     private readonly List<TextBlock> labels = [];
-    private readonly Button back;
+    private readonly Button back, play;
     private Button? remembered;
     private double aspectRatio = 16d / 9;
     private readonly bool compact;
@@ -49,7 +50,7 @@ internal sealed partial class MediaFullscreenView : Grid
         commands.Padding = new Thickness(8);
         commands.CornerRadius = new CornerRadius(12);
         commands.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(210, 20, 20, 24));
-        commands.Children.Add(Command("Play / Pause", "Toggle", ControllerPrompt.X, () => CommandRequested?.Invoke(EmbeddedMediaHostCommand.TogglePlayback)));
+        commands.Children.Add(play = Command("Play / Pause", "Toggle", ControllerPrompt.X, () => CommandRequested?.Invoke(EmbeddedMediaHostCommand.TogglePlayback)));
         commands.Children.Add(Command("Rewind", "Rewind", ControllerPrompt.LeftTrigger, () => CommandRequested?.Invoke(EmbeddedMediaHostCommand.SeekBackward)));
         commands.Children.Add(Command("Forward", "Forward", ControllerPrompt.RightTrigger, () => CommandRequested?.Invoke(EmbeddedMediaHostCommand.SeekForward)));
         commands.Children.Add(back = Command("Back", "Back", ControllerPrompt.B, () => ExitRequested?.Invoke()));
@@ -100,10 +101,18 @@ internal sealed partial class MediaFullscreenView : Grid
         FocusControls();
         videoFocus.IsTabStop = false;
     }
-    internal void SetInteraction(bool enabled)
+    internal void SetInteraction(bool enabled, bool desktop = false)
     {
         if (!compact) return;
         controlsInteractive = enabled;
+        if (desktopInput != (enabled && desktop))
+        {
+            desktopInput = enabled && desktop;
+            back.Visibility = desktopInput ? Visibility.Collapsed : Visibility.Visible;
+            RefreshPrompts();
+            commandColumns = 0;
+            ReflowCommands();
+        }
         title.Visibility = Visibility.Collapsed;
         if (!enabled)
         {
@@ -114,6 +123,12 @@ internal sealed partial class MediaFullscreenView : Grid
     internal void UpdatePlayback(EmbeddedMediaPlaybackEvent? playback)
     {
         if (playback is null) return;
+        var active = playback.State == EmbeddedMediaPlaybackState.Playing;
+        if (active != playing)
+        {
+            playing = active;
+            if (desktopInput) RefreshPrompts();
+        }
         progress.Value = playback.DurationSeconds > 0 ? Math.Clamp(playback.PositionSeconds / playback.DurationSeconds, 0, 1) : 0;
     }
     internal void ActivateFocused()
@@ -167,19 +182,42 @@ internal sealed partial class MediaFullscreenView : Grid
         var compactButtonWidth = Math.Max(36, prompts.Max(value => value.Icon.FontSize) +
             actions.Keys.Max(button => button.Padding.Left + button.Padding.Right) + 8);
         var compactWidth = ActualWidth - commands.Margin.Left - commands.Margin.Right - commands.Padding.Left - commands.Padding.Right;
-        var count = compact ? compactWidth >= 6 * compactButtonWidth + 5 * commands.ColumnSpacing ? 6 : 3
+        var total = commands.Children.Count - (desktopInput ? 1 : 0);
+        var count = compact ? compactWidth >= total * compactButtonWidth + (total - 1) * commands.ColumnSpacing ? total : 3
             : ActualWidth >= 600 ? 4 : 2;
         if (count == commandColumns) return;
         commandColumns = count;
         commands.ColumnDefinitions.Clear(); commands.RowDefinitions.Clear();
         for (var index = 0; index < count; ++index) commands.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        for (var index = 0; index < (commands.Children.Count + count - 1) / count; ++index) commands.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        for (var index = 0; index < commands.Children.Count; ++index)
-        { Grid.SetColumn((FrameworkElement)commands.Children[index], index % count); Grid.SetRow((FrameworkElement)commands.Children[index], index / count); }
+        for (var index = 0; index < (total + count - 1) / count; ++index) commands.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        var slot = 0;
+        foreach (FrameworkElement button in commands.Children)
+        {
+            if (desktopInput && button == back) continue;
+            Grid.SetColumn(button, slot % count);
+            Grid.SetRow(button, slot / count);
+            slot++;
+        }
     }
     private void RefreshPrompts()
     {
         foreach (var (icon, prompt) in prompts)
-            WidgetGlyphs.Apply(icon, new() { Id = "fullscreen-prompt", Kind = ViewNodeKind.ControllerGlyph, ControllerPrompt = prompt }, WidgetControllerPrompts.PlayStation);
+        {
+            if (!desktopInput)
+            {
+                WidgetGlyphs.Apply(icon, new() { Id = "fullscreen-prompt", Kind = ViewNodeKind.ControllerGlyph, ControllerPrompt = prompt }, WidgetControllerPrompts.PlayStation);
+                continue;
+            }
+            var glyph = prompt switch
+            {
+                ControllerPrompt.X => playing ? WidgetGlyph.Pause : WidgetGlyph.Play,
+                ControllerPrompt.LeftTrigger => WidgetGlyph.Rewind,
+                ControllerPrompt.RightTrigger => WidgetGlyph.FastForward,
+                ControllerPrompt.LeftBumper => WidgetGlyph.Previous,
+                ControllerPrompt.RightBumper => WidgetGlyph.Next,
+                _ => WidgetGlyph.Back
+            };
+            WidgetGlyphs.Apply(icon, new() { Id = "compact-command", Kind = ViewNodeKind.Icon, Glyph = glyph }, false);
+        }
     }
 }

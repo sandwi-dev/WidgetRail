@@ -117,7 +117,7 @@ public sealed partial class PlayniteLibraryWidget
             $"{review.BackAction}/{sessionRows.Descriptor.QueryGeneration}/{selection.Epoch}/{indices}");
     }
 
-    private WidgetModal ReviewDialog(PlayniteLibraryRenderState state, PlayniteSessionReview review)
+    private CapturePage SessionReviewPage(PlayniteSessionReview review)
     {
         var count = sessionRows.Selection!.Count;
         var total = sessionRows.Descriptor.Count;
@@ -132,13 +132,10 @@ public sealed partial class PlayniteLibraryWidget
             UI.Row(ReviewPrefix + ".actions",
                 UI.ActionSurface(commit, ReviewPrefix + ".submit", label, ActionSurfaceOrientation.Horizontal,
                     UI.ControllerGlyph(ControllerButton.X, ReviewPrefix + ".submit.hint"), UI.Text(label, ReviewPrefix + ".submit.label"))
-                    .Disabled(count == 0 || busy),
-                UI.Button("Back to sessions", review.BackAction, ReviewPrefix + ".back").Disabled(busy)).InGrid(row: 2))
+                    .Disabled(count == 0 || busy)).InGrid(row: 2))
             .Spacing(12, 0).Classes("playnite-library-details-layout");
         if (count > 0 && !busy) content = content.Shortcut(ControllerButton.X, commit, label);
-        return new(ReviewPrefix + ".dialog", "Link captures to " + RelatedCaptureLabel(state.DetailsItem!.Presentation.DisplayName, 120),
-            content, ReviewPrefix + ".rows", review.BackAction) { ScrollContent = false,
-                StyleClass = total <= 3 ? "playnite-short-capture-dialog" : null };
+        return new("review", "Review captures", content, ReviewPrefix + ".rows", review.BackAction);
     }
 
     private bool HandleSessionReview(string action, PlayniteLibraryRenderState state)
@@ -164,15 +161,17 @@ public sealed partial class PlayniteLibraryWidget
         sessionRows.PublishQuery(new(filter, Revision: selected.Revision), checked(run.Screenshots + run.Videos));
         sessionRows.BeginSelection();
         sessionRows.SelectFirst(Math.Min(sessionRows.Descriptor.Count, IndexedCollectionSelection.MaximumItems));
-        UpdateDetails(state.DetailsGeneration, value => value with { ReviewSession = selected, CaptureLinkMessage = null });
+        UpdateDetails(state.DetailsGeneration, value => value with { ReviewSession = selected, CaptureLinkMessage = null, CaptureNavigation = WidgetNavigationOperation.Forward,
+            CapturePageEntry = CreateFocusRequest(), CaptureReturnId = RelatedCapturePrefix + ".picker.item." + run.Latest.Id });
         return true;
     }
 
     private void EndReview(PlayniteLibraryRenderState state, string? message, bool closePicker)
     {
         sessionRows.EndSelection();
-        UpdateDetails(state.DetailsGeneration, extras => extras with { ReviewSession = null, CaptureLinkMessage = message,
-            CapturePickerOffset = closePicker ? null : extras.CapturePickerOffset, CaptureReturnId = RelatedCapturePrefix + ".link" });
+        UpdateDetails(state.DetailsGeneration, extras => extras with { ReviewSession = null, CaptureLinkMessage = message, CaptureNavigation = WidgetNavigationOperation.Back,
+            CapturePickerOffset = closePicker ? null : extras.CapturePickerOffset, CapturePageEntry = CreateFocusRequest(),
+            CaptureReturnId = closePicker ? RelatedCapturePrefix + ".link" : extras.CaptureReturnId });
         LoadDetailsSection(PlayniteDetailsTab.Captures, true);
     }
 

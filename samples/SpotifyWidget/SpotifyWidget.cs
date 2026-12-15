@@ -97,6 +97,7 @@ public sealed partial class SpotifyWidget : Widget
     private long _setupViewGeneration;
     private bool _setupBusy;
     private long _activeGeneration;
+    private (string Action, int Percent)? _requestedVolume;
     private readonly SemaphoreSlim _commandGate = new(1, 1);
     private readonly SemaphoreSlim _pollWake = new(0, 1);
     private int _immediatePlaybackRead;
@@ -278,6 +279,7 @@ public sealed partial class SpotifyWidget : Widget
         {
             ClearOptimisticReconciliationLocked();
             _actionToast = null;
+            _requestedVolume = null;
             _playbackSettlementReads = 0;
         }
         var tasks = new[] { _pollTask, _progressTask }
@@ -427,6 +429,9 @@ public sealed partial class SpotifyWidget : Widget
                 await RunCommandOperationAsync(token => ExecuteAsync(
                     playbackOperation, null, action, token), cancellationToken)
                     .ConfigureAwait(false);
+                break;
+            case SpotifyActionKind.Volume:
+                if (intent.VolumePercent is int percent) ChangeVolume(action, percent);
                 break;
             case SpotifyActionKind.Seek:
                 await RunCommandOperationAsync(token => ExecuteAsync(
@@ -1094,13 +1099,17 @@ public sealed partial class SpotifyWidget : Widget
             if (_playlistSelection is { } selection && _detailQuery.Selection?.Key == selection.Key)
                 detail = new(selection, new(UI.CollectionList(DetailScrollId, _playlistItems, 82,
                     "Spotify playlist tracks").Classes("spotify-page-scroll")));
+            var displayedPlayback = _playback;
+            if (_requestedVolume is { } requested && displayedPlayback is { DeviceId: { } device, VolumePercent: not null } &&
+                requested.Action == SpotifyRouteActionPolicy.VolumeAction(device, _savedAccountPartition))
+                displayedPlayback = displayedPlayback with { VolumePercent = requested.Percent };
             var result = SpotifyIndexedQueue.Prepare(new(
                 new(++_presentationCaptureSequence, playlists.State.Revision,
                     detail?.Items.State.Revision ?? 0,
                     detail?.Selection.Key.Generation),
                 _viewState,
                 SpotifyPlaybackPolicy.Project(
-                    _playback, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()),
+                    displayedPlayback, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()),
                 presentationPending,
                 _status,
                 _refreshWarning,
@@ -1640,26 +1649,105 @@ public sealed partial class SpotifyWidget : Widget
     protected override async ValueTask<TrayActionResult> OnTrayActionAsync(TrayActionOffer offer, CancellationToken token)
     {
         if (offer.Id is not ("play-pause" or "next" or "previous")) return default;
+        await _commandGate.WaitAsync(token).ConfigureAwait(false);
+        try { return await ExecuteTrayCommandAsync(offer, token).ConfigureAwait(false); }
+        finally { _commandGate.Release(); }
+    }
+
+    private async Task<TrayActionResult> ExecuteTrayCommandAsync(TrayActionOffer offer, CancellationToken token)
+    {
         // The background worker does not poll. Read the active device on demand and bind the write to it.
-        var now = await _spotify.GetPlaybackAsync(token).ConfigureAwait(false);
         string? account;
-        lock (_gate) account = _savedAccountPartition;
-        if (SpotifyPlaybackPolicy.TrayOffer(now, offer.Id, account) != offer)
-            return TrayActionResult.Unavailable("Spotify playback changed. Try again with the current device.");
-        var operation = offer.Id switch { "next" => SpotifyPlaybackOperation.Next, "previous" => SpotifyPlaybackOperation.Previous,
-            _ => SpotifyPlaybackPolicy.ResolveToggle(now) };
-        if (SpotifyPlaybackPolicy.BuildCommand(now, operation, null) is not { } command) return default;
+        long generation;
         lock (_gate)
-            if (_viewState != SpotifyWidgetViewState.Ready || _pendingOperation is not null ||
+        {
+            account = _savedAccountPartition;
+            generation = _activeGeneration;
+            if (_viewState != SpotifyWidgetViewState.Ready || _pendingOperation is not null) return default;
+        }
+        SpotifyPlaybackSummary now;
+        SpotifyPlaybackCommand? command;
+        await _refreshGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var sequence = Interlocked.Increment(ref _playbackObservationSequence);
+            now = await _spotify.GetPlaybackAsync(token).ConfigureAwait(false);
+            lock (_gate)
+                if (generation != _activeGeneration || account != _savedAccountPartition) return default;
+            var operation = offer.Id switch
+            {
+                "next" => SpotifyPlaybackOperation.Next,
+                "previous" => SpotifyPlaybackOperation.Previous,
+                _ => SpotifyPlaybackPolicy.ResolveToggle(now),
+            };
+            command = SpotifyPlaybackPolicy.BuildCommand(now, operation, null);
+            if (command is null || SpotifyPlaybackPolicy.TrayOffer(now, offer.Id, account) != offer)
+            {
+                SetState(generation, SpotifyWidgetViewState.Ready,
+                    now.IsAvailable ? "Live from Spotify" : "Connected · no active playback", now, true, sequence);
+                return TrayActionResult.Unavailable("Spotify playback changed. Try again with the current device.");
+            }
+        }
+        finally { _refreshGate.Release(); }
+        lock (_gate)
+            if (generation != _activeGeneration || _viewState != SpotifyWidgetViewState.Ready || _pendingOperation is not null ||
                 SpotifyPlaybackPolicy.TrayOffer(_playback, offer.Id, _savedAccountPartition) != offer) return default;
-        await _spotify.ControlPlaybackAsync(command with { DeviceId = now.DeviceId, ExpectedAccount = account }, token).ConfigureAwait(false);
-        await RefreshPlaybackAsync(Volatile.Read(ref _activeGeneration), token).ConfigureAwait(false);
+        try
+        {
+            await _spotify.ControlPlaybackAsync(command with { DeviceId = now.DeviceId, ExpectedAccount = account }, token).ConfigureAwait(false);
+        }
+        catch (SpotifyApplicationException error) when (error.Code is "account_changed" or "resource_not_found")
+        {
+            await RefreshCoreAsync(generation, token, loading: false).ConfigureAwait(false);
+            return TrayActionResult.Unavailable("Spotify playback changed. Try again with the current device.");
+        }
+        await RefreshPlaybackAsync(generation, token).ConfigureAwait(false);
         return TrayActionResult.Success;
+    }
+
+    private void ChangeVolume(WidgetActionEvent action, int percent)
+    {
+        lock (_gate)
+        {
+            if (_playback is not { DeviceId: { } device, VolumePercent: not null } ||
+                action.ActionId != SpotifyRouteActionPolicy.VolumeAction(device, _savedAccountPartition)) return;
+        }
+
+        // Coalesce thumb drags before admission. Once sent, let each write finish
+        // under the shared transport gate so an older request cannot win late.
+        Operations.RunLatest("spotify.volume", async context =>
+        {
+            lock (_gate)
+            {
+                if (!context.IsCurrent) return;
+                _requestedVolume = (action.ActionId, percent);
+            }
+            Invalidate();
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(140), context.CancellationToken).ConfigureAwait(false);
+                await _commandGate.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (context.IsCurrent)
+                        await ExecuteAsync(SpotifyPlaybackOperation.SetVolume, percent, action, ActiveCancellationToken).ConfigureAwait(false);
+                }
+                finally { _commandGate.Release(); }
+            }
+            finally
+            {
+                if (context.IsCurrent)
+                {
+                    lock (_gate) if (context.IsCurrent) _requestedVolume = null;
+                    Invalidate();
+                }
+            }
+        }, WidgetOperationLifetime.Active);
     }
 
     private async Task ExecuteAsync(
         SpotifyPlaybackOperation operation,
-        long? requestedPosition,
+        long? requestedValue,
         WidgetActionEvent action,
         CancellationToken cancellationToken)
     {
@@ -1669,14 +1757,18 @@ public sealed partial class SpotifyWidget : Widget
         lock (_gate)
         {
             before = _playback;
+            if (operation == SpotifyPlaybackOperation.SetVolume &&
+                (before?.DeviceId is not { } device || action.ActionId != SpotifyRouteActionPolicy.VolumeAction(device, _savedAccountPartition))) return;
             command = SpotifyPlaybackPolicy.BuildCommand(
-                before, operation, requestedPosition);
+                before, operation, requestedValue);
             if (command is null || _pendingOperation is not null)
             {
                 _status = "That Spotify control is not available";
                 Invalidate();
                 return;
             }
+            if (operation == SpotifyPlaybackOperation.SetVolume && !before!.LocalVolume)
+                command = command with { ExpectedAccount = _savedAccountPartition };
             _optimisticReconciliation = null;
             operationSequence = ++_playbackOperationSequence;
             _pendingOperation = operation;

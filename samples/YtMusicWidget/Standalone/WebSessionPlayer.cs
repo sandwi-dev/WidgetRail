@@ -36,7 +36,18 @@ internal sealed class WebSessionPlayer : IMusicProcess
     {
         try { await foreach (var message in session.ReadMessagesAsync(lifetime.Token).ConfigureAwait(false)) Event?.Invoke(message); }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception) { if (!lifetime.IsCancellationRequested) Event?.Invoke(JsonSerializer.SerializeToElement(new { @event = "failed" })); }
+        catch (Exception error)
+        {
+            if (lifetime.IsCancellationRequested) return;
+            var reason = error switch
+            {
+                WidgetCapabilityException { ErrorCode: "message_overflow" } => "overflow",
+                WidgetCapabilityException { ErrorCode: "malformed_response" } or JsonException or
+                    KeyNotFoundException or InvalidOperationException or FormatException => "invalid",
+                _ => "disconnected",
+            };
+            Event?.Invoke(JsonSerializer.SerializeToElement(new { @event = "failed", reason }));
+        }
     }
     public async ValueTask DisposeAsync()
     {

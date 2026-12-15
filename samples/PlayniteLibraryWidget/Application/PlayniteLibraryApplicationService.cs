@@ -218,7 +218,7 @@ internal sealed partial class PlayniteLibraryApplicationService(
             var sources = ProjectSources(catalog, stale);
             var page = new WidgetAppLibraryPage(
                 pageItems, before, after, catalog.Revision) { Sources = sources };
-            return new(page, ProjectAuthority(catalog.Games, catalog.Categories), stale)
+            return new(page, ProjectAuthority(catalog), stale)
             {
                 MatchingGameCount = traversal.Items.Length,
             };
@@ -880,15 +880,14 @@ internal sealed partial class PlayniteLibraryApplicationService(
         _ => PlayniteArtworkRole.Neutral,
     };
 
-    private static PlayniteLibraryAuthorityProjection ProjectAuthority(
-        IReadOnlyList<PlayniteBridgeGame> games,
-        IReadOnlyList<PlayniteLibraryCategory> categories)
+    private static PlayniteLibraryAuthorityProjection ProjectAuthority(Catalog catalog)
     {
+        var games = catalog.Games;
         var favorite = games.Where(game => game.Favorite).Select(game => game.Id).ToArray();
         var hidden = games.Where(game => game.Hidden).Select(game => game.Id).ToArray();
         var completion = games.ToDictionary(
             game => game.Id, game => game.CompletionStatus, StringComparer.Ordinal);
-        return new(favorite, hidden, categories, completion);
+        return new(favorite, hidden, catalog.Categories, completion) { GameTitles = catalog.GameTitles };
     }
 
     private static IReadOnlyList<PlayniteLibraryCategory> ProjectCategories(
@@ -1030,7 +1029,12 @@ internal sealed partial class PlayniteLibraryApplicationService(
         IReadOnlyList<PlayniteLibraryCategory> Categories,
         string Revision,
         long Sequence,
-        long RetrievedAt, string? ProviderRevision, IReadOnlyList<PlayniteBridgeNamedItem> NamedCategories);
+        long RetrievedAt, string? ProviderRevision, IReadOnlyList<PlayniteBridgeNamedItem> NamedCategories)
+    {
+        // Share just the identity and title strings across filtered queries and warm catalog checks.
+        internal IReadOnlyList<(string Id, string Name)> GameTitles { get; } =
+            Array.AsReadOnly(Games.Select(game => (game.Id, game.Name)).ToArray());
+    }
 
     private sealed record ArtworkRegistration(
         string GameId,

@@ -3505,6 +3505,15 @@ static async Task WorkerBootstrapFailuresPersist()
     using var temporary = new TemporaryDirectory();
     var path = Path.Combine(temporary.Path, WidgetWorkerDiagnosticLog.FileName);
     var arguments = new[] { "--worker-diagnostics-path", path };
+    var log = WidgetWorkerDiagnosticLog.TryCreate(arguments)!;
+    log.RecordApplicationFailure((DayOfWeek)99);
+    Assert.True(!File.Exists(path), "An undefined application diagnostic reached disk.");
+    log.RecordApplicationFailure(DayOfWeek.Monday);
+    log.RecordSessionFailure(new EndOfStreamException("PRIVATE SESSION DATA"));
+    var failures = File.ReadAllText(path);
+    Assert.True(failures.Contains("Monday") && failures.Contains("pipe_closed") && !failures.Contains("PRIVATE"),
+        "Worker log failed to distinguish bounded application and session failures.");
+    File.Delete(path);
 
     Assert.Equal(1, await WidgetApplicationBootstrap.RunAsync(
         arguments, () => new TestWidget()));

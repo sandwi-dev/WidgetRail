@@ -24,7 +24,9 @@ var exitCode = await WidgetApplicationBootstrap.RunAsync(args, services =>
 {
     var identity = new SpotifyIntegrationIdentity(publisherId, packageId);
     var configuration = SpotifyClientConfigurationFileStore.CreateDefault();
-    var backend = new WindowsSpotifyPlatformBackend(configuration, diagnostics, services.WebSessions);
+    var backend = new WindowsSpotifyPlatformBackend(configuration, diagnostics, services.WebSessions,
+        volumePreferencePath: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "WidgetRail", "applications", packageId, "volume.txt"));
     return new SpotifyWidget(
         new SpotifyApplicationService(backend, identity),
         timeProvider: null,

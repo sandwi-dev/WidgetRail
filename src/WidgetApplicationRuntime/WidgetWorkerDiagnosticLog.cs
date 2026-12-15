@@ -108,6 +108,20 @@ internal sealed class WidgetWorkerDiagnosticLog
             null));
     }
 
+    internal void RecordApplicationFailure<TFailure>(TFailure failure) where TFailure : struct, Enum
+    {
+        if (Enum.GetName(failure) is { } name) RecordRuntimeFailure("application", name);
+    }
+
+    internal void RecordSessionFailure(Exception exception) =>
+        RecordRuntimeFailure("worker-session", exception switch
+        {
+            EndOfStreamException => "pipe_closed",
+            OperationCanceledException => "session_cancelled",
+            TimeoutException => "timeout",
+            _ => StartupFailureCode(exception),
+        });
+
     internal void RecordStartupFailure(string phase, Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);

@@ -60,28 +60,12 @@ dimensions and a root while that flag was still false; no later size notificatio
 retried its skipped demand. Decode can start safely before Loaded, with the same
 source/lifecycle checks before publishing.
 
-The focused native fixture (`--validate-styles --artwork-only`) passes 28 checks
-at 125% Windows rasterization scale. The fixture uses supported interface scales
-through 125%; an earlier requested 200% value was clamped and was not valid
-coverage. Uniform-fill Image.ActualWidth/Height describe the native image extent,
-which can exceed its requested box; reversal checks compare the settled native
-extent rather than asserting it equals the requested Width property. Temporary
-admission tracing was removed. Evidence: `artifacts/winui-shell/artwork-root-native/`.
-
-The full native style suite also passes all 199 checks in the artwork lane. Combined-frontend and actual-widget qualification remain separate.
-
 The combined accessibility run exposed a zoom ordering race: InterfaceScale
 invalidated native measurement but left the child's ScaleTransform unchanged
 until that measurement ran. Artwork's queued size observer could run first,
 retain the lower-resolution decode, and receive no later size event for a
 fixed-size image. `OverlayScaleRoot` now publishes the matching transform in
 the scale-property callback and still invalidates layout normally.
-
-The isolated `artwork-zoom-red-01` run reproduced the stale target before another
-layout pass. Immediate-target checks at 112.5%/125%, decode upgrading, repeated
-focus/press reuse, replacement and reversal all pass in the combined 206-check
-`retained-accessibility-green-02` run. Both are under `artifacts/winui-shell/`.
-The correction neither forces synchronous layout nor redecodes on focus motion.
 
 ## Declared background continuity, 2026-09-29
 
@@ -98,10 +82,3 @@ artwork, without restoring retired request authority.
 Playnite Home and Library now declare the same cinematic surface ID under the
 same root. Scoped source memory remains in `PresentationSourceCoordinator`;
 decoded retention belongs to `WidgetPresentationSurface`.
-
-Evidence: `artifacts/winui-shell/scoped-background-20260929/`. The native surface
-fixture passes 43 checks, covering removed sources, missing/delayed images, nested
-boundaries, changed scopes/enclosing owners, runtime replacement, teardown,
-late completions and crossfade lifetime. The state coordinator passes 28 tests;
-Playnite passes 157. Actual Home, Library and details screenshots were captured
-using the isolated candidate and the updated Playnite 0.2.104 package.

@@ -12,7 +12,7 @@ The host background is a Border surrounding the existing `WidgetHost`. It does
 not wrap or replace individual widget controls, apply subtree opacity, alter
 input scope or own focus. The former outer opaque shell card is cleared so it
 cannot defeat transparent widget surfaces. Existing widget-authored backgrounds
-remain widget-owned. Full shell chrome styling and radial layout remain separate.
+remain widget-owned.
 
 `ReadShellStylesAsync` uses the existing read-only `get-platform-appearance`
 request without a display report. Its bounded, frozen palette passes the same
@@ -45,9 +45,3 @@ check request shape, palette values and rejection of foreign/duplicate roles;
 `--validate-shell-appearance` checks native pixel blending, brush reuse, focus,
 z order, opacity, accessibility fallback and backdrop hide/reopen. The three
 specimens deliberately show Theme/Solid/Transparent above the same blue substrate.
-
-Remaining boundaries: this does not implement full shell typography/tray theme
-role mapping, widget-switch animations, radial chooser, pinned backgrounds or
-desktop blur. Physical multi-monitor hotplug/Alt-Tab/Guide acceptance remains
-part of the integrated shell gate. The local native fixture alone is not that
-acceptance.

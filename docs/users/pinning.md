@@ -22,8 +22,25 @@ from the same widget. At capacity, choose a pin to replace or cancel.
 With the overlay open, click an interactive pin to select it and enable its
 content. The first click only activates the pin; subsequent clicks operate its
 controls. Click another interactive pin to switch, or the main overlay to return.
-Display-only pins never accept content input. Closing the overlay makes every
-pin click-through again.
+Display-only pins never accept content input.
+
+### Use a pin with the overlay closed
+
+Open **Adjust pin**, turn **Click-through** off and choose **Save**. Close
+the overlay and click the pin's controls directly. Your first click operates
+the control. You can use the keyboard once the pin has focus. Right-click stays
+available to the content. Reopen the overlay to adjust or close the pin.
+
+**Click-through** starts on, so clicks go to the game or app underneath.
+Each interactive layout remembers its own choice after unpinning and restarting.
+Display-only layouts always pass clicks through and have no switch.
+Controller interaction still requires the overlay.
+
+Windows may focus a pin when you click it. Games that pause on focus loss can
+still pause, and games that capture the cursor may prevent reaching the pin.
+Open the overlay for actions requiring a host chooser or permission.
+
+### Manage pins
 
 Open the overlay and click the **Manage pins** icon beside the widget rail, or press
 **Ctrl+Shift+P** while the overlay's native controls have keyboard focus.
@@ -37,7 +54,7 @@ or **Space** with the native buttons and lists; **Esc** cancels adjustment.
   corner to resize. Arrow keys also move it; **Shift+arrow** resizes it.
 - **Opacity:** use the slider beside the pin or its arrow keys in the same adjustment mode.
 - **Save** commits the adjustment; **Cancel** or **Esc** restores its previous
-  position, size and opacity. Focus returns to **Manage pins**.
+  position, size, opacity and click-through setting. Focus returns to **Manage pins**.
 - **Interact:** click the pin, use the tray's Interact action, or press
   **Ctrl+Shift+I** from the main overlay's native controls. With several eligible
   pins, choose one. Display-only pins are excluded. Click **Return to overlay**, or another part of the
@@ -110,8 +127,8 @@ shared-screen video, are excluded. With only display-only pins, no pin interacti
 option appears. Their move/resize, opacity and unpin controls remain available.
 Inside a pin, **View** returns to main. **B** dismisses local controls first,
 then returns to the overlay. Follow the pin's controller guide for its available actions.
-Passive pins are display-only. Interactive pins accept an activation click while
-the overlay is open; with the overlay closed, all pins remain click-through.
+With the overlay closed, mouse and keyboard input follows the saved
+[click-through setting](#use-a-pin-with-the-overlay-closed).
 
 For Browser and hosted webapps, pinning transfers the existing live page. The
 main widget shows that the page is pinned; it does not create another page or

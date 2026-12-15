@@ -14,7 +14,7 @@ with authored state and native accessibility/focus recovery.
 | Informational time-series graphs | [Native line graphs](line-graphs.md) |
 | Browsing and provider surfaces | [Web browser](widget-web-browser.md) |
 | Persistent hosted pages and website backends | [Hosted web sessions](../developers/hosted-web-sessions.md) |
-| Microphone consent for native call controls | [Backend microphone admission](../developers/hosted-web-sessions.md#microphone-admission-from-native-controls) |
+| Microphone consent for native call controls | [Backend microphone admission](../developers/hosted-web-sessions.md#microphone-admission) |
 | Application sharing through a website backend | [Native web capture](../developers/hosted-web-sessions.md#share-an-application-through-a-backend) |
 | Native media playback | [Media player](widget-media-player.md) |
 | Capture and restricted documents | [Capture and Game Help](widget-capture-and-game-help.md) |

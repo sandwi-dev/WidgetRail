@@ -19,6 +19,9 @@ internal sealed class WindowCaptureCapabilityDomain(BrokerWidgetIdentity identit
             if (replay is null) throw new BrokerException("platform_unavailable", "Replay capture is unavailable.");
             switch (operation)
             {
+                case "capture.replay.interruption":
+                    BrokerCapabilityDomains.DemandEmptyPayload(payload);
+                    return BrokerJson.ToElement(replay.Interruptions);
                 case "capture.replay.approvals":
                     return BrokerJson.ToElement(await replay.ReadApprovalsAsync(identity, token).ConfigureAwait(false));
                 case "capture.replay.choose-approval":

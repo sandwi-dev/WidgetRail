@@ -73,7 +73,7 @@
                     <Button x:Name="ReturnFromPinButton" Width="48" Height="48" Padding="4" CornerRadius="12" Visibility="Collapsed" IsEnabled="False" Click="ReturnFromPinClicked"
                             AutomationProperties.AutomationId="Overlay.ReturnFromPin" AutomationProperties.Name="Return to overlay"
                             ToolTipService.ToolTip="Return to the main overlay">
-                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="22" />
+                        <FontIcon Glyph="&#xE76B;" FontFamily="Segoe Fluent Icons" FontSize="18" />
                     </Button>
                 </StackPanel>
                 </Grid>

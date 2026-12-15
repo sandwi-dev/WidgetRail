@@ -64,7 +64,9 @@ internal sealed partial class OverlayShellPage
     {
         var changed = authoredSurfaceHints != hints;
         authoredSurfaceHints = hints;
-        NotifySurfaceAppearanceChanged();
+        // A progress tick can publish a new frame with identical surface hints.
+        // Keep content measurement independent of shell paint and window ordering.
+        if (changed || SurfaceAppearanceWidgetId != activeWidget) NotifySurfaceAppearanceChanged();
         if (changed || hints?.WidthMode == WidgetSurfaceAxisMode.Content || hints?.HeightMode == WidgetSurfaceAxisMode.Content)
             SizingChanged?.Invoke();
     }

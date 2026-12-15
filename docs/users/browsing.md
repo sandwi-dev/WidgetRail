@@ -32,6 +32,10 @@ or physical keyboard.
 
 ## Text entry
 
+Click the address bar to type in the compact editor. **Open** navigates and
+**Escape** discards the draft. Use the keyboard icon or a controller to expand
+the on-screen keys. Click directly in a website field for native typing.
+
 On website fields, edits are live: typing, Paste and deletion change the page
 immediately. **B** or **Done** closes the keyboard and keeps those changes;
 **Send Enter** explicitly sends an Enter key to the site. Closing the keyboard

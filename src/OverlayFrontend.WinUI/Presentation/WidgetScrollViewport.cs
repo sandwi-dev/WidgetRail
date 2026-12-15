@@ -23,6 +23,10 @@ internal static class WidgetScrollViewport
             0, Math.Max(0, viewport - size));
     }
 
+    internal static double AnchorDistance(DirectionalScrollAnchor anchor, Rect viewport, Rect item, bool horizontal) =>
+        horizontal ? Math.Abs(item.Left - viewport.Left - AnchoredLeading(anchor, viewport.Width, item.Width))
+                   : Math.Abs(item.Top - viewport.Top - AnchoredLeading(anchor, viewport.Height, item.Height));
+
     internal static Rect ContentBounds(ScrollViewer scroll)
     {
         if (FindPresenter(scroll) is { ActualWidth: > 0, ActualHeight: > 0 } content)

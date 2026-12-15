@@ -26,6 +26,7 @@ internal enum SpotifyActionKind
     Refresh,
     Playback,
     Seek,
+    Volume,
     Navigate,
     PreviousSection,
     NextSection,
@@ -47,7 +48,8 @@ internal readonly record struct SpotifyActionIntent(
     SpotifyPlaybackOperation? PlaybackOperation = null,
     WidgetCollectionItemKey? ItemKey = null,
     int ItemIndex = -1,
-    long? RequestedPositionMs = null);
+    long? RequestedPositionMs = null,
+    int? VolumePercent = null);
 
 /// <summary>
 /// Closed value-only interpretation of authored Spotify actions and route
@@ -90,6 +92,9 @@ internal static class SpotifyRouteActionPolicy
         };
         if (direct.Kind != SpotifyActionKind.Unknown) return direct;
 
+        if (action.ActionId.StartsWith("spotify.volume.", StringComparison.Ordinal) &&
+            action.RequestedValue is >= 0 and <= 100 and { } volume)
+            return new(SpotifyActionKind.Volume, VolumePercent: (int)Math.Round(volume));
         if (action.ActionId == "spotify.seek" &&
             action.RequestedValue is { } requested && double.IsFinite(requested))
             return new(SpotifyActionKind.Seek,
@@ -104,6 +109,9 @@ internal static class SpotifyRouteActionPolicy
             return new(SpotifyActionKind.PlaylistTrack, ItemKey: trackKey);
         return default;
     }
+
+    internal static string VolumeAction(string device, string? account) =>
+        "spotify.volume." + SpotifyCollectionIdentity.Media(account + "\n" + device).Value;
 
     internal static string Mode(string sourceElementId) =>
         sourceElementId.Contains(".compact.", StringComparison.Ordinal)

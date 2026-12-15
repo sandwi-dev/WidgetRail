@@ -67,10 +67,7 @@ input handling, persistence, Settings ownership and host action authority. The
 existing `--shell-no-controller --validation-platform-activation --validate-f1 <result-file>` native fixture now
 also checks a modified chord, current-binding recording suppression, conflicts,
 storage failure, cancellation, same-binding Save, hidden reopen and disable.
-Its synthetic profile is isolated. All 22 native checks pass in
-`artifacts/input-discord/hotkey-native-2/result.json`. The activation switch is
-required because the fixture checks real platform foreground ownership; omitting
-it timed out before any shortcut assertion. A native UI smoke check also opened
-the editor through Settings, recorded Ctrl+Alt+F11 using Windows input, enabled
-and saved it, observed the updated settings row and exercised the new toggle.
-All writes were confined to the isolated test profile.
+Use an isolated profile with the platform activation switch for these checks.
+Verify real foreground ownership and test the chosen chord in the target game.
+A successful registration does not guarantee every application delivers a
+particular key combination.

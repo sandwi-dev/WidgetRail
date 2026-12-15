@@ -12,7 +12,9 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 /// <summary>Shared notification hierarchy for the passive banner and pending list.</summary>
 internal sealed partial class NotificationCard : ContentControl
 {
-    private readonly WidgetCatalogItemContent icon;
+    private readonly Func<BridgeWidgetDescriptor, string, CancellationToken, Task<WidgetPresentationPackageIcon>> resolve;
+    private readonly Border iconSlot = new() { Width = 32, Height = 28, Margin = new(0, 4, 0, 0) };
+    private BridgeWidgetDescriptor? iconSource;
     private readonly Image artwork = new() { Stretch = Stretch.UniformToFill };
     private readonly SymbolIcon artworkFallback = new(Symbol.Pictures);
     private readonly Border artworkFrame = new() { Width = 64, Height = 64, CornerRadius = new(8), VerticalAlignment = VerticalAlignment.Top };
@@ -33,7 +35,7 @@ internal sealed partial class NotificationCard : ContentControl
         var layout = new Grid { ColumnSpacing = 12, Padding = new(4, 8, 4, 8) };
         layout.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         layout.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        icon = new(resolve) { ShowLabel = false, IconSize = 28, Width = 32, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 4, 0, 0) };
+        this.resolve = resolve;
         var text = new StackPanel { Spacing = 1 };
         var metadata = new Grid { ColumnSpacing = 12 };
         metadata.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
@@ -42,15 +44,15 @@ internal sealed partial class NotificationCard : ContentControl
         text.Children.Add(metadata); text.Children.Add(TitleText); text.Children.Add(body); text.Children.Add(stale);
         var artworkStage = new Grid(); artworkStage.Children.Add(artworkFallback); artworkStage.Children.Add(artwork);
         artworkFrame.Child = artworkStage;
-        var leading = new StackPanel { Spacing = 8, Children = { artworkFrame, icon } };
+        var leading = new StackPanel { Spacing = 8, Children = { artworkFrame, iconSlot } };
         layout.Children.Add(leading); layout.Children.Add(text); Grid.SetColumn(text, 1);
-        Loaded += (_, _) => LoadArtwork();
-        Unloaded += (_, _) => { artworkRequest?.Cancel(); artworkRequest?.Dispose(); artworkRequest = null; artwork.Source = null; };
+        Loaded += (_, _) => { PresentIcon(); LoadArtwork(); };
+        Unloaded += (_, _) => { ReleaseIcon(); artworkRequest?.Cancel(); artworkRequest?.Dispose(); artworkRequest = null; artwork.Source = null; };
         Content = layout;
     }
     internal void Clear()
     {
-        icon.DataContext = null;
+        iconSource = null; ReleaseIcon();
         artworkUrl = null; artworkRequest?.Cancel(); artwork.Source = null;
         source.Text = time.Text = TitleText.Text = body.Text = "";
         stale.Visibility = Visibility.Collapsed;
@@ -66,8 +68,8 @@ internal sealed partial class NotificationCard : ContentControl
     }
     internal void Update(NotificationEntry entry, BridgeWidgetDescriptor? widget, double textScale)
     {
-        icon.DataContext = widget;
-        icon.Visibility = widget is null || entry.Content?.ShowWidgetIcon == false ? Visibility.Collapsed : Visibility.Visible;
+        iconSource = entry.Content?.ShowWidgetIcon == false ? null : widget;
+        PresentIcon();
         artworkFrame.Visibility = entry.Content?.ArtworkUrl is null ? Visibility.Collapsed : Visibility.Visible;
         if (artworkUrl != entry.Content?.ArtworkUrl)
         {
@@ -87,6 +89,25 @@ internal sealed partial class NotificationCard : ContentControl
         time.MaxWidth = 140 * textScale;
         SizeText(TitleText, 17 * textScale);
         SizeText(body, 14 * textScale);
+    }
+    // A passive banner is measured before it joins the window. Bind the source
+    // directly so the first frame does not depend on a tray tile's DataContext.
+    private void PresentIcon()
+    {
+        if (iconSource is null) { ReleaseIcon(); return; }
+        iconSlot.Visibility = Visibility.Visible;
+        if (iconSlot.Child is not WidgetPackageIconView icon)
+        {
+            icon = new() { Width = 28, Height = 28, FontSize = 28 };
+            iconSlot.Child = icon;
+        }
+        icon.UpdateCatalogIcon(iconSource, IsLoaded ? resolve : null);
+    }
+    private void ReleaseIcon()
+    {
+        (iconSlot.Child as WidgetPackageIconView)?.Dispose();
+        iconSlot.Child = null;
+        iconSlot.Visibility = Visibility.Collapsed;
     }
     internal void SetAdditionalCount(int count)
     {

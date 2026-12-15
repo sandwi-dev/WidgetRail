@@ -102,6 +102,36 @@ root destination remains available to the overlay shell. A transport shortcut
 does not replace a still-valid browse focus merely because its separate player
 control is temporarily busy. Search uses the host text-entry control; switching destinations retains the current search.
 
+## Volume and tray commands
+
+Use the active account partition and device ID to bind the volume action.
+The native slider spans the transport row and uses 0–100 with step 5. Resolve
+the row to its full available width before allocating the slider's flexible
+space. A centered, intrinsically sized row can collapse the track to its thumb.
+The local player receives the percentage divided by 100. Remote control
+requires volume support on an unrestricted device.
+
+`ChangeVolume` projects the last requested value immediately and coalesces
+drag input for 140 ms. Admitted writes finish under the command gate. Check the
+action again after waiting so an old drag cannot change a newly selected device.
+A tray toggle reads current playback on demand and rechecks the account and
+device before deciding whether to play or pause. Rejection refreshes the offer
+without replaying a stale command. See [tray completion](../../docs/developers/tray-quick-actions.md).
+
+The local playback manager uses the same `PlaybackVolumePreference` helper
+as YouTube Music, with its own file under
+`%LOCALAPPDATA%\WidgetRail\applications\widgetrail.samples.spotify\volume.txt`.
+It reads the normalized volume before connecting, writes only on an
+acknowledged local change and drains the writer during disposal. Provider
+observations and remote Connect commands never update the preference. The
+setting belongs to the Windows user and widget, independent of the Spotify
+account and package version.
+
+When investigating a display flash during local startup, compare the
+`local-playback-start` stages with the observed time. A protected media
+session can involve the browser and display pipeline outside the widget.
+Stage timing alone cannot establish why the display flashed.
+
 ## Local playback commands
 
 Local playback requests only Spotify's implemented streaming and account

@@ -266,6 +266,7 @@ internal sealed partial class OverlayShellPage
     {
         if (!save) { CancelPinnedAdjustment(); return; }
         if (pinnedAdjustment is not { } adjustment || savingPinnedAdjustment) return;
+        var clickThrough = CanInteractWithPin(adjustment.Surface) ? pinAdjustmentToolbar?.PendingClickThrough : null;
         savingPinnedAdjustment = true;
         RetirePinnedAdjustmentToolbar();
         adjustment.Surface.Window.SetPointerPlacement(null);
@@ -279,7 +280,7 @@ internal sealed partial class OverlayShellPage
             entered = true;
             if (retired || !ReferenceEquals(pinned, adjustment.Surface) || !adjustment.Surface.IsCurrent) return;
             ReconcilePinnedPlacementEnvironment(adjustment.Surface);
-            await SavePinnedAsync(adjustment.Surface, required: true, opacityOnly:!adjustment.Placement.GeometryChanged);
+            await SavePinnedAsync(adjustment.Surface, required: true, preserveGeometry: !adjustment.Placement.GeometryChanged, clickThrough: clickThrough);
         }
         catch (Exception error) when (error is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
         {
@@ -291,6 +292,7 @@ internal sealed partial class OverlayShellPage
             if (entered) transitions.Release();
             savingPinnedAdjustment = false;
             EndPinnedAdjustmentPresentation(adjustment);
+            RefreshPinPointerAdmission();
             if (!retired) { UpdateTrayHelp(); UpdateDiagnostics(); }
         }
     }

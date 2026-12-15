@@ -22,6 +22,8 @@ internal sealed record PlayniteLibraryAuthorityProjection(
     IReadOnlyDictionary<string, string?> CompletionStatuses)
 {
     // Projected from the full catalog before applying Home/Library filters.
+    internal IReadOnlyList<(string Id, string Name)> GameTitles { get; init; } = [];
+
     // Every known game has a key, including games with no completion status.
     internal bool ContainsGame(string savedId) => CompletionStatuses.ContainsKey(savedId);
 

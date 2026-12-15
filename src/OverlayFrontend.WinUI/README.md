@@ -39,12 +39,6 @@ Managed policies run in `WinUiShell.Tests`, `WinUiMotion.Tests`,
 bridge suites. Native `Test-WinUi*.ps1` probes inspect actual XAML behavior;
 controller, real-provider and display acceptance remain physical checks.
 
-## Historical fixture notes
-
-The notes below record early migration probes and their evidence limits. They
-are not the current feature-completeness checklist; use the migration progress
-document and current source/tests for remaining work.
-
 ## Foundation validation modes
 
 Development-only argument `--validate-external-surface` exercises static trusted

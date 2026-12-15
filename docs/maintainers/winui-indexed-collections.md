@@ -5,10 +5,6 @@ WinUI frontend. Playnite Home/Library, YouTube Music and Games & Apps use captur
 queries for their suitable surfaces. Authors should use the current
 [collection contract](../developers/indexed-collections.md).
 
-The sections below preserve the design and staged implementation history from
-2026-09-28 onward. References to a migration branch or an unresolved discovered
-path describe their checkpoint; see [current platform status](current-platform-status.md).
-
 ## Two different addressing models
 
 An indexed query has an exact count and a stable ordering for its lifetime. Any
@@ -26,7 +22,7 @@ own range-info instance; data caches may be shared separately.
 membership and WinUI requests the next batch. It is not a random-access contract.
 `IItemsRangeInfo` is a demand/retention interface, not a viewport anchor API.
 
-## Implemented native indexed adapter
+## Native indexed adapter
 
 Indexed command rows retain focus while their authored `IsBusy` state blocks
 actions. Explicitly disabled rows and unresolved placeholders remain unavailable.
@@ -54,10 +50,8 @@ An invalid batch cannot partly fill the cache. A new query replaces the source.
 The range reader is trusted framework code, not widget code loaded into WinUI. It
 must bound execution and honor cancellation. Asynchronous disposal waits for its
 owned readers, including cancelled requests that have not returned. Detach the
-native ItemsSource before disposing it. The forthcoming service client must satisfy
-that bounded-reader contract; the current adapter alone cannot forcibly cancel an
-arbitrary delegate. Failed ranges stop automatic retry; complete error/retry UX and
-service demand withdrawal remain to be connected.
+native ItemsSource before disposing it. The source keeps outstanding work bounded even if
+a provider ignores cancellation. Do not publish late rows to a replaced query.
 
 The consumer must constrain its viewport and choose supported selection policy.
 The implementation does not claim that an unbounded layout, Select All over every
@@ -65,89 +59,17 @@ logical item, or arbitrary explicit enumeration is constant-memory. Its normal
 ListView range-callback path is measured, not assumed. Do not assume ItemsView
 implements IItemsRangeInfo; its data source and anchoring behavior differ.
 
-`--validate-indexed` exercises one million logical rows with delayed reads. The
-eight-check native UI run observed at most 96 resident slots and 21 realized
-containers, with zero enumeration of the source. A held buffer page was released
-after down/up navigation; focus stayed at index 600000, y=20, and scroll offset
-43200172 before and after admission. Returning released distant payload, and a
-subsequent deep visit performed another actual load without deleting logical
-positions. These are functional/retention measurements, not a frame-time benchmark
-or acceptance of production widget styles, controller loading barriers or providers.
-See `scripts/Test-WinUiIndexedCollection.ps1` and `artifacts/winui-indexed/authority`.
+## Shipping collections
 
-## Current provider capabilities
+Playnite Home and Library publish a filtered ordering for the current query.
+YouTube Music freezes each bounded result set and preserves queue occurrence
+identity across edits. Spotify distinguishes finite Queue data from provider
+pages whose total or ordering may change. Use [the authoring guide](../developers/indexed-collections.md)
+to choose between fixed-count and discovered collections. Validate range
+cancellation and disposal, focus across a content revision, repeated items,
+reordered queries and return after native eviction.
 
-| Surface | Truth established by current source | Required migration work |
-| --- | --- | --- |
-| YouTube Music finite browse snapshot | `StandaloneMusicWidget.ReplaceCollection` already stores the returned Items array; pages supply FirstItemIndex and TotalItemCount | Expose that frozen snapshot as an indexed query. The count is the returned snapshot, not an unlimited remote YouTube library. |
-| Playnite Library | Application service loads the complete catalog and freezes a traversal, but widget-side post-page filters can remove displayed entries | Apply final display filtering before exposing an indexed count/order; do not forward unqualified provider offsets. |
-| Spotify playlist/item endpoints | Offset/total exist, but null/unsupported entries may be filtered and disable authoritative-window metadata | Preserve provider slots or normalize an authoritative display ordering first. Preserve duplicate track occurrence identities. |
-| Spotify search | Ranking/totals are live and current code deliberately marks the window non-authoritative | Keep discovered/cursor semantics; do not fabricate a stable total/index mapping. |
-
-The YouTube service currently bounds returned results (500 generally, smaller
-search/radio requests). This source capability does not add remote continuation
-support. The empty indexed query has Count zero; do not reuse the old cursor
-normalizer's positive-total restriction.
-
-## SDK and service implementation direction
-
-An indexed collection declaration must carry a source/query identity, exact count
-and native layout intent. It must not contain a complete visual tree for every
-logical item. Worker-author code should register a range reader and an item-render
-callback using existing declarative elements; only demanded bounded ranges invoke
-that callback. This retains flexible C# item authoring without shipping executable
-XAML or widget code into the host. Trusted native templates realize the returned
-item declarations through the shared presenter.
-
-The service contract needs these distinct lifetimes:
-
-1. **Query:** widget/runtime/instance/source identity, query generation, exact count
-   and stable ordering. Query/sort/filter replacement retires old requests.
-2. **Surface demand:** one main/pinned surface's visible and tracked ranges, request
-   IDs and cancellation. Native unrealization releases demand; it does not delete
-   an item from the query or imply loss of presentation-source membership.
-3. **Item content:** occurrence key, source index, item revision and bounded visual,
-   action and presentation declarations. Payload changes can update retained slots
-   without changing the collection's structure.
-4. **Action/artwork authority:** a bounded current range lease associated with the
-   parent presentation and active input scope. The old facade validates artwork and
-   actions against the complete root snapshot; it cannot be reused unchanged when
-   item declarations are delivered separately. Never make actions valid merely
-   because a recycled control still holds an old item.
-
-Parent snapshots must reference the registered source; range responses need explicit
-generation/request/index/key validation through worker, bridge and client. Loading,
-error and retry are visible states, not focusable replacement rows. Controller
-navigation at unloaded edges must retain its logical target and suppress unintended
-escape into unrelated headers while existing loaded items remain usable.
-
-Query membership changes are different from cache eviction. An actual insert,
-remove, filter or reordering still needs a defined focus/anchor policy and validation.
-The fixed-count adapter does not solve arbitrary live structural mutation. Preserve
-logical presentation contributions when containers are unrealized, and retain any
-payload still demanded by background slots, outgoing motion or pinned surfaces.
-
-The first production application is YouTube Music's finite browse list, followed
-by Playnite after its final displayed ordering is authoritative. SDK/wire integration
-must cover row actions, context actions, focus groups, shortcuts, artwork and
-background selection; a title-only list is not the completed port.
-
-## Cursor anchoring evidence remains open
-
-Granular insertion/prepend and leading eviction failed viewport retention on both
-ItemsView and GridView with the tested keyed source. Explicit native AnchorRequested
-selection at an interior anchor ratio improved one prepend/deep case, but did not
-hold across broader layout/release/navigation cases. All experimental anchor code
-was removed; evidence/source copies remain in `artifacts/winui-collection/anchor-selection`.
-No custom offset correction, forced layout loop or timed anchor hold was retained.
-
-Discovered cursors should retain logical positions and release heavy payload
-where possible. True insertion before an unknown origin still requires a proven
-anchor policy. This remains required migration work, rather than an excuse to label
-opaque cursors as indexed queries or silently drop their behavior.
-
-
-## Indexed SDK contract implemented on the migration branch
+## Indexed SDK contract
 
 Protocol 60 adds an `IndexedCollection` node containing a source descriptor and
 list/grid layout, with no inline item trees. Authors register one
@@ -176,13 +98,6 @@ ordinary page. The source descriptor is captured when that declaration is built.
   actually finishes. The default read timeout is ten seconds (100 ms-30 seconds).
   Widget/process lifetime remains the final boundary for uncooperative author code.
 
-This is migration infrastructure, not a production-ready widget switch. The
-shared frontend still rejects unsupported collection declarations. End-to-end
-service demand, bounded row-action/artwork leases, native template presentation,
-error/retry UI, and production widget adoption must be connected before these
-overloads can replace an existing shipped collection. A range response by itself
-is not authority to invoke row actions through the existing parent-only route.
-
 ## Bridge and presentation-session demand path
 
 `WidgetPresentationSession.ReadIndexedRangeAsync` now sends the source/range with
@@ -209,38 +124,9 @@ artwork authority; bounded semantic leases and native item-template integration
 remain required before production widget adoption.
 
 
-### Indexed item semantics and remaining integration
-
-Production adoption needs a typed item action callback using the captured immutable
-query/item, with ordinary local action names rather than positions encoded in IDs.
-YouTube's current handlers resolve `item.<index>` against its current page/queue;
-that must change deliberately so an already-admitted action cannot target a new
-item occupying that position. Queue-position commands also need queue revision
-validation or an explicit captured playback context.
-
-Use bounded worker semantic leases for frozen row declarations and captured item
-values. A realized XAML container is not that lease: cached/focused rows, open menus
-and retained presentation can outlive container recycling. Separate data retention,
-current interaction eligibility, artwork demand and an already-admitted operation.
-Extend the existing serial action queue with a captured execution binding and
-identity-aware repeat/coalescing; do not create an item-specific action queue.
-Admitted actions retain their captured item until terminal completion under the
-existing active lifetime, independently of ordinary visual eviction.
-
-A shared logical input-path resolver must append the leased row path to its real
-parent scope/collection path. Apply existing nearest-owner shortcut rules so row
-actions use the captured item callback while page/collection actions continue to
-invoke the parent handler. Validate exact context-menu option and opener ownership.
-Modal scope changes disable background input without discarding valid parent
-presentation/artwork. Pinned projection ownership must remain distinct. Resolve
-opaque artwork through declared handles and an optional captured item resolver;
-HTTPS images continue to use host network policy. None of this action/artwork
-admission is implied by the currently implemented read-only range transport.
-
-
 ### Implemented worker-side semantic leases
 
-The migration SDK now requires `OnAction(query, item, action, token)` alongside
+The SDK requires `OnAction(query, item, action, token)` alongside
 `ReadRange`, `ItemKey` and `RenderItem`. Use local row action names such as `open`
 or `favorite`; the callback receives the exact captured query/item rather than
 looking up a possibly replaced item by index. Ordinary page/collection shortcuts
@@ -271,15 +157,6 @@ read. It accepts retained parent artwork during modal interaction and rejects la
 results after release. Four actual artwork operations may run concurrently; a
 cancelled caller does not free its slot while an uncooperative provider still runs.
 The resolver has a ten-second ceiling, also bounded by caller/widget cancellation.
-
-Six new SDK scenario groups exercise these semantics; all 134 SDK checks and 14
-API compatibility tests pass. Existing six indexed-runtime and five indexed-bridge
-checks still pass after updating their source declarations for the required action
-callback. **Lease acquisition, item invocation and item-artwork now have a complete
-worker/runtime/bridge/session path.** Plain range reads remain data-only; frontend
-interactive rows must use explicit acquisition. Native row-template integration
-and production widget conversion remain incomplete.
-
 
 ### Runtime ownership handoff
 
@@ -315,12 +192,6 @@ cancellation and ordinary controls; it schedules at most four releases together.
 Release admission and reply have separate deadlines, and session shutdown is
 bounded even if ordinary control requests stop responding.
 
-The full session suite passes 64 tests. Thirteen indexed bridge tests include a
-session-to-bridge-to-real-worker round trip covering captured row actions, parent
-shortcuts, artwork, query replacement and shutdown. All four existing dispatcher
-and eighteen registry regressions also pass. These are correctness checks;
-production-widget performance still requires native templates and real sources.
-
 ### Native interactive templates
 
 The shared WinUI presenter now hosts indexed declarations with `ListView` or
@@ -346,30 +217,6 @@ layout and scrolling; the adapter has no scrolling timer or layout engine.
 Pointer/keyboard navigation and disabled scopes cancel pending intent. Grid
 column count follows the same bounded native wrap-panel configuration.
 
-`Test-WinUiIndexedWidget.ps1` exercises both service pipes, a real worker, range
-delay, declared artwork sizes, content revision, forward/reverse navigation,
-batched input, and native grid columns. The current 100-row fixture is a correctness
-check at 125% Windows scaling. It does not establish YouTube/Playnite frame times,
-physical controller routing, live theme restyling, or complete widget feature parity.
-
-### First-party adoption requirements
-
-YouTube Music already downloads a complete bounded browse page (usually capped
-at 500 entries); its current 24-item cursor layer is artificial paging over that
-array. Freeze membership/order and slice it in `ReadRange`. Capture the full
-ordered song-only playback context and selected occurrence in each query: playing
-a row must not substitute the current section or just the realized window.
-Queue selection needs explicit queue identity/revision and occurrence IDs,
-validated atomically in `MusicService`; duplicate tracks are distinct occurrences.
-
-Typed logical collection entry/return focus and public indexed author helpers are
-now available (below). Grouped header/grid declarations for Home's single scrolling
-surface still need native validation. Static focus IDs cannot refer to undeclared
-lazy children. Keep author tests exercising real captured handlers
-and the existing action queue. The relevant first-party suite is
-`tests/YtMusicStandalone.Tests`, and it needs to retain playback, mixed result,
-queue mutation, section return, account reset and stale search assertions.
-
 ### Native page ownership and content refresh
 
 `IndexedItemsSource` accepts an asynchronous lifetime with each range result.
@@ -384,12 +231,6 @@ slot objects, native containers, focus and scroll offsets remain unchanged.
 Existing payload stays visible until a validated replacement arrives. The new
 result must match both its request and current revision, and keys cannot change at
 an already retained position. Changed membership/order still requires a new query.
-
-The native million-row check now also refreshes deep content and verifies exact
-focus/viewport preservation. Seven real-dispatcher ownership checks cover pending
-refresh, late cancellation, invalid replies and disposal; asynchronous owners are
-released exactly once. This validates the native data-source lifecycle, not yet a
-production widget's row templates, actions, artwork or performance.
 
 ### Logical focus and author tests
 
@@ -455,11 +296,6 @@ target; empty groups never become focus stops. Header text updates retain the vi
 focused item and scroll position. Membership/order changes still publish a new
 query; changing only display grouping preserves the underlying semantic leases.
 
-This first header contract supplies text using the shared WinUI heading template.
-Full theme/pseudo-state integration remains outstanding; arbitrary interactive
-header trees are not implicitly supported by this contract. Real widget Home
-adoption must verify its existing heading appearance and actions separately.
-
 ### Retained presentation demand
 
 Native container realization and displayed background/summary demand are separate
@@ -479,10 +315,7 @@ tile. Source/query/surface removal releases that demand. Input scopes do not era
 a still-valid retained parent presentation. Fragments use a presentation-only native
 presenter and never acquire their own focus/action authority.
 
-This checkpoint supplies selection, native layout and image-brush presentation.
-Full WRSS surface appearance, depth and transition integration remain separate
-migration work; do not infer final visual parity from the validation probes.
-# Atomic container notification
+### Atomic container updates
 
 `IndexedItem` retains its individual property notifications for native bindings.
 Its internal `StateChanged` event publishes once after those notifications, and
@@ -490,16 +323,6 @@ native container policy subscribes to that completed update. A newly admitted ro
 therefore refreshes its container/context once instead of five times. Failure
 and recovery still notify immediately; recycling and disposal detach the same
 subscription. This does not change the widget protocol or defer popup validation.
-
-Validation: 83 managed shell checks pass, including coherent binding/container
-publication and failure/recovery subscription checks. The native retained-theme
-fixture passes all 21 checks with deep indexed rows, updates, focus and viewport
-retention (`artifacts/winui-shell/container-publication-theme-03/`). Its optional
-desktop screenshot was refused by the foreground guard. The real Playnite replay
-also could not acquire foreground; its invocation was correctly denied and no
-new physical-smoothness or real-replay acceptance is claimed. Preserve that
-evidence in `container-publication-native-01/` and
-`container-publication-inspect-02/`.
 
 ## Native focus during query replacement
 
@@ -512,7 +335,3 @@ Navigation coalesces its newest target and commits after native realization call
 unwind. Automatic fallback from a disabled loading placeholder preserves that pending
 entry, while explicit departures and revoked input cancel it. No stability timer or
 repeated focus reclamation is used.
-
-Evidence: `artifacts/winui-shell/indexed-entry-owner-20260930/`; final-entry25,
-activation31 and indexed-widget21 top-level checks pass, including logical entry,
-grouped navigation, scrolling, modal lifetime and accessible busy/selected state.

@@ -244,8 +244,8 @@ internal sealed partial class MediaPlayerView
         galleryControls.Padding = expanded ? new(0) : new(0, 0, 0, 4);
         if (HasGallery)
         {
-            galleryPrevious.Content = expanded ? new FontIcon { Glyph = "\uE76B", FontSize = 22 } : new SymbolIcon(Symbol.Back);
-            galleryNext.Content = expanded ? new FontIcon { Glyph = "\uE76C", FontSize = 22 } : new SymbolIcon(Symbol.Forward);
+            galleryPrevious.Content = Presentation.WidgetGlyphs.ToolbarIcon(Symbol.Back, expanded ? 22 : 16);
+            galleryNext.Content = Presentation.WidgetGlyphs.ToolbarIcon(Symbol.Forward, expanded ? 22 : 16);
         }
         ApplyFrameLayout(expanded);
         Grid.SetRowSpan(stage, 2);

@@ -26,6 +26,10 @@ Start with one button, then grow the interface as you need more features.
 | Save settings between runs | [Private widget state](../reference/private-widget-state.md) |
 | Share a package | [Publishing and installation](publishing-and-installation.md) |
 
+For commands users can assign to the tray, read [Tray quick actions](tray-quick-actions.md).
+The guide covers current-target checks, input acknowledgment, asynchronous
+completion and when a widget can start in the background.
+
 ## Learn from complete widgets
 
 SDK Gallery shows individual controls and layout patterns. Audio Mixer and Now

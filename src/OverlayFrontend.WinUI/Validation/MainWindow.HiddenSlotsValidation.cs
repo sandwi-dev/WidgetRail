@@ -63,13 +63,13 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         var actor = new BrokerWidgetIdentity("example.capture-replay-fixture", "example.fixture", "capture-replay.instance");
                         await consent.SetDecisionAsync(actor, PlatformCapabilities.WindowCaptureV1, ConsentDecision.Deny);
                         Fire(HostKeyboardShortcutKind.TrayLeft);
-                        await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to review permission for this action."));
+                        await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to review permission for this action.", "capture-replay-fixture"));
                         await Wait(() => page.HiddenFixtureIdle);
                         await consent.SetDecisionAsync(actor, PlatformCapabilities.WindowCaptureV1, ConsentDecision.Grant);
                         Check("Denied capture permission kept the overlay hidden and explained the required permission review");
                     }
                     Fire(HostKeyboardShortcutKind.TrayLeft);
-                    await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to confirm taking this screenshot."));
+                    await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to confirm taking this screenshot.", "capture-replay-fixture"));
                     Check("Unremembered screenshot confirmation explains why the overlay is needed");
                     if (fixturePid is not null)
                     {
@@ -122,13 +122,13 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     }
                     else
                     {
-                        await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to choose the application to record."));
+                        await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to choose the application to record.", "capture-replay-fixture"));
                         Check("Manual replay start explains that an application chooser needs the overlay");
                     }
                     await Wait(() => page.HiddenFixtureIdle);
                     page.SetHiddenFixtureCaptureAction("record-clip");
                     Fire(HostKeyboardShortcutKind.TrayRight);
-                    await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to confirm recording this clip."));
+                    await Wait(() => page.HiddenFixtureNotice("Open WidgetRail to confirm recording this clip.", "capture-replay-fixture"));
                     Check("One-off clips honor the independent recording confirmation");
                     if (fixturePid is not null)
                     {
@@ -291,6 +291,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             TrayActions = preferences.TrayActions.Assign(TrayDirection.Down,
                 assigned ? new("replay-approval", "reject", "example.fixture", Package: "example.replay-approval") : null)
         };
-        internal bool HiddenFixtureNotice(string body) => notificationBannerState.Visible.Any(slot => slot.Entry.WasShown && slot.Entry.Body == body);
+        internal bool HiddenFixtureNotice(string body, string? widget = null) => notificationBannerState.Visible.Any(slot =>
+            slot.Entry.WasShown && slot.Entry.Body == body && (widget is null || slot.Entry.Widget == widget));
     }
 }

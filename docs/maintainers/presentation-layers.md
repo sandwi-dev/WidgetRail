@@ -75,12 +75,3 @@ clipping, fullscreen band restoration, hide/show, closing retention and cleanup.
 `--validate-modals` now runs the existing modal action/focus/accessibility suite
 through root portals. Existing media/fullscreen and page-navigation suites remain
 regression gates. Desktop recordings supplement these structural checks.
-
-Current evidence: `artifacts/presentation-layering` (24 layering, 38 modal,
-79 media/fullscreen and 62 page-navigation checks passed). Candidate/live pointer
-verification is tracked in `docs/page-navigation-transitions.md`.
-
-The broad production-shell fixture stops after 92 checks at its radial Back
-assertion. The same failure was reproduced from unchanged `bc535391` in an
-isolated source copy; it is not counted as passing or changed in this work.
-Both result files are preserved in the evidence directory.

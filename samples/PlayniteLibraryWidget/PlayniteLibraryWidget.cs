@@ -271,15 +271,10 @@ public sealed partial class PlayniteLibraryWidget : Widget
         if (navigation.Route == PlayniteLibraryRoute.GameDetails && local.DetailsParent is { } origin && local.DetailsItem is { } details)
         {
             var parent = RenderListPage(origin, local, isModalBackground: true);
-            if ((local.DetailsExtras.CaptureViewer is not null || local.DetailsExtras.Tab == PlayniteDetailsTab.Captures) && CaptureDialog(local) is { } dialog)
-            {
-                var modal = parent.WithModal(dialog);
-                if (local.DetailsExtras is { CaptureViewer: null, ReviewSession: null, CapturePickerOffset: not null, CapturePageEntry: { } entry } &&
-                    capturePicker.GetSnapshot(RelatedCaptureKey(local)).HasValue &&
-                    (local.DetailsExtras.CaptureReturnId is null || local.DetailsExtras.CaptureReturnId == dialog.InitialFocusId))
-                    modal = modal with { FocusGroupEntryRequest = entry.FocusElement(RelatedCapturePrefix + ".picker", dialog.InitialFocusId) };
-                return modal;
-            }
+            var pageScope = local.DetailsScopePrefix + "." + local.DetailsOpening.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (local.DetailsExtras.CaptureViewer is not null ||
+                local.DetailsExtras is { Tab: PlayniteDetailsTab.Captures, CapturePickerOffset: not null })
+                return RenderCapturePage(parent, local, pageScope);
             var organization = PresentationOrganizationLocked();
             var current = CurrentCollectionSnapshot.Items.Concat(local.FixedRows.All)
                 .FirstOrDefault(item => item.Key == details.Key);
@@ -299,7 +294,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
                 parent, details, local.DetailsCapturedTarget?.IsCurrent ?? current is not null, local.LaunchingSavedId, local.Status,
                 EffectiveLaunchStates().TryGetValue(details.Value.SavedId, out var launchState) ? launchState : null,
                 local.DetailsLoading, local.DetailsError, local.DetailsExtras, organization.Categories,
-                local.DetailsScopePrefix + "." + local.DetailsOpening.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                pageScope,
                 organization.FavoriteSavedIds.Contains(details.Value.SavedId),
                 local.OrganizationBusy || (navigation.RootRoute == PlayniteLibraryRoute.Browse && local.ActiveBrowseReload is not null && BrowseState.Publication is not null),
                 local.DetailsExtras.ResolveCompletionStatus(
@@ -593,6 +588,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
         if (await HandleLaunchPresentationAsync(action, cancellationToken).ConfigureAwait(false)) return;
         if (await HandleGameWindowAsync(action.ActionId, cancellationToken).ConfigureAwait(false)) return;
         if (await HandlePlayingCardPreferenceAsync(action, cancellationToken).ConfigureAwait(false)) return;
+        if (await HandleTrailerPreferenceAsync(action.ActionId, cancellationToken).ConfigureAwait(false)) return;
         if (await HandlePlayingAsync(action, cancellationToken).ConfigureAwait(false)) return;
         if (action.ActionId == DiscordReadRetry && discordDemand is not null && _model.Value.DiscordStart == DiscordStartState.ReadFailed)
         {

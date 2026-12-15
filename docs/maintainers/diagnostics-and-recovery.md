@@ -107,6 +107,25 @@ Refresh performs one bounded reload of settings, themes, installed catalog,
 permissions, and the bridge diagnostics snapshot. It does not create a polling
 loop or restart healthy workers.
 
+## Distinguish a worker exit from a playback failure
+
+Start with `overlay.log` under the selected profile. Match the widget ID,
+worker PID and start ordinal across lifecycle requests, completions and exits.
+Changing from Interactive to Background can leave the same worker running.
+
+- `host-request-timeout` indicates the runtime did not receive a reply in time.
+  Check [tray completion](winui-tray-commands.md) before blaming provider latency.
+  `host-replacement` and `host-companion-failure` describe other termination paths.
+- An older `unexpected-exit` with code 1 cannot identify the cause by itself.
+  Look for a matching record under `worker-diagnostics`. Missing records do
+  not rule out a forced termination.
+- With an unchanged worker PID, distinguish a failed stream lookup, a player
+  load failure and a disconnected WebView. The [application diagnostic API](../reference/application-widgets.md)
+  records bounded failure names. Do not collect provider response bodies.
+- For [replay interruptions](../reference/capture-library.md#replay-recording),
+  check `diagnostics/replay-history.json` separately. Normal stop, power changes
+  and interrupted recordings are distinct events.
+
 ## Recovery policy
 
 Apart from the explicit local support export, Diagnostics remains read-only

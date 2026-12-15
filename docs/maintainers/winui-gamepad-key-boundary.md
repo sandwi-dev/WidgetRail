@@ -37,20 +37,5 @@ route, list navigation, context/select popup isolation, text-dialog commands,
 down/up handling, physical keyboard and UI Automation, disposal, inactivity and
 owner recreation. It refuses to inject when another process is foreground.
 
-The initial native run passed 26 checks. The first fixture run lacked the
-production presenter's enabled keyboard XY navigation and selected starting row;
-the fixture was corrected to establish and assert native starting focus. The
-production boundary required no correction from that failure.
-
-This proves the virtual-key ownership boundary. It does **not** reproduce or
-establish the cause of the user's physical double-movement report: the available
-physical trace contained stick movement, with no recorded gamepad key events.
-Physical controller validation and the separate foreground-delivery correction
-remain distinct evidence.
-
-The user subsequently tested the combined candidate `f1f5557e` (PID 43788) and
-reported "Finished—single steps now" for the D-pad retest. This is physical
-acceptance of single-step behavior on that candidate. It does not isolate which
-route caused the original symptom or qualify every controller/backend combination.
-The trace was preserved under
-`artifacts/winui-shell/input-typography/accepted/controller.log` before closing it.
+Validate physical input separately. A synthetic virtual-key event does not
+exercise the same delivery path as the controller adapter.

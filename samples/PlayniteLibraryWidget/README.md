@@ -10,11 +10,15 @@ to play, and launch it with your controller without leaving the overlay.
 ## What you can do
 
 - Browse installed games on Home, or search your wider library in Library.
+  Suggestions match all non-hidden games in the connected Playnite catalog, including
+  custom titles. Typing uses the local catalog. Active filters still apply to search results.
 - Browse cached achievement progress and recent unlocks in the Achievements section.
 - Configure PlayniteAchievements screenshots and clips from **Achievements → Capture settings**, then browse related media in each game's **Captures** tab.
 - Filter by favorites, installed status, source, and collections.
 - Open game details over the current page, then launch installed games through Playnite.
 - Watch a muted trailer or browse Steam screenshots in Game Details. Down enters the thumbnail strip, Left and Right change the preview, and Back returns from fullscreen. Supported publisher YouTube trailers play signed out.
+
+In **Playnite settings → Game Details**, turn off **Autoplay trailers** to press Play yourself, or turn off **Show trailers** to keep only screenshots. Both settings cover Steam and YouTube. Turning trailers back on restores your autoplay preference.
 - Read descriptions, metadata, achievements, and play-session history in game details.
 - Request installation or uninstallation through Playnite and the game's launcher.
 - Choose Play to launch a game. Allow **Switch to open windows** to bring the game's verified window forward automatically. Reopening the overlay cancels a pending switch. Declining the permission still launches the game through Playnite.
@@ -75,6 +79,12 @@ If setup cannot finish, it reports the next step and restores its previous
 integration/settings when possible. Finish any Playnite startup or shutdown dialog
 and retry. Interrupted updates retain a recovery record and one backup outside
 Playnite's extension discovery folders. Setup never force-terminates Playnite.
+
+## Browse with a mouse
+
+Scroll over the Home posters or Currently Playing cards to move one item at
+a time. Scrolling down moves right. In Library, a notch moves one row and
+keeps the same column where possible. The game summary follows focus.
 
 ## Use it with a controller
 
@@ -144,6 +154,13 @@ the row; game covers retain their original artwork colors.
 [Game details and achievements](../../docs/users/widget-gallery.md#playnite-library).
 
 ## Common questions
+
+**Why did the Next activity cards setting fail to save?** Older experimental
+profiles could contain a retired trailer preference. The current widget ignores
+that field when reading the profile and drops it on the next successful save.
+Retry the change in **Playnite settings → Currently Playing cards**. Keep your
+existing profile and game organization.
+
 
 **The widget asks me to set up the connection.** It may have found a stopped
 Playnite profile, missing integration, or credentials that do not match that
@@ -243,7 +260,9 @@ renamed or unrecognized files still appear in Capture Library without a guessed
 association. Imported file modification time is not claimed as capture time.
 
 Use **Captures** in game details, or **View captures** from an unlocked
-achievement's context menu. The capture library can return to the related game or
+achievement's context menu. Browse, view and link captures inside the same Game
+Details window. Back returns to the selected thumbnail, including on later pages.
+The capture library can return to the related game or
 achievement only when its matching local profile and item remain available.
 Missing PlayniteAchievements disables provider setup; Home, Library and existing
 linked captures remain usable.

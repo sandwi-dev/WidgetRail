@@ -10,6 +10,12 @@ A full-access package declares the `full-trust-application-v1` runtime and its
 executable entrypoint. That executable uses `WidgetApplicationBootstrap.RunAsync`
 with its widget factory and host-provided arguments.
 
+For bounded application diagnostics, `WidgetApplicationBootstrap.RunWithDiagnosticsAsync<TFailure>`
+passes the factory a host service object and an `Action<TFailure>`. Declare a small enum
+of failure categories and report those codes at the point of failure. The runtime
+writes named values to the worker log with process ID and timestamp. Keep private
+data, URLs and provider responses out of diagnostic codes.
+
 The bootstrap establishes both the overlay session and the authenticated host-service
 connection supplied by WidgetRail. Use the same typed `HostServices` APIs as a
 sandboxed widget. Required and optional host permissions are declared in the

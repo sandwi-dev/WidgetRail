@@ -4,6 +4,8 @@ namespace WidgetRail.WidgetSdk;
 
 public static class WidgetCaptureReplayCapabilities
 {
+    public static WidgetCapabilityOperation<WidgetCapabilityQuery, ReplayInterruptionSummary> Interruption { get; } =
+        new(WidgetCaptureLibraryCapabilities.ReadPermission, "capture.replay.interruption");
     public static WidgetCapabilityOperation<WidgetCapabilityQuery, ReplayApprovalList> Approvals { get; } = new(WidgetCaptureCapabilities.Permission, "capture.replay.approvals");
     public static WidgetCapabilityOperation<ReplayApprovalRevision, CaptureReplayControlResult> ChooseApproval { get; } = new(WidgetCaptureCapabilities.Permission, "capture.replay.choose-approval");
     public static WidgetCapabilityOperation<ReplayApprovalRemoval, CaptureReplayControlResult> RemoveApproval { get; } = new(WidgetCaptureCapabilities.Permission, "capture.replay.remove-approval");
@@ -23,6 +25,13 @@ public sealed class WidgetCaptureReplayService
 {
     private readonly IWidgetCapabilityClient client;
     internal WidgetCaptureReplayService(IWidgetCapabilityClient client)=>this.client=client;
+    public async ValueTask<ReplayInterruptionSummary> GetLastInterruptionAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await client.InvokeAsync(WidgetCaptureReplayCapabilities.Interruption, new(), cancellationToken).ConfigureAwait(false);
+        if (result is null || result.Last is { } entry && (!Enum.IsDefined(entry.Issue) || entry.OccurredAt == default))
+            throw Malformed();
+        return result;
+    }
     public async ValueTask<ReplayApprovalList> GetApprovedApplicationsAsync(CancellationToken cancellationToken = default)
     {
         var result = await client.InvokeAsync(WidgetCaptureReplayCapabilities.Approvals, new(), cancellationToken).ConfigureAwait(false);

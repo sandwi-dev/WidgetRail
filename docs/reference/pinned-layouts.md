@@ -8,11 +8,37 @@ a pin or adjusting its position, size or opacity raises it above the main layer.
 Adjustment input belongs to the host; it does not activate the pinned widget's
 controls. Saving or cancelling restores the normal passive ordering.
 
+The user can turn off **Click-through** in [Adjust pin](../users/pinning.md#use-a-pin-with-the-overlay-closed)
+for an interactive layout. The host then accepts direct mouse and keyboard
+input while the overlay is closed. Use ordinary pinned actions and stable
+layout IDs. A passive layout always remains display-only. Controller interaction
+and pin management still require the overlay.
+
 ## Declare support
 
 The manifest's `pinningSupported` enables supported authored/compact layouts.
 The separate `fullWidgetPinningSupported` option offers the ordinary full widget;
 it defaults to false. Do not enable it if the full interface is unusable at a pinned size.
+
+## Remember an opted-in layout
+
+Use `RestoreWhenAvailable` only with `IndependentSelection` and a stable
+layout ID. This requires presentation protocol 109 or later. For example,
+Discord declares its voice controls and participants independently.
+
+```csharp
+var pin = voiceControls.Present(content) with
+{
+    IndependentSelection = true,
+    RestoreWhenAvailable = true
+};
+```
+
+Publish the layout only while the matching feature is available. The host
+can reopen an explicitly chosen pin when the same installed widget offers
+it again. The user can unpin to clear the choice. Restoration does not start
+a call, resume a video or displace another pin to make room. Keep placement
+preferences separate from the selection. See [pin behavior](../users/pinning.md).
 
 ## Register a handle
 

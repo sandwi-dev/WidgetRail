@@ -177,7 +177,7 @@ internal sealed partial class WidgetTextEntryDialog
 
     private void ToggleSuggestionFocus()
     {
-        if (SuggestionsFocused) { repeat.Reset(); (rememberedKey ?? DefaultKey).Focus(FocusState.Keyboard); return; }
+        if (SuggestionsFocused) { repeat.Reset(); EditReturnTarget.Focus(FocusState.Keyboard); return; }
         if (!CanAcceptFirstSuggestion) return;
         repeat.Reset(); keyboardInputStarted = true;
         FocusSuggestion(suggestionButtons[0]);
@@ -197,7 +197,7 @@ internal sealed partial class WidgetTextEntryDialog
     {
         if (suggestionFocusPrompt is not null)
         {
-            suggestionFocusPrompt.Visibility = CanAcceptFirstSuggestion ? Visibility.Visible : Visibility.Collapsed;
+            suggestionFocusPrompt.Visibility = !IsCompact && CanAcceptFirstSuggestion ? Visibility.Visible : Visibility.Collapsed;
             WidgetGlyphs.Apply(suggestionFocusPrompt, new ViewNode { Id = "keyboard.suggestions.focus", Kind = ViewNodeKind.ControllerGlyph,
                 ControllerPrompt = ControllerPrompt.RightStickPress }, WidgetControllerPrompts.PlayStation);
             var label = SuggestionsFocused ? "Back to keyboard" : "Suggestions";
@@ -206,6 +206,7 @@ internal sealed partial class WidgetTextEntryDialog
         }
         if (firstSuggestionPrompt is not null)
         {
+            firstSuggestionPrompt.Visibility = IsCompact ? Visibility.Collapsed : Visibility.Visible;
             firstSuggestionPrompt.Opacity = CanAcceptFirstSuggestion ? 1 : 0; // Retain width while old results are inactive.
             WidgetGlyphs.Apply(firstSuggestionPrompt, new ViewNode { Id = "keyboard.suggestion.prompt", Kind = ViewNodeKind.ControllerGlyph,
                 ControllerPrompt = ControllerPrompt.LeftStickPress }, WidgetControllerPrompts.PlayStation);
@@ -214,7 +215,7 @@ internal sealed partial class WidgetTextEntryDialog
         {
             var item = state.Items[0];
             AutomationProperties.SetName(suggestionButtons[0], item.Label + (string.IsNullOrEmpty(item.Description) ? "" : ", " + item.Description) +
-                (CanAcceptFirstSuggestion ? ", " + WidgetGlyphs.AccessibleName(ControllerPrompt.LeftStickPress, WidgetControllerPrompts.PlayStation) : ""));
+                (!IsCompact && CanAcceptFirstSuggestion ? ", " + WidgetGlyphs.AccessibleName(ControllerPrompt.LeftStickPress, WidgetControllerPrompts.PlayStation) : ""));
         }
     }
 
@@ -238,7 +239,7 @@ internal sealed partial class WidgetTextEntryDialog
         finally { acceptingSuggestion = false; }
         if(wordCompletion)completionContext=CaptureCompletionContext();
         keyboardInputStarted = true;
-        (rememberedKey ?? DefaultKey).Focus(FocusState.Keyboard);
+        EditReturnTarget.Focus(FocusState.Keyboard);
         RefreshCaret();
     }
 
@@ -280,7 +281,7 @@ internal sealed partial class WidgetTextEntryDialog
             Button target;
             if (direction is FocusNavigationDirection.Left or FocusNavigationDirection.Right)
                 target = visible[(index + visible.Length + (direction == FocusNavigationDirection.Left ? -1 : 1)) % visible.Length];
-            else target = rememberedKey ?? DefaultKey;
+            else { EditReturnTarget.Focus(FocusState.Keyboard); return true; }
             if (suggestionButtons.Contains(target)) FocusSuggestion(target); else target.Focus(FocusState.Keyboard);
             return true;
         }
@@ -295,7 +296,7 @@ internal sealed partial class WidgetTextEntryDialog
     {
         if (suggestionGrid is null) return;
         suggestionGrid.ColumnSpacing = suggestionGrid.RowSpacing = 4 * interfaceScale;
-        suggestionRegion!.ColumnDefinitions[0].Width = new(40 * interfaceScale);
+        suggestionRegion!.ColumnDefinitions[0].Width = new(IsCompact ? 0 : 40 * interfaceScale);
         suggestionRegion.ColumnDefinitions[2].Width = new(24 * interfaceScale);
         suggestionFocusPrompt!.FontSize = 18 * interfaceScale;
         suggestionFocusPrompt.Margin = new(0, 10 * interfaceScale, 8 * interfaceScale, 0);
@@ -323,6 +324,6 @@ internal sealed partial class WidgetTextEntryDialog
     private void RestoreKeyFromSuggestion()
     {
         if (XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is Button button && suggestionButtons.Contains(button))
-            (rememberedKey ?? DefaultKey).Focus(FocusState.Keyboard);
+            EditReturnTarget.Focus(FocusState.Keyboard);
     }
 }

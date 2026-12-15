@@ -76,64 +76,6 @@ read-only status query does not renew capture authority.
 Buffer finalizer fallback schedules COM release on the creating dispatcher; if
 that dispatcher is already shut down, process teardown remains the final owner.
 
-## Historical baseline native evidence
-
-`CaptureWorkerProbe.exe` uses private mappings and generated pixels/PCM. The run
-under `artifacts/discord-webview/worker-native-6/` passed:
-
-- Complete mapped pictures, exact credit/epoch rejection and bounded outstanding
-  video at measured 15.000 / 29.777 FPS for the 15 / 30 FPS targets.
-- PCM mapping integrity and the former audio-overflow termination policy. This
-  historical policy was later replaced by the live queue behavior below.
-- A deterministic simulated blocked cleanup terminated in **156 ms** with the
-  150 ms cooperative budget. This simulates an unresponsive child; it does not
-  reproduce a specific Windows driver failure.
-- Parent death killed the exact worker incarnation without a cooperative stop.
-
-`CaptureWorkerProbe.exe --window` created only its generated red/green moving
-window, verified those pixels after real WGC in the child and direct shared-map
-delivery, measured **29.708 FPS**, then closed that exact source. The worker ended
-with a source-loss failure and exited without forced termination. No other
-application or user data was captured.
-
-The actual WinUI/WebView/local-WebRTC mapping integration also passed against
-the immutable `consent-picker-candidate` with validation native6:
-
-| Evidence directory | Decoded FPS | Stop | Confirmed worker exit |
-| --- | ---: | ---: | --- |
-| `worker-webrtc-3` | 27.75 | 80 ms cooperative | Yes |
-| `worker-webrtc-block-1` | 27.99 | 677 ms forced | Yes |
-
-Both live runs used generated moving content at 1106 x 720 and observed bounded
-frame drops (18 / 17). They establish that the documented COM interop, direct
-shared-buffer delivery, local WebRTC and teardown work together. They do not
-establish locked 30 FPS, remote Discord reception, audio quality, prolonged
-resource stability, or recovery from an actual Windows driver hang.
-
-The runner now tolerates an empty in-progress legacy stats file, and the
-validation page publishes those snapshots atomically. The original
-`worker-webrtc-2` failure was this evidence-file race, not an in-process transport
-selection. All launched test processes were cleaned up.
-
-## Expanded-quality native evidence
-
-The current twelve-preset geometry/pacing probe passed in
-`artifacts/discord-webview/quality-native-policy.log`. Targets of 15, 30 and 60 FPS
-measured 14.930, 29.757 and 58.867 FPS through the production pacer. The
-`CaptureWorkerProbe.exe --high-quality` generated-mapping run in
-`artifacts/discord-webview/quality-native-high-probe.log` passed complete frame,
-credit and stop checks:
-
-| Mapping / target | Measured FPS | Private bytes | Peak working-set bytes |
-| --- | ---: | ---: | ---: |
-| 3840 × 1080 / 60 FPS | 58.888 | 18,145,280 | 41,365,504 |
-| 5120 × 1440 / 60 FPS | 55.606 | 31,068,160 | 66,396,160 |
-
-These are synthetic mapped-transport measurements. They do not include a real
-high-resolution WGC source, WebView encoding/decoding, or a remote Discord peer.
-No passing 1080p60/1440p60 worker→WebView→local-WebRTC result is recorded yet.
-The command and remaining live acceptance gates are listed in [QUALITY.md](QUALITY.md).
-
 ## Sustained measurements
 
 For longer, repeatable resource measurements, use `Measure-WebCapture.ps1` with a
@@ -192,31 +134,3 @@ No shared WASAPI/recording policy, watchdog, ABI size or packet flags changed.
 Dropped PCM-frame counters remain internal to queue tests; `Packet.flags` continues
 to count video drops only. Native delivery exceptions now retain a bounded memory
 or unhandled-exception error code rather than looking like successful source end.
-
-Focused native evidence at `artifacts/discord-webview/worker-audio-1/`:
-
-- 500 normal packets delivered losslessly with exact bytes/QPC.
-- 10,000 enqueues retained only the newest bounded FIFO suffix without growth.
-- Age eviction, expiry without new input, malformed-packet rejection and recovery.
-- QPC conversion boundaries, including intermediate-overflow cases.
-- A real worker held one audio mapping/credit for 1.7 seconds while video continued;
-  mapping bytes stayed unchanged, stale/wrong/duplicate acknowledgements were
-  rejected, fresh ordered audio resumed, and the worker exited cooperatively.
-
-The opt-in BrowserSurface stall fixture now requires actual post-stall video and
-optional audio progress before reporting a surviving capture. It passed against
-`artifacts/discord-webview/audio-recovery-validation-1/candidate`, using production
-native files from `worker-audio-production-1`. Evidence is
-`artifacts/discord-webview/stall-recovery-evidence-1/result.json`:
-
-- 1.5-second stall, video only: survived and resumed 30 frames at 29.69 FPS.
-- 1.5-second stall, application audio: survived and resumed 30 frames at 29.60 FPS
-  plus 48,480 audio frames during the approximately one-second recovery window.
-- Both 4-second cases still stopped through `browser_heartbeat_failed`, with no
-  subsequent audio/video progress and confirmed cooperative worker exit.
-- Maximum host dispatcher gaps remained below 67 ms. Every case confirmed exact
-  child cleanup; the generated source and validation host were removed afterward.
-
-No production watchdog was relaxed, no long baseline was repeated, and the user's
-running candidate remained untouched. Remote Discord audio acceptance and the
-cause of the original live exit are still separate questions.

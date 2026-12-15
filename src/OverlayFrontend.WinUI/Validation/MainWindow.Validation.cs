@@ -431,6 +431,8 @@ public sealed partial class MainWindow
             page.EnablePinnedKeyboardValidation(pinKeyboardResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-adjust-pin") is { } adjustPinResult)
             page.EnableUnifiedPinAdjustmentValidation(adjustPinResult);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-desktop-pin") is { } desktopPinResult)
+            page.EnableDesktopPinValidation(desktopPinResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-pin-requests") is { } pinRequestResult)
             page.EnablePinRequestValidation(pinRequestResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-discord-direct-video") is { } directVideo)
@@ -441,6 +443,9 @@ public sealed partial class MainWindow
             page.EnableDiscordNavigationValidation(discordNavigationResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-discord-messages") is { } discordMessagesResult)
             page.EnableDiscordMessagesValidation(discordMessagesResult,arguments.Contains("--discord-messages-composer-only",StringComparer.Ordinal));
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--measure-xaml") is { } xamlResult)
+            page.MeasureXaml(xamlResult, HideOverlay, ShowOverlay, () => AppWindow.IsVisible,
+                () => !overlayOpenPending && overlayMotion?.Playback is not { IsCompleted: false });
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--measure-playnite-library") is { } playniteResult)
             page.EnablePlayniteLibraryMeasurement(playniteResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-capture-batch-share") is { } captureBatchShareResult)

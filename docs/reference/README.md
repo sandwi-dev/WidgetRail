@@ -19,7 +19,7 @@ start with [Your first widget](../developers/widget-quickstart.md) and
 - [Widget intents, availability and delivery feedback](widget-intents.md)
 - [Widget notifications](widget-notifications.md) and [activity badges](widget-activity.md)
 - [WRSS properties and cascade](wrss.md)
-- [Controller input](controller-input.md) and [read fallback](controller-read-fallback.md)
+- [Controller input](controller-input.md), [read fallback](controller-read-fallback.md) and [tray actions](../developers/tray-quick-actions.md)
 - [Widget lifecycle](widget-residency.md) and [display sizing](display-and-resolution.md)
 
 ## Integration and packages
@@ -46,7 +46,7 @@ start with [Your first widget](../developers/widget-quickstart.md) and
 - [Display Controls](display-profiles.md)
 - [Performance Monitor and shared metrics](performance-monitor.md)
 - [Settings support reports](support-reports.md)
-- [Playnite](playnite-library.md) and [Spotify](spotify-integration.md)
+- [Playnite](playnite-library.md), [Spotify](spotify-integration.md) and [YouTube Music](../../samples/YtMusicWidget/README.md)
 
 - [App updates](app-updates.md): verified downloads, unattended routine Inno installation and explicit interactive fallback.
 

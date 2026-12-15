@@ -28,11 +28,12 @@ public sealed record HostReplayCommand(string Id, HostReplayCommandKind Kind, Br
 
 public sealed record HostReplayReport(string SessionId, CaptureReplayPhase Phase,
     double BufferedDurationSeconds, long ResidentBytes, long DroppedFrames,
-    CaptureReplayIssue Issue = CaptureReplayIssue.None, bool Ended = false);
+    CaptureReplayIssue Issue = CaptureReplayIssue.None, bool Ended = false, int NativeError = 0);
 
 public sealed record HostReplayCompletion(string Id, CaptureReplayOutcome Outcome, CaptureReplayIssue Issue = CaptureReplayIssue.None)
 {
     public string? SessionId { get; init; }
+    public int NativeError { get; init; }
     public NativeWindowPreviewTarget? Target { get; init; }
     public string? ApplicationIdentity { get; init; }
     public bool AddToApproved { get; init; }

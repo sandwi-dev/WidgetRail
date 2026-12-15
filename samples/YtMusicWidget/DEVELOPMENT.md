@@ -11,6 +11,19 @@ Provider logic remains package-owned. The shared Bridge caches widget styles by
 package identity as well as appearance revision, so replacing a package applies
 its current WRSS without restarting the overlay.
 
+## Playback diagnostics
+
+`MusicService` reports bounded `MusicFailure` categories through
+`WidgetApplicationBootstrap.RunWithDiagnosticsAsync`. Correlate worker identity
+and timestamps with the host lifecycle log. Distinguish provider resolution
+failure, a WebView session disconnect and a worker exit before investigating
+playback recovery. A skip does not imply a new process.
+
+For a queue regression, play three songs, remove the second while the first
+plays, hide the overlay and invoke Next from the tray. Confirm the third song
+plays once and that the worker PID stays unchanged. Repeat with a stale offer
+and verify that it cannot advance the edited queue. See [tray timing](../../docs/developers/tray-quick-actions.md#responding-before-the-worker-deadline).
+
 ## State and lifetime
 
 Home, Search, Library and Queue use the shared `music.nav` transition group.
@@ -43,6 +56,10 @@ Removal uses a captured queue snapshot and index, rejects stale snapshots, and
 removes the exact occurrence from both orders. Membership changes publish a new
 query; equivalent membership and playback changes use content updates. Old leases
 cannot invoke actions against shifted indices.
+
+Removing the next song prepares its replacement if the video ID changes. In-widget
+and tray transport use the same queue step. Tray commands additionally verify the
+offered account, generation and queue revision under the selection lock.
 
 Removing the current occurrence selects its successor, wrapping only for Repeat All.
 Playing playback continues; paused playback waits for Play. A generation-bound stop
@@ -100,6 +117,11 @@ routes around their saved entry. This state is in memory, not persisted across r
   Foreground requests join an in-flight resolution for the same track and session;
   speculative work has no unbounded backlog. Player startup and stream resolution
   run concurrently, but loading still waits for both and checks the selected generation.
+- The loopback proxy keeps up to 256 KiB of the next stream in memory when the
+  upstream server supports byte ranges. The opening range can start immediately.
+  WebView2 requests the remainder through the same authorized URL. A new account
+  clears the prefix and only the exact stream that supplied the bytes may reuse them.
+  During rapid skips one pending choice replaces the previous pending choice.
 - Foreground resolution and speculative prefetch each retain their own yt-dlp instance.
   An instance is never used concurrently: a contending foreground request gets a
   temporary instance within the existing worker-pool bound. Instances are retired

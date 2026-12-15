@@ -60,7 +60,7 @@ under **Accessibility**. More setup can wait until after your first useful actio
 | Pause or skip media reported by Windows | Now Playing |
 | Adjust network connections or put the PC to sleep | Network Controls or Power |
 | Browse a page, or keep supported content visible while playing | Browser and widget pinning |
-| Save a screenshot or short clip, with optional supported application audio | Capture Library |
+| Take a screenshot, record a clip or save a recent replay | [Capture Library](docs/reference/capture-library.md) |
 
 Pin a supported video or compact widget, then hide the main overlay. Move, resize
 and adjust the pin with the controller. Available pinned views depend on the

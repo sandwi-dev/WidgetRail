@@ -1,23 +1,11 @@
 # Current platform status
 
-Reviewed against source on 2026-12-10: application preview `0.1.0-preview.47`, development SDK/CLI
-`0.4.12-dev`. The current refinement source uses presentation protocol 151, including stationary modal fades, focused shortcut badges, named motion, opt-in live status text, addressed widget activity summaries, background intent delivery, preferred collection entry and
-remote-image/media galleries and explicit passive video animation in addition to backend web
-sessions, native capture, explicit modal dismissal, exact pin-selection identities,
-interactive/passive pin declarations, desktop acrylic surfaces, opted-in pin
-restoration, numeric values in interactive rich previews, graph empty-state text,
-bounded indexed selection, query-bound occurrence lookup, extended saved-video metadata,
-command menus, primary rich-preview entry, worker-bound inline preview actions,
-opted-in native saved-media previews, semantic action glyphs, bounded timeline
-following/recovery, inline rich images, source-bound native notification intents,
-opt-in boundary demands/deferred reveals and message-content focus targets, and
-capability-qualified recording settings and opted-in held-trigger selection. The local refinement
-branch supports up to six pins with shared adjustment controls, three incoming
-Discord streams, and the independent local Playnite integration; see
-[implementation and qualification](../input-discord-refinements-plan.md).
-The [GitHub releases page](https://github.com/sandwi-dev/WidgetRail/releases) lists published installers and widget packages. See [versioning](versioning.md) for the source version files.
-
-Discord Controls `0.1.0.80` is a full-access Catalogue package. Its web client integration supports calls, messages and stream pins. Playnite `0.4.100` can request access to its friend and voice activity and open a stream pin from the Currently Playing shelf. Discord's guide covers the supported streaming modes and the client-modification Terms of Service warning. [Discord guide](../users/discord.md)
+The source tree targets WidgetRail `0.1.0-preview.48`, SDK and CLI `0.4.13-dev`
+and presentation protocol 151. Check [versioning](versioning.md) for the
+authoritative files and [GitHub releases](https://github.com/sandwi-dev/WidgetRail/releases)
+for available downloads. Widget packages version independently.
+These guides describe the checkout, including changes since the release.
+An installed build with the same preview label can have different behavior.
 
 ## Frontend and distribution
 
@@ -55,13 +43,12 @@ use the same review, consent, update and uninstall flow regardless of publisher.
   keyboard shortcut is controlled from Settings → Controllers.
 - Startup at sign-in is available in the installer and Settings → General. The
   WinUI host advertises the startup backend, which targets its executable with
-  `--hidden`. Windows Startup Apps can override an existing entry. This restores
-  the Settings switch hidden in preview.37 and earlier WinUI releases.
+  `--hidden`. Windows Startup Apps can override an existing entry.
 - App updates use explicit download and install actions. Supporting installers
   use unattended routine installation after preflight, with a separately confirmed
   interactive fallback. See [App updates](../reference/app-updates.md).
-- Pins are session-only; placement preferences survive restart, pinned selection
-  does not. See [Pinning](../users/pinning.md) for input and lifecycle behavior.
+- Placement survives restart. Most pins close on exit. Opted-in layouts can
+  reopen when the same installed widget reports them available again. See [Pinning](../users/pinning.md) for input and lifecycle behavior.
 - Shared authoring includes responsive layouts, indexed collections, rich text,
   keyboard suggestions, rich previews, anchored inspection, scroll reveal, native
   media, hosted browsers and provider documents. Use the
@@ -75,25 +62,37 @@ use the same review, consent, update and uninstall flow regardless of publisher.
 - The old held-D-pad preference is not consumed by WinUI; ordinary directional
   navigation can scroll when the last focusable control has been reached.
 
-Playnite Library 0.4.5 uses WidgetRail for Playnite 1.1.0, an independently identified,
-authenticated loopback integration with port discovery and typed API operations.
-The Achievements destination and progress tracker consume optional provider cache
-data and events. Refresh/Y in a game's Achievements tab also requests provider
-synchronization when available. See the [integration plan](../playnite-local-integration-plan.md).
-The experimental desktop-acrylic navigation bars were reverted; existing panel
-styling and accepted whole-surface/pin/banner materials remain.
+## Integration boundaries
 
-## Qualification and documentation
+- [Playnite Library](../reference/playnite-library.md) uses WidgetRail for
+  Playnite. A launch request, a running game and an identified window are
+  separate states. Achievements, session history and capture linking each
+  have their own requirements.
+- [Discord Controls](../users/discord.md) is a full-access Catalogue package.
+  It uses the Discord web client. Review account risks before connecting.
+- [YouTube Music](../../samples/YtMusicWidget/README.md) and
+  [Spotify](../reference/spotify-integration.md) own their playback queues and
+  service access. The host routes [tray shortcuts](../developers/tray-quick-actions.md).
+- [Capture Library](../reference/capture-library.md) stores screenshots, clips
+  and saved replays. The host owns the active replay buffer and recording
+  permissions even when the widget is unloaded.
 
-Report automated checks, native inspection and physical acceptance separately,
-against the exact source and payload under test. A successful build or fixture
-cannot establish couch readability, controller hardware behavior, every Windows
-provider, mixed-monitor behavior, clean-machine prerequisites or a real installed
-update/uninstall. Preserve outstanding acceptance requirements in the active
-verification record and [release checklist](release-checklist.md).
+## Changes in preview.48
 
-Deferred CI repairs remain separate work. No status document authorizes a merge,
-push, release, installation or profile change. Current guides describe supported
-behavior; Git history retains superseded plans and experiments. Do not restore old
-MSIX or renderer workflows from historical logs. Documentation checks validate
-links and selected contracts, not every prose claim or runtime behavior.
+| Area | Behavior in preview.48 |
+| --- | --- |
+| Navigation | [Free wheel scrolling](../developers/indexed-collections.md) within collections and section handoff at a boundary. The frontend uses Windows App SDK 2.7.2. |
+| Input | [Pins](../users/pinning.md) support opt-in mouse interaction with the overlay closed. Text entry adapts to mouse, keyboard and controller input. |
+| Tray | [Tracked completion](winui-tray-commands.md) lets eligible resident commands finish asynchronously. The worker must still acknowledge input promptly. |
+| Playback | [YouTube Music](../../samples/YtMusicWidget/DEVELOPMENT.md) prepares the new next song after removal. [Spotify](../reference/spotify-integration.md) supports device volume and rechecks the current playback state for tray toggles. |
+| Playnite | [Game Details](../reference/playnite-library.md#game-details) keeps captures inside one dialog and offers independent trailer visibility and autoplay preferences. The state reader accepts older trailer preferences. |
+| Capture Library | [Replay diagnostics](../reference/capture-library.md#diagnose-a-stopped-recording) show the last retained interruption. |
+| Audio Mixer | [Mute feedback](../users/controls.md#audio-mixer) keeps the session row stable. |
+| Diagnostics | [Worker diagnostics](diagnostics-and-recovery.md#distinguish-a-worker-exit-from-a-playback-failure) distinguish host termination from application-reported failure categories. |
+
+## Verification
+
+Use the [release checklist](release-checklist.md) to distinguish automated
+coverage, native checks and acceptance on hardware. Run the
+[documentation check](documentation.md#run-the-check) after updating labels,
+protocol requirements or author workflows.

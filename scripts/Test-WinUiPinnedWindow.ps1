@@ -52,6 +52,11 @@ try {
     if ($state.pinnedClicks -ne 1 -or $state.underlyingClicks -ne 1) { throw 'The interactive pointer click did not reach only the pinned target.' }
     $null = Ui @('screenshot','--capture-screen','-o',(Join-Path $OutputDirectory 'interactive.png')) ([long]$state.handle)
     $null = Ui @('invoke','PinWindow.Next') $hwnd
+    $state = Phase 'pointer' $state.publication
+    # Click the covered coordinates without bringing the pin to the foreground.
+    $null = Ui @('click','PinWindow.Under') $hwnd
+    $null = Ui @('wait-for','PinWindow.Status','--value','Pinned clicks: 2','-t','3000') $hwnd
+    $null = Ui @('invoke','PinWindow.Next') $hwnd
     $state = Phase 'passed' $state.publication
     $state | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $OutputDirectory 'result.json')
     $null = Ui @('screenshot','--capture-screen','-o',(Join-Path $OutputDirectory 'reopened-passive.png')) $hwnd

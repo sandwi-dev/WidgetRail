@@ -72,11 +72,23 @@ internal sealed partial class WidgetStylesValidationPage
             {
                 App.Window.Activate();
                 wheel.Send(120, horizontal: true);
-                await Wait(() => Math.Abs(viewport.HorizontalOffset - before) > 2);
+                await Task.Delay(400);
+                samples.Add(new { phase = "horizontal", viewport.HorizontalOffset, focus = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId((DependencyObject)FocusManager.GetFocusedElement(XamlRoot)) });
+                Check(Focused("card3") && viewport.HorizontalOffset > before,
+                    "Horizontal wheel scrolls freely without replacing focus");
+                var forward = viewport.HorizontalOffset;
+                wheel.Send(120);
+                await Task.Delay(500);
+                Check(viewport.HorizontalOffset < forward && Focused("card3"), "Vertical wheel reverses without stepping cards");
+                wheel.Send(-1080);
+                await Wait(() => viewport.HorizontalOffset > before + 200);
+                await Task.Delay(500);
+                Check(presenter.SettleScrollFocus(), "Offscreen focus recovers to a visible shelf card");
+                var visible = FocusManager.GetFocusedElement(XamlRoot) as Button;
+                Check(visible is not null && visible.TransformToVisual(viewport).TransformPoint(new()).X >= -1 &&
+                    visible.TransformToVisual(viewport).TransformPoint(new()).X < viewport.ViewportWidth,
+                    "Controller pickup uses a visible mixed-width card");
             }
-            await Task.Delay(350);
-            Check(Focused("card3") && Math.Abs(viewport.HorizontalOffset - before) > 2,
-                "Horizontal mouse wheel moves the shelf freely while preserving keyboard focus");
             Check(presenter.MoveFocus(FocusNavigationDirection.Down) && Focused("posters"), "Down from the scrolled shelf reaches posters");
         }
         catch (Exception error) { failure = error; }

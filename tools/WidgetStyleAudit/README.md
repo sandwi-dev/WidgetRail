@@ -39,5 +39,5 @@ This is a review aid, not a whole-application accessibility certification:
 - Embedded HTML is inventoried, not evaluated as WRSS. Remote website UI and
   original-color media/logo assets have separate ownership.
 
-See [the audit report](../../docs/developers/widget-style-audit.md) for the
-reviewed findings, corrections and validation boundaries.
+Use the [WRSS reference](../../docs/reference/wrss.md) to interpret the report.
+Verify contrast, focus and clipping in the native presenter at the target scale.

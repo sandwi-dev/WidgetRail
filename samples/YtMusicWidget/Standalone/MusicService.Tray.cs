@@ -4,9 +4,6 @@ namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 
 public sealed partial class MusicService
 {
-    private int Destination(string id) => id == "previous" ? _state.Index - 1 :
-        MusicQueue.Next(_state.Queue.Count, _state.Index, _state.Repeat, ended: false);
-
     public TrayActionOffer? GetTrayOffer(MusicState snapshot, string id)
     {
         lock (_gate) return ReferenceEquals(snapshot, _state) ? OfferLocked(id) : null;
@@ -21,7 +18,7 @@ public sealed partial class MusicService
         if (id == "play-pause")
             return _recoveryStopped || _state.Player.Buffering || _state.Player.Error is not null ? null :
                 new(id, target + (_state.Player.Playing ? ".pause" : ".play"));
-        if (id is not ("next" or "previous")) return null;
+        if (id is not ("next" or "previous") || id == "previous" && _state.Index == 0) return null;
         var index = Destination(id);
         return (uint)index < _state.Queue.Count ? new(id, FormattableString.Invariant($"{target}.{_queueRevision}.{index}")) : null;
     }
@@ -30,7 +27,7 @@ public sealed partial class MusicService
     {
         token.ThrowIfCancellationRequested();
         if (offer.Id is "previous" or "next")
-            return await SelectAsync(token, step: offer).ConfigureAwait(false);
+            return await SelectAsync(token, step: offer.Id, expectedOffer: offer).ConfigureAwait(false);
 
         IMusicProcess player;
         string command;

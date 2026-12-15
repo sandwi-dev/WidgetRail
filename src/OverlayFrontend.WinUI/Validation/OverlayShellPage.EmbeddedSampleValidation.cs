@@ -39,11 +39,41 @@ internal sealed partial class OverlayShellPage
                         "Cold compact pin retains the original playing browser");
                     Check(pinned.Window.SurfaceBackground.Background is SolidColorBrush {Color.A:0},
                         "Compact media padding is transparent instead of theme-filled");
-                    ImmediateHideRequested?.Invoke();
-                    await Until(() => !App.Window.AppWindow.IsVisible);
-                    await CapturePhase("compact-passive", pinned.Window.Handle.ToInt64());
-                    ((MainWindow)App.Window).ShowOverlay();
-                    await Until(() => foreground && MainFocusEnabled);
+                    if (Environment.GetCommandLineArgs().Contains("--desktop-media-input"))
+                    {
+                        var target = pinned;
+                        await BeginPinnedAdjustmentAsync();
+                        var toolbar = pinAdjustmentToolbar!;
+                        await Until(() => toolbar.Save.IsLoaded && toolbar.Save.ActualWidth > 0);
+                        toolbar.ClickThrough.IsOn = false;
+                        await Task.Delay(150);
+                        await Validation.NativeContextProbeInput.ClickWindowElementAsync(toolbar.Window.Handle, toolbar.Save, toolbar.Window.AutomationRoot);
+                        await Until(() => foreground && !PinnedAdjustmentActive);
+                        using var peer = CreateDesktopPeer();
+                        await HideForDesktopInputAsync(peer);
+                        Check(target.Window.DesktopInput, "Compact media accepts direct input after Save");
+                        var view = target.MediaView!;
+                        await Validation.NativeContextProbeInput.ClickWindowElementAsync(target.Window.Handle, view, target.Window.AutomationRoot);
+                        await Until(() => view.ControlsVisible);
+                        var toggle = FindControl<Button>(view, "Overlay.MediaCompact.Toggle")!;
+                        await Validation.NativeContextProbeInput.ClickWindowElementAsync(target.Window.Handle, toggle, target.Window.AutomationRoot);
+                        await MediaUntil("m.paused");
+                        await Until(() => !mediaOwner.CompactCommandPending);
+                        await Validation.NativeContextProbeInput.ClickWindowElementAsync(target.Window.Handle, toggle, target.Window.AutomationRoot);
+                        await MediaUntil("!m.paused");
+                        Check(!visible && !PinnedInputActive && ReferenceEquals(browser.Parent, view.SurfaceHost),
+                            "Desktop media controls pause and resume the original player with the overlay closed");
+                        ((MainWindow)App.Window).ShowOverlay();
+                        await Until(() => foreground && MainFocusEnabled);
+                    }
+                    else
+                    {
+                        ImmediateHideRequested?.Invoke();
+                        await Until(() => !App.Window.AppWindow.IsVisible);
+                        await CapturePhase("compact-passive", pinned.Window.Handle.ToInt64());
+                        ((MainWindow)App.Window).ShowOverlay();
+                        await Until(() => foreground && MainFocusEnabled);
+                    }
                     Write(true, null);
                     return;
                 }

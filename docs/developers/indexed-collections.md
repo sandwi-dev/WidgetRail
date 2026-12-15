@@ -16,17 +16,23 @@ accepts integers from 0 through 100. Leading, Center and Trailing select the
 point on the item. The host clamps to content boundaries and keeps short rows
 visible. The first and last rows can therefore move away from the anchor.
 
-This opt-in requires protocol 143. It applies to directional travel along the
-scroll axis. Ordinary entry, modal return, endpoint keys and free scrolling
-keep their existing policies. A media gallery with public thumbnails can
-configure its horizontal strip with `.WithThumbnailAnchor(FocusAnchorPoint.Center, 50)`.
+This opt-in requires protocol 143. The anchor applies to directional navigation
+with a controller or keyboard. The wheel, right stick and scrollbars scroll
+freely. A vertical wheel over a horizontal rail scrolls sideways. Returning to
+directional navigation keeps a visible focus target or picks up from the
+visible rows if the old target has scrolled away. Entry, modal return and
+endpoint keys keep their existing policies.
+
+A media gallery with public thumbnails configures its horizontal strip
+separately with `.WithThumbnailAnchor(FocusAnchorPoint.Center, 50)`.
+That setting controls directional focus within the player.
 
 From protocol 145, ordinary `UI.HorizontalScroll` and `UI.VerticalScroll` containers
 also accept `WithDirectionalAnchor`. For example, use
 `UI.HorizontalScroll("cards", row).WithDirectionalAnchor(FocusAnchorPoint.Leading, 10)`
-for a short row of mixed-width action surfaces. Directional moves between descendants
-of that viewport use the anchor. Entry from another section and free scrolling keep
-their usual behavior.
+for a short row of mixed-width action surfaces. The same distinction applies
+to these viewports. Only the enclosing [section layout](navigation.md)
+snaps on a wheel gesture.
 
 Register one `WidgetIndexedCollection<TQuery,TItem>` with
 `CreateIndexedCollection(sourceId, initialQuery, count, options)` during widget

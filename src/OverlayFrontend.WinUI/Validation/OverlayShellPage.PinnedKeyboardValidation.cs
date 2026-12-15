@@ -150,9 +150,11 @@ internal sealed partial class OverlayShellPage
             manageVisible=ManagePinsButton.Visibility.ToString(),returnVisible=ReturnFromPinButton.Visibility.ToString()}));
         check(true,"A physical return click never activates Manage after the foreground transition");
         UpdateLayout();
-        check(ReturnFromPinButton.Visibility==Visibility.Collapsed&&ManagePinsButton.Visibility==Visibility.Visible&&
-            PinManagementCommands.DesiredSize.Width<=ManagePinsButton.ActualWidth+1,
-            "Return collapses after routing the click and releases its reserved command width");
+        // Quick actions shares this strip with Manage after leaving a pin.
+        var restingWidth = ManagePinsButton.ActualWidth + PinManagementCommands.Spacing + FavoriteMenuButton.ActualWidth;
+        check(ReturnFromPinButton.Visibility == Visibility.Collapsed && ManagePinsButton.Visibility == Visibility.Visible &&
+            FavoriteMenuButton.Visibility == Visibility.Visible && Math.Abs(PinManagementCommands.DesiredSize.Width - restingWidth) <= 1,
+            "Return collapses after routing the click and only Manage and Quick actions occupy the strip");
         foreach(var opacity in new[]{false,true})
         foreach(var save in new[]{false,true})
         {

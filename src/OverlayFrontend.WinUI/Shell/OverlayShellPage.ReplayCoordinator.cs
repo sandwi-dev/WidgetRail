@@ -169,7 +169,8 @@ internal sealed partial class OverlayShellPage
         if (focused is not null) return new(true, focused.Target, focused.ApplicationIdentity, focused.ApplicationName);
         if (hiddenStart is not null)
         {
-            await ShowReplayNoticeAsync("Open WidgetRail to choose the application to record.", "tray-action", "Start replay");
+            await ShowReplayNoticeAsync("Open WidgetRail to choose the application to record.", "tray-action", "Start replay",
+                widgetId: work.WidgetId);
             return new(false);
         }
         HostChoiceDialog? chooser = null;

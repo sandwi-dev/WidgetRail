@@ -123,7 +123,7 @@ internal static class SpotifyPresentation
                 presentation.Playback,
                 presentation.PendingOperation,
                 mode,
-                pinned: true,
+                pinned: true, account: presentation.PlaybackAccount,
                 adjacentFocusId: nextItemId, savedSong: presentation.SavedSong);
             if (includeUpNext)
             {
@@ -527,7 +527,7 @@ internal static class SpotifyPresentation
         content.Add(UI.Row(
                 "spotify.connected.panes",
                 PlayerPanel(
-                    playback, pending, "wide", pane: true,
+                    playback, pending, "wide", pane: true, account: presentation.PlaybackAccount,
                     controlsEnabled: !setup, savedSong: presentation.SavedSong),
                 pageGroup.TransitionContent("spotify.pages", route.Route.ToString(), setup ? destinations.Length * 2 :
                     Array.FindIndex(destinations, item => item.Id == DestinationToken(destination)) * 2 +
@@ -626,7 +626,7 @@ internal static class SpotifyPresentation
         string? adjacentFocusId = null,
         bool docked = false,
         bool pane = false,
-        bool controlsEnabled = true, SpotifySavedPresentation? savedSong = null)
+        bool controlsEnabled = true, SpotifySavedPresentation? savedSong = null, string? account = null)
     {
         if (playback is not { IsAvailable: true, Item: not null })
         {
@@ -803,17 +803,25 @@ internal static class SpotifyPresentation
         var artworkFrame = UI.Stack(frameId, artwork).Classes("spotify-artwork-frame",
             compact ? "spotify-compact-artwork-frame" : "spotify-wide-artwork-frame");
         if (docked) artworkFrame = artworkFrame.AddClasses("spotify-dock-artwork-frame");
-        var transport = UI.Stack($"{prefix}.transport",
+        WidgetElement[] volume = playback is { DeviceId: { Length: > 0 } device, VolumePercent: int percent }
+            ? [UI.Row(prefix + ".volume.row",
+                UI.Icon(percent == 0 ? WidgetGlyph.Muted : WidgetGlyph.Volume, prefix + ".volume.icon", "Volume").Classes("spotify-volume-icon"),
+                UI.Slider(percent, 0, 100, 5, SpotifyRouteActionPolicy.VolumeAction(device, account),
+                    prefix + ".volume", "Playback volume", percent + "%").RequireControllerActivation()
+                    .Disabled(!controlsEnabled).Classes("spotify-volume-slider")).Classes("spotify-volume-row")]
+            : [];
+        var transport = UI.Stack($"{prefix}.transport", [
                 seek.AddClasses(compact ? "spotify-compact-scrubber" :
                     "spotify-wide-scrubber"),
                 UI.Row(controlsId, shuffle, previous, toggle, next, repeat)
                     .Classes("spotify-primary-controls",
                         compact ? "spotify-compact-primary-controls" :
                             "spotify-wide-primary-controls"),
+                ..volume,
                 UI.Text(playback.Attribution, attributionId, "Powered by Spotify")
                     .Classes("spotify-attribution",
                         compact ? "spotify-compact-attribution" :
-                            "spotify-wide-attribution"))
+                            "spotify-wide-attribution")])
             .Classes("spotify-player-transport");
         if (pane) transport = transport.AddClasses("spotify-player-pane-transport");
         if (docked)

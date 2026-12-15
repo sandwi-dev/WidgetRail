@@ -74,6 +74,13 @@ public sealed record CaptureReplaySettings
     public CaptureReplaySettings Normalize()=>this with{Recording=Recording with{MaximumDurationSeconds=5}};
 }
 
+/// <summary>Last unexpected replay interruption. Contains no window or application identity.</summary>
+public sealed record ReplayInterruption(DateTimeOffset OccurredAt, CaptureReplayIssue Issue, bool AutomaticRestartBlocked)
+{
+    public bool PowerChange { get; init; }
+}
+public sealed record ReplayInterruptionSummary(ReplayInterruption? Last);
+
 public sealed record CaptureReplayStatus(long Revision,long SettingsRevision,CaptureReplaySettings Settings,CaptureReplayPhase Phase)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -26,7 +26,11 @@ public sealed partial class PackageRuntimeTests
         Assert.AreEqual(18, client.QueryCalls);
         client.ProviderRevision = "instance:2";
         client.Games[999] = client.Games[999] with { Name = "Changed on a later page" };
-        Assert.IsTrue((await Read()).Games.Any(game => game.Name == "Changed on a later page"));
+        var refreshed = await Read();
+        Assert.IsTrue(refreshed.Games.Any(game => game.Name == "Changed on a later page"));
+        Assert.AreSame(cold.Authority.GameTitles, warm.Authority.GameTitles);
+        Assert.AreEqual("Changed on a later page", refreshed.Authority.GameTitles[999].Name);
+        Assert.AreNotEqual(refreshed.Authority.GameTitles[999], warm.Authority.GameTitles[999]);
         Assert.AreEqual(34, client.QueryCalls);
     }
 
@@ -129,6 +133,9 @@ public sealed partial class PackageRuntimeTests
             { SearchText = "Game 000", Sort = WidgetAppLibrarySortOrder.DisplayNameDescending },
             new(PlayniteLibraryQueryScope.Library), false, CancellationToken.None);
         Assert.AreEqual(100, filtered.Count);
+        Assert.AreSame(query.Authority.GameTitles, filtered.Authority.GameTitles);
+        Assert.AreEqual(10_000, filtered.Authority.GameTitles.Count);
+        Assert.AreEqual((client.Games[9999].Id, client.Games[9999].Name), filtered.Authority.GameTitles[9999]);
         Assert.AreEqual(client.Games[99].Id, filtered.ReadRange(0, 1)[0].Item.Value.SavedId);
         Assert.AreEqual(10_000, query.Count);
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => query.ReadRange(-1, 1));

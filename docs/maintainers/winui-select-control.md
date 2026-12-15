@@ -1,4 +1,4 @@
-# WinUI Select checkpoint
+# WinUI Select
 
 `WidgetViewPresenter.Controls.cs` maps the existing `Select` declaration to a
 native button and anchored `MenuFlyout`. Options are commands, rather than an
@@ -33,13 +33,6 @@ admission uses the current presentation authority only after validating the
 opening's unchanged semantic option bindings. An exiting popup loses authority
 before asynchronous admission starts.
 
-Selected state is displayed with native checked menu items. Authored glyphs and
-package icons still require the shared glyph/icon renderer; this checkpoint does
-not claim icon parity. There is no TextEntry implementation here: its SDK contract
-opens a host-owned keyboard modal and sends only the committed value, so an
-inline TextBox would change behavior. Keyboard overlay and sensitive-input
-lifecycle are a separate shared-control task.
-
 ## Validation
 
 `Validation/SelectControlValidationPage.cs` is an autonomous native-XAML probe
@@ -49,31 +42,11 @@ this page and it runs on Loaded. It writes
 It covers selection entry, disabled/busy skipping, boundary containment,
 unchanged snapshots, exact action dispatch, selected-option activation,
 cancellation, option rebinding, disabled/removal/scope/owner invalidation and
-disposal. A WinUI-analyzer build passed with zero warnings/errors. Runtime probe
-execution is pending coordinated deployment in the integration worktree.
+disposal.
 
-This is control correctness coverage, not production widget performance,
-physical controller acceptance, high-contrast visual acceptance, or complete
-popup feature parity. The real worker action transport and indexed-fragment
-popup routing were not covered at this early checkpoint; subsequent evidence
-is recorded below.
-
-## Integrated validation and input entry
-
-The integration host exposes --validate-select. The native probe passes 17 checks,
-including popup precedence and release suppression through HandleControllerButtonAsync.
-Two initially invalid raw fixtures were corrected (missing selected accessibility value,
-and initial focus still naming the removed picker). No validator was relaxed.
-
-HandleControllerButtonAsync is the common normalized-button entry for ordinary widget
-shortcuts and indexed row input. Open popups consume buttons before either path; B closes
-the popup before a parent/modal action can run. Navigation uses MoveFocus. This does not
-read controllers or create another worker action queue. The real bridge/worker probe
-passes release suppression, ordinary shortcut entry and indexed ancestor dispatch while
-retaining the focused row. Evidence: artifacts/winui-surfaces/input-route-result.json.
-
-The production shell now uses the shared popup/controller entry and themed
-context menus. The preceding counts record the initial integration checkpoint.
+`HandleControllerButtonAsync` gives open popups priority over ordinary shortcuts
+and indexed row input. B dismisses the popup before a parent or modal action
+can run. Check release suppression and the focused row after dismissal.
 
 ## Accessible current selection
 
@@ -86,8 +59,3 @@ publish the collapsed state, without a late old-popup callback overwriting a
 new popup's state. Value/expanded changes raise standard automation property
 events. Selection continues through the existing per-option commands; this does
 not introduce local selected-value state or a second action pipeline.
-
-All 24 native Select checks pass, including value/label separation and expanded
-state during opening and input revocation. Evidence:
-`artifacts/winui-shell/control-values-native-01/`. The normal native Button
-template and the existing resolved styles remain in use.

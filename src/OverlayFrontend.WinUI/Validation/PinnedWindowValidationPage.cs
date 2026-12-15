@@ -223,6 +223,22 @@ internal sealed partial class PinnedWindowValidationPage : Page, IAsyncDisposabl
                 Check(pin.ClientSize.Width == pin.Bounds.Width && pin.ClientSize.Height == pin.Bounds.Height,
                     "reopened pin does not restore the native nonclient outline");
                 pin.SetOpacity(60);
+                await Until(() => GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(owner));
+                var beforeDesktop = GetForegroundWindow();
+                pin.SetDesktopInput(true);
+                await Task.Delay(100);
+                Check(!pin.Interactive && pin.NativeInputEnabled && GetForegroundWindow() == beforeDesktop &&
+                    (pin.ExtendedStyle & ExtendedWindowStyle.Transparent) == 0,
+                    "enabling desktop input leaves foreground alone and accepts native hits");
+                ++stage; Write("pointer");
+            }
+            else if (stage == 2)
+            {
+                Check(pinnedClicks == 2 && underlyingClicks == 1, "first direct click reached the pin once without reaching the underlying target");
+                Check(!pin.Interactive && pin.FocusIndicator.Visibility == Visibility.Collapsed,
+                    "direct mouse interaction does not enter overlay navigation");
+                pin.SetDesktopInput(false);
+                Check(!pin.NativeInputEnabled && SendMessageW(pin.Handle, 0x84, 0, 0) == -1, "ending direct input restores native click-through");
                 status.Text = "Passed pinned window checks";
                 ++stage; Write("passed");
             }

@@ -29,6 +29,20 @@ provider. See [development documentation](../../samples/PlayniteLibraryWidget/DE
 for eval cost, caching, artwork and state ownership, and
 [indexed collections](../developers/indexed-collections.md) for SDK authoring.
 
+## Game Details
+
+**Show trailers** controls both Steam and publisher YouTube videos. Turning
+it off excludes movies from the Steam request, skips publisher video discovery
+and retains screenshots. **Autoplay trailers** can be turned off independently.
+In that mode the native player waits for Play and the YouTube adapter cues
+the video. Hiding trailers preserves the autoplay preference.
+
+The Captures tab, linked gallery, session review and viewer share the Game
+Details dialog and input scope. Back returns to the originating page and
+capture when available. Links, selection and undo remain bound to the current
+game, profile and capture revision. A direct viewer opened from Home has its
+own entry and returns to Home.
+
 ## Choosing the running game window
 
 If a launcher hands off to the game and Resume cannot find its window, open the
@@ -42,7 +56,13 @@ windows on subsequent launches. Use **Change game window…** to pick again or
 
 The **Captures** tab on game details also shows WidgetRail screenshots, clips and saved replays from that game. Open the tab and allow library read and management access for automatic linking. The Playnite add-on records the identity of a newly launched process during Playnite's starting and started events, even with WidgetRail closed. It saves the observed launch and closes the interval when tracking stops. Each Playnite profile keeps up to 64 recent intervals per game. Completed capture links persist independently of that history.
 
-On opening the game's Captures tab, the widget links media whose observed recording interval lies completely within a session for that process. It can reconcile later while the original media stays in the library. The achievement filter continues to show captures explicitly associated with that achievement. The add-on itself does not take screenshots or start a WidgetRail recorder.
+Currently Playing and Recent Activity listen for Capture Library changes while
+the widget is active. Home checks for missed links when it becomes interactive,
+including after a restart. A tray save can therefore appear before the link is
+persisted. The widget can also reconcile links on the game's Captures tab.
+Automatic linking requires management access and a matching process instance
+whose recorded session covers the full capture interval. Missing GameActivity
+data does not prevent browsing manually linked captures. The achievement filter continues to show captures explicitly associated with that achievement. The add-on itself does not take screenshots or start a WidgetRail recorder.
 
 Some Unity games report their crash handler as the launched process. For that specific helper, the add-on checks its live parent, executable paths, Unity player files and launch time before recording the player's identity. Unverified ancestry yields no automatic link. The tab opens a screenshot or clip with A, and B returns to the same capture. Down from the section tabs enters the latest capture and Up returns to the selected Captures tab.
 

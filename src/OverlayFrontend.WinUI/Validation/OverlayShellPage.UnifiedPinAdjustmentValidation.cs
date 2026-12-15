@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Input;
 using WidgetRail.OverlayFrontend.WinUI.Validation;
 using Windows.System;
 using WidgetRail.WidgetProtocol;
+using WidgetRail.OverlayFrontend.WinUI.Presentation;
+using WidgetRail.PlatformSettings;
 using WidgetRail.OverlayFrontend.WinUI.Notifications;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Shell;
@@ -27,11 +29,56 @@ internal sealed partial class OverlayShellPage
                 await WebAppUntil(()=>pins.Count==2&&MainFocusEnabled);
                 Check(ReturnFromPinButton.Visibility==Visibility.Collapsed,"Unavailable Return is collapsed and occupies no command slot");
                 Check(!CanInteractWithPin(passive),"Fixture uses the shipping Gallery's explicit passive declaration");
+                if (Environment.GetCommandLineArgs().Contains("--pin-refresh-only"))
+                {
+                    await ManagePinAsync(passive, () => true);
+                    await WebAppUntil(() => pinAdjustmentToolbar is { LayoutPending: false, Save.IsLoaded: true });
+                    var initial = passive.Window.Bounds;
+                    var refreshes = 0;
+                    void CountAppearance() => refreshes++;
+                    SurfaceAppearanceChanged += CountAppearance;
+                    try
+                    {
+                        var timings = new List<double>();
+                        for (var i = 0; i < 12; i++)
+                        {
+                            var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+                            UpdateSurfaceHints(SurfaceHints is { } hints ? hints with { } : null);
+                            var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => drained.SetResult());
+                            await drained.Task.WaitAsync(TimeSpan.FromSeconds(4));
+                            timings.Add(System.Diagnostics.Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds);
+                            await Task.Delay(65);
+                        }
+                        var redundant = refreshes;
+                        NativeComputedStyleAdapter.SetMotionPolicy(Appearance with
+                            { Motion = MotionPreference.System, AnimateWidgetModals = true }, true);
+                        RefreshPinnedAdjustmentToolbar();
+                        var motionPreserved = NativeComputedStyleAdapter.DialogResizeDuration > TimeSpan.Zero;
+                        NativeComputedStyleAdapter.SetMotionPolicy(Appearance, systemUi.AnimationsEnabled);
+                        details = new { redundant, motionPreserved, timings };
+                        Check(redundant == 0, "Repeated widget frames with equal surface hints leave shell appearance alone");
+                        Check(motionPreserved, "Adjustment controls preserve the application's motion settings");
+                        var originalHints = SurfaceHints;
+                        UpdateSurfaceHints((originalHints ?? new()) with { PreferredWidth = 719 });
+                        UpdateSurfaceHints(originalHints);
+                        Check(refreshes == 2, "Changed surface hints and their restoration still notify the shell");
+                        Check(passive.Window.Bounds == initial && pinAdjustmentToolbar is not null,
+                            "Appearance updates retain adjustment and pin geometry");
+                    }
+                    finally { SurfaceAppearanceChanged -= CountAppearance; }
+                    return;
+                }
                 await VerifyAdjustmentOutsideClicksAsync(passive,Check);
                 foreach(var guideMode in new[]{"widget","tray","wheel"})
                 {
                 await SelectAsync(widget,enterWidget:guideMode=="widget");
-                if(guideMode=="wheel")await BackFromTrayAsync();
+                if (guideMode == "wheel")
+                {
+                    if (!RadialOpen) await BackFromTrayAsync();
+                    await WebAppUntil(() => RadialOpen && radialView is { IsLoaded: true, ActualWidth: > 0 } &&
+                        ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), radialView.ContextAnchor(radialSelection!)));
+                }
                 else if(guideMode=="tray"){radialRequested=false;RefreshRadialChooser();FocusTray();}
                 await WebAppUntil(()=>!switching&&retainedSurfaces.TryGetValue(widget,out var guideOwner)&&
                     guideOwner.PresentedLifecycle==DesiredLifecycle&&!trayGuide.HasPendingHints);
@@ -175,7 +222,7 @@ internal sealed partial class OverlayShellPage
             catch(Exception error)
             {
                 failure=error;
-                if(pinAdjustmentToolbar is {} t)details=new{t.Window.Bounds,t.Window.IsVisible,t.Window.NativeInputEnabled,
+                if(pinAdjustmentToolbar is {} t && details is null)details=new{t.Window.Bounds,t.Window.IsVisible,t.Window.NativeInputEnabled,
                     width=t.Window.AutomationRoot.ActualWidth,height=t.Window.AutomationRoot.ActualHeight,
                     childWidth=t.Window.Child?.ActualWidth,childHeight=t.Window.Child?.ActualHeight,
                     sliderWidth=t.Opacity.ActualWidth,sliderHeight=t.Opacity.ActualHeight,t.Opacity.IsLoaded,
@@ -195,8 +242,17 @@ internal sealed partial class OverlayShellPage
                 var main=App.Window!.AppWindow;
                 var hit=point.X>=main.Position.X&&point.X<main.Position.X+main.Size.Width&&point.Y>=main.Position.Y&&point.Y<main.Position.Y+main.Size.Height
                     ?(nint)hostWindow:target.Window.PointerActivationHandle;
-                await NativeContextProbeInput.ClickWindowElementAsync(hit,target.Window.AutomationRoot,screenPoint:point,right:true);
-                await WebAppUntil(()=>ReferenceEquals(pinnedAdjustment?.Surface,target)&&pinAdjustmentToolbar is {} t&&t.Window.IsVisible&&t.Opacity.IsLoaded&&t.Opacity.ActualWidth>0);
+                pinReturnGapTraceForValidation = [];
+                try
+                {
+                    await NativeContextProbeInput.ClickWindowElementAsync(hit,target.Window.AutomationRoot,screenPoint:point,right:true);
+                    await WebAppUntil(()=>ReferenceEquals(pinnedAdjustment?.Surface,target)&&pinAdjustmentToolbar is {} t&&t.Window.IsVisible&&t.Opacity.IsLoaded&&t.Opacity.ActualWidth>0);
+                }
+                catch (TimeoutException error)
+                {
+                    throw new InvalidOperationException($"Pin adjustment timed out: visible={visible}, foreground={foreground}, wheel={RadialOpen}, allowed={AllowsPinPointerEntry}, active={PinnedAdjustmentActive}, {NativeContextProbeInput.LastPointerTrace}, {string.Join(", ", pinReturnGapTraceForValidation)}", error);
+                }
+                finally { pinReturnGapTraceForValidation = null; }
             }
         };
     }

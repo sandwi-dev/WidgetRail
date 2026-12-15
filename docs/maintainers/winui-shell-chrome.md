@@ -34,9 +34,10 @@ the same constraints do not. Glyphs use minimum bounds rather than a fixed
 font-height clip. The accessibility name describes only the active family/mode;
 measured inactive glyph/text variants are excluded from the control view.
 
-Existing tray commands retain their semantics: A opens, tap Y reorders, hold Y
-restarts, Menu opens commands, B closes; reorder uses Left/Right and A/B/Y to
-finish. Native menus and captured quick-action authority are unchanged.
+A enters the selected widget. Tap Y to reorder or hold it to enter the
+[current utility](../reference/task-switcher.md#controls). Menu opens commands,
+including Restart widget. During reorder, Left/Right moves the selection and
+A, B or Y finishes. Native menus and captured quick-action authority are unchanged.
 
 `--validate-shell-chrome` uses compiled built-in Default + Neon Circuit/Redline
 WRSS roles on a real native ListView. It checks selected/focused distinction,

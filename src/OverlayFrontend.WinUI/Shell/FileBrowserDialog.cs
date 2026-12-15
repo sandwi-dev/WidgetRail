@@ -53,8 +53,8 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
     private readonly Button up = new();
     private readonly Button choosePlace = new() { Content = "Places" };
     private readonly Button review = new() { Content = "Selected files" };
-    private readonly Button previous = new() { Content = new SymbolIcon(Symbol.Back), MinWidth = 36 };
-    private readonly Button next = new() { Content = new SymbolIcon(Symbol.Forward), MinWidth = 36 };
+    private readonly Button previous = new() { Content = WidgetGlyphs.ToolbarIcon(Symbol.Back), MinWidth = 36 };
+    private readonly Button next = new() { Content = WidgetGlyphs.ToolbarIcon(Symbol.Forward), MinWidth = 36 };
     private readonly HyperlinkButton windows = new() { Content = "Windows picker…", HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Button clear = new() { Content = "Clear selection" };
     private readonly Grid footer = new() { ColumnSpacing = 8, RowSpacing = 4 };
@@ -203,7 +203,7 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
         });
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         tools.Children.Add(newFolder);
-        newFolder.Click += (_, _) => BeginNewFolder();
+        WidgetTextEntryDialog.BindOpener(newFolder, BeginNewFolder);
         tools.Children.Add(review);
         tools.Children.Add(clear);
         tools.Children.Add(previous);

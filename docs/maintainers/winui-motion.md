@@ -134,24 +134,6 @@ start a controller owner. Native checks do not prove perceived smoothness, pixel
 clipping correctness, pointer routing through transforms, or media coexistence;
 those still require integrated desktop evidence.
 
-Grounded samples: `winapp find-ui --id gallery-xamlcompinterop-1`,
-`gallery-xamlcompinterop-3`, `gallery-implicittransition-1` (WinUI Gallery).
-Current layout and navigation ownership is documented in
-[WinUI authoring](../reference/winui-authoring.md).
-
-Integration validation: --validate-motion executed 18 checks on actual XAML/compositor
-objects, including all section recipes, batch completion, interruption, cross-thread
-cancellation, reduced motion, disposal and focus decoration. The initial focus probe
-incorrectly assumed GotFocus/LostFocus had run synchronously when Focus returned;
-bounded event settlement corrected that test assumption. Evidence is in
-artifacts/winui-surfaces/motion-native-final.json. This does not claim production
-section/modal integration or visually accepted animation/performance.
-
-The connected dialog checkpoint passes 24 native modal checks (including actual
-opening batch completion, same-key update non-replay and reduced motion), and the
-18 native motion foundation regressions still pass. These checks do not establish
-production-widget smoothness or full transition integration.
-
 ## Control scale integration
 
 `WidgetControlScaleMotion` connects the existing WRSS `scale`, `transition-duration`
@@ -176,10 +158,6 @@ Resize and policy changes settle active motion. Viewport clipping of enlarged fi
 last collection items still requires actual widget validation; native motion completion
 alone is not visual acceptance.
 
-The control-scale checkpoint alone does not complete section transitions, focus
-decoration, depth or dialog exits. The following incremental checkpoint addresses
-the authored focus outline and surface-shading; the remaining limits are explicit below.
-
 ## Authored focus outline
 
 `WidgetFocusDecoration` connects the ordinary style adapter's authored focused outline
@@ -194,10 +172,8 @@ The adapter restores WinUI system focus in High Contrast, when authored outline
 styles disappear, or when the child visual slot belongs to another native visual
 owner. Same-state updates do not replay motion. Resize settles to the current focus
 state; stale queued Unloaded after reparenting does not retire an already-loaded owner.
-This checkpoint animates the outline; focused background/border changes still use the
-shared native style state immediately. The section/navigation integration below
-adds outgoing lifetime and navigation motion. Coordinated focus-surface crossfades
-remain unfinished; modal exits are covered below.
+Outline motion uses the current focus state. The native style adapter
+applies background and border changes immediately.
 
 ## Section and navigation integration
 
@@ -230,15 +206,7 @@ Reduced motion and None update directly without outgoing retention.
 Content containing a separately owned MediaViewport or WindowPreview currently
 updates directly, while eligible header/selection channels still animate. This
 preserves live-source ownership pending a composed live-surface implementation.
-Focus-surface crossfades remain separate work; modal exits are covered below and native depth paint is documented in `winui-styles.md`.
-
-Validation: 90 native style checks, including genuine declaration reconciliation,
-stale outgoing action rejection, automation exclusion, synchronized channels,
-same-key identity, rapid interruption, resizing, reduced motion and disposal.
-Actual Playnite Home/Library and YouTube Music Home/Library each completed three
-transitions with three native channels and zero outgoing trees remaining. Static
-artwork/layout screenshots were inspected. These checks establish integration and
-lifetime behavior; subjective animation quality still requires physical review.
+See [native styles](winui-styles.md) for depth and contrast.
 
 Surface-shading is now a cached native vertical LinearGradientBrush behind content.
 Its top/bottom colors use the original renderer's bounded Shade formula and preserve
@@ -270,22 +238,8 @@ waiting for later geometry. Direct replacement by another dialog or replacement
 of its parent page uses immediate retirement instead of a crossfade; this avoids
 retaining obsolete parent/input authority. SDK modal semantics remain unchanged.
 
-The stable parent slot also corrects native virtualization reset during repeated
-modal reparenting. A native trace reproduced offset 3810.4 resetting to 0 and then
-3970.4 during modal cycles; avoiding redundant ScrollIntoView calls did not fix it.
-Keeping the parent mounted preserves its native scroll owner instead of repairing
-the offset afterward. The real-worker indexed-modal suite passes all 25 checks,
-including refreshed row content, repeated cycles and scaled dismissal.
-
-Native exit validation passes 36 modal checks and the broader 98-check native
-style suite. The complete 20-check indexed scenario sequence now passes too.
-The full-sequence reopen regression was an initial-focus readiness gap: the
-correct modal scope and initial button were published, but the first native Focus
-attempt failed before readiness and no later event retried it. Entry now waits
-on that exact control's native Loaded/LayoutUpdated notifications. It rechecks
-binding identity, active scope and eligibility before queuing entry; successful
-focus, retirement and disposal remove the subscriptions. No input action is
-replayed and no timer or forced layout loop is introduced.
+Keep the parent mounted through modal cycles. Recreating its scroll owner
+can reset the virtualized viewport even if focus is restored immediately.
 
 ## Controller guide text transitions
 
@@ -336,16 +290,6 @@ It must not snap to a newer pending source when content changes size. Same-sourc
 without replaying a fade. This is artwork presentation; it does not animate the
 FocusPresentationSurface's text/control fragment or change its source retention.
 
-The native presentation-surface suite passes 27 checks, including existing
-stale-resolution/no-refetch checks plus blend lifetime, coalescing, source clearing,
-content independence, accessibility settings, resize, unload and teardown. This
-is native behavioral validation, not physical animation-quality acceptance.
-
-The section suite additionally reproduced a zero-height incoming content target
-retaining its outgoing tree indefinitely. The pending LayoutUpdated handler now
-settles such a transition at the completed native layout pass, without a timeout.
-The regression passes in the 91-check native style suite.
-
 ## Named WRSS motion in protocol 149
 
 A widget supplies the event and identity in C#. WRSS supplies the paint.
@@ -392,24 +336,10 @@ parser and SDK methods for these packages. Install the updated host before
 updating the three widgets. The package host-API major by itself is not a
 presentation protocol compatibility check.
 
-### Native qualification of the first three consumers
+## Verify motion
 
-The November 30 review compared preview.45 with the candidate in separate
-profiles. A 60 fps desktop recording covered Playnite poster traversal and
-reversal, Wi-Fi/Bluetooth, and YouTube Music Home/Library. The first tab recipes
-let unrelated labels overlap. The reviewed versions keep the departed text
-invisible throughout the entrance. Cold YouTube Music artwork still loads
-independently of the transition; its player stays mounted.
-
-The native surface fixture covers focus retargeting before completion, updates
-to the same source, teardown, and reduced motion. The style fixture covers
-rotation around an off-center pivot, focus, and unchanged layout dimensions.
-Live checks used mouse input, keyboard navigation and replayed controller
-frames. Physical controller hardware and an actual running game's Resume were
-outside this pass. The Playnite widget tests separately exercise the running
-shelf, including its opt-out and foreground-background declaration.
-
-Local review recordings are under `artifacts/motion-review`. The side-by-side
-`motion-comparison.mp4` shows normal-speed input. The individual
-`playnite-reduced.mp4`, `network-reduced.mp4`, and `music-reduced.mp4` use the
-same destinations with reduced motion enabled.
+Exercise rapid reversal, updates that keep the same destination, teardown and
+reduced motion. Check rotation around an off-center pivot without changing the
+layout slot. Inspect transition frames for overlapping labels. On YouTube Music,
+switch tabs during playback and check that the player stays mounted. In Playnite,
+compare poster traversal with a running game's Resume presentation.

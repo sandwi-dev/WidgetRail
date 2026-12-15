@@ -49,6 +49,39 @@ internal sealed partial class PackageIconValidationPage : Page, IAsyncDisposable
         var bytes = Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\"><rect x=\"1\" y=\"1\" width=\"18\" height=\"18\" fill=\"{(id == "red" ? "#e73932" : "#269ced")}\"{opacity}/><circle cx=\"10\" cy=\"10\" r=\"5\" fill=\"#ffffff\"{opacity}/></svg>");
         return new(id, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant(), bytes);
     }
+    private async Task CheckNavigationIconsAsync()
+    {
+        var host = (StackPanel)Content;
+        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Padding = new(8),
+            HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 14, 14, 14)),
+            RequestedTheme = ElementTheme.Dark };
+        host.Children.Insert(0, strip);
+        try
+        {
+            foreach (var (symbol, semantic) in new[] { (Symbol.Back, WidgetGlyph.Back), (Symbol.Forward, WidgetGlyph.Forward) })
+            {
+                var native = (FontIcon)WidgetGlyphs.ToolbarIcon(symbol);
+                var fallback = new FontIcon { FontSize = 16 };
+                WidgetGlyphs.Apply(fallback, new() { Id = "history", Kind = ViewNodeKind.Icon, Glyph = semantic }, false);
+                var chevron = new FontIcon();
+                WidgetGlyphs.Apply(chevron, new() { Id = "direction", Kind = ViewNodeKind.Icon,
+                    Glyph = symbol == Symbol.Back ? WidgetGlyph.ChevronLeft : WidgetGlyph.ChevronRight }, false);
+                Check(native.Glyph == fallback.Glyph && native.Glyph == chevron.Glyph && native.Glyph != char.ConvertFromUtf32((int)symbol),
+                    $"{semantic} uses the same chevron for native and widget buttons");
+                strip.Children.Insert(symbol == Symbol.Back ? 0 : 1, new Button { Content = native, IsEnabled = symbol == Symbol.Back,
+                    Padding = new(8, 4, 8, 4), MinHeight = 32, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                    BorderThickness = new(0) });
+                strip.Children.Add(new Button { Content = fallback, IsEnabled = symbol == Symbol.Forward, MinHeight = 36, MinWidth = 40 });
+            }
+            await Until(() => strip.Children.OfType<Button>().All(b => b.Content is FontIcon { ActualWidth: > 0, ActualHeight: > 0 }));
+            Check(strip.Children.OfType<Button>().All(b => b.IsTabStop && ((FontIcon)b.Content).ActualHeight <= b.ActualHeight),
+                "Enabled and disabled navigation glyphs fit inside the native buttons");
+            if (Shell.FrontendArguments.Value(Environment.GetCommandLineArgs(), "--navigation-icons-output") is { } path)
+                await Shell.OverlayShellPage.CaptureSettingsListAsync(strip, path);
+        }
+        finally { host.Children.Remove(strip); }
+    }
+
     private async Task CatalogSourcesAsync()
     {
         var host = (StackPanel)Content;
@@ -184,6 +217,7 @@ internal sealed partial class PackageIconValidationPage : Page, IAsyncDisposable
             await Until(() => tintView.ActualHeight <= tintView.FontSize + 1);
             Check(true, "removing explicit icon size restores intrinsic bounds without retaining old child size");
             await RecoveryAsync();
+            await CheckNavigationIconsAsync();
             catalogPreview = await CatalogIconValidation.RunAsync((StackPanel)Content, Check);
             status.Text = $"Passed {checks.Count} package icon checks"; Write(new { result = "passed", checks });
         }

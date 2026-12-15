@@ -377,6 +377,12 @@ public abstract partial class Widget
 
     /// <summary>Runs one explicitly declared tray command. Recheck its target against current
     /// provider state before making any change. Background invocation does not activate the widget.</summary>
+    /// <remarks>
+    /// Return promptly or yield at an incomplete await. Blocking the initial reply can
+    /// exceed the host's two-second input deadline and terminate the worker. For tracked
+    /// actions, await the actual operation so the tray can show progress and its final
+    /// result. Use bounded provider calls and honor cancellation.
+    /// </remarks>
     protected virtual ValueTask<TrayActionResult> OnTrayActionAsync(TrayActionOffer offer, CancellationToken token) =>
         ValueTask.FromResult(default(TrayActionResult));
 

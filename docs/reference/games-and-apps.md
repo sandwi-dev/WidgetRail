@@ -1,6 +1,6 @@
 # Games & Apps
 
-Games & Apps is the built-in launcher and application library. It is separate
+Games & Apps is a launcher and application library included in Production and available from Catalogue in Bare. It is separate
 from the Playnite add-on and uses WidgetRail's Windows app-library provider.
 
 ## Library and running applications
@@ -12,7 +12,7 @@ promise to find every game owned by an account.
 
 Running apps aims to show application windows a user would recognize from Alt+Tab.
 Browser tabs and virtual-desktop behavior are not part of an exact Alt+Tab clone.
-Task Switcher is the dedicated widget for live previews, switching, and closing windows.
+[Task Switcher](task-switcher.md) is a host utility for switching and closing windows.
 
 ## Launching and saved entries
 

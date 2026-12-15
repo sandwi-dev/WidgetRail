@@ -11,7 +11,12 @@ current focus. A widget can provide its own shortcuts.
 | B | Go back; at a widget's top level, return to the tray |
 | Right stick | Scroll a scrollable area |
 | Menu on the tray | Open widget/pinning options |
-| Y on the tray | Reorder widgets; hold to focus Task Switcher |
+| Y on the tray | Tap to reorder. Hold for pending notifications or Task Switcher |
+
+The mouse wheel and right stick scroll freely inside lists, shelves and grids.
+On Playnite Home, scroll up to the top of Recent Activity, then scroll up
+again to return to Games. You can leave the pointer over the activity cards.
+Use the D-pad, left stick or arrow keys to resume moving between items.
 
 With a keyboard, use arrows, Enter and Escape to navigate. Configure **Settings →
 Controllers → Overlay keyboard shortcut** to open and close the overlay from other
@@ -21,6 +26,16 @@ Save checks Windows availability; a conflict leaves your previous binding intact
 Windows-reserved combinations cannot be reassigned. A bare typing key is consumed
 globally while its shortcut is enabled.
 Text fields can use the built-in controller keyboard.
+
+## Run a quick action without opening the overlay
+
+In **Settings → Controllers**, open **Tray quick actions** to assign a widget action
+and an optional global keyboard shortcut to a direction. The dedicated **Save replay shortcut** is separate. [Tray quick actions](customization.md#tray-quick-actions)
+explains choosing a fallback. If an action requires a permission prompt or
+selection, open the overlay to continue. See [troubleshooting](troubleshooting.md)
+if the shortcut only fails in a game.
+
+## Stop or restart a widget
 
 **Stop widget** keeps a widget stopped until you start it again, including across
 overlay restarts. Settings is always available and does not offer Stop widget;
@@ -34,8 +49,9 @@ the list. **B** returns to its icon without clearing notifications or opening th
 widget wheel; B again follows the usual radial-chooser Back behavior. Left/Right
 moves between the icons and rail.
 
-**Hold Y** in the rail or radial chooser to focus Task Switcher, or choose
-**Task Switcher** in the tray menu. **A** switches to a selected window and hides
+**Hold Y** on the rail or radial chooser to enter Notifications when there
+are pending entries, or Task Switcher otherwise. To go directly to **Task
+Switcher**, choose it in the tray menu. **A** switches to a selected window and hides
 the overlay; **X** asks the application to close that window normally. Task
 Switcher is built into the host and has no live thumbnails or widget permissions.
 [Switching details and Windows limitations](../reference/task-switcher.md).
@@ -45,7 +61,12 @@ Switcher is built into the host and has no live thumbnails or widget permissions
 Focus an application's volume slider and press **Y/Triangle** to star or unstar
 it. Starred applications show a star beside their name in a separate **Starred**
 section above Master Output. Other applications remain below the device and
-microphone controls. **A/Cross** still toggles mute, and Left/Right adjusts volume.
+microphone controls. **A/Cross** toggles mute. Left/Right adjusts volume. The speaker icon shows
+mute state while the slider and its focus outline stay in place.
+
+Windows may group several WebView2 players under one mixer session. To adjust
+only the music, use the slider in [Spotify](../../samples/SpotifyWidget/README.md#volume-and-shortcuts)
+or [YouTube Music](../../samples/YtMusicWidget/README.md).
 The same slider keeps focus when its row moves.
 
 Stars are saved across widget and app restarts. They match application display
@@ -58,6 +79,16 @@ review. Already-approved controls work without requesting unrelated permissions;
 starring applications requires no audio-control permission.
 
 ## Controller keyboard
+
+Click a widget field or press Enter on it to start typing in a compact editor.
+It opens beside the field when there is room and centers over a small widget
+or pin. Use the keyboard icon to show or hide the on-screen keys.
+
+Open the field with **A** or touch to see the keys immediately. If you switch
+to a controller mid-edit, move the left stick, use the D-pad or press A to
+show the keys. The first press reveals the keyboard without typing. B still
+cancels and RT still confirms. Typing on a physical keyboard returns to the
+compact editor. Moving the mouse alone leaves the layout unchanged.
 
 The D-pad and left stick wrap around the keyboard's rows and top/bottom edges.
 Use A/Cross to type the selected character or activate an action.
@@ -89,15 +120,17 @@ of a password back to controller editing starts the controller caret at the end;
 use LB/RB to position it. Ordinary text retains its native selection.
 
 Physical keyboard paste remains available, including Ctrl+V and Shift+Insert.
-Both keyboard modes open with Q visibly focused. When a virtual key has focus,
-physical Left/Right move the text caret and Enter activates the selected key.
-Physical Space always types a space. Enter submits when the text editor has focus.
+The letter keyboard starts on Q. The number pad starts on 5. When a virtual
+key has focus, physical Left/Right move the caret, Space inserts a space and
+Enter confirms the draft. Escape cancels it. In the compact editor, press
+Up to reach available suggestions and Enter to accept one without submitting.
 The keyboard sizes responsively while keeping every key and action visible without
 scrolling. It can extend outside a small widget or pin.
 Hiding the overlay or leaving the widget cancels an unsubmitted widget-field draft.
 
-Browser and webapp fields work differently: point at a field and click A to open
-the keyboard, including a field that already has focus. These edits reach the page
+Click a website field with the mouse to type directly into the page.
+With a controller, point at a field and press A to open the keyboard, including
+a field that already has focus. These edits reach the page
 as you type. The keyboard floats beside the rendered field without shrinking the
 webpage, preferring below the field and using the space above or beside it when needed.
 B or Done closes the keyboard and keeps the edits; **Send Enter** is

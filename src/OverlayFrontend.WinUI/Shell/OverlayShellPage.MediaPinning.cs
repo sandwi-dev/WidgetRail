@@ -69,8 +69,11 @@ internal sealed partial class OverlayShellPage
                     };
                     var current = created;
                     current.PopupTheme.Attach(view);
-                    view.CommandRequested += command => { if (ReferenceEquals(pinned, current) && PinnedInputActive) mediaOwner.DispatchCompact(command); };
-                    view.NavigationRequested += command => { if (ReferenceEquals(pinned, current) && PinnedInputActive) mediaOwner.DispatchCompact(command); };
+                    bool AcceptsCommand() => current.Window.DesktopInput
+                        ? current.HasForeground && AllowsDesktopInput(current)
+                        : ReferenceEquals(pinned, current) && PinnedInputActive;
+                    view.CommandRequested += command => { if (AcceptsCommand()) mediaOwner.DispatchCompact(command); };
+                    view.NavigationRequested += command => { if (AcceptsCommand()) mediaOwner.DispatchCompact(command); };
                     view.ExitRequested += () => { if (ReferenceEquals(pinned, current)) ExitPinnedInteraction(restoreMain: true); };
                     window.CloseRequested += () => _ = UnpinAsync(save: true, current);
                     window.ThemeChanged += () => ApplyPinnedAppearance(current);

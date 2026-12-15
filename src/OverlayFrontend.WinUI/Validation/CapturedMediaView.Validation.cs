@@ -180,6 +180,10 @@ internal sealed partial class MediaPlayerView
         Check(!IsPlaying && player!.IsMuted, "Native video opens muted without autoplay");
         Check(play.IsTabStop && playbackOptions.IsTabStop && play.UseSystemFocusVisuals && playbackOptions.UseSystemFocusVisuals,
             "Native transport buttons participate in focus and use theme focus visuals");
+        // Inline video starts with its toolbar hidden. Enter through the focusable
+        // canvas, as navigation does, before checking the transport controls.
+        Check(video.Focus(FocusState.Keyboard), "Keyboard can enter the inline video");
+        await Until(() => videoChrome.Visible && play.IsLoaded && play.ActualWidth > 0);
         Check(play.Focus(FocusState.Keyboard), "Play accepts keyboard/controller focus");
         Check(MoveFocus(FocusNavigationDirection.Right) && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), mute) && PrimaryActionLabel == "Unmute",
             "Right navigation focuses audio and updates the A action");
@@ -217,6 +221,8 @@ internal sealed partial class MediaPlayerView
             "General local video uses the same player without a capture attachment and honors options");
         await Until(() => Math.Abs(player!.PlaybackSession.PlaybackRate-1.25)<.01);
         Check(true, "Initial playback rate is applied after media opens");
+        Check(video.Focus(FocusState.Keyboard), "Keyboard can enter a replacement video");
+        await Until(() => videoChrome.Visible && playbackOptions.IsLoaded && playbackOptions.ActualWidth > 0);
         Check(playbackOptions.Focus(FocusState.Keyboard), "Playback options accepts native controller focus");
         Handle(ControllerButton.A, ControllerEventPhase.Pressed);
         await Until(() => optionsMenu?.Items.OfType<MenuFlyoutSubItem>().SingleOrDefault() is { IsLoaded: true });
@@ -339,17 +345,31 @@ internal sealed partial class MediaPlayerView
         var controlsCheck = ToggleExpandedAsync();
         await Until(() => IsExpanded && !changingPlacement && expandedHost is { IsTransitioning: false });
         Check(play.Focus(FocusState.Keyboard), "Visible transport owns keyboard focus");
-        videoChrome.Hide();
-        Check(videoChrome.Visible && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), play), "Focused transport remains visible without stealing keyboard/controller focus");
-        Check(video.Focus(FocusState.Keyboard), "Media canvas can take focus before hiding inactive controls");
-        player!.Pause();
-        await Until(() => !IsPlaying);
+        // Only active playback arms the three-second timer. Calling Hide directly
+        // bypasses that policy and cannot verify what a paused viewer sees.
+        await Task.Delay(3400);
+        Check(!IsPlaying && videoChrome.Visible && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), play),
+            "Paused playback keeps keyboard focus and the toolbar visible");
+        player!.PlaybackSession.Position = TimeSpan.Zero;
+        player.Play();
+        await Until(() => IsPlaying && !videoChrome.Visible);
+        Check(!videoControls.IsHitTestVisible && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), video),
+            "Idle playback parks keyboard focus on the visible canvas");
+        Handle(ControllerButton.A, ControllerEventPhase.Pressed);
+        Check(videoChrome.Visible && IsPlaying && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), play),
+            "Waking the toolbar restores the previous button without pausing");
+        Handle(ControllerButton.A, ControllerEventPhase.Released);
+        player.Pause();
+        await Until(() => !IsPlaying && videoChrome.Visible);
+        Check(video.Focus(FocusState.Keyboard), "Media canvas can take focus before entering with the pointer");
         Check(play.Focus(FocusState.Pointer), "A mouse-activated control can retain pointer focus before becoming idle");
-        videoChrome.Reveal();
-        await Until(() => !videoChrome.Visible);
-        Check(!IsPlaying && !videoControls.IsHitTestVisible && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot),video),
-            "Paused video hides idle pointer-focused controls and parks focus on its visible canvas without playing");
-        videoChrome.Reveal();
+        player.PlaybackSession.Position = TimeSpan.Zero;
+        player.Play();
+        await Until(() => IsPlaying && !videoChrome.Visible);
+        Check(!videoControls.IsHitTestVisible && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), video),
+            "Playing video hides idle pointer-focused controls and parks focus on its visible canvas");
+        player.Pause();
+        await Until(() => !IsPlaying && videoChrome.Visible);
         videoChrome.Hide();
         Check(!videoChrome.Visible && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), video), "Hidden controls leave focus on the visible media canvas");
         var wasPlaying = IsPlaying;
@@ -461,7 +481,7 @@ internal sealed partial class MediaPlayerView
     {
         if (imageReversalTrace is not { } trace) return;
         if (trace.Count == 32) trace.RemoveAt(0);
-        trace.Add(System.Text.Json.JsonSerializer.Serialize(new
+        trace.Add(new
         {
             time = Environment.TickCount64, scenario = imageReversalCase, phase, expectedScale, targetZoom, changeAccepted,
             IsLoaded, viewportLoaded = imageViewport.IsLoaded, changingPlacement, IsExpanded,
@@ -471,6 +491,6 @@ internal sealed partial class MediaPlayerView
             actualWidth = imageViewport.ActualWidth, actualHeight = imageViewport.ActualHeight,
             zoom = imageViewport.ZoomFactor, fitScale = ImageFitScale, scale = RememberImageViewport()?.Scale,
             horizontalOffset = imageViewport.HorizontalOffset, verticalOffset = imageViewport.VerticalOffset,
-        }));
+        }.ToString() ?? phase);
     }
 }

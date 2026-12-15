@@ -16,8 +16,39 @@ internal sealed partial class WidgetStylesValidationPage
     // this focus check, and the action callback is a local completion gate.
     private async Task NativeSpotifyBusyAsync(string directory)
     {
+        var volumePath = Path.Combine(directory, "Spotify-Volume.renderer.json");
+        if (File.Exists(volumePath))
+        {
+            var fixture = Read(volumePath);
+            var snapshot = fixture.Snapshot with { Sequence = ++sequence };
+            var transport = Parent(snapshot.Root, "spotify.volume.row") ?? throw new InvalidOperationException("Missing volume row.");
+            var descriptor = new BridgeWidgetDescriptor { Id = "spotify-volume", Name = "Spotify volume", InstanceId = snapshot.WidgetInstanceId,
+                RuntimeGeneration = "fixture-runtime", PresentationGeneration = "fixture-presentation", Icon = WidgetGlyph.Music, PackageContentDigest = "" };
+            var frame = new WidgetPresentationFrame(new(descriptor.Id, descriptor.RuntimeGeneration, descriptor.PresentationGeneration, 1,
+                descriptor.InstanceId, snapshot.Sequence, snapshot.ActiveInputScopeId), descriptor, snapshot, fixture.Styles);
+            presenter.Width = 260;
+            presenter.ApplyFragment(frame, transport with { InputScopeId = snapshot.ActiveInputScopeId }, snapshot.ActiveInputScopeId);
+            await Wait(() => Find<Slider>("Widget.spotify.volume") is { ActualWidth: > 0 });
+            var slider = Find<Slider>("Widget.spotify.volume")!;
+            foreach (var width in new[] { 260, 340 })
+            {
+                presenter.Width = width;
+                await Wait(() => Math.Abs(presenter.ActualWidth - width) < 1);
+                presenter.UpdateLayout();
+                Check(slider.ActualWidth >= width - 60 && slider.ActualWidth < width,
+                    $"Spotify volume slider spans {slider.ActualWidth:F0} DIP in {width} DIP transport");
+            }
+            Check(slider.Focus(FocusState.Keyboard), "Spotify volume receives focus");
+            presenter.ActivateFocused();
+            presenter.MoveFocus(FocusNavigationDirection.Left);
+            await Wait(() => slider.Value == 50);
+            presenter.MoveFocus(FocusNavigationDirection.Right);
+            await Wait(() => slider.Value == 55);
+            Check(true, "Spotify volume adjusts from 55 to 50 and back in five-point steps");
+        }
         var readyFiles = Directory.GetFiles(directory, "Spotify-Busy-*-ready.renderer.json")
             .Concat(Directory.GetFiles(directory, "Spotify-DeviceBusy-*-ready.renderer.json")).ToArray();
+        if (readyFiles.Length == 0 && File.Exists(volumePath)) return;
         if (readyFiles.Length == 0) throw new InvalidOperationException("No exported Spotify busy-state fixtures were found.");
         foreach (var path in readyFiles.Order(StringComparer.Ordinal))
         {

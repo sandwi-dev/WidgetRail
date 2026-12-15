@@ -10,7 +10,7 @@ internal static class SpotifyPlaybackPolicy
 {
     internal static WidgetRail.WidgetProtocol.TrayActionOffer? TrayOffer(SpotifyPlaybackSummary? playback, string id, string? account) =>
         Guid.TryParseExact(account, "N", out _) && playback is { IsAvailable: true, DeviceId: { Length: > 0 and <= 128 } device }
-            ? new(id, account + "." + device + (id == "play-pause" ? playback.IsPlaying ? ".pause" : ".play" : "")) : null;
+            ? new(id, account + "." + device) : null;
 
     internal static SpotifyPlaybackOperation ResolveToggle(
         SpotifyPlaybackSummary? playback) =>
@@ -21,17 +21,19 @@ internal static class SpotifyPlaybackPolicy
     internal static SpotifyPlaybackCommand? BuildCommand(
         SpotifyPlaybackSummary? playback,
         SpotifyPlaybackOperation operation,
-        long? requestedPosition)
+        long? requestedValue)
     {
         if (playback is not { IsAvailable: true }) return null;
         var blocked = playback.DisallowedActions;
         return operation switch
         {
+            SpotifyPlaybackOperation.SetVolume when playback.DeviceId is { Length: > 0 } && playback.VolumePercent is not null &&
+                requestedValue is >= 0 and <= 100 => new(operation) { DeviceId = playback.DeviceId, VolumePercent = (int)requestedValue },
             SpotifyPlaybackOperation.Play when !blocked.Resuming => new(operation),
             SpotifyPlaybackOperation.Pause when !blocked.Pausing => new(operation),
             SpotifyPlaybackOperation.Next when !blocked.SkippingNext => new(operation),
             SpotifyPlaybackOperation.Previous when !blocked.SkippingPrevious => new(operation),
-            SpotifyPlaybackOperation.Seek when !blocked.Seeking && requestedPosition is { } value =>
+            SpotifyPlaybackOperation.Seek when !blocked.Seeking && requestedValue is { } value =>
                 new(operation, PositionMilliseconds: Math.Clamp(value, 0,
                     Math.Max(0, playback.DurationMilliseconds))),
             SpotifyPlaybackOperation.SetShuffle when !blocked.TogglingShuffle =>
@@ -49,6 +51,7 @@ internal static class SpotifyPlaybackPolicy
         var projected = Project(playback, nowUnixMilliseconds)!;
         return command.Operation switch
         {
+            SpotifyPlaybackOperation.SetVolume => projected with { VolumePercent = command.VolumePercent },
             SpotifyPlaybackOperation.Play => projected with
             {
                 IsPlaying = true,
@@ -87,7 +90,7 @@ internal static class SpotifyPlaybackPolicy
             SpotifyPlaybackOperation.Pause or
             SpotifyPlaybackOperation.Seek or
             SpotifyPlaybackOperation.SetShuffle or
-            SpotifyPlaybackOperation.SetRepeat;
+            SpotifyPlaybackOperation.SetRepeat or SpotifyPlaybackOperation.SetVolume;
 
     internal static SpotifyPlaybackSummary? MergeOptimisticPresentation(
         SpotifyPlaybackSummary? current,
@@ -103,6 +106,9 @@ internal static class SpotifyPlaybackPolicy
         // A no-content success can race the provider's next playback
         // observation. Retain only the field owned by the accepted command;
         // all other fields remain the newly observed authoritative values.
+        if (ownedOperation == SpotifyPlaybackOperation.SetVolume)
+            return observed.DeviceId == current.DeviceId && observed.VolumePercent.HasValue
+                ? observed with { VolumePercent = current.VolumePercent } : observed;
         if (!observed.IsAvailable) return current;
         return ownedOperation switch
         {
@@ -128,6 +134,8 @@ internal static class SpotifyPlaybackPolicy
         {
             SpotifyPlaybackOperation.Play or SpotifyPlaybackOperation.Pause =>
                 observed.IsPlaying == reconciliation.ProjectedPlayback.IsPlaying,
+            SpotifyPlaybackOperation.SetVolume =>
+                observed.VolumePercent == reconciliation.ProjectedPlayback.VolumePercent,
             SpotifyPlaybackOperation.Seek =>
                 observed.ProgressMilliseconds == reconciliation.ProjectedPlayback.ProgressMilliseconds,
             SpotifyPlaybackOperation.SetShuffle =>

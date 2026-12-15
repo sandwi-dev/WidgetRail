@@ -7,7 +7,8 @@ notification center. A notification does not start a stopped widget in the backg
 ## Read or dismiss
 
 Focus the **bell beside the clock** to show the panel, or use the tray menu's
-**Notifications** command. Press **Up** to enter its list.
+**Notifications** command. Press **Up** to enter its list. When notifications
+are pending, holding **Y** on the tray goes directly to that list.
 The bell counts pending entries. **A** opens an actionable entry, **X** dismisses
 the focused entry, and **B** returns to the bell while leaving the panel visible.
 B from the bell follows the usual radial-chooser Back behavior. **Clear all**

@@ -27,8 +27,9 @@ internal static partial class SpotifyResponseParser
             if (root.TryGetProperty("device", out var device) &&
                 device.ValueKind == JsonValueKind.Object &&
                 device.TryGetProperty("volume_percent", out var volumeElement) &&
-                volumeElement.TryGetInt32(out var parsedVolume))
-                volume = Math.Clamp(parsedVolume, 0, 100);
+                volumeElement.ValueKind == JsonValueKind.Number &&
+                volumeElement.TryGetInt32(out var parsedVolume) && parsedVolume is >= 0 and <= 100)
+                volume = parsedVolume;
 
             if (!root.TryGetProperty("item", out var item) ||
                 item.ValueKind != JsonValueKind.Object)
@@ -61,6 +62,9 @@ internal static partial class SpotifyResponseParser
                 volume,
                 ReadActions(root))
             {
+                SupportsVolume = device.ValueKind == JsonValueKind.Object &&
+                    OptionalNullableBoolean(device, "supports_volume") == true &&
+                    OptionalNullableBoolean(device, "is_restricted") != true,
                 DeviceId = device.ValueKind == JsonValueKind.Object ? OptionalString(device, "id", 256) : null,
             };
         }

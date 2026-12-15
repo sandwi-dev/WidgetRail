@@ -43,6 +43,7 @@ internal sealed class ReplayCaptureCoordinator(IReplayCaptureHost host, IReplayC
         internal bool StopRequested;
         internal bool StartAnnounced;
         internal CaptureReplayIssue Failure;
+        internal int NativeError;
         internal long AuthorityAcknowledgedAt = admittedAt;
     }
     private sealed class Execution(HostReplayCommand command, CancellationToken parent)
@@ -117,9 +118,14 @@ internal sealed class ReplayCaptureCoordinator(IReplayCaptureHost host, IReplayC
         {
             try { native = await active.Backend.ReadStateAsync(token).ConfigureAwait(false); }
             catch (Exception error) when (error is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
-            { native = new(CaptureReplayPhase.Error, 0, 0, 0, CaptureReplayIssue.HostUnavailable, Ended: true); }
+            {
+                native = new(CaptureReplayPhase.Error, 0, 0, 0,
+                    error is ReplayBackendException failure ? failure.Issue : CaptureReplayIssue.HostUnavailable,
+                    Ended: true, NativeError: error is ReplayBackendException backendError ? backendError.NativeError : error.HResult);
+            }
             report = new(active.Id, native.Phase, native.BufferedDurationSeconds, native.ResidentBytes, native.DroppedFrames,
-                active.Failure != CaptureReplayIssue.None ? active.Failure : native.Issue, native.Ended || active.Failure != CaptureReplayIssue.None);
+                active.Failure != CaptureReplayIssue.None ? active.Failure : native.Issue, native.Ended || active.Failure != CaptureReplayIssue.None,
+                active.Failure != CaptureReplayIssue.None ? active.NativeError : native.NativeError);
         }
         var work = await host.PollAsync(report, token).ConfigureAwait(false);
         lock (gate) if (ReferenceEquals(retiredReport, retirement)) retiredReport = null;
@@ -127,7 +133,7 @@ internal sealed class ReplayCaptureCoordinator(IReplayCaptureHost host, IReplayC
         { await RetireAsync(active).ConfigureAwait(false); active = null; }
         if (active is not null && native?.Ended != true)
             try { active.Backend.RenewAuthority(); Interlocked.Exchange(ref active.AuthorityAcknowledgedAt, clock.GetTimestamp()); }
-            catch (ReplayBackendException error) { active.Failure = error.Issue; }
+            catch (ReplayBackendException error) { active.NativeError = error.NativeError; active.Failure = error.Issue; }
 
         if (active is { StartAnnounced: false } && work.Status is { Phase: CaptureReplayPhase.Recording, TargetName: { Length: > 0 } app } &&
             work.Status.SessionId == active.Id)
@@ -203,13 +209,14 @@ internal sealed class ReplayCaptureCoordinator(IReplayCaptureHost host, IReplayC
                 current = admitted; backend = null;
             }
             try { admitted.Backend.RenewAuthority(); Interlocked.Exchange(ref admitted.AuthorityAcknowledgedAt, clock.GetTimestamp()); }
-            catch (ReplayBackendException error) { admitted.Failure = error.Issue; }
+            catch (ReplayBackendException error) { admitted.NativeError = error.NativeError; admitted.Failure = error.Issue; }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
         {
             var issue = error is ReplayBackendException native ? native.Issue : CaptureReplayIssue.HostUnavailable;
-            await CompleteAsync(new(command.Id, CaptureReplayOutcome.Unavailable, issue) { SessionId = command.SessionId }).ConfigureAwait(false);
+            await CompleteAsync(new(command.Id, CaptureReplayOutcome.Unavailable, issue) { SessionId = command.SessionId,
+                NativeError = error is ReplayBackendException backendFailure ? backendFailure.NativeError : error.HResult }).ConfigureAwait(false);
         }
         finally { if (backend is not null) await backend.DisposeAsync().ConfigureAwait(false); }
     }

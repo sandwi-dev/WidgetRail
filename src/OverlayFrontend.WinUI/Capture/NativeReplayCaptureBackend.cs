@@ -107,7 +107,7 @@ internal sealed class NativeReplayCaptureBackend(ReplayWorkerNative.WorkerHandle
         { 1 => CaptureReplayPhase.Starting, 2 => CaptureReplayPhase.Recording, 3 => CaptureReplayPhase.Paused, 4 => CaptureReplayPhase.Stopping,
             5 => CaptureReplayPhase.Off, _ => CaptureReplayPhase.Error }, state.BufferedTicks / (double)TimeSpan.TicksPerSecond,
             checked((long)state.ResidentBytes), checked((long)state.DroppedFrames), state.Phase == 6 ? Issue(state.Issue) : (state.Flags & 4) != 0 ? CaptureReplayIssue.AudioUnavailable : CaptureReplayIssue.None,
-            (state.Flags & 2) != 0, (state.Flags & 1) != 0));
+            (state.Flags & 2) != 0, (state.Flags & 1) != 0, state.Error));
     }
     public void RenewAuthority()
     {

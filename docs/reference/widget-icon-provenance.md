@@ -4,6 +4,11 @@ WidgetRail package icons are sealed package resources admitted through the publi
 `presentation.packageIcon` and `iconAssets` manifest contract. Every icon keeps
 the manifest's semantic `presentation.icon` as its deterministic fallback.
 
+The WinUI host uses matching chevrons for Back and Forward in widget
+fallbacks, browser and file history, and media galleries. Rewind and FastForward
+use distinct transport symbols. Package artwork takes precedence when available.
+Controller prompts use their own input-specific fonts.
+
 The following icons are original WidgetRail project artwork. They were
 authored as small static SVG silhouettes for original-color presentation and do
 not derive from an external icon library:
@@ -71,7 +76,7 @@ Supplied source evidence:
 | `yt_icon_red_digital.eps` | 805366 | `DAD0E500B6D4725C5F97A7D4AD49CDE5C03B33CC51D2A228A3B84592D5258AE0` |
 | `yt_icon_red_digital.png` | 16687 | `1027B1B0517727ADB9697155A270744381C3CE9B047B1C8BD8A9389DC7D07A83` |
 
-The accepted Spotify and SDK Gallery icon sets predate WIDGE-207 and retain
+The Spotify and SDK Gallery icon sets retain
 their existing source provenance. Settings intentionally retains its semantic
 gear icon and has no package SVG. A package/reference entry in this table does
 not enable, install, or select that widget; in particular, Embedded Media remains

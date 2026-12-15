@@ -47,6 +47,7 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
         set { scaleRoot.InterfaceScale = value; UpdateFocusGeometry(); }
     }
     internal bool Interactive { get; private set; }
+    internal bool DesktopInput { get; private set; }
     internal bool NativeInputEnabled => IsWindowEnabled(Handle);
     internal bool IsVisible => !disposed && window.IsVisible;
     internal nint Handle { get; }
@@ -85,7 +86,7 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
         // A passive peer instead owns an explicit island whose site can be shown
         // without activating the top-level HWND or manufacturing focus messages.
         island = new DesktopWindowXamlSource();
-        gamepadKeys = new(automationRoot, () => Interactive);
+        gamepadKeys = new(automationRoot, () => Interactive || DesktopInput);
         theme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(window.Id);
         theme.Changed += OnThemeChanged;
         try
@@ -113,7 +114,7 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
                     hasForeground = ((long)args.Message.WParam & 0xffff) != 0;
                     UpdateFocusVisibility(); ForegroundChanged?.Invoke(hasForeground);
                 }
-                if (Interactive) return;
+                if (Interactive || DesktopInput) return;
                 if (args.Message.MessageId == 0x0084) { args.Handled = true; args.Result = -1; } // HTTRANSPARENT
                 else if (args.Message.MessageId == 0x0021) { args.Handled = true; args.Result = 3; } // MA_NOACTIVATE
             };
@@ -195,24 +196,31 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
         hasForeground = false;
         window.Hide();
     }
-    internal void SetInteraction(bool enabled)
+    // Overlay interaction explicitly transfers foreground and controller ownership.
+    // Desktop input only enables the native window. Windows activates it on click.
+    internal void SetInteraction(bool enabled) => SetInputMode(enabled, desktop: false);
+    internal void SetDesktopInput(bool enabled) => SetInputMode(false, enabled);
+
+    private void SetInputMode(bool enabled, bool desktop)
     {
         DemandAlive();
-        if(enabled)SetPointerActivation(null);
+        var acceptsPointer = enabled || desktop;
+        if (acceptsPointer) SetPointerActivation(null);
         Interactive = enabled;
+        DesktopInput = desktop;
         if(!enabled)ownedBrowserFocus=false;
         // Gate the HWND and native descendants without applying disabled XAML
         // styling to the rendered content. Entry reenables it before activation.
-        EnableWindow(Handle,enabled);
+        EnableWindow(Handle,acceptsPointer);
         var style = ExtendedStyle | ExtendedWindowStyle.ToolWindow | ExtendedWindowStyle.Layered;
-        style = enabled ? style & ~(ExtendedWindowStyle.NoActivate | ExtendedWindowStyle.Transparent)
+        style = acceptsPointer ? style & ~(ExtendedWindowStyle.NoActivate | ExtendedWindowStyle.Transparent)
             : style | ExtendedWindowStyle.NoActivate | ExtendedWindowStyle.Transparent;
         OverlayWindowFrame.SetExtendedStyleWithoutActivation(Handle, (nint)(uint)style);
-        content.IsHitTestVisible = enabled;
+        content.IsHitTestVisible = acceptsPointer;
         ReconcileOrder();
         // Passive content remains readable. The coordinator must also reject
         // automation actions through its presentation admission callback.
-        AutomationProperties.SetAccessibilityView(content, enabled ? AccessibilityView.Content : AccessibilityView.Raw);
+        AutomationProperties.SetAccessibilityView(content, acceptsPointer ? AccessibilityView.Content : AccessibilityView.Raw);
         UpdateFocusVisibility();
         // Do not set IsEnabled on the presentation: that would apply disabled
         // widget styles just because the host window is click-through. The
@@ -280,8 +288,8 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
     }
     private void UpdateFocusVisibility()
     {
-        var active = !disposed && IsVisible && Interactive && (hasForeground||ownedBrowserFocus);
-        focusIndicator.Visibility = !disposed && IsVisible && (placementActive || active&&layer==PeerWindowLayer.Pin) ? Visibility.Visible : Visibility.Collapsed;
+        var active = !disposed && IsVisible && (Interactive && (hasForeground || ownedBrowserFocus) || DesktopInput && hasForeground);
+        focusIndicator.Visibility = !disposed && IsVisible && (placementActive || active && Interactive && layer == PeerWindowLayer.Pin) ? Visibility.Visible : Visibility.Collapsed;
         if (automationRoot.XamlRoot is { } root) NativeComputedStyleAdapter.SetRootFocusPresentation(root, active);
     }
     internal void SetOwnedBrowserFocus(bool focused)

@@ -5,6 +5,8 @@ internal sealed record PinnedMonitor(string Id, PinnedBounds WorkArea, double Sc
 internal sealed record PinnedPlacement(string MonitorId, double AnchorX, double AnchorY,
     double WidthDip, double HeightDip, string LayoutId, int OpacityPercent = 100)
 {
+    // Missing from older profiles. Only an explicit opt-in may intercept game clicks.
+    public bool DesktopInput { get; init; }
     internal bool IsValid => MonitorId is { Length: > 0 and <= 2048 } && ShellPreferences.ValidId(LayoutId) &&
         double.IsFinite(AnchorX) && double.IsFinite(AnchorY) && AnchorX is >= 0 and <= 1 && AnchorY is >= 0 and <= 1 &&
         double.IsFinite(WidthDip) && double.IsFinite(HeightDip) && WidthDip is >= 240 and <= 8192 &&
