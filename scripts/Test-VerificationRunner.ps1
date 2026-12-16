@@ -131,6 +131,7 @@ $expectedDefaultStepIds = @(
     'display-profiles-tests',
     'permission-actions-build',
     'permission-actions-tests',
+    'controller-mapper-tests',
     'power-widget-build',
     'power-widget-tests',
     'settings-widget-tests',
