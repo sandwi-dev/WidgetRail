@@ -27,6 +27,91 @@ Windows-reserved combinations cannot be reassigned. A bare typing key is consume
 globally while its shortcut is enabled.
 Text fields can use the built-in controller keyboard.
 
+## Remap game controls
+
+Open **Controller Mapper → Remap button**. Press and release the button you
+want to change, then press and release the one the game should receive.
+Selecting an existing row skips the first press. Choose **Choose from list**
+with the mouse or press View (Create on PlayStation) to browse or disable
+the output. Menu or Options cancels. Press one button at a time.
+
+**Swap** exchanges the two assignments. **Use both** gives
+both buttons the same output and can leave an action without a button.
+
+The first edit creates a copy of Default. Use **Options** to name the layout
+and link it to the app you were using before opening WidgetRail. **Activate
+automatically** starts on for each new profile. An unlinked layout never
+activates automatically. For a manual layout, choose **Apply for this session**
+while the intended app is the verified destination. Changing foreground apps
+ends that manual selection. If the app cannot be identified, select it in
+Task Switcher, then reopen the mapper and refresh.
+
+When WidgetRail automatically switches layouts, a brief Controller Mapper
+banner shows the layout and application names. Switching to an app without a
+matching layout shows **Default controls restored** if a custom layout was
+in use. Reopening the overlay for the same app stays quiet. These banners
+follow Controller Mapper’s notification preferences and leave no unread entry.
+
+Use **Test layout** to check one assignment at a time, then **Review changes**
+and **Save layout**. You can edit with Exclusive control off. Applying a
+layout requires Exclusive control. If the mapper shows **Exclusive control
+is off**, choose **Set up Exclusive control** to go directly to its switch
+in Settings. Review the driver status and turn it on there. If it already
+says **Waiting for controller**, reconnect your controller. The mapper
+can stay closed while WidgetRail runs.
+
+Overlay controls, the opening shortcut,
+stick movement and trigger values keep their original meanings.
+
+To import a PadForge layout, open the profile list and choose **Import
+PadForge**. Select one slot from a current .pfprofile export and match its
+numbered inputs to your own pad. Check the skipped assignments and review
+the new draft. Back returns to the controller list if the export has
+multiple slots. Only direct base-layer buttons and shared digital outputs
+carry over. Inactive slots, shifted actions, macros, analog tuning and
+multi-device combinations are skipped. Unmatched controls keep their
+usual behavior. An empty output doesn’t identify a physical button, so
+disable any unwanted buttons in the draft. Link the app yourself before
+using automatic activation. The original file stays unchanged.
+
+## Type into a game
+
+First put the cursor in the game’s text field. Open **Tray → Task Switcher →
+Game keyboard**. Check the destination. Choose **Write a draft** to type in
+WidgetRail, then **Insert** to return to the app and insert the text once.
+You still submit it yourself. If the game cannot regain focus, reopen the
+draft for that same window within two minutes. A partial insertion is never
+automatically repeated.
+
+Check **Remember for** to reuse your choice for that application. To change
+it, select the gear on the Game keyboard row or press X. Clear the checkbox
+and select a mode to forget the choice. Cancel leaves it unchanged.
+**Settings → Controllers → Game keyboard → Reset saved modes** clears all
+saved choices after confirmation. WidgetRail saves a verified app identifier
+and the mode. It never stores what you type in these preferences. If direct
+input is temporarily unavailable, you can draft without losing the saved choice.
+
+With Exclusive control active, **Type directly** sends Unicode to the
+foreground window. For games that use physical keys, **Compatibility mode**
+supports printable US keys with Caps Lock off. Use the D-pad or left stick to
+move, A to type, X for Backspace, Y for Space, LT for Shift and LB/RB for the
+caret. **Move** switches between the top and bottom. B or RT closes without
+submitting. **Send Enter** is a separate key and can submit a message.
+
+With the English interface, the floating keyboard offers up to three
+suggestions beside the app name after two letters. Move up past the number
+row and press A, or click a suggestion. Choosing **web** after **we** sends
+only **b**. Add a space yourself with Y. Suggestions use the built-in
+dictionary and only the current word typed on these keys. Moving the caret
+with LB or RB, closing the keyboard or a failed edit clears that word.
+The keyboard cannot detect edits made directly in the game.
+
+The keyboard cannot check which field is active or whether a game accepted
+input. Use it only for ordinary text. A game may pause or lose its chat
+field when the overlay opens, ignore simulated keys or hide the keyboard in
+exclusive fullscreen. With Exclusive control off a game may also receive
+controller presses. See [compatibility](known-limitations.md#games-and-controller-input).
+
 ## Run a quick action without opening the overlay
 
 In **Settings → Controllers**, open **Tray quick actions** to assign a widget action

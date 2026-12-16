@@ -4,6 +4,8 @@ using WidgetRail.WidgetSdk;
 namespace WidgetRail.WidgetBridge;
 
 // Closed presentation transport roots; nested contracts are generated recursively.
+[JsonSerializable(typeof(BridgeMappingTarget))]
+[JsonSerializable(typeof(BridgeMappingSelection))]
 [JsonSerializable(typeof(BridgeWebSessionBatch))]
 [JsonSerializable(typeof(BridgeCatalogueThemePreviewRequest))]
 [JsonSerializable(typeof(BridgeWebSessionViewRequest))]

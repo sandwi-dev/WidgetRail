@@ -55,6 +55,7 @@ public static class WidgetIntentContracts
     public const string OpenWidgetPermissions = "widgetrail.settings.permissions.open";
     public const string OpenMarketplace = "widgetrail.marketplace.open";
     public const string OpenAppUpdates = "widgetrail.settings.updates.open";
+    public const string OpenExclusiveControl = "widgetrail.settings.exclusive-control.open";
     public const string OpenAppearance = "widgetrail.settings.appearance.open";
     public const string OpenCaptureLibrary = "widgetrail.captures.browse";
     public const string OpenRelatedItem = "widgetrail.related-item.open";
@@ -109,6 +110,10 @@ public static class WidgetIntentContracts
           "kind":{"type":"string","minLength":1,"maxLength":48},
           "id":{"type":"string","minLength":1,"maxLength":256}
         },"required":["packageId","kind","id"]}
+        """));
+    /// <summary>Navigate to controller setup. This never changes device ownership.</summary>
+    public static WidgetIntentContract ExclusiveControl { get; } = new(OpenExclusiveControl, 1, Schema("""
+        {"type":"object","additionalProperties":false,"properties":{}}
         """));
     public static WidgetIntentContract Appearance { get; } = new(OpenAppearance, 1, Schema("""
         {"type":"object","additionalProperties":false,"properties":{}}
@@ -197,6 +202,7 @@ public static class WidgetIntentContracts
                         add(path, "host_origin_intent", "Native web notification activation may be handled but cannot be requested by a widget.");
                     var standard = compiled.Id switch { OpenWebPage => compiled.Version == 2 ? WebV2 : Web, OpenWebNotification => WebNotification, OpenVideo => Video, SearchVideo => VideoSearch, AskGameHelp => GameHelp,
                         OpenWidgetSettings => WidgetSettings, OpenWidgetPermissions => WidgetPermissions, OpenMarketplace => Marketplace, OpenAppUpdates => AppUpdates, OpenAppearance => Appearance,
+                        OpenExclusiveControl => ExclusiveControl,
                         OpenCaptureLibrary => compiled.Version == 2 ? CaptureLibraryV2 : CaptureLibrary, OpenRelatedItem => RelatedItem,
                         AssociateCaptures => CaptureAssociation, FileShare => Files, InvokeSummaryAction => compiled.Version == 2 ? SummaryActionV2 : SummaryAction,
                         OpenSummaryProvider => SummaryProvider, _ => null };

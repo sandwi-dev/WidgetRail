@@ -21,10 +21,22 @@ internal sealed partial class OverlayShellPage
                 : ChooseReplayOnDispatcherAsync(work, token),
             error => Diagnostics.FrontendFailureLog.Current.Write("replay-coordinator", error));
         replayCoordinator.RecordingStarted += (widgetId, sessionId, application) => DispatcherQueue.TryEnqueue(() =>
-            _ = ShowReplayNoticeAsync(application, "replay-start." + sessionId, "Replay recording started", WidgetNotificationRetention.Pending, widgetId));
+        {
+            if (retired) return;
+            dockRecorder = (widgetId, sessionId);
+            QueueWidgetStatusRefresh();
+            _ = ShowReplayNoticeAsync(application, "replay-start." + sessionId, "Replay recording started", WidgetNotificationRetention.Pending, widgetId);
+        });
         session.ReplayStatusChanged += ReplayHintChanged;
         replayCoordinator.Start();
     }
+    private (string Widget, string Session)? dockRecorder;
+    private (string? Session, int Fill) lastDockRecording;
+    private double? ReplayFill(string id) =>
+        dockRecorder is { } recorder && recorder.Widget == id &&
+        owner?.Session.ReplayStatus is { Phase: CaptureReplayPhase.Recording } status &&
+        status.SessionId == recorder.Session ? status.BufferedDurationSeconds / status.Settings.ReplayDurationSeconds : null;
+
     private readonly object replayHintGate = new();
     private (TrayReplayState Commands, CaptureReplayPhase Phase, CaptureReplayIssue Issue, bool Saving) lastReplayHints;
     private long lastReplayHintRevision = -1;
@@ -35,6 +47,13 @@ internal sealed partial class OverlayShellPage
         {
             if (status.Revision <= lastReplayHintRevision) return;
             lastReplayHintRevision = status.Revision;
+            var recording = status.Phase == CaptureReplayPhase.Recording
+                ? (status.SessionId, (int)status.BufferedDurationSeconds) : default;
+            if (recording != lastDockRecording)
+            {
+                lastDockRecording = recording;
+                DispatcherQueue.TryEnqueue(QueueWidgetStatusRefresh);
+            }
             var current = (TrayReplayState.From(status), status.Phase, status.Issue, status.Saving);
             if (current == lastReplayHints) return;
             lastReplayHints = current;

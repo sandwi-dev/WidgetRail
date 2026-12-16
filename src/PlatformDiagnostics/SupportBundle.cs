@@ -88,6 +88,13 @@ public static class SupportBundle
         json.WriteBoolean("hidHideReady", snapshot.Controllers.HidHideReady);
         json.WriteBoolean("viGEmBusReady", snapshot.Controllers.ViGEmBusReady);
         json.WriteBoolean("inputReady", snapshot.Controllers.InputReady);
+        json.WriteBoolean("viiperSupported", snapshot.Controllers.ViiperSupported);
+        json.WriteBoolean("viiperReady", snapshot.Controllers.ViiperReady);
+        if (snapshot.Controllers.State is ControllerControlState.Active or ControllerControlState.WaitingForController)
+        {
+            json.WriteString("backend", snapshot.Controllers.UsingViiper ? "VIIPER" : "ViGEmBus");
+            json.WriteString("emulation", snapshot.Controllers.UsingDualSense ? "DualSense" : "Xbox 360");
+        }
         json.WriteEndObject();
         json.WriteNumber("pendingAuthorityRecoveries", snapshot.AuthorityRecoveries.Count);
         json.WriteStartArray("workers");

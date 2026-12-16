@@ -261,6 +261,7 @@ public:
 }
 
 struct PhysicalControllerDiscoveryContext final {
+    const ControllerKey* preferred{};
     explicit PhysicalControllerDiscoveryContext(
         const std::uint64_t value, const SelectedControllerEnrollment* expected = nullptr) noexcept
         : enrollmentToken(value), requested(expected) {}
@@ -316,6 +317,7 @@ void CALLBACK OnPhysicalControllerDiscovery(
         }
     }
     const std::scoped_lock lock(state.mutex);
+    if (state.preferred && *state.preferred != descriptor.enrollment.normalizedPnpPathDigest) return;
     if (state.requested && (candidateKind != SelectedControllerCandidateKind::Physical ||
         !SameStableControllerIdentity(*state.requested, descriptor.enrollment))) return;
     if (candidateKind == SelectedControllerCandidateKind::Physical &&
@@ -334,13 +336,15 @@ DiscoverCurrentPhysicalController(
     SelectedControllerDescriptor& descriptor,
     ComPtr<IGameInputDevice>* const selectedDevice = nullptr,
     const SelectedControllerEnrollment* const requested = nullptr,
-    const ControllerDeviceNodeIdentity* const ownedOutput = nullptr) noexcept {
+    const ControllerDeviceNodeIdentity* const ownedOutput = nullptr,
+    const ControllerKey* preferred = nullptr) noexcept {
     descriptor = {};
     if (selectedDevice) selectedDevice->Reset();
     if (enrollmentToken == 0)
         return SelectedControllerDiscoveryStatus::UnknownIdentity;
     PhysicalControllerDiscoveryContext context(enrollmentToken, requested);
     context.ownedOutput = ownedOutput;
+    context.preferred = preferred;
     GameInputCallbackToken callback{};
     const auto registered = gameInput.RegisterDeviceCallback(
         nullptr, GameInputKindGamepad, GameInputDeviceConnected,
@@ -348,12 +352,13 @@ DiscoverCurrentPhysicalController(
         OnPhysicalControllerDiscovery, &callback);
     if (FAILED(registered) || callback == 0) {
         if (callback != 0) {
-            gameInput.StopCallback(callback);
             (void)gameInput.UnregisterCallback(callback);
         }
         return SelectedControllerDiscoveryStatus::Unavailable;
     }
-    gameInput.StopCallback(callback);
+    // Discovery runs outside callbacks on the routing thread. Unregister
+    // drains in-flight work. A separate StopCallback first can invalidate
+    // the token before retirement on GameInput v3.
     if (!gameInput.UnregisterCallback(callback))
         return SelectedControllerDiscoveryStatus::UnknownIdentity;
     const std::scoped_lock lock(context.mutex);
@@ -372,7 +377,8 @@ public:
         const auto createResult =
             GameInputCreate(gameInput_.ReleaseAndGetAddressOf());
         if (FAILED(createResult) || !gameInput_) return;
-        gameInput_->SetFocusPolicy(GameInputEnableBackgroundInput);
+        gameInput_->SetFocusPolicy(static_cast<GameInputFocusPolicy>(
+            GameInputEnableBackgroundInput | GameInputEnableBackgroundGuideButton));
     }
 
     ~GameInputSelectedControllerReader() override { Stop(); }
@@ -446,8 +452,16 @@ public:
             Stop();
             return SelectedControllerPrepareStatus::CallbackRegistrationFailed;
         }
+        // The legacy 360 driver can advertise Guide without raising the
+        // system-button callback. Keep its tested compatibility reader.
+        if (info->deviceFamily != GameInputFamilyXbox360 &&
+            (static_cast<unsigned>(info->supportedSystemButtons) & GameInputSystemButtonGuide) != 0 &&
+            FAILED(gameInput_->RegisterSystemButtonCallback(device_.Get(), GameInputSystemButtonGuide,
+                this, OnSystemButton, &guideToken_))) guideToken_ = 0;
         return SelectedControllerPrepareStatus::Ready;
     }
+
+    bool HasDeviceGuide() const noexcept override { return guideToken_ != 0; }
 
     bool SampleCurrent(SelectedControllerCurrent& current) noexcept override {
         current = {};
@@ -490,7 +504,7 @@ public:
         const GameInputRumbleParams stoppedRumble{};
         if (device_) device_->SetRumbleState(&stoppedRumble);
         if (gameInput_) {
-            for (auto* token : {&readingToken_, &deviceToken_}) {
+            for (auto* token : {&guideToken_, &readingToken_, &deviceToken_}) {
                 if (*token == 0) continue;
                 gameInput_->StopCallback(*token);
                 gameInput_->UnregisterCallback(*token);
@@ -526,6 +540,19 @@ private:
     void LeaveCallback() noexcept {
         std::scoped_lock lock(callbackMutex_);
         if (--callbacksInFlight_ == 0) callbackDrain_.notify_all();
+    }
+
+    static void CALLBACK OnSystemButton(GameInputCallbackToken, void* context,
+        IGameInputDevice*, std::uint64_t timestamp, GameInputSystemButtons current,
+        GameInputSystemButtons previous) noexcept {
+        auto& self = *static_cast<GameInputSelectedControllerReader*>(context);
+        CallbackLease lease(self);
+        if (!lease || !self.ingress_ || !timestamp) return;
+        const auto bit = static_cast<unsigned>(GameInputSystemButtonGuide);
+        if (((static_cast<unsigned>(current) ^ static_cast<unsigned>(previous)) & bit) == 0) return;
+        (void)self.ingress_->Publish((static_cast<unsigned>(current) & bit)
+            ? ControllerReaderEventKind::GuidePressed : ControllerReaderEventKind::GuideReleased,
+            timestamp, GetTickCount64());
     }
 
     static void CALLBACK OnReading(
@@ -565,6 +592,7 @@ private:
     ControllerIsolationReaderIngress* ingress_{};
     ComPtr<IGameInput> gameInput_;
     ComPtr<IGameInputDevice> device_;
+    GameInputCallbackToken guideToken_{};
     GameInputCallbackToken readingToken_{};
     GameInputCallbackToken deviceToken_{};
 };
@@ -580,20 +608,24 @@ CreateGameInputSelectedControllerReader() noexcept {
 SelectedControllerDiscoveryStatus DiscoverCurrentPhysicalController(
     const std::uint64_t enrollmentToken,
     SelectedControllerDescriptor& descriptor,
-    const ControllerDeviceNodeIdentity* ownedOutput) noexcept {
+    const ControllerDeviceNodeIdentity* ownedOutput,
+    const SelectedControllerEnrollment* requested, const ControllerKey* preferred) noexcept {
     descriptor = {};
     if (enrollmentToken == 0)
         return SelectedControllerDiscoveryStatus::UnknownIdentity;
-    DualSenseDevice native;
-    const auto nativeStatus = DiscoverDualSenseController(enrollmentToken, native, nullptr, true);
-    if (nativeStatus == SelectedControllerDiscoveryStatus::Ready) {
-        descriptor = native.descriptor;
-        return nativeStatus;
+    if (!requested || requested->deviceFamily == NativeDualSenseFamily) {
+        DualSenseDevice native;
+        const auto status = DiscoverDualSenseController(enrollmentToken, native, requested, true, preferred);
+        if (status == SelectedControllerDiscoveryStatus::Ready) {
+            descriptor = native.descriptor;
+            return status;
+        }
+        if (requested) return status;
     }
-    auto gameInput = widgetrail::platform::AcquireGameInputQueryRuntime();
-    if (!gameInput) return SelectedControllerDiscoveryStatus::Unavailable;
+    widgetrail::platform::GameInputDeviceEnumeration gameInput;
+    if (!gameInput.Get()) return SelectedControllerDiscoveryStatus::Unavailable;
     return DiscoverCurrentPhysicalController(
-        *gameInput.Get(), enrollmentToken, descriptor, nullptr, nullptr, ownedOutput);
+        *gameInput.Get(), enrollmentToken, descriptor, nullptr, requested, ownedOutput, preferred);
 }
 
 bool BuildNativeHidDescriptor(std::wstring_view path, std::uint64_t token,
@@ -627,19 +659,18 @@ bool BuildNativeHidDescriptor(std::wstring_view path, std::uint64_t token,
     } catch (...) { descriptor = {}; return false; }
 }
 
-bool ResolveViGEmOwnedTarget(const std::uint32_t targetIndex,
+static bool ResolveLocalTarget(const wchar_t* service, bool underUsbHub, const std::uint32_t targetIndex,
     ControllerDeviceNodeIdentity& identity) noexcept {
     identity = {};
     if (targetIndex == 0) return false;
-    // ViGEm exposes its live target serial as the PDO address. Correlate only
-    // beneath a unique present ViGEmBus instance; neither VID/PID nor a name
-    // identifies a target. Ambiguous/missing metadata must not assert ownership.
+    // The ViGEm target index and USBip import port are scoped to a specific
+    // bus. Reject ambiguity, including a second USB root hub.
     constexpr ULONG flags = CM_GETIDLIST_FILTER_SERVICE | CM_GETIDLIST_FILTER_PRESENT;
     ULONG characters{};
-    if (CM_Get_Device_ID_List_SizeW(&characters, L"ViGEmBus", flags) != CR_SUCCESS ||
+    if (CM_Get_Device_ID_List_SizeW(&characters, service, flags) != CR_SUCCESS ||
         characters < 2 || characters > 16'384) return false;
     std::array<wchar_t, 16'384> buses{};
-    if (CM_Get_Device_ID_ListW(L"ViGEmBus", buses.data(), characters, flags) != CR_SUCCESS)
+    if (CM_Get_Device_ID_ListW(service, buses.data(), characters, flags) != CR_SUCCESS)
         return false;
     std::size_t firstLength{};
     while (firstLength < characters && buses[firstLength] != L'\0') ++firstLength;
@@ -648,6 +679,12 @@ bool ResolveViGEmOwnedTarget(const std::uint32_t targetIndex,
     DEVINST bus{}, child{};
     if (CM_Locate_DevNodeW(&bus, buses.data(), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS ||
         CM_Get_Child(&child, bus, 0) != CR_SUCCESS) return false;
+    if (underUsbHub) {
+        DEVINST sibling{};
+        if (CM_Get_Sibling(&sibling, child, 0) != CR_NO_SUCH_DEVNODE) return false;
+        bus = child;
+        if (CM_Get_Child(&child, bus, 0) != CR_SUCCESS) return false;
+    }
     CfgMgrDeviceAncestryBackend backend;
     OwnedControllerTargetDiscovery discovery(targetIndex);
     for (unsigned count = 0; count < 256; ++count) {
@@ -673,6 +710,104 @@ bool ResolveViGEmOwnedTarget(const std::uint32_t targetIndex,
     }
     return false;
 }
+
+bool ResolveViGEmOwnedTarget(const std::uint32_t targetIndex,
+    ControllerDeviceNodeIdentity& identity) noexcept {
+    return ResolveLocalTarget(L"ViGEmBus", false, targetIndex, identity);
+}
+
+bool ResolveUsbIpOwnedTarget(const std::uint32_t port,
+    ControllerDeviceNodeIdentity& identity) noexcept {
+    return ResolveLocalTarget(L"usbip2_ude", true, port, identity);
+}
+
+namespace {
+// XUSB creates an IG_xx gamepad child for the slot Windows assigns. That
+// child can change when our virtual Xbox is holding a slot across a replug.
+// Only accept Windows-recorded gamepad nodes under this exact interface.
+// Never synthesize instance IDs or claim a sibling on a second receiver.
+bool SameContainer(DEVINST node, const GUID& expected) noexcept {
+    GUID value{};
+    DEVPROPTYPE type{};
+    ULONG size = sizeof(value);
+    return CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_ContainerId, &type,
+               reinterpret_cast<PBYTE>(&value), &size, 0) == CR_SUCCESS &&
+        type == DEVPROP_TYPE_GUID && size == sizeof(value) && IsEqualGUID(value, expected);
+}
+
+bool RecordedParent(DEVINST child, ControllerDeviceNodeIdentity& parent) noexcept {
+    DEVPROPTYPE type{};
+    ULONG bytes = sizeof(parent.value);
+    if (CM_Get_DevNode_PropertyW(child, &DEVPKEY_Device_Parent, &type,
+            reinterpret_cast<PBYTE>(parent.value.data()), &bytes, 0) != CR_SUCCESS ||
+        type != DEVPROP_TYPE_STRING || bytes < 2 || bytes > sizeof(parent.value) ||
+        bytes % sizeof(wchar_t)) return false;
+    parent.length = bytes / sizeof(wchar_t) - 1;
+    return parent.valid();
+}
+
+bool RecordedGamepad(DEVINST child) noexcept {
+    std::array<wchar_t, 1024> ids{};
+    DEVPROPTYPE type{};
+    ULONG bytes = sizeof(ids);
+    if (CM_Get_DevNode_PropertyW(child, &DEVPKEY_Device_HardwareIds, &type,
+            reinterpret_cast<PBYTE>(ids.data()), &bytes, 0) != CR_SUCCESS ||
+        type != DEVPROP_TYPE_STRING_LIST || bytes < 4 || bytes > sizeof(ids) ||
+        bytes % sizeof(wchar_t) || ids[bytes / sizeof(wchar_t) - 1]) return false;
+    for (auto id = ids.data(); *id; id += wcslen(id) + 1) {
+        if (!_wcsicmp(id, L"HID_DEVICE_UP:0001_U:0005") ||
+            !_wcsicmp(id, L"HID_DEVICE_UP:0001_U:0004")) return true;
+        if (id + wcslen(id) + 1 >= ids.data() + bytes / sizeof(wchar_t)) break;
+    }
+    return false;
+}
+
+bool IncludeRecordedXboxCollections(DEVINST selectedNode, const ControllerDeviceNodeIdentity& selected,
+                                    std::set<std::wstring>& resolved) {
+    if (!selected.view().starts_with(L"USB\\")) return true;
+    const auto liveSlots = std::count_if(resolved.begin(), resolved.end(), [](const auto& id) {
+        return id.starts_with(L"HID\\") && id.find(L"&IG_") != std::wstring::npos;
+    });
+    CfgMgrDeviceAncestryBackend backend;
+    ControllerDeviceNodeIdentity service;
+    if (!backend.ReadNodeService(selectedNode, service) ||
+        !ControllerCollectionsReady(service.view(), resolved.size() - 1, liveSlots)) return false;
+    if (resolved.size() != 2) return true;
+    const auto gamepad = std::find_if(resolved.begin(), resolved.end(), [](auto& id) {
+        return id.starts_with(L"HID\\") && id.find(L"&IG_") != std::wstring::npos;
+    });
+    if (gamepad == resolved.end()) return true;
+    const auto prefix = gamepad->substr(0, gamepad->find(L"&IG_") + 4);
+    GUID container{};
+    DEVPROPTYPE type{};
+    ULONG bytes = sizeof(container);
+    if (CM_Get_DevNode_PropertyW(selectedNode, &DEVPKEY_Device_ContainerId, &type,
+            reinterpret_cast<PBYTE>(&container), &bytes, 0) != CR_SUCCESS ||
+        type != DEVPROP_TYPE_GUID || bytes != sizeof(container) || IsEqualGUID(container, GUID_NULL)) return true;
+    ULONG size{};
+    constexpr auto flags = CM_GETIDLIST_FILTER_ENUMERATOR;
+    if (CM_Get_Device_ID_List_SizeW(&size, L"HID", flags) != CR_SUCCESS || size < 2 || size > 1024 * 1024)
+        return true;
+    std::vector<wchar_t> ids(size);
+    if (CM_Get_Device_ID_ListW(L"HID", ids.data(), size, flags) != CR_SUCCESS ||
+        ids[size-1] || ids[size-2]) return true;
+    for (auto id = ids.data(); *id; id += wcslen(id) + 1) {
+        if (_wcsnicmp(id, prefix.c_str(), prefix.size()) || !_wcsicmp(id, gamepad->c_str())) continue;
+        DEVINST node{}, parent{};
+        ControllerDeviceNodeIdentity intermediate, root;
+        if (CM_Locate_DevNodeW(&node, id, CM_LOCATE_DEVNODE_PHANTOM) != CR_SUCCESS ||
+            !SameContainer(node, container) || !RecordedGamepad(node) || !RecordedParent(node, intermediate) ||
+            CM_Locate_DevNodeW(&parent, intermediate.value.data(), CM_LOCATE_DEVNODE_PHANTOM) != CR_SUCCESS ||
+            !SameContainer(parent, container) || !RecordedParent(parent, root) ||
+            _wcsicmp(root.value.data(), selected.value.data())) continue;
+        // Multiple live gamepads on a shared receiver are not alternate slots.
+        if (CM_Locate_DevNodeW(&node, id, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS) return false;
+        resolved.emplace(id);
+        if (resolved.size() > 16) return false;
+    }
+    return true;
+}
+} // namespace
 
 bool DiscoverSelectedControllerHideTargets(
     const ControllerDeviceNodeIdentity& selected,
@@ -729,6 +864,7 @@ bool DiscoverSelectedControllerHideTargets(
         ControllerDeviceNodeIdentity current;
         if (!backend.ReadNodeIdentity(selectedNode, current) ||
             _wcsicmp(current.value.data(), selected.value.data()) != 0) return false;
+        if (!IncludeRecordedXboxCollections(static_cast<DEVINST>(selectedNode), selected, resolved)) return false;
         targets = std::move(resolved);
         return true;
     } catch (...) { return false; }

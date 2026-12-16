@@ -4,6 +4,41 @@ internal static class ActivityServiceTests
 {
     internal static async Task Contract()
     {
+        var iconClient = new Client();
+        var services = new WidgetHostServices(iconClient);
+        iconClient.Release.SetResult();
+        WidgetElement Sample() => UI.Grid("tile", [GridTrack.Star()], [GridTrack.Star()],
+            UI.Text("72%", "reading").Classes("value"),
+            UI.LineGraph("GPU", new([new(-1, 26), new(0, 72)], -1, 0, 0, 100), "history"));
+        await services.Rail.SetIconAsync(Sample(), "GPU");
+        await services.Rail.SetIconAsync(Sample(), "GPU");
+        Require(iconClient.Values.Count == 1, "Duplicate live icon published");
+        await services.Activity.SetAsync("player", new(LocalAudio: true));
+        Require(iconClient.Values.Last() is { LocalAudio: true, Icon.Root.Children.Count: 2 }, "Activity erased icon");
+        await services.Rail.ClearIconAsync();
+        Require(iconClient.Values.Last() == new WidgetActivity(LocalAudio: true), "Clearing icon erased other activity");
+        var art = UI.Grid("playing", [GridTrack.Star(), GridTrack.Pixel(6)],
+            [GridTrack.Pixel(5), GridTrack.Star(), GridTrack.Pixel(5)],
+            UI.Image("https://example.org/cover.png", "cover", "Cover").InGrid(rowSpan: 2, columnSpan: 3),
+            UI.Progress(17, 42, "elapsed", "Elapsed").Classes("playback-rail-progress").InGrid(1, 1));
+        await services.Rail.SetIconAsync(art, "Now playing", advanceProgressInSeconds: true);
+        Require(iconClient.Values.Last().Icon is { ProgressTimestamp: >= 0, Root.Children.Count: 2 }, "Playback lost monotonic clock");
+        await services.Rail.SetIconAsync(art, "Paused");
+        Require(iconClient.Values.Last().Icon is { ProgressTimestamp: null }, "Paused icon retained clock");
+        var old = new Client { RejectIcons = true };
+        old.Release.SetResult();
+        var legacy = new WidgetHostServices(old);
+        await legacy.Rail.SetIconAsync(art, "Playing");
+        await legacy.Activity.SetAsync("player", new(LocalAudio: true));
+        await legacy.Rail.ClearIconAsync();
+        Require(old.Values.Count(a => a.Icon != null) == 1 && old.Values.Last() == new WidgetActivity(LocalAudio: true),
+            "Legacy host lost badges or retried rejected presentation");
+        foreach (var invalid in new WidgetElement[] { UI.Button("Test", "test", "button"), UI.Image("file:///C:/test", "file", "test"),
+            UI.Stack("many", Enumerable.Range(0, 10).Select(i => UI.Text("a", "id" + i)).ToArray()) })
+        {
+            try { await services.Rail.SetIconAsync(invalid, "Test"); throw new Exception("Invalid icon accepted"); }
+            catch (ArgumentException) { }
+        }
         // Reverting a pending update to the in-flight state must not emit the obsolete state.
         var revertClient = new Client(); var revert = new WidgetHostServices(revertClient).Activity;
         var original = revert.SetAsync("player", new(LocalAudio: true)).AsTask();
@@ -52,11 +87,13 @@ internal static class ActivityServiceTests
         public bool IsAvailable => true;
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool RejectIcons;
         internal readonly List<WidgetActivity> Values = [];
         public async ValueTask<TResponse> InvokeAsync<TRequest, TResponse>(WidgetCapabilityOperation<TRequest, TResponse> operation, TRequest request, CancellationToken cancellationToken = default)
         {
             Require(operation.CapabilityId == WidgetActivityCapabilities.Service, "Incorrect capability");
             Values.Add((WidgetActivity)(object)request!);
+            if (RejectIcons && Values[^1].Icon != null) throw new WidgetCapabilityException("invalid_payload", "Unknown property");
             if (Values.Count == 1) { Started.TrySetResult(); await Release.Task.WaitAsync(cancellationToken); }
             return (TResponse)(object)new WidgetActivityReceipt(true);
         }

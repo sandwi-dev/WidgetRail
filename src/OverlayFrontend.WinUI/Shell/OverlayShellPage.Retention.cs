@@ -69,6 +69,11 @@ internal sealed partial class OverlayShellPage
             var previews = CreatePreviewRenderer();
             var presenter = new WidgetViewPresenter
             {
+                ArtworkReady = uri =>
+                {
+                    if (reportedActivities.TryGetValue(id, out var current) &&
+                        current.Activity.Icon is { } icon && IconImage(icon.Root) == uri) QueueWidgetStatusRefresh();
+                },
                 NativeAudioChanged = ReportNativeAudio, Session = owner.Session, MediaOwner = mediaOwner, BrowserOwner = browserOwner, WindowPreviews = previews,
                 DispatchActionAsync = InvokeAsync, EnsureInteractionAsync = EnsureInteractionAsync,
                 Visibility = Visibility.Collapsed,

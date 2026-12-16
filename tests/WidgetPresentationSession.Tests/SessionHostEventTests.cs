@@ -23,10 +23,15 @@ public sealed class SessionHostEventTests
     {
         await using var server = new ScriptedBridgeServer();
         var descriptor = Descriptor();
+        var icon = new RailIcon(new ViewNode { Id = "reading", Kind = ViewNodeKind.Text, Text = "72%" }, "GPU");
+        var empty = new Dictionary<string, BridgeComputedStyleValue>();
+        var styles = new[] { "rail.host", "rail.slot", "reading" }.ToDictionary(id => id,
+            _ => new BridgeNodeRenderStyles { Base = empty, Focused = empty, Pressed = empty });
         object Activity(long sequence, int run) => new
         {
             widgetId = descriptor.Id, instanceId = descriptor.InstanceId, runtimeGeneration = descriptor.RuntimeGeneration,
-            sequence, initiatedAtMilliseconds = 250L, activity = new WidgetActivity(LocalAudio: true), workerRun = new BridgeWorkerRun(1, run),
+            sequence, initiatedAtMilliseconds = 250L, activity = new WidgetActivity(LocalAudio: true) { Icon = icon },
+            iconStyles = new { revision = 1, renderStyles = styles }, workerRun = new BridgeWorkerRun(1, run),
         };
         var serverTask = server.RunAuthenticatedAsync(async channel =>
         {
@@ -43,6 +48,9 @@ public sealed class SessionHostEventTests
             var received = new ConcurrentQueue<WidgetPresentationActivity>(); session.ActivityReceived += (_, args) => received.Enqueue(args.Activity);
             await session.ListWidgetsAsync(); await session.ListWidgetsAsync();
             CollectionAssert.AreEqual(new[] { true, false, true }, received.Select(item => item.Activity.LocalAudio).ToArray());
+            CollectionAssert.AreEqual(new[] { "72%", null, "72%" }, received.Select(item => item.Activity.Icon?.Root.Text).ToArray());
+            Assert.IsTrue(received.Last().IconStyles?.ContainsKey("reading") == true && received.Last().Sequence == 3);
+            Assert.IsNull(received.ElementAt(1).IconStyles);
             Assert.IsTrue(session.IsHostEffectAuthorityCurrent(received.Last().Authority));
         }
         await serverTask.WaitAsync(Deadline);

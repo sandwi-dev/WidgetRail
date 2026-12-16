@@ -12,6 +12,8 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 internal sealed record ShellChromePalette(Color Surface, Color Item, Color Text, Color Selected,
     Color SelectedText, Color Muted, Color Focus, double FocusWidth, bool HighContrast)
 {
+    internal double DockRadius { get; init; } = 12;
+    internal Color Recording { get; init; } = Color.FromArgb(255, 255, 94, 110);
     internal void PaintButton(Button button,double tint=.025)
     {
         // Native computed styles own button visual states. Keep shell paint on
@@ -54,7 +56,12 @@ internal sealed record ShellChromePalette(Color Surface, Color Item, Color Text,
                 SystemColor("SystemColorHighlightTextColor", window.Foreground), window.Foreground, window.Foreground, Math.Max(2, width), true);
         }
         return new(surface, Background("tray-item", Microsoft.UI.Colors.Transparent), text, selected, selectedText,
-                Value("hint", "color", text), focus, width, false);
+                Value("hint", "color", text), focus, width, false)
+        {
+            DockRadius = Math.Clamp(styles?.GetValueOrDefault("tray-item:selected:focused")?.Base
+                .GetValueOrDefault("corner-radius")?.Number ?? 12, 0, 32),
+            Recording = Value("data-red", "color", Color.FromArgb(255, 255, 94, 110))
+        };
     }
     // Text and surrounding native chrome must choose one Windows palette pair.
     // UIColorType follows the desktop light/dark preference, which can differ

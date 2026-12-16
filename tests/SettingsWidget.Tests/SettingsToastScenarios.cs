@@ -115,7 +115,7 @@ internal static class SettingsToastScenarios
     }
 }
 
-file sealed class ManualTimerTimeProvider : TimeProvider
+internal sealed class ManualTimerTimeProvider : TimeProvider
 {
     private readonly List<Timer> _timers = [];
     private DateTimeOffset _now = DateTimeOffset.UnixEpoch;

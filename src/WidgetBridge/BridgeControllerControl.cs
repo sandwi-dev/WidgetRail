@@ -35,7 +35,8 @@ internal sealed class BridgeControllerControl(PlatformSettingsStore? store, Time
 
     internal void Report(ControllerControlStatus status)
     {
-        if (status is null || !Enum.IsDefined(status.State))
+        if (status is null || !Enum.IsDefined(status.State) ||
+            status.SelectedController is { } key && !ControllerSettings.IsControllerKey(key))
             throw new BridgeProtocolException("Invalid controller status.");
         lock (_gate)
         {
@@ -49,6 +50,20 @@ internal sealed class BridgeControllerControl(PlatformSettingsStore? store, Time
             if (_pendingPreference == _reportedPreference) _pendingPreference = null;
         }
     }
+
+    // Explicit allowlist. Replay and tray keyboard registrations have different owners.
+    internal static ControllerSettings ForInputPump(ControllerSettings source) => new()
+    {
+        ExclusiveControl = source.ExclusiveControl,
+        Revision = source.Revision,
+        OpenShortcut = source.OpenShortcut,
+        HoldDpadToScroll = source.HoldDpadToScroll,
+        F1ShortcutEnabled = source.F1ShortcutEnabled,
+        OverlayShortcut = source.OverlayShortcut,
+        PreferredController = source.PreferredController,
+        Backend = source.Backend,
+        Emulation = source.Emulation,
+    };
 
     internal async ValueTask<ControllerSettings> ReadPreferenceAsync(CancellationToken cancellationToken)
     {
@@ -74,6 +89,8 @@ internal sealed class BridgeControllerControl(PlatformSettingsStore? store, Time
         finally { _mutationGate.Release(); }
     }
 
+    private sealed class OutputUnavailableException : Exception;
+
     private async ValueTask<ControllerControlResult> SetCoreAsync(bool enabled, CancellationToken cancellationToken)
     {
         ControllerControlStatus status;
@@ -87,13 +104,20 @@ internal sealed class BridgeControllerControl(PlatformSettingsStore? store, Time
             return new(false, status);
         try
         {
-            var saved = await store.UpdateAsync(current => current with
+            var saved = await store.UpdateAsync(current =>
             {
-                Controllers = current.Controllers with
+                // Check the same preference revision that is about to be enabled.
+                // A stale selector or a missing explicit backend must not fall back.
+                if (enabled && current.Controllers.ResolveOutput(status.ViGEmBusReady, status.ViiperReady) ==
+                    ControllerOutputRoute.Unavailable) throw new OutputUnavailableException();
+                return current with
                 {
-                    ExclusiveControl = enabled,
-                    Revision = checked(current.Controllers.Revision + 1),
-                },
+                    Controllers = current.Controllers with
+                    {
+                        ExclusiveControl = enabled,
+                        Revision = checked(current.Controllers.Revision + 1),
+                    },
+                };
             }, cancellationToken).ConfigureAwait(false);
             lock (_gate)
             {
@@ -103,7 +127,7 @@ internal sealed class BridgeControllerControl(PlatformSettingsStore? store, Time
                     status with { State = enabled ? ControllerControlState.Starting : ControllerControlState.Stopping });
             }
         }
-        catch (Exception exception) when (exception is PlatformSettingsException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is OutputUnavailableException or PlatformSettingsException or IOException or UnauthorizedAccessException)
         {
             return new(false, status);
         }

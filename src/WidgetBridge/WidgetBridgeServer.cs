@@ -23,6 +23,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
     private readonly BridgeClientRegistry _registry;
     private readonly BridgeDiagnosticsProjection _diagnostics;
     private readonly BridgeControllerControl _controllers;
+    private readonly BridgeControllerMapping? _mapping;
     private readonly string? _settingsRoot;
     private int _pendingApplicationControl;
     private bool _supportsWindowPreviews;
@@ -99,6 +100,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 : throw new ArgumentOutOfRangeException(nameof(maximumMessageBytes));
         _appearance = appearance;
         _controllers = new BridgeControllerControl(settingsStore);
+        if (settingsStore is not null) _mapping = new(new ControllerProfileStore(settingsStore.Paths), _controllers);
         _settingsRoot = settingsStore?.Paths.RootDirectory;
         runtimeStopStore = settingsStore is null ? null : new WidgetStopStateStore(settingsStore.Paths);
         _appUpdates = appUpdates ?? BridgeAppUpdates.Create(_settingsRoot,
@@ -454,14 +456,19 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
             await ReplyAsync(BridgeMessageTypes.ApplicationControl, request.RequestId,
                 new { Action = TakeRequestedApplicationControl() }, cancellationToken).ConfigureAwait(false);
             return;
+        case BridgeMessageTypes.ControllerMapping:
+            var mappingTarget = BridgeJson.FromElement<BridgeMappingTarget>(request.Payload);
+            await ReplyAsync(BridgeMessageTypes.ControllerMapping, request.RequestId,
+                _mapping?.Observe(mappingTarget) ?? new BridgeMappingSelection(null, null, Guid.Empty),
+                cancellationToken).ConfigureAwait(false);
+            break;
         case BridgeMessageTypes.ControllerControl:
             _controllers.Report(BridgeJson.FromElement<ControllerControlStatus>(request.Payload));
             var controllerPreference = await _controllers.ReadPreferenceAsync(cancellationToken).ConfigureAwait(false);
             // Keyboard registrations are owned by the frontend. Keep the controller-pump reply
             // compatible when new registration preferences are added to the settings document.
             await ReplyAsync(BridgeMessageTypes.ControllerControl, request.RequestId,
-                new { controllerPreference.ExclusiveControl, controllerPreference.Revision, controllerPreference.OpenShortcut,
-                    controllerPreference.HoldDpadToScroll, controllerPreference.F1ShortcutEnabled, controllerPreference.OverlayShortcut },
+                BridgeControllerControl.ForInputPump(controllerPreference),
                 cancellationToken).ConfigureAwait(false);
             break;
         case BridgeMessageTypes.ListWidgets:
@@ -1292,6 +1299,12 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         string.Equals(configured.PackageId, "widgetrail.firstparty.settings", StringComparison.Ordinal) &&
         string.Equals(configured.PublisherId, "widgetrail.firstparty", StringComparison.Ordinal);
 
+    internal static bool IsTrustedControllerMapper(ConfiguredWidget configured) =>
+        configured.GrantsBundledPermissionDefaults && configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&
+        configured.ExecutionTrust == WidgetExecutionTrust.Sandboxed && configured.VerifiedPackageFiles.Count > 0 &&
+        configured.PackageContentDigest.Length == 64 && configured.PackageId == "widgetrail.firstparty.controller-mapper" &&
+        configured.PublisherId == "widgetrail.firstparty";
+
     internal static bool IsTrustedMarketplace(ConfiguredWidget configured) =>
         configured.GrantsBundledPermissionDefaults && configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&
         configured.ExecutionTrust == WidgetExecutionTrust.Sandboxed && configured.VerifiedPackageFiles.Count > 0 &&
@@ -1520,6 +1533,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
             notifications: (command, token) => PublishWidgetNotificationAsync(configured, command, token),
             activity: (value, token) => PublishWidgetActivityAsync(configured, value, token),
             webSessionWidgetId: configured.Id,
+            controllerMapping: IsTrustedControllerMapper(configured) && _mapping is not null ? _mapping.ExecuteAsync : null,
             marketplace: IsTrustedMarketplace(configured) && _marketplace is not null ? HandleMarketplaceWidgetAsync : null);
     }
 

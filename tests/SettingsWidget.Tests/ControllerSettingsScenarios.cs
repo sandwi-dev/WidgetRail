@@ -101,6 +101,81 @@ internal static class ControllerSettingsScenarios
         public StartupRegistrationStatus SetEnabled(bool enabled) => throw new Exception("Unsupported startup action reached system settings.");
     }
 
+    public static async Task OutputSelection()
+    {
+        var legacy = JsonSerializer.Deserialize<ControllerSettings>("{}")!;
+        if (legacy.ResolveOutput(true, true) != ControllerOutputRoute.ViGEmXbox360 ||
+            JsonSerializer.Serialize(legacy).Contains("Backend"))
+            throw new Exception("Existing controller profiles must keep ViGEmBus.");
+        foreach (var vigem in new[] { false, true })
+        foreach (var viiper in new[] { false, true })
+        foreach (var backend in Enum.GetValues<ControllerBackend>())
+        foreach (var emulation in Enum.GetValues<EmulatedController>())
+        {
+            var preference = legacy with { Backend = backend, Emulation = emulation };
+            var expected = viiper && backend != ControllerBackend.ViGEmBus
+                ? emulation == EmulatedController.DualSense ? ControllerOutputRoute.ViiperDualSense : ControllerOutputRoute.ViiperXbox360
+                : vigem && backend != ControllerBackend.Viiper && emulation == EmulatedController.Xbox360
+                    ? ControllerOutputRoute.ViGEmXbox360 : ControllerOutputRoute.Unavailable;
+            if (preference.ResolveOutput(vigem, viiper) != expected)
+                throw new Exception($"Incorrect route for {backend}/{emulation} with {vigem}/{viiper}.");
+        }
+        var root = Path.Combine(Path.GetTempPath(), "wrail-output-" + Guid.NewGuid().ToString("N"));
+        var paths = new PlatformSettingsPaths(root);
+        var store = new PlatformSettingsStore(paths);
+        await store.UpdateAsync(p => p with { Controllers = p.Controllers with { ExclusiveControl = true, Revision = 42 } });
+        var service = new ControllerService(store)
+        {
+            Status = new(ControllerControlState.Active, true, true, true) { ViiperSupported = true, ViiperReady = true, SelectedController = new string('A', 64) }
+        };
+        var widget = new SettingsWidget(store, new ThemeCatalog(paths), diagnostics: service);
+        try
+        {
+            await widget.InitializeAsync(default);
+            await widget.SetLifecycleStateAsync(WidgetLifecycleState.Visible, default);
+            await widget.InitializationTask;
+            await widget.OnActionAsync(new("open.controllers", "test"));
+            await widget.OnActionAsync(new("open.controller-help", "controllers.help"));
+            await widget.OnActionAsync(new("controllers.preferred.remember", "controllers.preferred"));
+            var remembered = (await new PlatformSettingsStore(paths).LoadAsync()).Controllers;
+            if (remembered.PreferredController != service.Status.SelectedController || remembered.Revision != 42 ||
+                JsonSerializer.Serialize(widget.Render().CreateSnapshot("settings", 1)).Contains(service.Status.SelectedController!))
+                throw new Exception("Preferred controller must persist privately without changing live ownership.");
+            await widget.OnActionAsync(new("controllers.preferred.clear", "controllers.preferred"));
+            if ((await store.LoadAsync()).Controllers.PreferredController is not null) throw new Exception("Cannot clear preference.");
+            await widget.OnActionAsync(new("controllers.backend.auto", "controllers.backend"));
+            await widget.OnActionAsync(new("controllers.emulation.dual", "controllers.emulation"));
+            await widget.OnActionAsync(new("controllers.backend.vigem", "controllers.backend"));
+            var saved = (await new PlatformSettingsStore(paths).LoadAsync()).Controllers;
+            if (!saved.ExclusiveControl || saved.Revision != 42 || service.Requests.Count != 0 ||
+                saved.Backend != ControllerBackend.Automatic || saved.Emulation != EmulatedController.DualSense)
+                throw new Exception($"An active backend change must be deferred and compatible. {saved}");
+            var snapshot = widget.Render().CreateSnapshot("settings", 1);
+            var json = JsonSerializer.Serialize(snapshot);
+            var errors = ViewSnapshotValidator.Validate(snapshot);
+            if (errors.Count != 0 || !json.Contains("DualSense") || !json.Contains("Next start") || !json.Contains("ViGEmBus"))
+                throw new Exception("Active and deferred output must both be shown. " + string.Join(", ", errors));
+            await widget.OnActionAsync(new("controllers.emulation.xbox", "controllers.emulation"));
+            await widget.OnActionAsync(new("controllers.backend.vigem", "controllers.backend"));
+            if ((await store.LoadAsync()).Controllers.Backend != ControllerBackend.ViGEmBus)
+                throw new Exception("Could not return to the original output.");
+            var shortcut = snapshot.QuickActions.Single(a => a.OnDashboard);
+            if (shortcut.Button != ControllerButton.X || shortcut.ActionId != "controllers.dashboard.off")
+                throw new Exception("Missing controller emergency off shortcut.");
+            await widget.OnActionAsync(new(shortcut.ActionId, "dashboard-card", shortcut.Button));
+            await widget.OnActionAsync(new(shortcut.ActionId, "dashboard-card", shortcut.Button));
+            if (!service.Requests.SequenceEqual(new[] { false }) ||
+                (await store.LoadAsync()).Controllers.ExclusiveControl ||
+                widget.Render().CreateSnapshot("settings", 2).QuickActions.Any())
+                throw new Exception("Dashboard action must never toggle on or repeat after disable.");
+        }
+        finally
+        {
+            await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
     public static async Task ActionsAndRecovery()
     {
         var root = Path.Combine(Path.GetTempPath(), "wrail-controller-settings-" + Guid.NewGuid().ToString("N"));
@@ -139,12 +214,31 @@ internal static class ControllerSettingsScenarios
                 throw new Exception("Held scrolling can be disabled.");
             await widget.OnActionAsync(new WidgetActionEvent("controllers.exclusive-control.toggle", "controllers.exclusive-control"));
             if (service.Requests.Count != 0) throw new Exception("Stale inline exclusive action must not reach the provider.");
+            var setup = WidgetIntentRequest.Create(WidgetIntentContracts.ExclusiveControl,
+                JsonSerializer.SerializeToElement(new { }), WidgetIntentPresentation.OpenWidget);
+            if (await widget.OnIntentAsync(setup with { Payload = JsonSerializer.SerializeToElement(new { enabled = true }) }) != WidgetIntentResult.Rejected)
+                throw new Exception("Controller setup accepted an unexpected command.");
+            if (await widget.OnIntentAsync(setup) != WidgetIntentResult.Accepted)
+                throw new Exception("Controller setup was rejected.");
+            await widget.IntentNavigationTask;
+            if (widget.Render().CreateSnapshot("settings", 1).ActiveInputScopeId != "controllers.exclusive.page" ||
+                service.Requests.Count != 0 || (await store.LoadAsync()).Controllers.ExclusiveControl)
+                throw new Exception("Navigation must open the existing setup page without changing ownership.");
+            await widget.OnActionAsync(new WidgetActionEvent("back", "settings.back"));
+            if (widget.Render().CreateSnapshot("settings", 2).ActiveInputScopeId != "controllers.page")
+                throw new Exception("Controller setup Back must return to Controllers.");
             await widget.OnActionAsync(new WidgetActionEvent("open.controller-help", "controllers.help"));
             await widget.OnActionAsync(new WidgetActionEvent("controllers.exclusive-control.toggle", "controllers.exclusive-control"));
             if ((await store.LoadAsync()).Controllers.ExclusiveControl) throw new Exception("Unavailable enable persisted.");
             service.Status = new(ControllerControlState.Off, true, true, true);
             await widget.OnActionAsync(new WidgetActionEvent("controllers.exclusive-control.toggle", "controllers.exclusive-control"));
             if (!(await store.LoadAsync()).Controllers.ExclusiveControl) throw new Exception("Ready enable did not persist.");
+            service.Status = new(ControllerControlState.WaitingForController, true, true, true);
+            await widget.OnActionAsync(new WidgetActionEvent("refresh", "controllers.refresh"));
+            var waiting = widget.Render().CreateSnapshot("settings", 2);
+            if (!JsonSerializer.Serialize(waiting).Contains("Reconnect the same controller") ||
+                ViewSnapshotValidator.Validate(waiting).Count != 0)
+                throw new Exception("Waiting status must explain how to reconnect the selected controller.");
             service.Status = ControllerControlStatus.Unavailable;
             await widget.OnActionAsync(new WidgetActionEvent("controllers.exclusive-control.toggle", "controllers.exclusive-control"));
             if ((await store.LoadAsync()).Controllers.ExclusiveControl) throw new Exception("Disable requires available drivers.");

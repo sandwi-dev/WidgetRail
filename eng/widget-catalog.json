@@ -91,6 +91,14 @@
       "quickActions": []
     },
     {
+      "id": "controller-mapper",
+      "packageId": "widgetrail.firstparty.controller-mapper",
+      "instanceId": "controller-mapper.default",
+      "packageRoot": "runtime/ControllerMapper",
+      "icon": "connection",
+      "quickActions": []
+    },
+    {
       "id": "power",
       "packageId": "widgetrail.firstparty.power",
       "instanceId": "power.default",

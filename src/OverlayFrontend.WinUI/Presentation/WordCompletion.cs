@@ -50,3 +50,44 @@ internal sealed record WordCompletionContext(string Text,int Start,int End,int C
         return TextEntryEditing.Insert(Text,Start,End-Start,word,maximum);
     }
 }
+
+// Direct input has no readable document. Keep only the current word from
+// confirmed deliveries. Never synthesize a deletion or replace game text.
+internal sealed class GameWordPrefix
+{
+    internal string Value { get; private set; } = "";
+    private bool joined;
+
+    internal void Clear() { Value = ""; joined = false; }
+
+    internal void Observe(KeyboardEdit edit, bool delivered)
+    {
+        if (!delivered) { Clear(); return; }
+        if (edit is { Kind: KeyboardEditKind.Key, Key: "Backspace" } && Value.Length > 0)
+        {
+            Value = Value[..^1];
+            return;
+        }
+        if (edit is not { Kind: KeyboardEditKind.Insert, Text: { Length: 1 } character })
+        {
+            Clear();
+            return;
+        }
+        var c = character[0];
+        if (!char.IsAsciiLetter(c))
+        {
+            Value = "";
+            joined = char.IsLetterOrDigit(c) || c is '_' or '\'';
+        }
+        else if (!joined)
+        {
+            if (Value.Length == 24) { Value = ""; joined = true; }
+            else Value += c;
+        }
+    }
+
+    internal string? Suffix(string word) =>
+        Value.Length >= 2 && word.Length > Value.Length && word.Length <= 24 &&
+        word.StartsWith(Value, StringComparison.OrdinalIgnoreCase) && word.All(char.IsAsciiLetter)
+            ? word[Value.Length..] : null;
+}

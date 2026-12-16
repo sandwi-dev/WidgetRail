@@ -33,11 +33,14 @@ internal sealed partial class WidgetViewPresenter
         var intrinsic = node.Kind == ViewNodeKind.LoadingIndicator
             ? node.IndicatorSize switch { LoadingIndicatorSize.Compact => 16d, LoadingIndicatorSize.Large => 48d, _ => 32d }
             : double.NaN;
+        // A passive dock graph uses the space allocated by its grid. The
+        // ordinary page chart's fixed defaults would overflow its entire icon.
+        var fullChart = node.Kind == ViewNodeKind.LineGraph && !IsDockFragment;
         var containerOwnsBox = indexedRootStyleOnContainer && node.Id == fragmentRootId;
         element.Width = containerOwnsBox ? double.NaN : Length(node, "width") ?? intrinsic;
-        element.Height = containerOwnsBox ? double.NaN : Length(node, "height") ?? (node.Kind == ViewNodeKind.LineGraph ? 150 : intrinsic);
+        element.Height = containerOwnsBox ? double.NaN : Length(node, "height") ?? (fullChart ? 150 : intrinsic);
         element.MinWidth = containerOwnsBox ? 0 : Length(node, "min-width") ?? 0;
-        var minimumHeight = containerOwnsBox ? 0 : Length(node, "min-height") ?? (node.Kind == ViewNodeKind.LineGraph ? 80 : 0);
+        var minimumHeight = containerOwnsBox ? 0 : Length(node, "min-height") ?? (fullChart ? 80 : IsDockFragment && node.Kind == ViewNodeKind.Progress ? 2 : 0);
         if (element is WidgetSlider slider) slider.SetAuthoredMinimumHeight(minimumHeight);
         else element.MinHeight = minimumHeight;
         element.MaxWidth = containerOwnsBox ? double.PositiveInfinity : Length(node, "max-width") ?? double.PositiveInfinity;

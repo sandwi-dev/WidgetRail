@@ -634,7 +634,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             case ViewNodeKind.WindowPreview: element = new Previews.WidgetWindowPreview(); break;
             case ViewNodeKind.Text: element = new TextBlock { TextWrapping = TextWrapping.Wrap }; break;
             case ViewNodeKind.Progress: element = new ProgressBar(); break;
-            case ViewNodeKind.LineGraph: element = new WidgetLineGraph(); break;
+            case ViewNodeKind.LineGraph: element = new WidgetLineGraph(IsDockFragment); break;
             case ViewNodeKind.LoadingIndicator: element = new ProgressRing { IsActive = true }; break;
             case ViewNodeKind.Spacer: element = new WidgetSpacer(); break;
             default: throw new NotSupportedException($"WinUI presentation for {node.Kind} is not implemented.");

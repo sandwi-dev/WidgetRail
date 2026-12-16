@@ -8,6 +8,45 @@ namespace WinUiShell.Tests;
 public sealed class ProductionShellGeometryTests
 {
     [TestMethod]
+    public void DockLensIsSymmetricAndStaysWithinTheRail()
+    {
+        var peak = ProductionShellGeometry.Lens(0, 40, 78, 40);
+        Assert.AreEqual(.4, peak, .001);
+        Assert.AreEqual(peak / 2, ProductionShellGeometry.Lens(-1, 40, 78, 40), .001);
+        Assert.AreEqual(peak / 2, ProductionShellGeometry.Lens(1, 40, 78, 40), .001);
+        Assert.AreEqual(0, ProductionShellGeometry.Lens(2, 40, 78, 40));
+        Assert.AreEqual(0, ProductionShellGeometry.Lens(0, 40, 78, 0));
+        foreach (var size in new[] { 28, 36, 40, 48 })
+            for (var i = -200; i <= 200; ++i)
+                Assert.IsTrue((1 + ProductionShellGeometry.Lens(i / 100d, size, 70, 50)) * size <= 60.01);
+    }
+
+    [TestMethod]
+    public void DockArtFocusBadgesAndRecordingDotStayInsideEverySlot()
+    {
+        foreach (var tile in new double[] { 44, 45.5, 48, 50, 53.25, 60, 64 })
+        foreach (var requested in new[] { 28, 34, 40, 44, 48 })
+        foreach (var gap in new[] { 6, 14, 24 })
+        foreach (var framed in new[] { true, false })
+        foreach (var pressed in new[] { true, false })
+        foreach (var strength in new[] { 0, 20, 40, 50 })
+        for (var step = -20; step <= 20; step++)
+        {
+            var distance = step / 10d;
+            var icon = ProductionShellGeometry.DockIconSize(tile, requested);
+            var weight = ProductionShellGeometry.Lens(distance, icon, tile + gap, strength);
+            var p = ProductionShellGeometry.ArrangeIcon(tile, icon, weight, Math.Clamp(distance, -1, 1) * weight * 14, pressed, framed);
+            var radius = p.Scale * (icon / 2 + (framed ? ProductionShellGeometry.FocusPadding : 0));
+            Assert.IsTrue(Math.Abs(p.X) + radius <= tile / 2 - 1 + .001);
+            Assert.IsTrue(tile / 2 + p.Y - radius >= 1 - .001);
+            Assert.IsTrue(tile / 2 + p.Y + radius <= tile - 7 + .001);
+            Assert.IsTrue(p.BadgeX <= -1 && tile + p.BadgeX >= 30 && p.BadgeTop >= 1 && p.BadgeBottom <= -7);
+            Assert.IsTrue(p.DotX <= -1 && p.DotY <= -7);
+            if (tile >= 50) Assert.IsTrue(tile + p.BadgeBottom - p.BadgeTop >= 36);
+        }
+    }
+
+    [TestMethod]
     public void GuideUsesBalancedCompactGapsWithoutShrinkingItsTextSlot()
     {
         var bands = ProductionShellGeometry.Bands(900);

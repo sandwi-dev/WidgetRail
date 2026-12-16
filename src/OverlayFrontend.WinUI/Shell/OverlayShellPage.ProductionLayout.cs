@@ -16,8 +16,9 @@ internal sealed partial class OverlayShellPage
     private RailGeometry railGeometry;
     private ScrollViewer? trayScroll;
     private Style? railItemStyle;
+    private int renderedGap;
     private double RailIconSize => railGeometry.TileSize > 0
-        ? Math.Max(1, railGeometry.TileSize - 2 * Math.Min(15, railGeometry.TileSize * .24)) : 34;
+        ? ProductionShellGeometry.DockIconSize(railGeometry.TileSize, dock.Size) : 40;
 
     internal void ConfigureProductionViewport(SurfaceExtent viewport)
     {
@@ -69,16 +70,21 @@ internal sealed partial class OverlayShellPage
     {
         PinManagementCommands.Measure(new(double.PositiveInfinity, ProductionShellGeometry.RailHeight));
         reservedPinCommandWidth = PinManagementCommands.DesiredSize.Width is > 0 and var commandsWidth ? commandsWidth + 8 : 0;
-        var next = ProductionShellGeometry.Rail(Math.Max(1, width - reservedPinCommandWidth), catalogItems.Count, Appearance.OverlayPosition == OverlayPosition.Center);
-        if (railItemStyle is null || next.TileSize != railGeometry.TileSize)
+        var padding = Math.Min(16, Math.Max(0, (width - reservedPinCommandWidth - 164) / 2));
+        RailRegion.Padding = new(padding, 0, padding, 0);
+        var next = ProductionShellGeometry.Rail(Math.Max(1, width - reservedPinCommandWidth - 2 * padding),
+            Tray.Items.Count, false, dock.Gap, .72);
+        if (railItemStyle is null || next.TileSize != railGeometry.TileSize || renderedGap != dock.Gap)
         {
+            renderedGap = dock.Gap;
             railItemStyle = new(typeof(ListViewItem));
             railItemStyle.Setters.Add(new Setter(WidthProperty, next.TileSize));
             railItemStyle.Setters.Add(new Setter(HeightProperty, next.TileSize));
             railItemStyle.Setters.Add(new Setter(MinWidthProperty, 0d));
             railItemStyle.Setters.Add(new Setter(MinHeightProperty, 0d));
-            railItemStyle.Setters.Add(new Setter(MarginProperty, new Thickness(7, 4, 7, 4)));
+            railItemStyle.Setters.Add(new Setter(MarginProperty, new Thickness(dock.Gap / 2d, 4, dock.Gap / 2d, 4)));
             railItemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+            railItemStyle.Setters.Add(new Setter(Control.UseSystemFocusVisualsProperty, false));
             railItemStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Center));
             railItemStyle.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
             Tray.ItemContainerStyle = railItemStyle;
@@ -91,18 +97,21 @@ internal sealed partial class OverlayShellPage
         TrayPrevious.Visibility = TrayNext.Visibility = next.Overflow ? Visibility.Visible : Visibility.Collapsed;
         RailControls.ColumnSpacing = next.Overflow ? 6 : 0;
         var statusLeft = Appearance.OverlayPosition == OverlayPosition.BottomLeft;
-        // Centered rails reserve matching space on both sides, keeping icons
-        // centered as passive status appears/disappears or changes width.
-        var centered = Appearance.OverlayPosition == OverlayPosition.Center;
+        // Center the whole dock. The fixed status allocation stays put when a
+        // badge, clock digit or connectivity indicator changes.
         var commandWidth = Math.Max(0, reservedPinCommandWidth - 8);
         var statusGroupWidth = next.StatusWidth + commandWidth + (next.StatusWidth > 0 && commandWidth > 0 ? 8 : 0);
-        LeadingStatusColumn.Width = new(statusLeft ? statusGroupWidth : centered ? next.StatusWidth : 0);
-        TrailingStatusColumn.Width = new(!statusLeft ? statusGroupWidth : centered ? next.StatusWidth : 0);
+        LeadingStatusColumn.Width = new(statusLeft ? statusGroupWidth : 0);
+        TrailingStatusColumn.Width = new(!statusLeft ? statusGroupWidth : 0);
         Grid.SetColumn(RailStatusGroup, statusLeft ? 0 : 2);
+        DockSystemDivider.HorizontalAlignment = statusLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        DockSystemDivider.Translation = new(statusLeft ? 7 : -7, 0, 0);
+        DockSystemDivider.Visibility = next.StatusWidth > 0 ? Visibility.Visible : Visibility.Collapsed;
         RailStatusHost.Width = next.StatusWidth;
         RailStatusHost.Visibility = next.StatusWidth > 0 ? Visibility.Visible : Visibility.Collapsed;
         RailStatusGroup.ColumnSpacing = next.StatusWidth > 0 && commandWidth > 0 ? 8 : 0;
         RailRegion.ColumnSpacing = next.StatusWidth > 0 ? 14 : commandWidth > 0 ? 4 : 0;
+        PaintDock();
         UpdateRailOverflow();
         void UpdateIcons(DependencyObject root)
         {
@@ -115,7 +124,19 @@ internal sealed partial class OverlayShellPage
     {
         if (trayScroll is not null) return;
         trayScroll = FindScroll(Tray);
-        if (trayScroll is not null) trayScroll.ViewChanged += (_, _) => UpdateRailOverflow();
+        if (trayScroll is not null)
+        {
+            trayScroll.ViewChanged += (_, _) => { UpdateRailOverflow(); UpdateDockLens(); UpdateDockRange(); };
+            trayScroll.SizeChanged += (_, _) => UpdateDockRange();
+            UpdateDockRange();
+            if (trayScroll.Content is UIElement content)
+                content.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, args) =>
+                {
+                    if (args.Handled) return;
+                    var props = args.GetCurrentPoint(Tray).Properties;
+                    args.Handled = ScrollDock(props.MouseWheelDelta, props.IsHorizontalMouseWheel);
+                }), false);
+        }
         UpdateRailOverflow();
         static ScrollViewer? FindScroll(DependencyObject root)
         {
@@ -138,9 +159,9 @@ internal sealed partial class OverlayShellPage
     {
         if (retired || !visible || RadialOpen || catalogItems.Count == 0) return;
         var index = Math.Max(0, Tray.SelectedIndex);
-        var next = Math.Clamp(index + direction * Math.Max(1, railGeometry.VisibleCount), 0, catalogItems.Count - 1);
+        var next = Math.Clamp(index + direction * Math.Max(1, railGeometry.VisibleCount), 0, RailItems.Count - 1);
         SetInteractive(false);
-        RequestTrayFocus(catalogItems[next]);
+        RequestTrayFocus(RailItems[next]);
     }
 
     private void ProductionGapPressed(object sender, PointerRoutedEventArgs args)

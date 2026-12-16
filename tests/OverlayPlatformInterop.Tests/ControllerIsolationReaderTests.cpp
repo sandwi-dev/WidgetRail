@@ -127,6 +127,15 @@ struct FakeAncestryBackend final : ControllerDeviceAncestryBackend {
 };
 
 void AncestryRequiresAnExactRootedPhysicalChain() {
+    Check(!ControllerCollectionsReady(L"xusb22", 0, 0) &&
+          !ControllerCollectionsReady(L"XUSB22", 1, 0) &&
+          !ControllerCollectionsReady(L"xusb22", 2, 1) &&
+          ControllerCollectionsReady(L"xUsb22", 1, 1),
+          "XUSB parent must wait for one confirmed gamepad child");
+    Check(ControllerCollectionsReady(L"HidUsb", 0, 0) &&
+          ControllerCollectionsReady(L"HidUsb", 1, 0) &&
+          !ControllerCollectionsReady(L"other", 2, 2),
+          "direct HID readers have no IG requirement and shared Xbox slots are refused");
     FakeAncestryBackend aliases;
     Check(IsSelectedControllerDescendant(1, 2, aliases) == true,
           "HID gamepad descendant belongs to the selected Xbox device");
@@ -232,6 +241,14 @@ void RetainedViGEmOutputCannotBecomeAReconnectSource() {
     Check(reconnected.Resolve(selected) == SelectedControllerDiscoveryStatus::Ready && selected == physical,
           "physical reconnect wins even when virtual output sorts first");
 
+    virtualBus.identities[2] = NodeIdentity(L"PCI\\BRIDGE");
+    virtualBus.services[2] = NodeIdentity(L"uSbIp2_UdE");
+    Check(classify() == ControllerDeviceAncestry::SoftwareEnumerated,
+          "USB/IP transport cannot be recaptured or mistaken for owned output");
+    virtualBus.services[2] = NodeIdentity(L"usbip2_ude_other");
+    Check(classify() == ControllerDeviceAncestry::Physical,
+          "a service name prefix does not identify USB/IP");
+    virtualBus.identities[2] = NodeIdentity(L"ROOT\\SYSTEM\\0002");
     virtualBus.services[2] = NodeIdentity(L"ViGEmBusOther");
     Check(classify() == ControllerDeviceAncestry::SoftwareEnumerated,
           "unrecognized ROOT SYSTEM service is software evidence, not proof of virtual ownership");

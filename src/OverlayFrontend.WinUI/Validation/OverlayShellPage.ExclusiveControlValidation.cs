@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
+using WidgetRail.WidgetProtocol;
 using WidgetRail.OverlayFrontend.WinUI.Input;
 using WidgetRail.OverlayFrontend.WinUI.Validation;
 using WidgetRail.OverlayPlatformClient;
@@ -38,7 +40,7 @@ internal sealed partial class OverlayShellPage
             {
                 var discoveryBackend = new ReplayNativePlatform { FastGuidePolling = false };
                 var toggles = 0;
-                using (var discovery = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, discoveryBackend))
+                using (var discovery = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, discoveryBackend, path + ".discovery.log"))
                 {
                     discovery.ToggleRequested += () => toggles++;
                     await Task.Delay(1250);
@@ -75,9 +77,9 @@ internal sealed partial class OverlayShellPage
                 if (startup is not null) await startup;
                 await SelectAsync("settings", true);
                 await Until(() => Find("Widget.category.controllers") is Control { IsEnabled: true } && MainFocusEnabled);
-                Invoke("Widget.category.controllers");
+                await Invoke("Widget.category.controllers");
                 await Until(() => Find("Widget.controllers.help") is Control { IsEnabled: true });
-                Invoke("Widget.controllers.help");
+                await Invoke("Widget.controllers.help");
                 await Until(() => Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true } && StatusContains("Off"));
                 Check(TextContains("Widget.controllers.hidhide.status", "Ready") && TextContains("Widget.controllers.vigem.status", "Ready"),
                     "actual Controllers page displays native prerequisite readiness and actionable exclusive control");
@@ -90,7 +92,7 @@ internal sealed partial class OverlayShellPage
                 backend.ControllerPrerequisiteFlags = 7;
                 await Until(() => Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true });
 
-                Invoke("Widget.controllers.exclusive-control");
+                await Invoke("Widget.controllers.exclusive-control");
                 await Settled(true, PlatformControllerControlState.Active, 1);
                 await Until(() => StatusContains("Active"));
                 var enabled = (await store.LoadAsync()).Controllers;
@@ -98,44 +100,39 @@ internal sealed partial class OverlayShellPage
                 mockPump.ApplyControllerControlPreference(enabled);
                 await Task.Delay(1200);
                 Check(backend.ExclusiveControlCalls == 2, "repeated status exchanges and duplicate revisions do not reapply enable");
-                Invoke("Widget.settings.back");
+                await Invoke("Widget.settings.back");
                 await Until(() => Find("Widget.controllers.open-shortcut") is Control { IsEnabled: true });
-                Invoke("Widget.controllers.open-shortcut");
-                var optionId = "Widget.controllers.open-shortcut.Option." +
-                    (enabled.OpenShortcut == ControllerOpenShortcut.Guide ? "view-menu" : "guide");
-                await Until(() => Popup(optionId) is not null);
-                var optionPeer = FrameworkElementAutomationPeer.CreatePeerForElement(Popup(optionId)!);
-                ((IToggleProvider)optionPeer.GetPattern(PatternInterface.Toggle)).Toggle();
+                await Choose("open-shortcut", enabled.OpenShortcut == ControllerOpenShortcut.Guide ? "view-menu" : "guide");
                 await UntilAsync(async () => (await store.LoadAsync()).Controllers.OpenShortcut != enabled.OpenShortcut);
                 await Task.Delay(1200);
                 Check(backend.ExclusiveControlCalls == 2, "changing the ordinary opening shortcut does not reapply isolation");
-                Invoke("Widget.controllers.help");
+                await Invoke("Widget.controllers.help");
 
                 await Until(() => Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true });
-                Invoke("Widget.controllers.exclusive-control");
+                await Invoke("Widget.controllers.exclusive-control");
                 await Settled(false, PlatformControllerControlState.Off, 2);
                 await Until(() => StatusContains("Off"));
                 Check(backend.ExclusiveControlRequests.SequenceEqual(new uint[] { 0, 1, 0 }), "actual switch enables and disables the same native owner exactly once");
 
                 backend.ExclusiveControlResult = PlatformStatus.ControllerIsolationUnavailable;
                 backend.FailedControlState = PlatformControllerControlState.Failed;
-                Invoke("Widget.controllers.exclusive-control");
+                await Invoke("Widget.controllers.exclusive-control");
                 await Settled(true, PlatformControllerControlState.Failed, 3);
                 await Until(() => StatusContains("could not start") && Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true });
                 var failedRevision = (await store.LoadAsync()).Controllers.Revision;
                 Check(pumpFailure is null && backend.DestroyCalls == 0, "expected setup failure retains the controller owner and Settings retry control");
                 backend.ExclusiveControlResult = PlatformStatus.Ok;
-                Invoke("Widget.controllers.exclusive-control");
+                await Invoke("Widget.controllers.exclusive-control");
                 await Settled(true, PlatformControllerControlState.Active, 4);
                 Check((await store.LoadAsync()).Controllers.Revision > failedRevision, "explicit Settings retry creates a new revision even while intent remains enabled");
                 await Until(() => StatusContains("Active"));
-                Invoke("Widget.controllers.exclusive-control");
+                await Invoke("Widget.controllers.exclusive-control");
                 await Settled(false, PlatformControllerControlState.Off, 5);
                 await Until(() => StatusContains("Off"));
 
                 backend.ExclusiveControlResult = PlatformStatus.ControllerIsolationUnavailable;
                 backend.FailedControlState = PlatformControllerControlState.RecoveryRequired;
-                Invoke("Widget.controllers.exclusive-control");
+                await Invoke("Widget.controllers.exclusive-control");
                 await Settled(true, PlatformControllerControlState.RecoveryRequired, 6);
                 await Until(() => StatusContains("needs to be restored") && Find("Widget.controllers.refresh") is Control { IsEnabled: true });
                 mockPump.SetVisible(true);
@@ -145,7 +142,7 @@ internal sealed partial class OverlayShellPage
                     "recovery-required owner remains alive and keyboard-openable while polling is blocked");
                 Check(mockPump.AcquireForeground(), "native foreground acquisition remains available during controller recovery");
                 var recoveryRevision = (await store.LoadAsync()).Controllers.Revision;
-                Invoke("Widget.controllers.refresh");
+                await Invoke("Widget.controllers.refresh");
                 await Settled(false, PlatformControllerControlState.Off, 7);
                 await Until(() => backend.ReadControllerCalls > blockedReads && StatusContains("Off"));
                 Check((await store.LoadAsync()).Controllers.Revision > recoveryRevision && pumpFailure is null,
@@ -154,8 +151,38 @@ internal sealed partial class OverlayShellPage
                 Check(!mockPump.PrepareShow() && backend.DestroyCalls == 0, "neutral-entry timeout cancels opening without disposing the owner");
                 backend.PrepareVisibleResult = PlatformStatus.Ok;
                 Check(mockPump.PrepareShow() && pumpFailure is null, "a later opening can succeed on the retained owner");
+                backend.ExclusiveControlResult = PlatformStatus.Ok;
+                backend.ControllerPrerequisiteFlags = 31;
+                await Until(() => Find("Widget.controllers.backend") is Control { IsEnabled: true });
+                await Choose("backend", "viiper");
+                await UntilAsync(async () => (await store.LoadAsync()).Controllers.Backend == ControllerBackend.Viiper);
+                await Choose("emulation", "dual");
+                await UntilAsync(async () => (await store.LoadAsync()).Controllers.Emulation == EmulatedController.DualSense);
+                await Until(() => TextContains("Widget.controllers.viiper.status", "Ready"));
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(true, PlatformControllerControlState.Active, 8);
+                await Until(() => StatusContains("VIIPER") && StatusContains("DualSense"));
+                Check(backend.RequestedOutput == PlatformControllerOutput.ViiperDualSense, "selected DualSense reaches the native owner");
+                await Invoke("Widget.controllers.preferred");
+                await UntilAsync(async () => (await store.LoadAsync()).Controllers.PreferredController is not null);
+                await Choose("emulation", "xbox");
+                await UntilAsync(async () => (await store.LoadAsync()).Controllers.Emulation == EmulatedController.Xbox360);
+                await Task.Delay(1200);
+                Check(backend.ExclusiveControlCalls == 9 && StatusContains("DualSense"), "changing emulation defers until next start");
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(false, PlatformControllerControlState.Off, 9);
+                await Until(() => StatusContains("Off"));
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(true, PlatformControllerControlState.Active, 10);
+                await Until(() => StatusContains("Xbox 360"));
+                Check(backend.RequestedOutput == PlatformControllerOutput.ViiperXbox360 &&
+                    backend.PreferredKey == string.Concat(Enumerable.Repeat("AB", 32)), "deferred output and preferred controller reach the next start");
+                await Invoke("Widget.controllers.preferred");
+                await UntilAsync(async () => (await store.LoadAsync()).Controllers.PreferredController is null);
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(false, PlatformControllerControlState.Off, 11);
                 var coldBackend = new ReplayNativePlatform { ControllerPrerequisiteFlags = 7, ExclusiveControlResult = PlatformStatus.Ok };
-                using (var cold = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, coldBackend))
+                using (var cold = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, coldBackend, path + ".cold.log"))
                 {
                     var preference = new TaskCompletionSource<ControllerSettings>(TaskCreationOptions.RunContinuationsAsynchronously);
                     cold.InitializeControllerSettings(() => preference.Task);
@@ -166,6 +193,41 @@ internal sealed partial class OverlayShellPage
                     Check(!cold.IsActive && status.State == PlatformDiagnostics.ControllerControlState.Active &&
                         coldBackend.ExclusiveControlRequests.SequenceEqual(new uint[] { 1 }),
                         "saved exclusive control initializes once while the overlay and widget service stay unopened");
+
+                    var center = EnsureNotificationCenter();
+                    await center.Ready;
+                    HideNotificationBanner();
+                    var activeNotices = 0;
+                    cold.ExclusiveControlActivated += () => { ++activeNotices; NotifyExclusiveControlActive(); };
+                    cold.ExclusiveControlPaused += NotifyExclusiveControlPaused;
+                    coldBackend.ReportControllerEvent(PlatformEventKind.ExclusiveControlActivated);
+                    await Until(() => activeNotices == 1 && notificationBanner?.IsVisible == true &&
+                        notificationBannerState.Visible.Count == 1);
+                    var active = notificationBannerState.Visible.Single();
+                    Check(active.Entry.Title == "Exclusive control active" && active.Entry.Body.Contains("restart the game") &&
+                        !active.Entry.Pending && !notificationBanner!.Interactive, "activation is informational, banner only and non-activating");
+                    HideNotificationBanner();
+                    coldBackend.ReportControllerEvent(PlatformEventKind.ExclusiveControlActivated);
+                    await Until(() => activeNotices == 2 && notificationBanner?.IsVisible == true);
+                    Check(notificationBannerState.Visible.Count == 1, "reconnect with the same key still displays one banner");
+                    HideNotificationBanner();
+                    var master = center.Preferences.Get("settings");
+                    try
+                    {
+                        await center.Preferences.SetAsync("settings", Notifications.NotificationPresentation.Off, lifetime.Token);
+                        coldBackend.ReportControllerEvent(PlatformEventKind.ExclusiveControlActivated);
+                        await Until(() => activeNotices == 3);
+                        Check(notificationBannerState.Visible.Count == 0 && !notificationBanner!.IsVisible,
+                            "disabled Settings notices suppress activation banners");
+                    }
+                    finally { await center.Preferences.SetAsync("settings", master, CancellationToken.None); }
+                    coldBackend.ControlState = PlatformControllerControlState.Failed;
+                    coldBackend.ReportControllerEvent(PlatformEventKind.ExclusiveControlPaused);
+                    await Until(() => notificationBanner?.IsVisible == true && notificationBannerState.Visible.Count == 1);
+                    cold.ApplyControllerControlPreference(await preference.Task);
+                    Check(coldBackend.ExclusiveControlCalls == 1 && notificationBannerState.Visible.Single().Entry.Title == "Exclusive control paused",
+                        "one pause banner without automatic enablement replay");
+                    HideNotificationBanner();
                 }
                 Check(coldBackend.DestroyCalls == 1, "hidden-startup controller owner retires through normal cleanup");
             }
@@ -194,6 +256,18 @@ internal sealed partial class OverlayShellPage
                 if (!condition) throw new InvalidOperationException(description);
                 checks.Add(description);
             }
+            async Task Choose(string field, string choice)
+            {
+                var id = "Widget.controllers." + field;
+                var option = id + ".Option." + choice;
+                var control = await FocusReady(id);
+                var select = FrameworkElementAutomationPeer.CreatePeerForElement(control);
+                ((IExpandCollapseProvider)select.GetPattern(PatternInterface.ExpandCollapse)).Expand();
+                await Until(() => Popup(option) is Control { IsLoaded: true, IsEnabled: true });
+                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(Popup(option)!);
+                ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
+                await Until(() => surface is { HasTransientControl: false } && Popup(option) is null);
+            }
             async Task Settled(bool requested, PlatformControllerControlState state, int calls)
             {
                 ++calls; // First Off receipt performs startup recovery before these user actions.
@@ -208,10 +282,30 @@ internal sealed partial class OverlayShellPage
                 .FirstOrDefault(element => AutomationProperties.GetAutomationId(element) == id);
             bool TextContains(string id, string text) => Find(id) is TextBlock block && block.Text.Contains(text, StringComparison.OrdinalIgnoreCase);
             bool StatusContains(string text) => TextContains("Widget.controllers.status", text);
-            void Invoke(string id)
+            async Task<Control> FocusReady(string id)
             {
-                var element = Find(id) as Control ?? throw new InvalidOperationException("Missing control " + id);
-                if (!element.IsEnabled) throw new InvalidOperationException("Disabled control " + id);
+                await Until(() => MainFocusEnabled && surface is { HasTransientControl: false } &&
+                    Find(id) is Control { IsHitTestVisible: true, IsLoaded: true, IsEnabled: true, ActualWidth: > 0, ActualHeight: > 0 });
+                var control = (Control)Find(id)!;
+                Check(control.Focus(FocusState.Keyboard), $"keyboard focus reaches {id}");
+                control.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                await Until(() =>
+                {
+                    var bounds = control.TransformToVisual(surface).TransformBounds(new(0, 0, control.ActualWidth, control.ActualHeight));
+                    return bounds.Top >= -1 && bounds.Bottom <= surface!.ActualHeight + 1 && MainFocusEnabled &&
+                        ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), control);
+                });
+                return control;
+            }
+            async Task Invoke(string id)
+            {
+                var element = await FocusReady(id);
+                if (id == "Widget.controllers.exclusive-control")
+                {
+                    Check(await surface!.HandleControllerButtonAsync(ControllerButton.A), "controller activates exclusive control");
+                    await surface.HandleControllerButtonAsync(ControllerButton.A, ControllerEventPhase.Released);
+                    return;
+                }
                 var peer = FrameworkElementAutomationPeer.CreatePeerForElement(element);
                 if (peer?.GetPattern(PatternInterface.Toggle) is IToggleProvider toggle) toggle.Toggle();
                 else if (peer?.GetPattern(PatternInterface.Invoke) is IInvokeProvider invoke) invoke.Invoke();
@@ -224,7 +318,7 @@ internal sealed partial class OverlayShellPage
                 while (!await condition())
                 {
                     if (RecoveryVisible || validationFailure is not null || pumpFailure is not null)
-                        throw new InvalidOperationException("Exclusive-control validation failed", validationFailure ?? pumpFailure);
+                        throw new InvalidOperationException($"Exclusive-control validation failed (recovery={RecoveryVisible}, message={Status.Text})", validationFailure ?? pumpFailure);
                     if (Environment.TickCount64 > deadline)
                         throw new TimeoutException($"Exclusive-control validation did not settle; state={backend.ControlState}, calls={backend.ExclusiveControlCalls}");
                     await Task.Delay(25);

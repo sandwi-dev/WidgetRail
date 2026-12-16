@@ -21,7 +21,14 @@ public sealed partial class OverlayPlatformNative : IOverlayPlatformNative
     public uint RequiresLegacyGuidePolling(nint handle) => NativeRequiresLegacyGuidePolling(handle);
     public uint ControllerPrerequisites() => NativeControllerPrerequisites();
     public uint ControllerControlState(nint handle) => NativeControllerControlState(handle);
+    public PlatformStatus SetExclusiveControlOutput(nint handle, PlatformControllerOutput output, ReadOnlySpan<byte> preferred) =>
+        NativeSetExclusiveControlOutput(handle, output, preferred, (uint)preferred.Length);
+    public PlatformStatus SetGameplayMap(nint handle, ReadOnlySpan<ushort> outputs) =>
+        NativeSetGameplayMap(handle, outputs, (uint)outputs.Length);
+    public bool TryGetSelectedControllerKey(nint handle, Span<byte> key) =>
+        NativeSelectedControllerKey(handle, key, (uint)key.Length) != 0;
     public PlatformStatus SetExclusiveControl(nint handle, uint enabled) => NativeSetExclusiveControl(handle, enabled);
+    public PlatformStatus SetControllerSuspended(nint handle, uint suspended) => NativeSetControllerSuspended(handle, suspended);
     public PlatformStatus SetWindowState(nint handle, uint visible, uint focused) => NativeSetWindowState(handle, visible, focused);
     public PlatformStatus PrepareVisible(nint handle) => NativePrepareVisible(handle);
     public PlatformStatus DrainEvent(nint handle, ulong nowMilliseconds, ref PlatformEvent value, out uint hasEvent) => NativeDrainEvent(handle, nowMilliseconds, ref value, out hasEvent);
@@ -48,10 +55,31 @@ public sealed partial class OverlayPlatformNative : IOverlayPlatformNative
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static partial uint NativeControllerControlState(nint handle);
 
+    [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformSetControllerSuspended")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static partial PlatformStatus NativeSetControllerSuspended(nint handle, uint suspended);
+
     [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformSetExclusiveControl")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static partial PlatformStatus NativeSetExclusiveControl(nint handle, uint enabled);
+
+    [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformSetGameplayMap")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static partial PlatformStatus NativeSetGameplayMap(nint handle, ReadOnlySpan<ushort> outputs, uint count);
+
+    [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformSetExclusiveControlOutput")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static partial PlatformStatus NativeSetExclusiveControlOutput(nint handle, PlatformControllerOutput output,
+        ReadOnlySpan<byte> preferred, uint length);
+
+    [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformSelectedControllerKey")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static partial uint NativeSelectedControllerKey(nint handle, Span<byte> key, uint length);
 
     [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformSetViewMenuShortcut")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]

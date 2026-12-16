@@ -279,16 +279,6 @@ internal sealed partial class OverlayShellPage
         }
     }
 
-    private async Task ShowCaptureResultAsync(string widget, string requestId, string message)
-    {
-        if (retired || notificationCenter is not { } center) return;
-        await center.Ready;
-        if (retired || !ReferenceEquals(notificationCenter, center)) return;
-        var key = "capture-result." + requestId;
-        center.Publish(widget, replayNotificationOwner, new(key, new WidgetNotification(key, "Capture Library")
-        {
-            Body = message, Visibility = WidgetNotificationVisibility.Always,
-            Interaction = WidgetNotificationInteraction.Informational, Retention = WidgetNotificationRetention.BannerOnly
-        }), () => !retired && ReferenceEquals(notificationCenter, center));
-    }
+    private Task ShowCaptureResultAsync(string widget, string requestId, string message) =>
+        ShowHostNoticeAsync(message, "capture-result." + requestId, "Capture Library", widgetId: widget);
 }

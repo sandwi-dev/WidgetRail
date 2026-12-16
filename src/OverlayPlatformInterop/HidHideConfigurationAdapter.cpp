@@ -7,12 +7,17 @@
 #include <cwctype>
 #include <limits>
 #include <set>
+#include <mutex>
 #include <vector>
 
 namespace widgetrail::isolation {
 namespace {
 
 constexpr wchar_t kControlDevice[] = L"\\\\.\\HidHide";
+// The control device is opened without sharing. A prerequisite check and
+// the owner's transaction must not race each other for that handle.
+std::mutex controlMutex;
+HidHidePolicyGuard* activePolicy{}; // registered, used and retired under controlMutex
 constexpr DWORD kGetApplications = 0x80016000;
 constexpr DWORD kSetApplications = 0x80016004;
 constexpr DWORD kGetDevices = 0x80016008;
@@ -253,12 +258,25 @@ bool ControllerIsolationDosDevicePath(
     }
 }
 
+HidHidePolicyGuard::HidHidePolicyGuard(const HidHideSnapshot& expected) : expected_(expected) {
+    std::scoped_lock lock(controlMutex);
+    if (activePolicy) changed_.store(true);
+    else activePolicy = this;
+}
+HidHidePolicyGuard::~HidHidePolicyGuard() {
+    std::scoped_lock lock(controlMutex);
+    if (activePolicy == this) activePolicy = nullptr;
+}
+
 HidHideConfigurationStatus HidHideConfigurationAdapter::ReadSnapshot(
     HidHideSnapshot& snapshot, std::uint32_t& nativeError) noexcept {
     nativeError = ERROR_SUCCESS;
+    std::scoped_lock lock(controlMutex);
     auto handle = OpenControl(nativeError);
     if (!handle) return HidHideConfigurationStatus::DriverUnavailable;
-    return ReadSnapshotFromHandle(handle.get(), snapshot, nativeError);
+    const auto status = ReadSnapshotFromHandle(handle.get(), snapshot, nativeError);
+    if (activePolicy && status == HidHideConfigurationStatus::Ready) activePolicy->Observe(snapshot);
+    return status;
 }
 
 HidHideConfigurationStatus ApplyHidHideSnapshotTransaction(
@@ -308,6 +326,7 @@ HidHideConfigurationStatus HidHideConfigurationAdapter::ApplySnapshot(
     HidHideSnapshot& observedAfter,
     std::uint32_t& nativeError) noexcept {
     nativeError = ERROR_SUCCESS;
+    std::scoped_lock lock(controlMutex);
     auto handle = OpenControl(nativeError);
     if (!handle) return HidHideConfigurationStatus::DriverUnavailable;
     const HidHideSnapshotTransaction transaction{

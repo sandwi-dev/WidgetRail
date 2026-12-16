@@ -137,6 +137,9 @@ class VirtualOutputEffects {
 public:
     virtual ~VirtualOutputEffects() = default;
     [[nodiscard]] virtual bool Submit(const GamepadState& state) noexcept = 0;
+    // A queued transport must drain or retire its game-facing output before
+    // an overlay transition can be acknowledged.
+    [[nodiscard]] virtual bool SubmitNeutral() noexcept { return Submit({}); }
     virtual void RemoveOwnedTarget() noexcept = 0;
 };
 

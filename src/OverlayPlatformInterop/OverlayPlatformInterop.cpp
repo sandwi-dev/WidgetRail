@@ -3,6 +3,9 @@
 #include "OverlayPlatformPolicy.h"
 #include "ControllerActivitySelection.h"
 #include "ControllerIsolationHostSession.h"
+#if defined(WRAIL_VIIPER_VALIDATION)
+#include "ViiperOutput.h"
+#endif
 #include "DualSenseHidReader.h"
 #include "LocalControllerPolicy.h"
 #include "ViGEmOutputAdapter.h"
@@ -124,14 +127,19 @@ struct WidgetRailOverlayPlatformHandle final {
     bool initialized{};
     bool controllerRecoveryRequired{};
     bool controllerSetupFailed{};
+    std::uint32_t controllerOutput{1};
+    widgetrail::isolation::ControllerKey preferredKey{};
     std::atomic_bool shutDown{};
     bool visible{};
     bool focused{};
     bool compatibilityDeviceTrackingAvailable{};
+    std::shared_ptr<widgetrail::platform::GameInputQueryCache> queryLifetime =
+        widgetrail::platform::RetainGameInputQueries();
     ComPtr<IGameInput> gameInput;
     GameInputCallbackToken guideCallback{};
     GameInputCallbackToken compatibilityDeviceCallback{};
     widgetrail::input::XInputGuideCompatibility guideCompatibility;
+    bool viewMenuRequested{};
     std::unique_ptr<widgetrail::input::ControllerOpenShortcut> openShortcut;
     widgetrail::input::GuideCompatibilityActivation guideCompatibilityActivation;
     widgetrail::platform::GuideToggleDebouncer guideDebouncer;
@@ -529,6 +537,10 @@ WidgetRailOverlayPlatformControllerPrerequisites() noexcept {
         widgetrail::input::XInputGuideCompatibility guide;
         if (input && guide.Initialize())
             flags |= 4U;
+#if defined(WRAIL_VIIPER_VALIDATION)
+        flags |= 16U;
+        if (widgetrail::isolation::ViiperReady()) flags |= 8U;
+#endif
     } catch (...) { return flags; }
     return flags;
 }
@@ -552,8 +564,35 @@ WidgetRailOverlayPlatformControllerControlState(const WidgetRailOverlayPlatformH
 WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
 WidgetRailOverlayPlatformSetExclusiveControl(WidgetRailOverlayPlatformHandle* handle, const std::uint32_t enabled) noexcept {
     if (!handle || handle->shutDown) return WidgetRailOverlayPlatformStatus::InvalidArgument;
-    const bool requested = enabled != WRAIL_OVERLAY_PLATFORM_FALSE;
-    if (requested && WidgetRailOverlayPlatformControllerPrerequisites() != 7U) {
+    return WidgetRailOverlayPlatformSetExclusiveControlOutput(handle, enabled ? 1U : 0U);
+}
+
+std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformSelectedControllerKey(const WidgetRailOverlayPlatformHandle* handle,
+    std::uint8_t* key, std::uint32_t length) noexcept {
+    if (!handle || handle->shutDown || !key || length != 32) return 0;
+    const auto selected = handle->controllerIsolation.SelectedKey();
+    std::copy(selected.begin(), selected.end(), key);
+    return selected != widgetrail::isolation::ControllerKey{};
+}
+
+WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformSetExclusiveControlOutput(WidgetRailOverlayPlatformHandle* handle,
+    const std::uint32_t output, const std::uint8_t* preferredKey, const std::uint32_t length) noexcept {
+    using widgetrail::isolation::ControllerKey;
+    ControllerKey preference{};
+    if (!handle || handle->shutDown || output > 3 || (preferredKey ? length != 32 || output == 0 : length != 0))
+        return WidgetRailOverlayPlatformStatus::InvalidArgument;
+    if (preferredKey) {
+        std::copy_n(preferredKey, preference.size(), preference.begin());
+        if (preference == ControllerKey{}) return WidgetRailOverlayPlatformStatus::InvalidArgument;
+    }
+    const bool requested = output != 0;
+    if (requested && handle->controllerIsolation.active() &&
+        (output != handle->controllerOutput || preference != handle->preferredKey))
+        return WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
+    const auto required = output > 1 ? 29U : 7U;
+    if (requested && (WidgetRailOverlayPlatformControllerPrerequisites() & required) != required) {
         if (!handle->controllerIsolation.active()) handle->controllerSetupFailed = true;
         return WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
     }
@@ -577,6 +616,8 @@ WidgetRailOverlayPlatformSetExclusiveControl(WidgetRailOverlayPlatformHandle* ha
     }
     handle->controllerRecoveryRequired = false;
     handle->controllerSetupFailed = false;
+    handle->controllerOutput = requested ? output : 1U;
+    handle->preferredKey = preference;
     handle->controllerIsolation.Reset();
     handle->RetireLocalControllerOwners();
     { std::scoped_lock lock(handle->mutex); handle->events.clear(); }
@@ -586,6 +627,10 @@ WidgetRailOverlayPlatformSetExclusiveControl(WidgetRailOverlayPlatformHandle* ha
     controllerIsolationRequested.store(requested, std::memory_order_release);
     const auto result = WidgetRailOverlayPlatformInitialize(handle);
     if (result != WidgetRailOverlayPlatformStatus::Ok) return result;
+    if (handle->viewMenuRequested) {
+        const auto shortcut = WidgetRailOverlayPlatformSetViewMenuShortcut(handle, 1);
+        if (shortcut != WidgetRailOverlayPlatformStatus::Ok) return shortcut;
+    }
     if (requested && handle->controllerSetupFailed) return WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
     if (requested && handle->visible && !handle->controllerIsolation.PrepareOverlay(diagnostic)) {
         handle->Diagnostic(diagnostic);
@@ -644,7 +689,7 @@ WidgetRailOverlayPlatformInitialize(WidgetRailOverlayPlatformHandle* handle) noe
             controllerIsolationRequested.load(std::memory_order_acquire),
             isolationDiagnostic,
             [](void* context) noexcept { static_cast<WidgetRailOverlayPlatformHandle*>(context)->Signal(); },
-            handle, handle->visible)) {
+            handle, handle->visible, handle->controllerOutput, handle->preferredKey)) {
         handle->Diagnostic(
             L"Controller exclusive-control owner started");
         handle->initialized = true;
@@ -749,6 +794,10 @@ void WRAIL_OVERLAY_PLATFORM_CALL WidgetRailOverlayPlatformShutdown(
     WidgetRailOverlayPlatformHandle* handle) noexcept {
     if (!handle || !handle->BeginShutdown()) return;
     handle->openShortcut.reset();
+    // The isolation worker retains its own query lease until the reader
+    // has stopped, before retiring the virtual device. Drop our reference
+    // first so final GameInput release cannot race the ensuing unplug.
+    handle->queryLifetime.reset();
     handle->controllerIsolation.Stop();
     handle->RetireLocalControllerOwners();
     handle->controllerTracker.Reset();
@@ -782,6 +831,14 @@ WidgetRailOverlayPlatformRequiresLegacyGuidePolling(
     const WidgetRailOverlayPlatformHandle* handle) noexcept {
     return ToAbiBoolean(
         handle && !handle->shutDown && handle->RequiresLegacyPolling());
+}
+
+WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformSetControllerSuspended(
+    WidgetRailOverlayPlatformHandle* handle, const std::uint32_t suspended) noexcept {
+    if (!handle || handle->shutDown || suspended > 1) return WidgetRailOverlayPlatformStatus::InvalidArgument;
+    handle->controllerIsolation.SetSuspended(suspended != 0);
+    return WidgetRailOverlayPlatformStatus::Ok;
 }
 
 WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
@@ -845,17 +902,38 @@ WidgetRailOverlayPlatformDrainEvent(
     const auto status = ValidateHandle(handle);
     if (status != WidgetRailOverlayPlatformStatus::Ok) return status;
 
+    bool cleanupVerified{};
+    std::wstring failure;
+    if (handle->controllerIsolation.TakeFailure(cleanupVerified, failure)) {
+        if (!failure.empty()) handle->Diagnostic(failure);
+        if (cleanupVerified && WidgetRailOverlayPlatformSetExclusiveControlOutput(handle, 0) ==
+                WidgetRailOverlayPlatformStatus::Ok) {
+            // Keep saved intent. No retry until a new explicit revision or startup.
+            handle->controllerSetupFailed = true;
+        } else {
+            handle->controllerRecoveryRequired = true;
+        }
+        PublishEvent(*event, WidgetRailOverlayPlatformEventKind::ExclusiveControlPaused, nowMilliseconds);
+        *hasEvent = WRAIL_OVERLAY_PLATFORM_TRUE;
+        return WidgetRailOverlayPlatformStatus::Ok;
+    }
+    if (handle->controllerIsolation.TakeActivation()) {
+        PublishEvent(*event, WidgetRailOverlayPlatformEventKind::ExclusiveControlActivated, nowMilliseconds);
+        *hasEvent = WRAIL_OVERLAY_PLATFORM_TRUE;
+        return WidgetRailOverlayPlatformStatus::Ok;
+    }
     if (handle->controllerIsolation.active()) {
-        std::uint64_t guideEvent{};
-        std::wstring diagnostic;
-        const bool guideAvailable =
-            handle->controllerIsolation.PollGuide(guideEvent, diagnostic);
-        if (!diagnostic.empty()) handle->Diagnostic(diagnostic);
-        if (guideAvailable && guideEvent != 0 &&
-                   (guideEvent & (1ULL << 63)) == 0) {
-            handle->Queue({
-                RawEventKind::GuidePressed,
-                WidgetRailOverlayPlatformGuideSource::GameInput});
+        // One consumer for the selected reader. A coalesced notification
+        // can cover a release followed by another press. Drain past releases
+        // so a later unrelated input cannot resurrect a stale toggle.
+        for (unsigned count = 0; count < 32; ++count) {
+            std::uint64_t guideEvent{};
+            std::wstring diagnostic;
+            const auto available = handle->controllerIsolation.PollGuide(guideEvent, diagnostic);
+            if (!diagnostic.empty()) handle->Diagnostic(diagnostic);
+            if (!available || !guideEvent) break;
+            if ((guideEvent & (1ULL << 63)) == 0 && !handle->viewMenuRequested)
+                handle->Queue({RawEventKind::GuidePressed, WidgetRailOverlayPlatformGuideSource::GameInput});
         }
     }
 
@@ -968,12 +1046,6 @@ WidgetRailOverlayPlatformPrimeController(
                 reading.state.rightThumbY};
             connected = reading.progress ==
                 widgetrail::isolation::LocalControllerProgress::Contained;
-            if (reading.guideEvent != 0 &&
-                (reading.guideEvent & (1ULL << 63)) == 0) {
-                handle->Queue({
-                    RawEventKind::GuidePressed,
-                    WidgetRailOverlayPlatformGuideSource::GameInput});
-            }
         }
         handle->controllerTracker.Prime(connected, state, nowMilliseconds);
         return WidgetRailOverlayPlatformStatus::Ok;
@@ -1006,18 +1078,36 @@ WidgetRailOverlayPlatformNativeShortcutSource WRAIL_OVERLAY_PLATFORM_CALL Widget
     return Source::Shared;
 }
 
+WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL WidgetRailOverlayPlatformSetGameplayMap(
+    WidgetRailOverlayPlatformHandle* handle, const std::uint16_t* outputs, const std::uint32_t count) noexcept {
+    const auto status = ValidateHandle(handle);
+    if (status != WidgetRailOverlayPlatformStatus::Ok) return status;
+    widgetrail::isolation::ControllerButtonMap map;
+    if (count != 0) {
+        if (!outputs || count != map.outputs.size()) return WidgetRailOverlayPlatformStatus::InvalidArgument;
+        std::copy_n(outputs, count, map.outputs.begin());
+        if (!map.valid()) return WidgetRailOverlayPlatformStatus::InvalidArgument;
+    }
+    return handle->controllerIsolation.SetGameplayMap(map)
+        ? WidgetRailOverlayPlatformStatus::Ok : WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
+}
+
 WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL WidgetRailOverlayPlatformSetViewMenuShortcut(
     WidgetRailOverlayPlatformHandle* handle, const std::uint32_t enabled) noexcept {
     const auto status = ValidateHandle(handle);
     if (status != WidgetRailOverlayPlatformStatus::Ok) return status;
     if (enabled > 1) return WidgetRailOverlayPlatformStatus::InvalidArgument;
     try {
-        if (!enabled) handle->openShortcut.reset();
+        // A public observer can retain a second handle across reconnect.
+        // While isolated, the selected reader is the sole chord source.
+        if (!enabled || handle->controllerIsolation.active()) handle->openShortcut.reset();
         else if (!handle->openShortcut) {
             auto observer = std::make_unique<widgetrail::input::ControllerOpenShortcut>();
             observer->Start(); // Held input must be released before the first chord.
             handle->openShortcut = std::move(observer);
         }
+        handle->viewMenuRequested = enabled != 0;
+        handle->controllerIsolation.SetViewMenuShortcut(handle->viewMenuRequested);
         return WidgetRailOverlayPlatformStatus::Ok;
     } catch (...) { return WidgetRailOverlayPlatformStatus::AllocationFailed; }
 }
@@ -1028,16 +1118,20 @@ WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL WidgetRailOverlayPla
     *pressed = *consumed = 0;
     const auto status = ValidateHandle(handle);
     if (status != WidgetRailOverlayPlatformStatus::Ok) return status;
+    if (!handle->viewMenuRequested) return WidgetRailOverlayPlatformStatus::Ok;
+    if (handle->controllerIsolation.active()) {
+        bool held{};
+        *pressed = ToAbiBoolean(handle->controllerIsolation.PollViewMenuShortcut(held));
+        *consumed = ToAbiBoolean(held);
+        return WidgetRailOverlayPlatformStatus::Ok;
+    }
     if (!handle->openShortcut) return WidgetRailOverlayPlatformStatus::Ok;
     try {
         std::uint16_t buttons{};
         const auto source = WidgetRailOverlayPlatformNativeShortcutButtons(handle, &buttons);
         using Source = WidgetRailOverlayPlatformNativeShortcutSource;
-        const auto sampling = handle->controllerIsolation.active()
-            ? widgetrail::input::OpenShortcutSampling::NativeOnly
-            : widgetrail::input::OpenShortcutSampling::AllControllers;
         *pressed = ToAbiBoolean(handle->openShortcut->Poll(source == Source::Unavailable
-            ? std::nullopt : std::optional<std::uint16_t>{buttons}, sampling));
+            ? std::nullopt : std::optional<std::uint16_t>{buttons}));
         *consumed = ToAbiBoolean(handle->openShortcut->consumed());
         return WidgetRailOverlayPlatformStatus::Ok;
     } catch (...) { return WidgetRailOverlayPlatformStatus::AllocationFailed; }
@@ -1069,12 +1163,6 @@ WidgetRailOverlayPlatformReadController(
                 reading.state.rightThumbY};
             connected = handle->visible && reading.progress ==
                 widgetrail::isolation::LocalControllerProgress::Contained;
-            if (reading.guideEvent != 0 &&
-                (reading.guideEvent & (1ULL << 63)) == 0) {
-                handle->Queue({
-                    RawEventKind::GuidePressed,
-                    WidgetRailOverlayPlatformGuideSource::GameInput});
-            }
         }
         const auto structSize = frame->structSize;
         const auto abiVersion = frame->abiVersion;

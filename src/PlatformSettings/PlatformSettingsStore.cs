@@ -275,7 +275,10 @@ public sealed class PlatformSettingsStore
             if (!property.IsRequired && !target.ContainsKey(property.Name))
             {
                 template ??= JsonSerializer.SerializeToNode(defaults, contract)!.AsObject();
-                target.Add(property.Name, template[property.Name]?.DeepClone());
+                // A field omitted by WhenWritingDefault must stay absent. An
+                // explicit JSON null would break non-nullable value types.
+                if (template.TryGetPropertyValue(property.Name, out var value))
+                    target.Add(property.Name, value?.DeepClone());
             }
     }
 

@@ -2,7 +2,12 @@ using System.Text.Json;
 using WidgetRail.WidgetBridge;
 using WidgetRail.WidgetProtocol;
 namespace WidgetRail.WidgetPresentationSession;
-public sealed record WidgetPresentationActivity(WidgetHostEffectAuthority Authority, WidgetActivity Activity);
+public sealed record WidgetPresentationActivity(WidgetHostEffectAuthority Authority, WidgetActivity Activity)
+{
+    public BridgeWorkerRun? WorkerRun { get; init; }
+    public long Sequence { get; init; }
+    public IReadOnlyDictionary<string, BridgeNodeRenderStyles>? IconStyles { get; init; }
+}
 public sealed class WidgetActivityEventArgs(WidgetPresentationActivity activity) : EventArgs
 {
     public WidgetPresentationActivity Activity { get; } = activity;
@@ -24,6 +29,14 @@ public sealed partial class WidgetPresentationSession
         if (message.Sequence <= 0 || message.InitiatedAtMilliseconds < 0 || message.Activity is null ||
             message.WorkerRun is not { RegistryGeneration: > 0, StartOrdinal: > 0 })
             throw new BridgeProtocolException("Invalid widget activity.");
+        IReadOnlyDictionary<string, BridgeNodeRenderStyles>? styles = null;
+        if (message.Activity.Icon is { } icon)
+        {
+            if (!icon.IsValid() || message.IconStyles is not { Revision: >= 0 } resolved)
+                throw new BridgeProtocolException("Invalid icon presentation.");
+            styles = BridgeRenderStyleContract.ValidateAndFreeze(resolved.RenderStyles,
+                BridgeRenderStyleContract.SnapshotNodeIds(icon.ToSnapshot()), requireComplete: true);
+        }
         WidgetHostEffectAuthority? authority = null;
         using (_gate.Enter())
         {
@@ -39,7 +52,8 @@ public sealed partial class WidgetPresentationSession
                 authority = new(descriptor.Id, descriptor.InstanceId, descriptor.RuntimeGeneration, _sessionGenerations.GetValueOrDefault(descriptor.Id));
             }
         }
-        if (authority is not null) ActivityReceived?.Invoke(this, new(new(authority, message.Activity)));
+        if (authority is not null) ActivityReceived?.Invoke(this, new(new(authority, message.Activity)
+            { IconStyles = styles, Sequence = message.Sequence, WorkerRun = message.WorkerRun }));
     }
     private void HandleWidgetActivityRetired(JsonElement payload)
     {

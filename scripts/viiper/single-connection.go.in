@@ -1,0 +1,7 @@
+// Compiled into a temporary checkout of VIIPER v0.10.0, never the user's checkout.
+package usb
+
+import "net"
+
+// Serve only the accepted USBip connection. No VIIPER command server or listener.
+func (s *Server) ServeOnce(conn net.Conn) error { return s.handleConn(conn) }

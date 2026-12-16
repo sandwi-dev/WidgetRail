@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Input;
 using WidgetRail.OverlayFrontend.WinUI.Presentation;
+using WidgetRail.OverlayFrontend.WinUI.Input;
 using WidgetRail.PlatformSettings;
 using WidgetRail.WidgetBridge;
 using WidgetRail.WidgetPresentationSession;
@@ -79,6 +80,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         InitializeNotificationBell();
         InitializeSystemStatus(startService);
         InitializeTrayCommands();
+        InitializeDock();
         InitializePinnedPlacement();
         InitializeRadialChooser();
         InitializeOpeningIndicator();
@@ -143,6 +145,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         {
             Phase("begin");
             preferences = await preferencesStore.LoadAsync(lifetime.Token);
+            await LoadDockAsync();
             preferencesLoaded = true;
             await LoadPinnedPreferencesAsync();
             await EnsureInitialAppearanceAsync();
@@ -264,6 +267,9 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         preferences = preferences.Reconcile(catalog.Widgets.Select(widget => widget.Id), catalog.IsComplete);
         var byId = catalog.Widgets.ToDictionary(widget => widget.Id, StringComparer.Ordinal);
         var ordered = preferences.AvailableOrder(byId.Keys).Select(id => byId[id]).ToArray();
+        if (draggingTile && (!ordered.Select(w => w.Id).SequenceEqual(catalogItems.Select(w => w.Id)) ||
+            ordered.Where((w, i) => w.RuntimeGeneration != catalogItems[i].RuntimeGeneration).Any()))
+            dragInvalidated = true;
         for (var index = 0; index < ordered.Length; ++index)
         {
             var next = ordered[index];
@@ -287,11 +293,12 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                 ShellPreferences.ValidId(provider.PublisherId) && ShellPreferences.ValidId(provider.PackageId))
                 favoriteProviders[provider.Id] = provider;
         RefreshFavoriteHints();
-        Tray.SelectedItem = catalogItems.FirstOrDefault(widget => widget.Id == selected);
+        ProjectDock();
+        Tray.SelectedItem = RailRepresentative(selected);
         ReconcilePinnedCatalog(catalog);
         if (catalog.IsComplete) failedStatusWidgets.RemoveWhere(id => !byId.ContainsKey(id));
         QueueWidgetStatusRefresh();
-        if (trayMenu is { } menu && !TrayOwnerCurrent(menu.Owner, menu.Selection)) CloseTrayMenu(false);
+        if (trayMenu is { } menu && !TrayMenuCurrent(menu)) CloseTrayMenu(false);
         ReconcileMediaHostState();
         UpdateDiagnostics();
         await ReconcileTrayAssignmentsAsync();
@@ -300,7 +307,9 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
     private async void TrayItemClicked(object sender, ItemClickEventArgs args)
     {
         if (reordering) { FinishTrayReorder(); return; }
-        if (args.ClickedItem is BridgeWidgetDescriptor descriptor) await SelectAsync(descriptor.Id);
+        if (args.ClickedItem is not BridgeWidgetDescriptor descriptor) return;
+        if (pressedTile == descriptor.Id && dismissedGroupTile == descriptor.Id) return;
+        if (!TryOpenFolder(descriptor)) await SelectAsync(descriptor.Id);
     }
 
     private WidgetLifecycleState DesiredLifecycle => activeWidget is { } id ? LifecycleFor(id) : WidgetLifecycleState.Background;
@@ -518,6 +527,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
 
     internal void SetVisible(bool value, bool retainExitPresentation = false)
     {
+        if (!value) gameDraft?.Hide();
         if (retired || visible == value) return;
         // An entrance can reverse the exit before the HWND is physically hidden.
         if (value) DismissRadialWhileHidden();
@@ -573,11 +583,21 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         surface?.SetPresentationInputEnabled(false);
         ReconcileSystemStatus();
         surface?.SetAutomaticFocusEnabled(false);
-        if (!value) _ = SavePreferencesAsync();
+        if (!value)
+        {
+            if (draggingTile) dragInvalidated = true;
+            pressedTile = null;
+            lensPointer = null;
+            lastDockPoint = null;
+            dockMouse = false;
+            wheelDestination = null;
+            _ = SavePreferencesAsync();
+        }
         ReconcilePreviewVisibility();
         ReconcileMediaHostState();
         ResetInputPresentation();
         if (value) visibleSince = Environment.TickCount64;
+        QueueWidgetStatusRefresh();
         UpdateDiagnostics();
         _ = ReconcileLifecycleAsync(restore: value);
     }
@@ -613,6 +633,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
 
     internal void SetForeground(bool value)
     {
+        if (!value) gameDraft?.Hide();
         if (foreground == value || retired) return;
         if (!value && fileBrowser is not null && fileBrowserPin is null) fileBrowserLifetime?.Cancel();
         if(!value&&pinned is {BorrowedBrowserFocus:not null})ExitPinnedInteraction(restoreMain:false);
@@ -706,6 +727,14 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
             else if (!UtilityListFocused && !UtilityIconFocused) UtilityIcon.Focus(FocusState.Keyboard);
             return;
         }
+        // The wheel lists individual widgets. A grouped dock slot only
+        // identifies the first member, even after another member's preview
+        // commits. Restore the wheel's own selection before consulting the rail.
+        if (RadialSelectedWidget() is { } selected)
+        {
+            RequestTrayFocus(selected);
+            return;
+        }
         var index = Math.Max(0, Tray.SelectedIndex);
         if (Tray.Items.Count == 0) return;
         RequestTrayFocus(Tray.Items[index]);
@@ -771,6 +800,48 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                     else await ManageUserWebAppsAsync();
                 }
                 else if (request.IndexedLease is not null) await InvokeIntentAsync(request);
+                else if (activeWidget == "controller-mapper" &&
+                    request.Action.ActionId == WidgetRail.WidgetPresentationSession.WidgetPresentationSession.ControllerTaskViewAction)
+                {
+                    owner.Session.ValidateControllerTaskView(request.Displayed, request.Action);
+                    if (SystemTaskViewRequested is not null)
+                    {
+                        var result = await SystemTaskViewRequested();
+                        if (result is WindowsTaskViewResult.KeyboardBusy or WindowsTaskViewResult.InputRejected)
+                            await ShowHostNoticeAsync(result == WindowsTaskViewResult.KeyboardBusy
+                                ? "Release keyboard modifiers and try again." : "Try opening Task View with Win + Tab.",
+                                "controller-task-view", "Couldn’t open Task View");
+                    }
+                }
+                else if (activeWidget == "controller-mapper" && request.Action.ActionId == "refresh" &&
+                    MappingRetryRequested is not null)
+                {
+                    await MappingRetryRequested();
+                    if (ReferenceEquals(owner, requestOwner) && !retired)
+                        await requestOwner.Session.SendActionAsync(request.Displayed, request.Action, lifetime.Token);
+                }
+                else if (request.Action.ActionId == WidgetRail.WidgetPresentationSession.WidgetPresentationSession.DockPreferencesAction)
+                {
+                    requestOwner.Session.ValidateKeyboardShortcutCommand(request.Displayed, request.Action);
+                    await EditDockAsync();
+                }
+                else if (request.Action.ActionId == WidgetRail.WidgetPresentationSession.WidgetPresentationSession.ResetTypingModesAction)
+                {
+                    requestOwner.Session.ValidateKeyboardShortcutCommand(request.Displayed, request.Action);
+                    var accepted = await ShowHostChoiceAsync("Reset saved keyboard modes?",
+                        "Choose a typing mode again the next time you use Game keyboard in each app.",
+                        (HostDialogChoice[])[new("reset", "Reset all")], lifetime.Token, directDecisionButtons: true);
+                    if (accepted == "reset" && !retired && visible && foreground && ReferenceEquals(requestOwner, owner))
+                    {
+                        requestOwner.Session.ValidateKeyboardShortcutCommand(request.Displayed, request.Action);
+                        try
+                        {
+                            await KeyboardPreferences.ResetAsync(lifetime.Token);
+                            KeyboardNotice("Saved keyboard modes reset.");
+                        }
+                        catch (Exception error) when (PreferenceError(error)) { KeyboardNotice("Couldn’t reset keyboard modes."); }
+                    }
+                }
                 else if (request.Action.ActionId == WidgetRail.WidgetPresentationSession.WidgetPresentationSession.EditTrayFavoritesAction)
                 {
                     owner.Session.ValidateKeyboardShortcutCommand(request.Displayed, request.Action);

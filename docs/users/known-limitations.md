@@ -14,6 +14,23 @@ ViGEmBus components and can cause duplicate input in Windows Settings or the
 Windows app switcher. Changes may only affect another application after you
 close and reopen that application.
 
+While Exclusive control is on, reconnect the same controller using the same
+connection. WidgetRail keeps its virtual controller neutral and waits for the
+original device. To change controllers or switch from Bluetooth to USB, turn
+Exclusive control off, connect the desired controller and turn it back on.
+To keep the same device across restarts, enable **Use only this controller**
+while it is active. WidgetRail remembers the Windows device path as a digest.
+A different USB port or switching to Bluetooth can create a different Windows
+device. Clear the preference and turn Exclusive control off and back on to
+choose again. A game opened before isolation started may still have direct
+controller access.
+If a press registers twice, reconnect your controller or restart the game.
+
+Windows can assign a new gamepad interface when a controller reconnects. If
+WidgetRail cannot verify that the same controller is still isolated, it pauses
+Exclusive control. Retry from **Settings → Controllers → Exclusive control**.
+If you see **Restore controller access**, use that action first.
+
 If controller behavior becomes confusing, turn Exclusive control off and reopen
 the affected app. It is not required for ordinary WidgetRail navigation.
 

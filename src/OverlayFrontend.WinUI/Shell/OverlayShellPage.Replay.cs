@@ -4,7 +4,6 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class OverlayShellPage
 {
-    private readonly object replayNotificationOwner = new();
     internal CaptureReplayStatus? ReplayStatusForHost => owner?.Session.ReplayStatus;
 
     internal async Task SaveReplayFromHostAsync(string? expectedSessionId = null)
@@ -59,20 +58,9 @@ internal sealed partial class OverlayShellPage
         }
     }
 
-    private async Task ShowReplayNoticeAsync(string text, string id = "replay-status", string title = "Replay recording",
-        WidgetNotificationRetention retention = WidgetNotificationRetention.BannerOnly, string widgetId = "settings")
-    {
-        if (retired || notificationCenter is not { } center) return;
-        await center.Ready;
-        if (retired || !ReferenceEquals(notificationCenter, center)) return;
-        center.Publish(widgetId, replayNotificationOwner, new(id, new WidgetNotification(id, title)
-        {
-            Body = text,
-            Visibility = WidgetNotificationVisibility.Always,
-            Interaction = WidgetNotificationInteraction.Informational,
-            Retention = retention,
-        }), () => !retired && ReferenceEquals(notificationCenter, center));
-    }
+    private Task ShowReplayNoticeAsync(string text, string id = "replay-status", string title = "Replay recording",
+        WidgetNotificationRetention retention = WidgetNotificationRetention.BannerOnly, string widgetId = "settings") =>
+        ShowHostNoticeAsync(text, id, title, retention, widgetId);
 
     private static string ReplayHostIssue(CaptureReplayIssue issue) => issue switch
     {

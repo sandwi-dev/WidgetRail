@@ -31,7 +31,7 @@ struct ControllerDeviceNodeIdentity final {
 
 using ControllerDeviceNodeToken = std::uintptr_t;
 
-// Streaming correlation beneath an already-identified unique ViGEm bus.
+// Streaming correlation beneath an already-identified unique virtual bus or hub.
 class OwnedControllerTargetDiscovery final {
 public:
     explicit OwnedControllerTargetDiscovery(std::uint32_t index) noexcept : index_(index) {}
@@ -88,6 +88,12 @@ enum class ControllerDeviceAncestry : std::uint8_t {
     return page == 1 && (usage == 4 || usage == 5);
 }
 
+// xusb22 enumerates a USB interface before the corresponding IG gamepad.
+// Reject shared live slots and never publish a parent-only isolation policy.
+[[nodiscard]] bool ControllerCollectionsReady(std::wstring_view service,
+    std::size_t gamepadChildren, std::size_t liveSlots) noexcept;
+
+using ControllerKey = std::array<std::uint8_t, 32>;
 struct SelectedControllerEnrollment final {
     std::uint64_t enrollmentToken{};
     std::array<std::uint8_t, 32> deviceId{};
@@ -146,12 +152,20 @@ enum class ControllerReaderPopResult : std::uint8_t {
     Faulted,
 };
 
+struct ControllerWakeSignal final {
+    void (*signal)(void*) noexcept{};
+    void* context{};
+    void Notify() const noexcept { if (signal) signal(context); }
+};
+
 // Fixed-capacity bounded MPSC ingress with one serialized consumer. Producers
 // reserve an exact ticket using the per-cell sequence algorithm and never
 // allocate, log, wait on UI work, or call an output backend.
 class ControllerIsolationReaderIngress final {
 public:
     ControllerIsolationReaderIngress() noexcept;
+    // Install before opening the reader. The owner outlives all stopped producers.
+    void SetSignal(ControllerWakeSignal signal) noexcept { signal_ = signal; }
 
     [[nodiscard]] bool Open(
         const RoutingAuthority& authority,
@@ -186,6 +200,7 @@ private:
 
     void Fail(ControllerReaderFault fault) noexcept;
 
+    ControllerWakeSignal signal_{};
     std::array<Cell, ControllerReaderCapacity> cells_{};
     std::atomic<std::size_t> enqueuePosition_{};
     std::size_t dequeuePosition_{};
@@ -302,6 +317,7 @@ public:
     [[nodiscard]] virtual bool ApplyRumble(
         const ControllerRumbleState&) noexcept { return false; }
     [[nodiscard]] virtual bool SupportsRumble() const noexcept { return true; }
+    [[nodiscard]] virtual bool HasDeviceGuide() const noexcept { return false; }
     virtual void Stop() noexcept = 0;
 };
 
@@ -312,7 +328,10 @@ CreateGameInputSelectedControllerReader() noexcept;
 DiscoverCurrentPhysicalController(
     std::uint64_t enrollmentToken,
     SelectedControllerDescriptor& descriptor,
-    const ControllerDeviceNodeIdentity* ownedOutput = nullptr) noexcept;
+    const ControllerDeviceNodeIdentity* ownedOutput = nullptr,
+    const SelectedControllerEnrollment* requested = nullptr, const ControllerKey* preferred = nullptr) noexcept;
+[[nodiscard]] bool ResolveUsbIpOwnedTarget(std::uint32_t port,
+    ControllerDeviceNodeIdentity& identity) noexcept;
 [[nodiscard]] bool ResolveViGEmOwnedTarget(std::uint32_t targetIndex,
     ControllerDeviceNodeIdentity& identity) noexcept;
 [[nodiscard]] bool DiscoverSelectedControllerHideTargets(

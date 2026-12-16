@@ -36,6 +36,32 @@ public sealed class BindingTests
         Assert.AreEqual(0U, native.ExclusiveControlEnabled);
         Assert.AreEqual(2, native.ExclusiveControlCalls);
         Assert.AreEqual(1, native.InitializeCalls, "The native owner controls reinitialization.");
+        foreach (var output in new[] { PlatformControllerOutput.ViiperXbox360, PlatformControllerOutput.ViiperDualSense })
+        {
+            Assert.IsTrue(session.SetExclusiveControl(output));
+            Assert.AreEqual(output, native.RequestedOutput);
+            Assert.IsTrue(session.SetExclusiveControl(false));
+        }
+        Assert.Throws<ArgumentOutOfRangeException>(() => session.SetExclusiveControl((PlatformControllerOutput)99));
+        var key = string.Concat(Enumerable.Repeat("AB", 32));
+        Assert.AreEqual(key, session.SelectedControllerKey);
+        Assert.IsTrue(session.SetExclusiveControl(PlatformControllerOutput.ViGEmXbox360, key));
+        Assert.AreEqual(key, native.PreferredKey);
+        Assert.Throws<ArgumentException>(() => session.SetExclusiveControl(PlatformControllerOutput.Off, key));
+        Assert.Throws<ArgumentException>(() => session.SetExclusiveControl(PlatformControllerOutput.ViiperXbox360, "bad"));
+    }
+
+    [TestMethod]
+    public void PowerSignalsUseTheResidentControllerSession()
+    {
+        var native = new FakeNative();
+        using var session = new OverlayPlatformSession(native, new QueuedDispatcher(), () => { });
+        session.SetControllerSuspended(true);
+        session.SetControllerSuspended(false);
+        CollectionAssert.AreEqual(new uint[] { 1, 0 }, native.PowerSignals);
+        Assert.AreEqual(0, native.ExclusiveControlCalls);
+        session.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => session.SetControllerSuspended(false));
     }
 
     [TestMethod]
@@ -72,6 +98,27 @@ public sealed class BindingTests
         Assert.AreEqual(1, native.ExclusiveControlCalls);
         Assert.AreEqual(0, native.ControllerPrerequisiteCalls);
         Assert.AreEqual(0, native.ControllerStateCalls);
+    }
+
+    [TestMethod]
+    public void GameplayMapUsesSessionAndHonorsRetirement()
+    {
+        var native = new FakeNative();
+        using var session = new OverlayPlatformSession(native, new QueuedDispatcher(), () => { });
+        Assert.Throws<ArgumentException>(() => session.SetGameplayMap(new ushort[15]));
+        Assert.IsNull(native.GameplayMap);
+        var outputs = Enumerable.Range(0, 16).Select(i => (ushort)(1 << i)).ToArray();
+        (outputs[7], outputs[13]) = (outputs[13], outputs[7]);
+        Assert.IsTrue(session.SetGameplayMap(outputs));
+        CollectionAssert.AreEqual(outputs, native.GameplayMap);
+        Assert.IsTrue(session.SetGameplayMap(default));
+        Assert.AreEqual(0, native.GameplayMap!.Length);
+        native.MapStatus = PlatformStatus.ControllerIsolationUnavailable;
+        Assert.IsFalse(session.SetGameplayMap(outputs));
+        native.MapStatus = PlatformStatus.InvalidArgument;
+        Assert.Throws<PlatformException>(() => session.SetGameplayMap(outputs));
+        session.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => session.SetGameplayMap(default));
     }
 
     [TestMethod]
@@ -405,8 +452,30 @@ internal sealed unsafe class FakeNative : IOverlayPlatformNative
     public uint RequiresLegacyGuidePolling(nint handle) => 0;
     public uint ControllerPrerequisites() { ControllerPrerequisiteCalls++; return ControllerPrerequisiteFlags; }
     public uint ControllerControlState(nint handle) { ControllerStateCalls++; return ControllerState; }
+    public PlatformControllerOutput RequestedOutput { get; private set; }
+    public string? PreferredKey { get; private set; }
+    public ushort[]? GameplayMap { get; set; }
+    public PlatformStatus MapStatus { get; set; }
+    public PlatformStatus SetGameplayMap(nint handle, ReadOnlySpan<ushort> outputs)
+    {
+        GameplayMap = outputs.ToArray();
+        return MapStatus;
+    }
+    public bool TryGetSelectedControllerKey(nint handle, Span<byte> key)
+    {
+        key.Fill(0xAB);
+        return true;
+    }
+    public PlatformStatus SetExclusiveControlOutput(nint handle, PlatformControllerOutput output, ReadOnlySpan<byte> preferred)
+    {
+        PreferredKey = preferred.IsEmpty ? null : Convert.ToHexString(preferred);
+        RequestedOutput = output;
+        return SetExclusiveControl(handle, output == PlatformControllerOutput.Off ? 0u : 1u);
+    }
     public PlatformStatus SetExclusiveControl(nint handle, uint enabled)
     { ExclusiveControlCalls++; ExclusiveControlEnabled = enabled; return ExclusiveControlStatus; }
+    public List<uint> PowerSignals { get; } = [];
+    public PlatformStatus SetControllerSuspended(nint handle, uint suspended) { PowerSignals.Add(suspended); return PlatformStatus.Ok; }
     public PlatformStatus SetWindowState(nint handle, uint visible, uint focused) { WindowState = (visible, focused); return PlatformStatus.Ok; }
     public PlatformStatus PrepareVisible(nint handle) => PlatformStatus.Ok;
     public PlatformStatus DrainEvent(nint handle, ulong now, ref PlatformEvent value, out uint present)

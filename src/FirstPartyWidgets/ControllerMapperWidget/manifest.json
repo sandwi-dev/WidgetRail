@@ -1,0 +1,46 @@
+{
+  "manifestVersion": 1,
+  "id": "widgetrail.firstparty.controller-mapper",
+  "publisher": "widgetrail.firstparty",
+  "name": "Controller Mapper",
+  "version": "0.1.0",
+  "hostApi": {
+    "minimum": "1.0",
+    "maximumMajor": 1
+  },
+  "entrypoint": {
+    "runtime": "dotnet-worker",
+    "assembly": "payload/ControllerMapperWidget.dll",
+    "type": "WidgetRail.FirstPartyWidgets.ControllerMapper.ControllerMapperWidget"
+  },
+  "presentation": {
+    "icon": "connection",
+    "packageIcon": { "assetId": "mapper", "colorMode": "originalColor" }
+  },
+  "iconAssets": {
+    "mapper": { "path": "assets/mapper.svg" },
+    "xbox-body": {
+      "path": "assets/xbox-body.svg"
+    },
+    "sony-body": {
+      "path": "assets/sony-body.svg"
+    }
+  },
+  "permissions": [],
+  "optionalPermissions": [],
+  "intents": { "requests": [
+    { "id": "widgetrail.settings.exclusive-control.open", "version": 1,
+      "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } }
+  ] },
+  "residencyPolicy": {
+    "schemaVersion": 1,
+    "mode": "suspend-when-hidden"
+  },
+  "resourceRequest": {
+    "memoryMb": 64,
+    "updateHz": 10
+  },
+  "architectures": [
+    "x64"
+  ]
+}

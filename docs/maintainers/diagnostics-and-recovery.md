@@ -126,6 +126,30 @@ Changing from Interactive to Background can leave the same worker running.
   check `diagnostics/replay-history.json` separately. Normal stop, power changes
   and interrupted recordings are distinct events.
 
+## Windows Shell timeouts and Performance Monitor
+
+The frontend and WidgetBridge each own a separate Windows Shell thread.
+The frontend uses it for the task switcher and capture pickers. The bridge
+uses it for app discovery, Shell artwork, launch handoff and FPS target
+discovery. A timeout in one process does not disable the other.
+
+After the 15-second deadline, the affected process rejects active, queued and
+new Shell work. It requests cancellation but cannot interrupt a native call
+already in progress. The next request after the old thread exits starts a
+fresh thread. No launch, switch or close is replayed automatically. If Windows
+never returns control, fully exit and restart WidgetRail. Reopening a widget
+does not restart the bridge.
+
+Performance Monitor reads hardware counters independently. A new window scan
+gets up to 200 ms alongside the hardware read. Later requests share the same
+in-flight scan. Completed scans, including failures, are cached for one second.
+While the list is unavailable the monitor withholds frame data and preserves
+only the manual picker choice, without reusing its process ID. Automatic
+selection resumes if a successful scan confirms the chosen window is gone.
+Check `diagnostics/fps-collector.log` for `performance-windows` state changes
+from `pending` or an exception type to `ready`. These describe window discovery
+separately from the FPS collector process.
+
 ## Recovery policy
 
 Apart from the explicit local support export, Diagnostics remains read-only

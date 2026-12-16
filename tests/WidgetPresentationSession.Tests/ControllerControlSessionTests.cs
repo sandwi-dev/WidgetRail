@@ -30,6 +30,8 @@ public sealed class ControllerControlSessionTests
         var expected = new[]
         {
             new ControllerSettings { ExclusiveControl = true, Revision = 12, OpenShortcut = ControllerOpenShortcut.Guide, F1ShortcutEnabled = true },
+            new ControllerSettings { Revision = 13, PreferredController = new string('D', 64), ExclusiveControl = true, Backend = ControllerBackend.Viiper, Emulation = EmulatedController.DualSense },
+            new ControllerSettings { Revision = 14, ExclusiveControl = true, Backend = ControllerBackend.Automatic },
             new ControllerSettings { Revision = 0, OpenShortcut = ControllerOpenShortcut.ViewMenu },
             new ControllerSettings { OverlayShortcut = new() { Enabled = true, Key = 0x4A, Modifiers = OverlayShortcutModifiers.Control | OverlayShortcutModifiers.Alt } },
         };
@@ -62,6 +64,9 @@ public sealed class ControllerControlSessionTests
     }
 
     [TestMethod]
+    [DataRow("""{"exclusiveControl":true,"revision":0,"openShortcut":"guide","holdDpadToScroll":false,"preferredController":"invalid"}""")]
+    [DataRow("""{"exclusiveControl":true,"revision":0,"openShortcut":"guide","holdDpadToScroll":false,"backend":"unknown"}""")]
+    [DataRow("""{"exclusiveControl":true,"revision":0,"openShortcut":"guide","holdDpadToScroll":false,"emulation":"dualSense"}""")]
     [DataRow("{}")]
     [DataRow("null")]
     [DataRow("{\"exclusiveControl\":true,\"revision\":0,\"openShortcut\":\"guide\",\"holdDpadToScroll\":false,\"f1ShortcutEnabled\":\"false\"}")]

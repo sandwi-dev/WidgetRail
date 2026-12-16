@@ -45,6 +45,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Batched frames retain event times and cannot refresh stale FPS", EventTimestamps),
     ("Trace options and failures preserve continuous collection and accurate errors", SessionContract),
     ("On-demand native sampling is cached and warms again after idle", NativeSampling),
+    ("Stalled window discovery cannot block hardware reads or pile up", WindowSamplingScenarios.Stall),
+    ("Window failures drop stale FPS targets and recover on demand", WindowSamplingScenarios.Recovery),
+    ("Cancellation and teardown bound abandoned window work", WindowSamplingScenarios.Teardown),
 };
 var failures = 0;
 foreach (var test in tests)

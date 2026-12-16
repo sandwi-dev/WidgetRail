@@ -21,8 +21,10 @@ internal sealed partial class OverlayShellPage
         {
             if(!PinnedInputActive&&!PinnedInteractionRequested)pinManagementInteractionRequested=false;
             ManagePinsButton.Visibility=PinnedAdjustmentActive?Visibility.Collapsed:Visibility.Visible;
-            FavoriteMenuButton.Visibility = PinnedAdjustmentActive || PinnedInputActive || RadialOpen ? Visibility.Collapsed : Visibility.Visible;
-            FavoriteMenuButton.IsEnabled = visible && !retired && !HostChoiceActive && !LocalInstallActive && !SystemFilePickerOpen && !IsMediaFullscreen;
+            // Collapsing this command for the wheel changes the available rail
+            // width and can rebuild every item container at a different size.
+            FavoriteMenuButton.Visibility = PinnedAdjustmentActive || PinnedInputActive ? Visibility.Collapsed : Visibility.Visible;
+            FavoriteMenuButton.IsEnabled = visible && !retired && !RadialOpen && !HostChoiceActive && !LocalInstallActive && !SystemFilePickerOpen && !IsMediaFullscreen;
             var canReturn=!retired&&visible&&(PinnedInteractionRequested||returnPointerPending);
             ReturnFromPinButton.Visibility=canReturn&&!PinnedAdjustmentActive?Visibility.Visible:Visibility.Collapsed;
             ReturnFromPinButton.IsEnabled=canReturn;

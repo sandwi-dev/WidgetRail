@@ -7,8 +7,6 @@
 namespace widgetrail::isolation {
 namespace {
 
-constexpr GamepadState kNeutralState{};
-
 [[nodiscard]] bool HasIdentityBytes(
     const std::array<std::uint8_t, 32>& value) noexcept {
     return std::ranges::any_of(value, [](const std::uint8_t part) {
@@ -376,7 +374,7 @@ CommandResult ControllerIsolationCore::ApplyAwaitingNeutral(
 
 bool ControllerIsolationCore::SubmitNeutral() noexcept {
     if (targetRetired_) return false;
-    return output_.Submit(kNeutralState);
+    return output_.SubmitNeutral();
 }
 
 void ControllerIsolationCore::RetireOwnedTarget() noexcept {

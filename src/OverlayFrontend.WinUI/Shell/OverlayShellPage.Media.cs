@@ -31,8 +31,7 @@ internal sealed partial class OverlayShellPage
     private void InitializeMediaOwner()
     {
         if (owner is null || mediaOwner is not null || retired) return;
-        notificationCenter = new(options.SettingsRoot);
-        browserOwner = new(owner.Session, MediaParking, options.SettingsRoot, notificationCenter)
+        browserOwner = new(owner.Session, MediaParking, options.SettingsRoot, EnsureNotificationCenter())
         { OpenExternal = OpenBrowserExternalAsync, Choose = ShowBrowserChoiceAsync, ChooseFiles = ShowBrowserFilePickerAsync,
             RequestPermission = RequestWebSessionPermissionAsync,
             ChooseWebCaptureSource = ChooseWebCaptureSourceAsync,

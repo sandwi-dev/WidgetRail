@@ -8,8 +8,6 @@ internal sealed partial class BrowserOwner
     internal NotificationCenter NotificationCenter { get; }
     internal NotificationInbox Notifications => NotificationCenter.Inbox;
     internal NotificationPreferences NotificationPreferences => NotificationCenter.Preferences;
-    internal event Action<NotificationEntry, bool>? NotificationBannerRequested
-    { add => NotificationCenter.BannerRequested += value; remove => NotificationCenter.BannerRequested -= value; }
     private void ReceiveNotification(BrowserSurface source, NativeWebNotification notification)
     {
         if (retired) { notification.Release(); return; }

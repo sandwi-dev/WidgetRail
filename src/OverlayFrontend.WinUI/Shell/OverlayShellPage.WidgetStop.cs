@@ -64,7 +64,7 @@ internal sealed partial class OverlayShellPage
         previewRenderer = null;
         activeWidget = descriptor.Id;
         publication = 0;
-        Tray.SelectedItem = catalogItems.FirstOrDefault(item => item.Id == descriptor.Id);
+        Tray.SelectedItem = RailRepresentative(descriptor.Id);
         preferences = preferences with { LastWidget = descriptor.Id, ReopenWidget = true };
         UpdateSurfaceHints(new() { PreferredWidth = 520, PreferredHeight = 180 });
         ShowRecovery($"{descriptor.Name}\nWidget stopped. Reload to start it again.", canRetry: true, stopped: true);

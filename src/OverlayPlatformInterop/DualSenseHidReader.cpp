@@ -34,7 +34,7 @@ std::uint64_t Timestamp() noexcept {
 } // namespace
 
 SelectedControllerDiscoveryStatus DiscoverDualSenseController(std::uint64_t token,
-    DualSenseDevice& selected, const SelectedControllerEnrollment* expected, bool requireLiveInput) noexcept {
+    DualSenseDevice& selected, const SelectedControllerEnrollment* expected, bool requireLiveInput, const ControllerKey* preferred) noexcept {
     selected = {};
     try {
         GUID guid{}; HidD_GetHidGuid(&guid);
@@ -70,6 +70,7 @@ SelectedControllerDiscoveryStatus DiscoverDualSenseController(std::uint64_t toke
             device.reportBytes = caps.InputReportByteLength;
             device.transport = caps.InputReportByteLength == 64 ? DualSenseTransport::Usb : DualSenseTransport::Bluetooth;
             if (!BuildNativeHidDescriptor(device.path, token, attributes.VendorID, attributes.ProductID, device.descriptor) ||
+                (preferred && *preferred != device.descriptor.enrollment.normalizedPnpPathDigest) ||
                 (expected && !SameStableControllerIdentity(*expected, device.descriptor.enrollment))) continue;
             if (selected.descriptor.valid() &&
                 device.descriptor.deviceInstanceId.view() >= selected.descriptor.deviceInstanceId.view()) continue;

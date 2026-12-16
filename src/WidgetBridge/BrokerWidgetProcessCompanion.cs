@@ -33,12 +33,15 @@ internal sealed class BrokerWidgetProcessCompanion :
         Func<WidgetNotificationCommand, CancellationToken, ValueTask<WidgetNotificationReceipt>>? notifications = null,
         Func<WidgetActivity, CancellationToken, ValueTask<WidgetActivityReceipt>>? activity = null,
         string? webSessionWidgetId = null,
-        WidgetSummaryExchange? summaries = null, bool publishesSummary = false)
+        WidgetSummaryExchange? summaries = null, bool publishesSummary = false,
+        Func<ControllerMappingCommand, CancellationToken, ValueTask<ControllerMappingSnapshot>>? controllerMapping = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         var identity = new BrokerWidgetIdentity(packageId, publisherId, instanceId);
         _hostEffects = new DeferredHostEffectCoordinator(hostEffectSink);
         _isolated = context.IsolationPolicy == WidgetWorkerIsolationPolicy.RequireAppContainer;
+        if (controllerMapping is not null && !_isolated)
+            throw new InvalidOperationException("Controller profile management requires the verified sandboxed mapper.");
         if (marketplace is not null && !_isolated)
             throw new InvalidOperationException("Catalogue management requires the verified sandboxed catalogue worker.");
         if (_isolated && string.IsNullOrWhiteSpace(context.AppContainerSid))
@@ -49,6 +52,7 @@ internal sealed class BrokerWidgetProcessCompanion :
             PlatformCapabilities.PrivateStateV1, PlatformCapabilities.WidgetPermissionsV1, PlatformCapabilities.WidgetPinningV1 };
         if (publishesSummary && !declaredCapabilities.Contains(PlatformCapabilities.WidgetSummaryPublishV1))
             intrinsic.Add(PlatformCapabilities.WidgetSummaryServiceV1);
+        if (controllerMapping is not null) intrinsic.Add(PlatformCapabilities.ControllerProfilesV1);
         if (marketplace is not null) intrinsic.Add(PlatformCapabilities.WidgetMarketplaceV1);
         if (_webSessions is not null) intrinsic.Add(PlatformCapabilities.WebSessionsV1);
         var pipeName = $"wrail-broker-{Environment.ProcessId}-{Guid.NewGuid():N}";
@@ -67,7 +71,7 @@ internal sealed class BrokerWidgetProcessCompanion :
                 diagnosticSink: diagnosticSink,
                 contextualHostEffectSink: _hostEffects.Register,
                 actionExecutionAdmission: _hostEffects.Admit,
-                marketplace: marketplace, notifications: notifications, activity: activity,
+                controllerMapping: controllerMapping, marketplace: marketplace, notifications: notifications, activity: activity,
                 webSessions: _webSessions is null ? null : _webSessions.ExecuteAsync, webSessionOwner: _webSessions, summaries: summaries);
         }
         catch

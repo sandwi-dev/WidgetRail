@@ -21,6 +21,12 @@ internal static class ControllerControlScenarios
             }
             var ready = new ControllerControlStatus(ControllerControlState.Off, true, true, true);
             control.Report(ready);
+            await store.UpdateAsync(p => p with { Controllers = p.Controllers with { Backend = ControllerBackend.Viiper } });
+            Check(!(await control.SetAsync(true, default)).Accepted, "An explicit VIIPER request must never switch to ViGEm.");
+            await store.UpdateAsync(p => p with { Controllers = p.Controllers with { Backend = ControllerBackend.ViGEmBus } });
+            control.Report(ready with { ViGEmBusReady = false, ViiperReady = true, ViiperSupported = true });
+            Check(!(await control.SetAsync(true, default)).Accepted, "Explicit ViGEm requires ViGEm.");
+            control.Report(ready);
             await store.UpdateAsync(current => current with
             { Controllers = current.Controllers with { OpenShortcut = ControllerOpenShortcut.ViewMenu, HoldDpadToScroll = true } });
             var enabled = await control.SetAsync(true, default);
@@ -34,6 +40,13 @@ internal static class ControllerControlScenarios
             using var wire = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(saved, BridgeJson.Options));
             Check(wire.RootElement.GetProperty("openShortcut").GetString() == "viewMenu",
                 "Native shortcut exchange must use the declared enum wire values.");
+            var sony = saved with { Backend = ControllerBackend.Viiper, Emulation = EmulatedController.DualSense };
+            var reply = BridgeControllerControl.ForInputPump(sony with { ReplaySaveShortcut = OverlayShortcutSettings.ReplayDefault });
+            var payload = BridgeJson.ToElement(reply);
+            Check(BridgeJson.FromElement<ControllerSettings>(payload) == sony &&
+                payload.GetProperty("backend").GetString() == "viiper" &&
+                payload.GetProperty("emulation").GetString() == "dualSense" &&
+                !payload.TryGetProperty("replaySaveShortcut", out _), "Pump receives output selection without other keyboard registrations.");
             clock.Advance(6);
             Check(control.Status == ControllerControlStatus.Unavailable && !(await control.SetAsync(true, default)).Accepted,
                 "Stale native readiness must refuse enable.");

@@ -18,6 +18,7 @@ internal enum BrokerCapabilityDomain
     Performance,
     Permissions,
     Marketplace,
+    ControllerProfiles,
     Notifications,
     Activity,
     Summaries,
@@ -38,6 +39,7 @@ internal static class BrokerCapabilityDomains
             WidgetRail.WidgetProtocol.WidgetSummaryScope.Provider(capabilityId) is not null) return BrokerCapabilityDomain.Summaries;
         if (capabilityId == PlatformCapabilities.WidgetNotificationsV1) return BrokerCapabilityDomain.Notifications;
         if (capabilityId == PlatformCapabilities.WidgetPermissionsV1) return BrokerCapabilityDomain.Permissions;
+        if (capabilityId == PlatformCapabilities.ControllerProfilesV1) return BrokerCapabilityDomain.ControllerProfiles;
         if (capabilityId == PlatformCapabilities.WidgetMarketplaceV1) return BrokerCapabilityDomain.Marketplace;
         if (capabilityId is PlatformCapabilities.PerformanceReadV1 or PlatformCapabilities.PerformanceFpsControlV1)
             return BrokerCapabilityDomain.Performance;

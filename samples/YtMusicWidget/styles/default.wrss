@@ -101,3 +101,5 @@
   0% { offset-y: 28px; opacity: .78; exit-opacity: 0; }
   100% { opacity: 1; exit-opacity: 0; }
 }
+
+.playback-rail-progress { min-height: 2px; color: #ffffff; background: rgba(0, 0, 0, .72); corner-radius: 1px; }

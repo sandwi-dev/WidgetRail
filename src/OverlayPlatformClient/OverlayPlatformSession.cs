@@ -63,15 +63,41 @@ public sealed class OverlayPlatformSession : IDisposable
     /// return false so the owner can report the native state without tearing down
     /// ordinary input. Other ABI errors throw; this method never retries.
     /// </summary>
-    public bool SetExclusiveControl(bool enabled) => Invoke(h =>
+    public bool SetExclusiveControl(bool enabled) =>
+        SetExclusiveControl(enabled ? PlatformControllerOutput.ViGEmXbox360 : PlatformControllerOutput.Off);
+
+    public string? SelectedControllerKey => Invoke<string?>(h =>
     {
-        var status = native.SetExclusiveControl(h, Flag(enabled));
+        Span<byte> key = stackalloc byte[32];
+        return native.TryGetSelectedControllerKey(h, key) ? Convert.ToHexString(key) : null;
+    });
+
+    public bool SetExclusiveControl(PlatformControllerOutput output, string? preferredKey = null) => Invoke(h =>
+    {
+        if (!Enum.IsDefined(output)) throw new ArgumentOutOfRangeException(nameof(output));
+        if (preferredKey is not null && (preferredKey.Length != 64 || !preferredKey.All(Uri.IsHexDigit) ||
+            preferredKey.All(c => c == '0') || output == PlatformControllerOutput.Off))
+            throw new ArgumentException("Invalid preferred controller.", nameof(preferredKey));
+        var status = preferredKey is null && output is (PlatformControllerOutput.Off or PlatformControllerOutput.ViGEmXbox360)
+            ? native.SetExclusiveControl(h, (uint)output)
+            : native.SetExclusiveControlOutput(h, output, preferredKey is null ? default : Convert.FromHexString(preferredKey));
         if (status == PlatformStatus.ControllerIsolationUnavailable) return false;
         Check(status, "SetExclusiveControl");
         return true;
     });
 
+    public bool SetGameplayMap(ReadOnlyMemory<ushort> outputs) => Invoke(h =>
+    {
+        if (outputs.Length is not (0 or 16)) throw new ArgumentException("Expected 16 controller outputs or an empty reset.", nameof(outputs));
+        var status = native.SetGameplayMap(h, outputs.Span);
+        if (status == PlatformStatus.ControllerIsolationUnavailable) return false;
+        Check(status, "SetGameplayMap");
+        return true;
+    });
+
     public void PrepareVisible() => Invoke(h => Check(native.PrepareVisible(h), "PrepareVisible"));
+    public void SetControllerSuspended(bool suspended) => Invoke(h =>
+        Check(native.SetControllerSuspended(h, Flag(suspended)), "SetControllerSuspended"));
     public void SetWindowState(bool visible, bool focused) => Invoke(h =>
         Check(native.SetWindowState(h, Flag(visible), Flag(focused)), "SetWindowState"));
     public void PrimeController(bool foregroundConfirmed, ulong nowMilliseconds) => Invoke(h =>

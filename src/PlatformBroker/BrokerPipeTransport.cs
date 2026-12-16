@@ -110,7 +110,8 @@ public sealed class BrokerPipeServer : IAsyncDisposable
         Func<WidgetRail.WidgetProtocol.WidgetActivity, CancellationToken, ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>>? activity = null,
         Func<WidgetRail.WidgetProtocol.WebSessionCommand, CancellationToken, ValueTask<WidgetRail.WidgetProtocol.WebSessionReply>>? webSessions = null,
         WebSessionRegistry.Owner? webSessionOwner = null,
-        WidgetSummaryExchange? summaries = null)
+        WidgetSummaryExchange? summaries = null,
+        Func<WidgetRail.WidgetProtocol.ControllerMappingCommand, CancellationToken, ValueTask<WidgetRail.WidgetProtocol.ControllerMappingSnapshot>>? controllerMapping = null)
     {
         BrokerPipeNames.Validate(pipeName);
         BrokerPipeNames.ValidateAppContainerSid(isolatedClientAppContainerSid);
@@ -138,7 +139,7 @@ public sealed class BrokerPipeServer : IAsyncDisposable
         {
             _broker = new PlatformCapabilityBroker(
                 _identity, _declaredCapabilities, consentStore, backend,
-                _hostGrantedCapabilities, AppLibrarySavedIdIssuer.Shared, artworkSession, marketplace, notifications, activity, webSessions, webSessionOwner, summaries);
+                _hostGrantedCapabilities, AppLibrarySavedIdIssuer.Shared, artworkSession, marketplace, notifications, activity, webSessions, webSessionOwner, summaries, controllerMapping);
         }
         catch
         {

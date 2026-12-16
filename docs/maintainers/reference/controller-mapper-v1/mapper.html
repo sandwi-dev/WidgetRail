@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Controller mapper · WidgetRail concept</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f6f8fa;background:radial-gradient(ellipse at 21% 0%,#263638,transparent 60%),#0b1014;font:19px/1.35 "Segoe UI Variable","Segoe UI",sans-serif;display:grid;place-items:center;min-height:100vh;--mint:#a1f3d6;--low:#b0bdbc;--edge:#ffffff22;--bg:#192427}
+main{width:1220px;height:702px;display:flex;flex-direction:column;overflow:hidden;border-radius:23px;background:#121a1e;box-shadow:inset 0 0 0 1px #ffffff1a,0 26px 75px #0006;position:absolute;transform:scale(var(--scale,1))}
+header,footer,.flex,.action{display:flex;align-items:center;gap:14px}
+header{height:98px;padding:0 34px;border-bottom:1px solid var(--edge)}
+h1,h2,h3,p{margin:0}h1{font-size:32px;letter-spacing:-.7px;font-weight:630}h2{font-size:26px;font-weight:600;letter-spacing:-.3px}h3{font-size:21px;font-weight:600}
+small,.low{color:var(--low);font-size:17px}.push{margin-left:auto}
+button{cursor:pointer;font:inherit;font-weight:550;border:1px solid #ffffff30;border-radius:11px;background:#ffffff09;color:inherit;min-height:48px;padding:0 18px;display:flex;align-items:center;justify-content:center;gap:11px}
+button:hover{background:#ffffff16}button:disabled{opacity:.47;cursor:default}button:focus-visible,button.focused{outline:3px solid var(--mint);outline-offset:2px}
+.primary{background:var(--mint);color:#092821;border-color:transparent}.primary:hover{background:#bff7e5}.primary:focus-visible{outline:#fff solid 3px}
+section{display:grid;grid-template-columns:53% 47%;flex:1;min-height:0}
+article{position:relative;background:radial-gradient(ellipse at 50% 44%,#2a4344 0%,#19282c 56%,#162125 83%);display:flex;flex-direction:column;align-items:center;padding:28px 20px 20px;overflow:hidden}
+#device{align-self:flex-start;margin-left:14px;font-size:18px;display:flex;gap:11px;align-items:center;color:#dde9e7;font-weight:540}
+#device:before{content:"";width:9px;height:9px;background:#80eac2;border-radius:50%}
+#pad{width:575px;height:345px;overflow:visible;margin-top:13px}
+#caption{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:9px;min-height:44px;font-size:24px;font-weight:600}
+aside{padding:24px 29px 0;min-height:0;display:flex;flex-direction:column;gap:12px;position:relative;border-left:1px solid #ffffff12}
+#list{min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#536266 transparent;padding:6px 10px 16px 6px;display:flex;flex-direction:column;gap:7px}
+.row,.cols{display:grid;grid-template-columns:1fr 40px 1.08fr 17px;gap:9px;align-items:center;justify-items:start}
+.cols{margin:0 16px 0 6px;padding:0 17px;color:var(--low);font-size:17px;font-weight:550}
+.row{width:100%;text-align:left;min-height:57px;padding:0 16px;background:#ffffff06;border-color:transparent;font-size:19px;border-radius:10px}
+.row.active{background:#23433e;outline:3px solid var(--mint);outline-offset:1px}.row.active:focus-visible{outline-offset:1px}
+.row.changed .out,.accent{color:var(--mint)}
+.symbol{font-weight:650;font-size:16px;display:inline-flex;align-items:center;justify-content:center;border:2px solid currentColor;width:29px;height:29px;border-radius:50%;line-height:1;flex-shrink:0}
+.wide{width:40px;height:24px;border-radius:7px;font-size:14px}
+svg.icon{width:23px;height:23px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+footer{padding:0 34px;height:91px;border-top:1px solid var(--edge);gap:22px}.action{font-size:17px;font-weight:550;gap:10px}
+footer .symbol{width:25px;height:25px;font-size:15px}.bare{border-color:transparent;background:none;padding:0 6px}
+hr{border:0;border-top:1px solid var(--edge);width:100%;margin:6px 0}
+.hot{cursor:pointer}.hot text,.hot .key~circle,.hot path{pointer-events:none}.hot .halo{pointer-events:none}.row:not(.changed):not(.active) .out{color:#b4c2c3}.hot:hover .key{stroke:white;stroke-width:3}
+.hot .halo{opacity:0;transition:opacity .14s}.source .halo,.dest .halo{opacity:1}.source .halo{stroke:#9bf9d8;fill:#93f4d324}.dest .halo{stroke:#ffd292;stroke-dasharray:5 4;fill:#ffd29212}
+.dest rect.key{stroke:#ffd292;stroke-width:3}.source .key{stroke:#abffe3;stroke-width:3;fill:#256352}.source text{fill:white}
+#picker{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:3;background:#050b10ae;backdrop-filter:blur(5px)}#picker[hidden]{display:none}
+.box{width:684px;padding:28px;background:#1b272b;border:1px solid #ffffff38;border-radius:18px;box-shadow:0 20px 60px #0007;display:grid;gap:19px}
+.box p{color:#c8d4d4;font-size:18px}.box .row{background:#ffffff07}
+.choices{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.choices button{flex-direction:column;gap:6px;min-height:78px!important;min-height:58px;padding:0 7px;font-size:18px}
+.box div.changes{overflow:auto;max-height:300px;display:grid;gap:7px}#actions{justify-content:flex-end}.choices button:nth-child(-n+4) .symbol{width:40px;height:40px;font-size:21px}.choices .current{border-color:var(--mint);background:#a1f3d617}
+#hint{position:absolute;bottom:18px;font-size:15px;text-align:center;color:#b2c1c1}
+@media(max-height:580px),(max-width:740px){#hint{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+<header><h1>Controller mapper</h1><button class="push" id="profile" aria-label="Choose profile"></button><button id="test"></button></header>
+<section><article><div id="device">Xbox controller</div>
+<svg viewBox="0 0 600 360" id="pad" aria-label="Interactive example controller">
+<defs>
+<linearGradient id="case" x2=".16" y2="1"><stop stop-color="#627177"/><stop offset=".11" stop-color="#48555d"/><stop offset=".7" stop-color="#27333a"/><stop offset="1" stop-color="#1c232b"/></linearGradient>
+<linearGradient id="edge" x2="0" y2="1"><stop stop-color="#adc0c4"/><stop offset=".3" stop-color="#65767a"/><stop offset="1" stop-color="#445159"/></linearGradient>
+<linearGradient id="key" x2="0" y2="1"><stop stop-color="#3b474e"/><stop offset=".38" stop-color="#283137"/><stop offset="1" stop-color="#161d23"/></linearGradient>
+<radialGradient id="stick"><stop stop-color="#263037"/><stop offset=".72" stop-color="#2c353b"/><stop offset=".87" stop-color="#435058"/><stop offset="1" stop-color="#222d32"/></radialGradient>
+<filter id="blur" x="-40%" y="-70%" width="180%" height="240%"><feGaussianBlur stdDeviation="14"/></filter>
+<path id="body" d="M 88,80 Q108,41 160,42 L218,49 Q300,60 382,49 L440,42 Q492,41 512,80 C545,140 581,294 552,321 C519,355 486,307 448,258 Q435,241 416,241 L184,241 Q165,241 152,258 C114,307 81,355 48,321 C19,294 55,140 88,80Z"/>
+</defs>
+<use href="#body" transform="translate(0,13)" fill="#040a0e" opacity=".75" filter="url(#blur)"/>
+<g id="shoulders"></g>
+<use href="#body" transform="translate(0,6)" fill="#0e151a" stroke="#111b1e" stroke-width="4"/>
+<use href="#body" fill="url(#case)" stroke="url(#edge)" stroke-width="2"/>
+<g fill="none" stroke="#0e171e" stroke-opacity=".56" stroke-width="2"><path d="M 61 155 Q 90 215 173 244 M 539 155 Q510 215 427 244"/></g>
+<g fill="#121a20" stroke="#69747a"><circle cx="300" cy="93" r="24"/><circle cx="256" cy="144" r="13"/><circle cx="344" cy="144" r="13"/></g>
+<g stroke="#d8e4e6" stroke-width="1.8" fill="none"><path d="M338 140h12m-12 4h12m-12 4h12 M255 142h7v6h-7z M252 146h-2v-7h8v1"/></g>
+<g fill="#e7f9fa"><path d="M286 99V87h9v12zm10 0V87h8v12zm9 0V87h9v12z" opacity=".8"/><circle cx="300" cy="169" r="2.5"/></g>
+<g id="controls"></g>
+</svg><div id="caption"></div></article>
+<aside><div class="flex" style="padding:0 10px 2px 8px"><h2>Buttons</h2><span id="count" class="push low"></span></div>
+<div class="cols"><span>On controller</span><span></span><span>In game</span></div>
+<div id="list"></div></aside></section>
+<footer><span id="select" class="action"></span><button class="action bare" id="reset"></button><span class="push low" id="status" role="status"></span><button class="primary" id="review">Review changes</button></footer>
+<div id="picker" hidden role="dialog" aria-modal="true" aria-labelledby="title"></div>
+</main>
+<div id="hint">Interactive concept &nbsp; · &nbsp; Click a control or use ↑ ↓ and Enter &nbsp; · &nbsp; Esc goes back &nbsp; · &nbsp; Changes stay in this tab</div>
+<script>
+const $=s=>document.getElementById(s),icons={arrow:'M4 12h16m-6-6 6 6-6 6',right:'M9 6l6 6-6 6',down:'M6 9l6 6 6-6',test:'M5 7Q12 5 19 7Q21 8 22 18Q22 21 19 19L16 16H8L5 19Q2 21 2 18Q3 8 5 7ZM6 11h4M8 9v4M15 12h.2m2-2h.2',close:'M6 6l12 12M18 6 6 18',games:'M4 6h16v12H4zM8 9v6m-3-3h6m4 0h.2m2.8-2h.2'}
+const ico=i=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[i]+'"/></svg>'
+const keys=['A','B','X','Y','LB','RB','LS','RS','↑','↓','←','→'],names=['A','B','X','Y','LB','RB','Left stick click','Right stick click','D-pad up','D-pad down','D-pad left','D-pad right'],colors=['#91e6ae','#ff9888','#87caff','#ffdb81']
+const label=k=>names[keys.indexOf(k)]||'Disabled', badge=k=>'<span class="symbol '+(k.length>1?'wide':'')+'" style="color:'+(colors[keys.indexOf(k)]||'#d5e0e2')+'">'+k+'</span>'
+const base=()=>Object.fromEntries(keys.map(k=>[k,k]))
+let profiles={'Avowed':base(),'Default':base()},game='Avowed',draft={...base(),B:'RS',RS:'B'},selected='B',test=false,ret=null
+const desc=k=>['Button','Button','Button','Button','Left bumper','Right bumper','Left stick click','Right stick click','D-pad up','D-pad down','D-pad left','D-pad right'][keys.indexOf(k)]||'Disabled'
+const token=k=>k?badge(k)+desc(k):'Disabled'
+const changed=()=>keys.filter(k=>draft[k]!==profiles[game][k])
+function add(k,x,y,shape,r=28,id='controls'){
+ $(id).insertAdjacentHTML('beforeend','<g class="hot" data-key="'+k+'" transform="translate('+x+' '+y+')"><title>'+label(k)+'</title><circle class="halo" r="'+r+'" stroke-width="3"/>'+shape+'</g>')}
+for(let i=0;i<2;i++){
+add(keys[i+4],i?445:155,36,'<rect class="key" x="-57" y="-20" width="114" height="39" fill="url(#key)" stroke="#728188" rx="15"/><text y="1" text-anchor="middle" fill="#d2dcdc" font-weight="600" font-size="16">'+keys[i+4]+'</text>',0,'shoulders')
+add(keys[i+6],i?374:151,i?194:126,'<circle r="48" fill="#121b20" stroke="#626e73" stroke-width="2"/><circle cy="3" r="37" fill="#0a1116"/><circle class="key" r="36" fill="url(#stick)" stroke="#626e74" stroke-width="1.5"/><circle r="27" fill="none" stroke="#1b232b" stroke-width="2" stroke-dasharray="1 3"/>',53)}
+for(const [i,[x,y]] of [[451,164],[491,124],[411,124],[451,84]].entries())add(keys[i],x,y,'<circle r="22.5" cy="2" stroke="#58666b" fill="#10171d"/><circle r="20" class="key" fill="url(#key)" stroke="#10191e"/><text y="7" fill="'+colors[i]+'" font-size="22" font-weight="700" text-anchor="middle">'+keys[i]+'</text>',26)
+$('controls').insertAdjacentHTML('beforeend','<circle cx="225" cy="195" r="47" fill="#172127" stroke="#657278"/><circle cx="225" cy="195" r="25" fill="#283137"/>')
+for(const [i,[x,y,a]] of [[225,169,0],[225,221,180],[199,195,-90],[251,195,90]].entries())add(keys[i+8],x,y,'<g transform="rotate('+a+')"><rect x="-13" y="-14" width="26" height="32" rx="4" class="key" fill="url(#key)" stroke="#13191e"/><path d="M-5 1L0 -4L5 1" fill="none" stroke="#b5c1c7" stroke-width="2"/></g>',19)
+function highlight(k){
+ selected=k
+ $('count').textContent=(keys.indexOf(k)+1)+' of 12'
+ for(let b of document.querySelectorAll('.hot')){let id=b.dataset.key;b.classList.toggle('source',id===k);b.classList.toggle('dest',id===draft[k]&&k!==id)}
+ for(let b of $('list').children)b.classList.toggle('active',b.dataset.key===k)
+ $('caption').innerHTML='<span class="flex accent">'+token(k)+'</span>'+ico('arrow')+'<span class="flex" style="color:'+(k===draft[k]?'inherit':'#ffd292')+'">'+token(draft[k])+'</span>'
+}
+function focusKey(k){let el=[...$('list').children].find(x=>x.dataset.key===k);el.focus({preventScroll:true});el.scrollIntoView({block:'nearest'});highlight(k)}
+function row(k){return '<span class="flex">'+token(k)+'</span><span class="low">'+ico('arrow')+'</span><span class="flex out">'+token(draft[k])+'</span><span class="low">'+ico('right')+'</span>'}
+function render(){
+ $('profile').innerHTML=game+ico('down')
+ $('test').style.display=test?'none':'flex';$('test').innerHTML=ico('test')+'Test layout'
+ $('profile').disabled=test
+ $('list').innerHTML=keys.map(k=>'<button class="row '+(draft[k]!==k?'changed':'')+'" data-key="'+k+'" aria-label="'+label(k)+' sends '+label(draft[k])+'">'+row(k)+'</button>').join('')
+ for(const b of $('list').children){let k=b.dataset.key;b.onfocus=()=>highlight(k);b.onclick=()=>act(k)}
+ $('select').innerHTML=badge('A')+(test?'Try button':'Change')
+ $('reset').innerHTML=badge('X')+'Reset'
+ $('reset').disabled=draft[selected]===selected||test
+ $('count').innerText=(keys.indexOf(selected)+1)+' of 12'
+ $('status').textContent=test?'Simulation only':changed().length?changed().length+' unsaved changes':'No unsaved changes'
+ $('review').textContent=test?'Finish test':'Review changes'
+ $('review').disabled=!test&&!changed().length
+ highlight(selected)
+}
+function closeBox(){ $('picker').hidden=true;$('picker').innerHTML='';if(ret?.isConnected)ret.focus({preventScroll:true});else focusKey(selected)}
+function box(title,body,actions){
+ if($('picker').hidden)ret=document.activeElement
+ $('picker').hidden=false
+ $('picker').innerHTML='<div class="box"><h2 id="title">'+title+'</h2>'+body+'<div class="flex" id="actions"></div></div>'
+ for(let [name,fn,primary] of actions){let btn=document.createElement('button');btn.textContent=name;btn.onclick=fn;btn.className=primary?'primary':'';$('actions').append(btn)}
+ $('picker').querySelector('button')?.focus()
+}
+function commit(){render();closeBox();focusKey(selected)}
+function act(k){
+ focusKey(k)
+ if(test){$('status').textContent=label(k)+' sends '+label(draft[k]);return}
+ box('Choose what '+label(k)+' sends','<div class="choices">'+keys.map(n=>'<button aria-label="'+label(n)+'" class="'+(draft[k]===n?'current':'')+'" data-out="'+n+'">'+badge(n)+(n.length===1&&keys.indexOf(n)<4?'':desc(n))+'</button>').join('')+'</div>',[['Disable button',()=>choose(k,'')],['Cancel',closeBox]])
+ for(let b of $('picker').querySelectorAll('[data-out]'))b.onclick=()=>choose(k,b.dataset.out)
+ $('picker').querySelector('.current')?.focus()
+}
+function choose(k,n){
+ if(draft[k]===n)return closeBox()
+ let other=keys.filter(x=>draft[x]===n&&x!==k)
+ const assign=()=>{draft[k]=n;commit()}
+ if(!n||!other.length)return assign()
+ let a=other[0], swap=()=>{draft[a]=draft[k];assign()}
+ box(other.length===1?'Swap or use both?':'Use the same output?',''+(other.length===1?'<h3>Swap</h3><div class="flex">'+badge(k)+ico('arrow')+label(n)+'<span class="push"></span>'+badge(a)+ico('arrow')+label(draft[k])+'</div>':'')+'<h3>Use both</h3><p>'+[k,...other].map(label).join(' and ')+' will each send '+label(n)+'.</p>',[...(other.length===1?[['Swap',swap,true]]:[]),['Use both',assign],['Cancel',closeBox]])
+}
+$('profile').onclick=()=>box('Profile','<p>Changes stay in this demonstration.</p>',Object.keys(profiles).map(p=>[p,()=>{if(p===game)return closeBox();let go=()=>{game=p;draft={...profiles[p]};selected='A';commit()};if(changed().length)box('Discard unsaved changes?','',[['Keep editing',()=>{closeBox();focusKey(selected)}],['Discard',go]]);else go()},p===game]).concat([['Cancel',closeBox]]))
+$('reset').onclick=()=>{const other=draft[selected];if(other&&draft[other]===selected)draft[other]=other;draft[selected]=selected;render();focusKey(selected)}
+$('test').onclick=()=>{test=!test;render();focusKey(selected);if(test)$('status').textContent='Select a button to simulate a press'}
+$('review').onclick=()=>{if(test)return $('test').click()
+box('Review changes for '+game,'<div class="changes">'+changed().map(k=>'<div class="row"><span class="flex">'+token(k)+'</span>'+ico('arrow')+'<span class="flex">'+token(draft[k])+'</span></div>').join('')+'</div><p>WidgetRail controls stay the same.</p>',[['Save layout',()=>{profiles[game]={...draft};commit();$('status').textContent='Saved in this demo'},true],['Keep editing',()=>{closeBox();focusKey(selected)}]])}
+$('picker').onclick=e=>{if(e.target===$('picker'))closeBox()}
+$('pad').onclick=e=>{let k=e.target.closest('.hot')?.dataset.key;if(k)act(k)}
+$('list').addEventListener('focusin',()=>{$('reset').disabled=draft[selected]===selected||test})
+document.addEventListener('keydown',e=>{
+ let opened=!$('picker').hidden,b=document.activeElement,key=e.key
+ if(key==='Escape'){if(opened)closeBox();else if(test)$('test').click();else focusKey(selected);return}
+ if(!opened&&key.toLowerCase()==='x'&&b.closest('#list'))return $('reset').click()
+ if(!opened&&key==='Enter'&&e.ctrlKey){e.preventDefault();return $('review').click()}
+ if(opened){let ar=[...$('picker').querySelectorAll('button')],i=ar.indexOf(b),n=ar.filter(x=>x.hasAttribute('data-out')).length,dir={ArrowDown:i<n?Math.min(4,ar.length-1-i):1,ArrowUp:i<n?-4:-1,ArrowLeft:-1,ArrowRight:1,Tab:e.shiftKey?-1:1}[key];if(dir){e.preventDefault();ar[(i+dir+ar.length)%ar.length].focus()}return}
+ if(!key.startsWith('Arrow'))return
+ e.preventDefault()
+ if(b.closest('#list')){let i=keys.indexOf(selected);if(key==='ArrowDown'){if(i===11)$('review').disabled?$('test').focus():$('review').focus();else focusKey(keys[i+1])}else if(key==='ArrowUp')i?focusKey(keys[i-1]):$(test?'review':'test').focus();else if(key==='ArrowRight'&&!$('review').disabled)$('review').focus();else if(key==='ArrowLeft')$('profile').disabled?$('review').focus():$('profile').focus()}
+ else if(key==='ArrowUp'||key==='ArrowDown')focusKey(selected)
+ else{let opt=[...b.parentElement.querySelectorAll('button:enabled')];opt[(opt.indexOf(b)+(key==='ArrowLeft'?-1:1)+opt.length)%opt.length]?.focus()}
+})
+function size(){document.documentElement.style.setProperty('--scale',Math.min((innerWidth-30)/1220,(innerHeight-78)/702,1.32))}
+window.onresize=size;size();render();focusKey(selected)
+</script>
+</html>

@@ -1,0 +1,80 @@
+// Driver-free peer for the native output tests. No USB import or TCP listener.
+package main
+
+import (
+	"context"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"github.com/Alia5/VIIPER/usbip"
+	"golang.org/x/sys/windows"
+)
+
+func run(x *exchange, event, feedback windows.Handle) int {
+	if x.Version != 1 || (x.Kind != 2 && x.Kind != 3) || x.Read != 0 || x.Write != 0 || feedback == 0 {
+		return 2
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p, err := newPad(ctx, x)
+	if err != nil {
+		return 3
+	}
+	p.feedbackSignal = func() { _ = windows.SetEvent(feedback) }
+	mode := os.Getenv("WRAIL_TEST_USB_READER")
+	if mode == "cancel" {
+		windows.WaitForSingleObject(event, 5000)
+		return 0
+	}
+	p.HandleTransfer(ctx, p.endpoint, usbip.DirIn, nil)
+	x.Port = x.Kind
+	if mode == "mismatch" {
+		x.Port = 3
+	}
+	atomic.StoreUint32(&x.Ready, 1)
+	if mode == "stalled" {
+		time.Sleep(5 * time.Second)
+		return 4
+	}
+	for {
+		if code, err := windows.WaitForSingleObject(event, 5000); err != nil || code != windows.WAIT_OBJECT_0 {
+			return 5
+		}
+		if atomic.LoadUint32(&x.Stop) != 0 {
+			return 0
+		}
+		if mode == "exit" {
+			return 6
+		}
+		for atomic.LoadUint32(&x.Read) != atomic.LoadUint32(&x.Write) {
+			prior := atomic.LoadUint32(&x.Read)
+			data := p.HandleTransfer(ctx, p.endpoint, usbip.DirIn, nil)
+			// Every group has a fresh neutral and 50 press/release pairs.
+			step := prior % 101
+			if len(data) < 9 || atomic.LoadUint32(&x.Read) != prior+1 {
+				return 7
+			}
+			down := data[3]&0x10 != 0
+			if x.Kind == 3 {
+				down = data[8]&0x20 != 0
+			}
+			if down != (step%2 == 1) {
+				return 8
+			}
+			if mode == "stall-after-neutral" && prior == 0 {
+				time.Sleep(5 * time.Second)
+				return 9
+			}
+			if step > 0 && step%2 == 0 {
+				if x.Kind == 2 {
+					p.HandleTransfer(ctx, 1, usbip.DirOut, []byte{0, 8, 0, 51, 102, 0, 0, 0})
+				} else {
+					out := make([]byte, 48)
+					out[0], out[1], out[3], out[4] = 2, 3, 102, 51
+					p.HandleTransfer(ctx, 3, usbip.DirOut, out)
+				}
+			}
+		}
+	}
+}

@@ -78,6 +78,17 @@ bool ViGEmOutputAdapter::Open() noexcept {
     return true;
 }
 
+bool ViGEmOutputAdapter::RevalidateOwnedTarget() noexcept {
+    ControllerDeviceNodeIdentity current;
+    if (!targetOwned() || status_ != ViGEmAdapterStatus::Ready) return false;
+    if (!api_.IdentifyTarget(target_, current) || !current.valid() ||
+        current.view() != ownedDeviceInstance_.view()) {
+        status_ = ViGEmAdapterStatus::TargetIdentityUnavailable;
+        return false;
+    }
+    return Submit(kNeutralState);
+}
+
 bool ViGEmOutputAdapter::TakeLatestFeedback(
     ControllerRumbleState& state) noexcept {
     const auto sequence = feedbackSequence_.load(std::memory_order_acquire);
@@ -101,6 +112,7 @@ void ViGEmOutputAdapter::Feedback(
             (static_cast<std::uint16_t>(smallMotor) << 8),
         std::memory_order_relaxed);
     self->feedbackSequence_.fetch_add(1, std::memory_order_release);
+    self->feedbackSignal_.Notify();
 }
 
 bool ViGEmOutputAdapter::Submit(const GamepadState& state) noexcept {

@@ -116,11 +116,11 @@ internal sealed class NativeArtworkDemand : IDisposable
         observe(LoadAsync(request, pixels, fit, naturalSize));
     }
 
-    internal static ArtworkPixelSize TargetPixels(FrameworkElement target)
+    internal static ArtworkPixelSize TargetPixels(FrameworkElement target, double paintScale = 1)
     {
         var width = target.ActualWidth;
         var height = target.ActualHeight;
-        var envelope = 1d;
+        var envelope = paintScale;
         for (DependencyObject? parent = target; parent is not null; parent = PresentationLayers.LogicalParent(parent))
         {
             if (parent is PresentationPortal or Media.MediaPresentationStage) continue; // Placement already represents the logical ancestors' zoom.

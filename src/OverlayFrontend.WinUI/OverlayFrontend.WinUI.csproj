@@ -104,7 +104,12 @@
     <ProjectReference Include="..\RemoteMediaTransport\RemoteMediaTransport.csproj" />
     <Content Include="$(OverlayPlatformInteropPath)"
              Condition="Exists('$(OverlayPlatformInteropPath)')"
-             Link="OverlayPlatformInterop.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+             Link="OverlayPlatformInterop.dll" CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="IfDifferent" />
+    <!-- The opt-in platform build checks the matching local helper hash.
+         Never publish this experimental dependency. -->
+    <Content Include="$([System.IO.Path]::GetDirectoryName('$(OverlayPlatformInteropPath)'))\WidgetRail.Viiper.exe"
+             Condition="'$(EnableWidgetValidation)' == 'true' and '$(ViiperValidation)' == 'true'"
+             Link="WidgetRail.Viiper.exe" CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="Never" />
     <Content Include="$(WindowPreviewNativePath)"
              Condition="Exists('$(WindowPreviewNativePath)')"
              Link="WinUiWindowPreviewNative.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -4,6 +4,8 @@ public sealed record BridgeFilePickerPrompt(string RequestId, string WidgetId, s
 {
     public string? CommitLabel { get; init; }
     public bool IsWindowChoice { get; init; }
+    public bool IsButtonChoice { get; init; }
+    public WidgetRail.WidgetProtocol.ControllerButtonPrompt? ButtonPrompt { get; init; }
 }
 public sealed record BridgeFilePickerTake(BridgeFilePickerPrompt? Prompt);
 public sealed record BridgeFilePickerReference(string RequestId);
@@ -12,4 +14,6 @@ public sealed record BridgeFilePickerCurrent(bool Current);
 public sealed record BridgeFilePickerCompletion(string RequestId, IReadOnlyList<string> Paths)
 {
     public string? WindowMatch { get; init; }
+    public WidgetRail.WidgetProtocol.ControllerButton? Button { get; init; }
+    public WidgetRail.WidgetProtocol.ControllerButton? Output { get; init; }
 }

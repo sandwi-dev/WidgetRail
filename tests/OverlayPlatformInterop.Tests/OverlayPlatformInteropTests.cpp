@@ -461,9 +461,18 @@ int main(int argc, char** argv) {
           "the focused executable imports the built public DLL ABI");
     Check(GetProcAddress(importedModule, "WidgetRailOverlayPlatformControllerPrerequisites") != nullptr &&
           GetProcAddress(importedModule, "WidgetRailOverlayPlatformControllerControlState") != nullptr &&
+          GetProcAddress(importedModule, "WidgetRailOverlayPlatformSetControllerSuspended") != nullptr &&
+          GetProcAddress(importedModule, "WidgetRailOverlayPlatformSelectedControllerKey") != nullptr &&
+          GetProcAddress(importedModule, "WidgetRailOverlayPlatformSetExclusiveControlOutput") != nullptr &&
           GetProcAddress(importedModule, "WidgetRailOverlayPlatformSetExclusiveControl") != nullptr,
           "controller settings operations are exported by the production DLL");
+    Check(GetProcAddress(importedModule, "WidgetRailOverlayPlatformSetGameplayMap") &&
+          WidgetRailOverlayPlatformSetGameplayMap(nullptr, nullptr, 0) == WidgetRailOverlayPlatformStatus::InvalidArgument,
+          "gameplay mapping requires a valid owner");
+    Check(WidgetRailOverlayPlatformSetControllerSuspended(nullptr, 1) == WidgetRailOverlayPlatformStatus::InvalidArgument,
+          "power notifications reject invalid controller owners");
     Check(WidgetRailOverlayPlatformControllerControlState(nullptr) == 0 &&
+          WidgetRailOverlayPlatformSetExclusiveControlOutput(nullptr, 3) == WidgetRailOverlayPlatformStatus::InvalidArgument &&
           WidgetRailOverlayPlatformSetExclusiveControl(nullptr, 1) == WidgetRailOverlayPlatformStatus::InvalidArgument,
           "controller settings reject missing owner without driver mutation");
     std::uint16_t nativeButtons = 0xFFFF;
@@ -664,6 +673,12 @@ int main(int argc, char** argv) {
     Check(WidgetRailOverlayPlatformInitialize(handle) ==
               WidgetRailOverlayPlatformStatus::Ok,
           "native initialization remains usable with GameInput or its existing fallback");
+    std::uint16_t invalidMap[16]{};
+    Check(WidgetRailOverlayPlatformSetGameplayMap(handle, nullptr, 16) == WidgetRailOverlayPlatformStatus::InvalidArgument &&
+          WidgetRailOverlayPlatformSetGameplayMap(handle, invalidMap, 15) == WidgetRailOverlayPlatformStatus::InvalidArgument &&
+          WidgetRailOverlayPlatformSetGameplayMap(handle, invalidMap, 16) == WidgetRailOverlayPlatformStatus::InvalidArgument &&
+          WidgetRailOverlayPlatformSetGameplayMap(handle, nullptr, 0) == WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable,
+          "malformed and inactive profile submissions are rejected");
     Check(callbackProbe.diagnosticSignals.load(std::memory_order_acquire) > 0,
           "the imported DLL invokes the registered diagnostic callback");
 

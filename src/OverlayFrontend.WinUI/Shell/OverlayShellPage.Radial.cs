@@ -30,6 +30,8 @@ internal sealed partial class OverlayShellPage
             if (RadialOpen && radialView.IsLoaded && radialSelection is { } selected)
                 args.TrySetNewFocusedElement(radialView.ContextAnchor(selected));
         };
+        radialView.PreparedIconFor = item => statusTiles.FirstOrDefault(tile =>
+            tile.IsLoaded && ReferenceEquals(tile.Descriptor, item))?.CatalogIcon;
         radialView.StatusFor = StatusFor;
         radialView.FavoriteInvoked = direction => _ = InvokeFavoriteAsync(direction, displayedFavorites[(int)direction],
             WidgetRail.WidgetSdk.ControllerInputOrigin.AccessibilityAutomation);
@@ -106,7 +108,8 @@ internal sealed partial class OverlayShellPage
         }
         radialView.Visibility = showing ? Visibility.Visible : Visibility.Collapsed;
         radialView.IsHitTestVisible = !PinnedAdjustmentActive;
-        RailControls.Opacity = showing ? 0 : 1;
+        // Keep the dock painted, including its live tiles. Only input ownership
+        // moves to the wheel, so returning never unculls a cold row of icons.
         RailControls.IsHitTestVisible = !showing && !PinnedAdjustmentActive;
         Tray.IsEnabled = !showing && !IsMediaFullscreen;
         UpdateRailOverflow();
@@ -115,6 +118,7 @@ internal sealed partial class OverlayShellPage
 
         if (showing && !radialShowing)
             DispatcherQueue.TryEnqueue(() => { if (RadialOpen) { radialView.Open(WidgetMotionOptions.From(Appearance, systemUi.AnimationsEnabled)); if (!PinnedAdjustmentActive) radialView.FocusSelected(); } });
+        if (radialShowing != showing) QueueWidgetStatusRefresh();
         radialShowing = showing;
         RefreshPinManagementCommands();
         RefreshFavoriteProgress();

@@ -12,6 +12,54 @@ using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 using WidgetRail.WidgetStyling;
 
+if (args is ["--measure-settings-navigation"])
+{
+    // Measure from the widget action through the first usable page snapshot.
+    // This deliberately excludes worker IPC, native realization and animation.
+    foreach (var delay in new[] { 0, 120 })
+    {
+        var cold = new List<double>();
+        var warm = new List<double>();
+        var reads = 0;
+        for (var iteration = -1; iteration < 12; iteration++)
+        {
+            using var temp = new TemporaryDirectory();
+            var service = new NavigationLatencyDiagnostics(delay);
+            var widget = new SettingsWidget(Store(temp.Path), diagnostics: service);
+            await widget.InitializeAsync(default);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            await widget.SetLifecycleStateAsync(WidgetLifecycleState.Visible, default);
+            await Action(widget, "open.about");
+            while (Nodes(Snapshot(widget).Root).Any(n => n.Id == "settings.loading.indicator"))
+            {
+                if (timer.ElapsedMilliseconds > 3000) throw new TimeoutException("About did not render");
+                await Task.Delay(1);
+            }
+            Assert.Equal(SettingsPage.About, widget.CurrentPage);
+            if (iteration >= 0) cold.Add(timer.Elapsed.TotalMilliseconds);
+            await widget.InitializationTask;
+            await Action(widget, "back");
+            for (var nav = 0; nav < 3; nav++)
+            {
+                timer.Restart();
+                await Action(widget, "open.appearance");
+                Assert.True(Nodes(Snapshot(widget).Root).Any(node => node.Id == "appearance.acrylic-effects"), "Appearance missing");
+                if (iteration >= 0) warm.Add(timer.Elapsed.TotalMilliseconds);
+                await Action(widget, "back");
+            }
+            await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default);
+            if (iteration >= 0) reads += service.DisplayReads;
+        }
+        static string Summary(List<double> samples)
+        {
+            samples.Sort();
+            return $"n={samples.Count} p50={samples[samples.Count/2]:F2}ms p95={samples[(int)Math.Ceiling(samples.Count * 0.95)-1]:F2}ms";
+        }
+        Console.WriteLine($"Injected read delay={delay}ms, cold About {Summary(cold)}, warm Appearance {Summary(warm)}, display requests={reads}");
+    }
+    return 0;
+}
+
 if (args is ["--export-renderer-fixture", var rendererFixturePath])
 {
     await ExportRendererFixture(rendererFixturePath);
@@ -83,11 +131,16 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Settings toast replaces feedback expires and retires without taking focus", SettingsToastScenarios.ExpiryAndReplacement),
     ("Controllers page separates input behavior and prerequisite status", ControllerSettingsScenarios.LayoutAndGates),
     ("Host features hide unsupported controller behaviors and reject stale actions", ControllerSettingsScenarios.HostFeatures),
+    ("Controller output respects compatibility and defers a running change", ControllerSettingsScenarios.OutputSelection),
     ("Controller actions gate enable preserve disable and retry recovery", ControllerSettingsScenarios.ActionsAndRecovery),
     ("Keyboard shortcut editing remains host-owned and reloads the committed choice", ControllerSettingsScenarios.F1ShortcutPreference),
     ("Root keeps widget permissions inside Installed Widgets", RootCategories),
     ("Home secondary actions follow the destination cards without stealing focus", HeaderActions),
+    ("Repeated selection stays available for the next value and rechecks external writes", ReselectCurrentAnimation),
+    ("Delayed page status cannot delay Back or replace a newer display", LatePageStatus),
     ("Initialization publishes loading before slow dependencies complete", LoadingBeforeReady),
+    ("Slow notification polling leaves navigation responsive", NavigationDuringNotification),
+    ("Display context is reused during navigation and revalidated on writes", NavigationDisplayReads),
     ("Allow all grants only one widget's displayed declarations atomically", AllowAllPermissions),
     ("Settings cannot be disabled through its UI or saved preferences", SettingsCannotBeDisabled),
     ("Settings intents open exact installed and bundled widget pages without changing consent", SettingsIntents),
@@ -323,6 +376,75 @@ static async Task HeaderActions()
     await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default);
 }
 
+static async Task NavigationDuringNotification()
+{
+    using var temp = new TemporaryDirectory();
+    var service = new DelayedPackagePoll();
+    var widget = new SettingsWidget(Store(temp.Path), diagnostics: service);
+    await Activate(widget);
+    try
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        var pending = widget.ReadPackageNotificationAsync(stop.Token);
+        await service.Entered.Task.WaitAsync(stop.Token);
+        await Action(widget, "open.about").AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(SettingsPage.About, widget.CurrentPage);
+        await Action(widget, "back").AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(SettingsPage.Root, widget.CurrentPage);
+        service.Release.TrySetResult();
+        await pending;
+    }
+    finally
+    {
+        service.Release.TrySetResult();
+        await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default);
+    }
+}
+
+static async Task LatePageStatus()
+{
+    using var temp = new TemporaryDirectory();
+    var provider = new PausedDisplay();
+    var widget = new SettingsWidget(Store(temp.Path), diagnostics: provider);
+    await Activate(widget);
+    try
+    {
+        await Action(widget, "open.appearance");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        var pending = widget.RefreshPageStatusAsync(stop.Token);
+        await provider.Entered.Task.WaitAsync(stop.Token);
+        await Action(widget, "back").AsTask().WaitAsync(TimeSpan.FromMilliseconds(500));
+        await Action(widget, "open.appearance");
+        await widget.RefreshPageStatusAsync(stop.Token);
+        provider.Resume.TrySetResult();
+        await pending;
+        Assert.Contains("Current display", Text(Snapshot(widget).Root, "settings.display").Text!);
+    }
+    finally
+    {
+        provider.Resume.TrySetResult();
+        await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default);
+    }
+}
+
+static async Task NavigationDisplayReads()
+{
+    using var temp = new TemporaryDirectory();
+    var service = new NavigationLatencyDiagnostics(0);
+    var widget = new SettingsWidget(Store(temp.Path), diagnostics: service);
+    await Activate(widget);
+    foreach (var page in new[] { "open.overlay", "open.appearance", "open.accessibility", "open.appearance" })
+    {
+        await Action(widget, page);
+        await Action(widget, "back");
+    }
+    Assert.Equal(1, service.DisplayReads);
+    await Action(widget, "open.appearance");
+    await Action(widget, "interface.increase");
+    Assert.Equal(2, service.DisplayReads);
+    await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default);
+}
+
 static async Task LoadingBeforeReady()
 {
     using var temp = new TemporaryDirectory();
@@ -341,6 +463,13 @@ static async Task LoadingBeforeReady()
     await Action(widget, "application.quit");
     await Action(widget, "application.restart");
     Assert.SequenceEqual([false], service.Requests);
+    await Action(widget, "open.about");
+    Assert.True(Nodes(Snapshot(widget).Root).Any(node => node.Id == "about.version"), "Static page waited for diagnostics");
+    await Action(widget, "open.app-updates");
+    Assert.Equal(SettingsPage.AppUpdates, widget.CurrentPage);
+    await Action(widget, "back");
+    await Action(widget, "back");
+    Assert.Equal(SettingsPage.Root, widget.CurrentPage);
     await Action(widget, "open.appearance");
     var section = Snapshot(widget);
     Assert.True(Nodes(section.Root).Any(node => node.Id == "settings.loading.indicator"), "Unready section needs a local loading state.");
@@ -720,6 +849,27 @@ static async Task AcrylicPreference()
     await Action(widget, "acrylic-effects.toggle");
     Assert.Equal(true, (await Store(temp.Path).LoadAsync()).Appearance.AcrylicEffects);
     await WidgetTestHost.DestroyAsync(widget);
+}
+
+static async Task ReselectCurrentAnimation()
+{
+    using var temp = new TemporaryDirectory();
+    var widget = Create(temp.Path);
+    await Activate(widget);
+    try
+    {
+        await Action(widget, "open.appearance");
+        await Action(widget, "focus-animation.settle");
+        Assert.True(!Nodes(Snapshot(widget).Root).Any(n => n.Id == "settings.toast"),
+            "Selecting the active option must not publish a redundant save");
+        await Action(widget, "focus-animation.none");
+        var store = Store(temp.Path);
+        Assert.Equal(WidgetFocusAnimation.None, (await store.LoadAsync()).Appearance.FocusAnimation);
+        await store.UpdateAsync(current => current with { Appearance = current.Appearance with { FocusAnimation = WidgetFocusAnimation.Fade } });
+        await Action(widget, "focus-animation.none");
+        Assert.Equal(WidgetFocusAnimation.None, (await store.LoadAsync()).Appearance.FocusAnimation);
+    }
+    finally { await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default); }
 }
 
 static async Task AnimationPreferences()
@@ -1108,17 +1258,24 @@ static async Task InvalidSettingsRecovery()
 static async Task BusyFeedback()
 {
     using var temp = new TemporaryDirectory();
-    var widget = Create(temp.Path);
+    var clock = new ManualTimerTimeProvider();
+    var widget = new SettingsWidget(Store(temp.Path), diagnostics: new SizingDiagnostics(), timeProvider: clock);
     await Activate(widget);
     await Action(widget, "open.accessibility");
     var lockPath = Path.Combine(temp.Path, ".platform-settings.lock");
     await using var heldLock = new FileStream(
         lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    widget.Invalidated += (_, _) => saving.TrySetResult();
     var save = widget.OnActionAsync(new WidgetActionEvent("motion.choose.reduced", "motion.preference")).AsTask();
     await Task.Delay(20);
     var busy = Snapshot(widget);
     Assert.Contains("Saving", Text(busy.Root, "settings.toast.message").Text!);
     Assert.Equal(true, Nodes(busy.Root).Single(node => node.Id == "motion.preference").IsBusy);
+    Assert.True(!saving.Task.IsCompleted, "Quick writes should not flash an intermediate disabled page.");
+    clock.Advance(TimeSpan.FromMilliseconds(150));
+    await saving.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    Assert.True(!save.IsCompleted, "A slow save must publish busy feedback while waiting for the file.");
     await heldLock.DisposeAsync();
     await save;
     var complete = Snapshot(widget);
@@ -3749,6 +3906,55 @@ file sealed class SlowIntentInspection : IPlatformDiagnosticsService
         Entered.TrySetResult();
         await Release.Task.WaitAsync(cancellationToken);
         return new(id, "Slow target", false, "no_local_data", null);
+    }
+}
+
+file sealed class DelayedPackagePoll : IPlatformDiagnosticsService
+{
+    public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public ValueTask<PlatformDiagnosticsSnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(PlatformDiagnosticsSnapshot.Unavailable());
+    public async ValueTask<PlatformWidgetPackageNotification> TakeWidgetPackageNotificationAsync(CancellationToken cancellationToken = default)
+    {
+        Entered.TrySetResult();
+        await Release.Task.WaitAsync(cancellationToken);
+        return PlatformWidgetPackageNotification.Empty;
+    }
+}
+
+file sealed class PausedDisplay : IPlatformDiagnosticsService
+{
+    private int reads;
+    public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public async ValueTask<OverlayDisplayContext> GetOverlayDisplayAsync(CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.Increment(ref reads) == 2)
+        {
+            Entered.TrySetResult();
+            await Resume.Task.WaitAsync(cancellationToken);
+            return new("old", "Old display");
+        }
+        return new("current", "Current display");
+    }
+    public ValueTask<PlatformDiagnosticsSnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(PlatformDiagnosticsSnapshot.Unavailable());
+}
+
+file sealed class NavigationLatencyDiagnostics(int delay) : IPlatformDiagnosticsService
+{
+    public int DisplayReads;
+    public async ValueTask<OverlayDisplayContext> GetOverlayDisplayAsync(CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref DisplayReads);
+        await Task.Delay(delay, cancellationToken);
+        return new("test-monitor", "Test monitor");
+    }
+    public async ValueTask<PlatformDiagnosticsSnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        await Task.Delay(delay, cancellationToken);
+        return PlatformDiagnosticsSnapshot.Unavailable();
     }
 }
 

@@ -123,8 +123,15 @@ public sealed record ControllerControlStatus(
     bool ViGEmBusReady,
     bool InputReady)
 {
-    public bool CanEnable => HidHideReady && ViGEmBusReady && InputReady &&
-        State != ControllerControlState.RecoveryRequired;
+    // Local Settings exchange only. The support bundle explicitly omits device keys.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SelectedController { get; init; }
+    public bool ViiperSupported { get; init; }
+    public bool ViiperReady { get; init; }
+    public bool UsingViiper { get; init; }
+    public bool UsingDualSense { get; init; }
+    public bool CanEnable => HidHideReady && (ViGEmBusReady || ViiperReady) && InputReady &&
+        State is not (ControllerControlState.Unavailable or ControllerControlState.RecoveryRequired);
     public static ControllerControlStatus Unavailable { get; } =
         new(ControllerControlState.Unavailable, false, false, false);
 }

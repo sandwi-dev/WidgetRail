@@ -70,6 +70,14 @@ internal sealed partial class OverlayShellPage
                 new(ControllerPrompt.B, "Open radial", ControllerButton.B, Required: true)]);
             shellContext = "widget-stopped";
         }
+        // The old picker closes on press. Until release opens the next
+        // picker or cancels, retain the guide without offering stale actions.
+        else if (trayMenu is null && !interactive && !RadialOpen && SwitchingDockGroups)
+        {
+            WaitForGuideLayout(null);
+            trayGuide.Present("group-switch", contextualReady: false, [], []);
+            return;
+        }
         else if (trayMenu is not null || interactive && RecoveryVisible)
         {
             shell = ControllerGuideModel.WithHost(ControllerGuideModel.ResolveShellHints(interactive, RecoveryVisible,
@@ -94,6 +102,8 @@ internal sealed partial class OverlayShellPage
                 : (ControllerGuideHint[])[.. hints, new(ControllerPrompt.B, "Return to overlay", ControllerButton.B)];
             shellContext = (popup, popup.Child.IsBrowsing, popup.Child.HasDialog);
         }
+        var dockOwner = shell is null && !interactive && !RadialOpen ? FocusedTrayWidget() : null;
+        trayGuide.DockTitle = dockOwner is null ? null : dock.FolderFor(dockOwner.Id)?.Name ?? dockOwner.Name;
         if (shell is not null)
         {
             WaitForGuideLayout(null);
@@ -107,6 +117,12 @@ internal sealed partial class OverlayShellPage
             ? ControllerGuideModel.WithHost(RadialGuideHints()) : ControllerGuideModel.TrayHints(false, HasPendingNotifications);
         if (!interactive && !RadialOpen)
             host = host.Select(hint => hint.Button == ControllerButton.B ? hint with { Label = "Open radial" } : hint).ToArray();
+        if (!interactive && !RadialOpen && FocusedTrayWidget() is { } focused && dock.FolderFor(focused.Id) is { } group)
+        {
+            var grouped = host.Select(h => h.Button == ControllerButton.A ? h with { Label = "Open group" } : h).ToArray();
+            trayGuide.Present(("folder", group.Name), true, [], grouped);
+            return;
+        }
         var committed = !retired && visible && !switching && activeWidget == requestedWidget && surface is not null &&
             activeWidget is { } id && retainedSurfaces.TryGetValue(id, out var retained) &&
             ReferenceEquals(retained.Presenter, surface) && retained.PresentedLifecycle == DesiredLifecycle;

@@ -9,6 +9,16 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class FileBrowserDialog
 {
+    internal async Task ChooseFileForValidationAsync(string target)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (!IsLoaded || page is null || reading is not null) await Task.Delay(20, timeout.Token);
+        Go(target);
+        while (selectedPath != target || reading is not null) await Task.Delay(20, timeout.Token);
+        await CommitAsync();
+        if (!Result.SequenceEqual([target])) throw new InvalidOperationException("Fixture file selection failed.");
+    }
+
     internal async Task ChooseFolderForValidationAsync(string target)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));

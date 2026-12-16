@@ -380,6 +380,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Shared overlay diagnostics rotate with bounded retained generations", SharedOverlayDiagnosticsRotate),
     ("Worker request diagnostics are bounded developer-only records", WorkerRequestDiagnosticsAreBounded),
     ("Current worker validator diagnostics persist and correlate across the Bridge", WorkerValidatorDiagnosticsPersistAndCorrelate),
+    ("Controller mapping target crosses the presentation pipe and rejects stale identity", ControllerMappingExchange),
+    ("Controller profile foreground activation, stale ticket, manual override and restart", ControllerProfileScenarios.ForegroundSelection),
     ("Controller settings gate persistence freshness and recovery", ControllerControlScenarios.GatingAndPersistence),
     ("Diagnostics projection is bounded sanitized and read only", BridgeDiagnosticsScenarios.ProjectionIsBoundedSanitizedAndReadOnly),
     ("Catalog diagnostics identify bounded isolated widget failures", BridgeDiagnosticsScenarios.CatalogRejectionsAreBoundedAndActionable),
@@ -1832,6 +1834,29 @@ static Task UnsafeStylePathIsRejected()
     Assert.True(exception.Message.Contains("package-relative", StringComparison.Ordinal),
         "Expected the catalog boundary diagnostic.");
     return Task.CompletedTask;
+}
+
+static async Task ControllerMappingExchange()
+{
+    using var temp = new TemporaryDirectory("wrail-mapping-exchange");
+    using var fixture = TemporaryCatalog.Create();
+    var pipe = "wrail-mapping-" + Guid.NewGuid().ToString("N");
+    await using var server = new WidgetBridgeServer(pipe, BridgeCatalog.Load(fixture.Path), 64 * 1024,
+        appearance: null, consentStore: null, platformBackend: null, catalogMonitor: null, residencyBudget: null,
+        capabilityDiagnosticSink: null, settingsStore: new PlatformSettingsStore(new(temp.Path)));
+    var serving = server.RunAsync(TimeSpan.FromSeconds(5));
+    await using (var session = await WidgetPresentationSession.ConnectAsync(pipe,
+        new WidgetPresentationSessionOptions { MaximumMessageBytes = 64 * 1024, ExclusiveControllerControl = true }))
+    {
+        var target = new BridgeMappingTarget(Guid.NewGuid(), new string('A', 64), "Game", null, false);
+        var empty = new BridgeMappingSelection(null, null, Guid.Empty);
+        Assert.Equal(empty, await session.ExchangeMappingTargetAsync(target, default));
+        await Assert.ThrowsAsync<WidgetPresentationSessionException>(() =>
+            session.ExchangeMappingTargetAsync(target with { Ticket = null }, default));
+        Assert.Equal(empty, await session.ExchangeMappingTargetAsync(new(null, null, null, null, true), default));
+        Assert.Equal(0, server.RunningWorkerCount);
+    }
+    await serving.WaitAsync(TimeSpan.FromSeconds(5));
 }
 
 static async Task EnumerationIsLazy()

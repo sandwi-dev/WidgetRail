@@ -34,7 +34,9 @@ internal static class FullTrustHostServicesTests
             await client.SendActionAsync(new("notify", "notify"));
             await client.SetLifecycleStateAsync(WidgetLifecycleState.Background);
             var delivered = await notification.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            _ = await activity.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var reported = await activity.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (reported.Icon is not { ProgressTimestamp: not null, Root.Children.Count: 2 } icon || !icon.IsValid())
+                throw new InvalidOperationException("Authenticated activity lost its bounded decorative presentation.");
             if (delivered.Notification?.Title != "Background fixture") throw new InvalidOperationException("Full-trust notification did not cross its authenticated broker.");
             await client.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
             await Probe("probe", "allowed");
@@ -80,6 +82,9 @@ internal static class FullTrustHostServicesTests
                     await HostServices.Notifications.ShowAsync(new("background", "Background fixture")
                     { Retention = WidgetNotificationRetention.BannerOnly }, context.CancellationToken);
                     await HostServices.Activity.SetAsync("player", new(LocalAudio: true), context.CancellationToken);
+                    await HostServices.Rail.SetIconAsync(UI.Grid("rail", [GridTrack.Star(), GridTrack.Pixel(4)], [GridTrack.Star()],
+                        UI.Image("https://example.org/art", "cover", "Cover"), UI.Progress(3, 10, "time", "Elapsed").InGrid(1)),
+                        "Playback", context.CancellationToken, advanceProgressInSeconds: true);
                     await HostServices.Activity.SetAsync("recorder", new(Recording: true), context.CancellationToken);
                     await HostServices.Activity.ClearAsync("player", context.CancellationToken);
                 }, WidgetOperationLifetime.Widget);

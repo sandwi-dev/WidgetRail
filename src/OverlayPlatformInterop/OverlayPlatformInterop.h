@@ -26,6 +26,8 @@ enum class WidgetRailOverlayPlatformEventKind : std::uint32_t {
     LegacyGuidePollingChanged = 2,
     VisibilityChanged = 3,
     FocusChanged = 4,
+    ExclusiveControlActivated = 5,
+    ExclusiveControlPaused = 6,
 };
 
 enum class WidgetRailOverlayPlatformGuideSource : std::uint32_t {
@@ -183,12 +185,30 @@ WRAIL_OVERLAY_PLATFORM_API WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFOR
 WidgetRailOverlayPlatformPollViewMenuShortcut(WidgetRailOverlayPlatformHandle* handle,
     std::uint32_t* pressed, std::uint32_t* consumed) noexcept;
 
-// Read-only readiness: bit 0 HidHide, bit 1 ViGEmBus, bit 2 GameInput/Guide.
+// Read-only readiness: bit 0 HidHide, 1 ViGEmBus, 2 GameInput/Guide,
+// 3 VIIPER transport ready, 4 VIIPER validation build.
 WRAIL_OVERLAY_PLATFORM_API std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL
 WidgetRailOverlayPlatformControllerPrerequisites() noexcept;
 
 WRAIL_OVERLAY_PLATFORM_API WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
 WidgetRailOverlayPlatformSetExclusiveControl(WidgetRailOverlayPlatformHandle* handle, std::uint32_t enabled) noexcept;
+
+// 0 off, 1 ViGEm Xbox 360, 2 VIIPER Xbox 360, 3 VIIPER DualSense.
+// The existing boolean entry point always requests ViGEmBus.
+WRAIL_OVERLAY_PLATFORM_API WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformSetExclusiveControlOutput(WidgetRailOverlayPlatformHandle* handle,
+    std::uint32_t output, const std::uint8_t* preferredKey = nullptr, std::uint32_t length = 0) noexcept;
+
+// 16 physical bit positions, each holding one output bit or disabled.
+// Reserved controls must be identity. A null, zero-length map resets to default.
+WRAIL_OVERLAY_PLATFORM_API WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformSetGameplayMap(WidgetRailOverlayPlatformHandle* handle,
+    const std::uint16_t* outputs, std::uint32_t count) noexcept;
+
+// 32-byte path digest of an active reader only. Never returns a device path.
+WRAIL_OVERLAY_PLATFORM_API std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformSelectedControllerKey(const WidgetRailOverlayPlatformHandle* handle,
+    std::uint8_t* key, std::uint32_t length) noexcept;
 
 // 0 unavailable, 1 off, 2 starting, 3 active, 4 waiting, 5 recovery required,
 // 6 setup failed with owned hiding restored and ordinary input selected.
@@ -218,6 +238,10 @@ WidgetRailOverlayPlatformHasGameInput(const WidgetRailOverlayPlatformHandle* han
 WRAIL_OVERLAY_PLATFORM_API std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL
 WidgetRailOverlayPlatformRequiresLegacyGuidePolling(
     const WidgetRailOverlayPlatformHandle* handle) noexcept;
+
+WRAIL_OVERLAY_PLATFORM_API WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformSetControllerSuspended(
+    WidgetRailOverlayPlatformHandle* handle, std::uint32_t suspended) noexcept;
 
 WRAIL_OVERLAY_PLATFORM_API WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
 WidgetRailOverlayPlatformSetWindowState(

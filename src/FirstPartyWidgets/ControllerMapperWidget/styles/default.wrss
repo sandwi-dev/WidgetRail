@@ -1,0 +1,37 @@
+.mapper { padding: 22px 26px; gap: 16px; color: var(--text); background: transparent; }
+.mapper-title { font-size: 28px; font-weight: 600; max-lines: 1; }
+.mapper-muted { color: var(--text-muted); font-size: 15px; max-lines: 2; }
+.map-inline { gap: 12px; align: center; }
+.map-grow { flex-grow: 1; min-height: 0; min-width: 0; }
+.map-warning { background: alpha(var(--warning), .08); border-color: alpha(var(--warning), .45); border-width: 1px; corner-radius: 12px; padding: 10px 14px; }
+.map-warning-icon { width: 24px; height: 24px; color: var(--warning); }
+.map-warning-copy { gap: 2px; }
+.map-profile { max-width: 260px; }
+.map-editor { direction: row; align: stretch; gap: 8px; }
+.map-diagram { width: 494px; min-height: 0; }
+.map-base { background: var(--surface-raised); corner-radius: 16px; }
+.map-controller { width: 440px; height: 264px; }
+.map-highlight { background: alpha(var(--accent), .24); border-color: var(--focus); border-width: 3px; corner-radius: 50px; }
+.map-column-body { flex-grow: 1; min-width: 0; gap: 8px; padding: 0 0 0 14px; min-height: 0; }
+.map-caption { justify: center; gap: 15px; }
+.map-arrow { width: 21px; height: 21px; color: var(--text-muted); }
+.map-column { flex-grow: 1; min-width: 0; }
+.map-bumper { width: 44px; height: 28px; }
+.map-symbol { width: 28px; height: 28px; }
+.map-trailing { width: 17px; height: 17px; color: var(--text-muted); }
+.map-key-name { font-size: 17px; font-weight: 600; max-lines: 1; }
+.map-list { flex-grow: 1; min-height: 0; gap: 8px; }
+.map-legend { padding: 0 18px; gap: 32px; }
+.map-row { min-height: 56px; padding: 10px 14px; gap: 12px; corner-radius: 10px; align: center; background: var(--surface-raised); }
+.map-current, .map-pending { border-color: var(--accent); border-width: 1px; }
+.map-row:focused { background: var(--surface-raised); border-color: var(--accent); outline-color: var(--focus); }
+.map-footer { min-height: 48px; }
+.map-options { gap: 10px; }
+.map-confirm { width: 560px; height: 260px; padding: 22px; gap: 14px; }
+.map-conflict { width: 580px; height: 280px; padding: 22px; gap: 14px; }
+.map-choice-name { font-size: 15px; font-weight: 600; max-lines: 2; }
+.map-choice { padding: 8px; gap: 4px; min-height: 72px; justify: center; align: center; }
+.map-picker { width: 730px; height: 414px; padding: 22px; gap: 14px; }
+.map-dialog { width: 630px; height: 430px; padding: 22px; gap: 14px; }
+.map-primary { border-width: 2px; border-color: var(--accent); background: var(--surface-raised); color: var(--text); }
+.mapper-danger { color: var(--danger, #ed908f); }

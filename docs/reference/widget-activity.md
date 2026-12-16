@@ -91,12 +91,43 @@ clear activity; late publications or exit events from older runs cannot revive o
 clear the replacement's state. Nothing is persisted as ongoing activity across
 application restart.
 
-## Extension contract
+## Live rail icons
 
-Activity is separate from notification content and rendering. Add future semantic
-activities through an explicitly compatible, versioned capability contract;
-current `widget.activity.v1` accepts only local audio, remote playback and
-recording. Do not silently send new fields to an older host. The shared host
-status model chooses density and priority, so adding a source does not require
-separate rail and radial implementations. Custom colors, labels and priorities
-are intentionally outside widget authority.
+A running widget can publish one passive visual. Use existing SDK elements
+and WRSS classes. Keep the installed icon meaningful on its own. A hidden
+rail, an unavailable image, high contrast, a group or a user preference can
+prevent the visual from appearing. No worker is launched to request it.
+
+```csharp
+var icon = UI.Grid("meter", [GridTrack.Star(), GridTrack.Pixel(4)], [GridTrack.Star()],
+    UI.Text("42%", "reading").Classes("rail-reading")
+        .AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Center),
+    UI.Progress(42, 100, "progress", "Completed").InGrid(1));
+await HostServices.Rail.SetIconAsync(icon, "Download progress", token);
+// When the operation retires
+await HostServices.Rail.ClearIconAsync(cleanupToken);
+```
+
+For playback, express progress and maximum in seconds and opt in with
+`advanceProgressInSeconds: true`. The host advances visible progress locally
+until it reaches the maximum. Publish again on seeks and track changes.
+Pause by publishing the current position without this option, or clear the
+visual. Use a stable accessible name. Host status and focus stay on the
+widget button.
+
+Limit the tree to 10 nodes, four levels, 32 KiB, 48 graph points in total,
+24 characters per text node and 96 characters for the accessible name.
+Use Grid, Stack, Row, Spacer, Text, Progress, LineGraph, Icon, ControllerGlyph
+or one HTTPS Image. The image identifies a decoded asset held by the same
+widget presentation and worker. The dock does no fetching. Avoid publishing
+private or short-lived URLs. No actions, input, files, virtualized lists,
+browser or media surfaces are allowed. Use only data already needed for
+the widget. Send changes through the existing activity channel, which
+coalesces pending reports and spaces deliveries at least 100 ms apart.
+
+The optional icon field is separate from local audio, remote playback
+and recording. If a legacy broker rejects an icon as an invalid payload,
+the SDK retries with just those flags and remembers that limitation for
+this service instance. A receipt acknowledges publication, not display.
+The host retains badge ownership, count, priority and radial presentation.
+Use a versioned capability for new semantic activities.

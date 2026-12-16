@@ -10,6 +10,11 @@ internal static class SupportBundleScenarios
         var at = DateTimeOffset.UtcNow.AddHours(-1);
         snapshot = snapshot with
         {
+            Controllers = new(ControllerControlState.Active, true, false, true)
+            {
+                SelectedController = new string('D', 64), ViiperSupported = true, ViiperReady = true,
+                UsingViiper = true, UsingDualSense = true,
+            },
             Bridge = snapshot.Bridge with { Summary = "private-chat-url-key" },
             Workers = [new("test.widget", "private-account-name", false, 2, "private-token", true) { LastFailureAtUtc = at }],
             AuthorityRecoveries = [new(new string('A', 32), "Private recovery", PlatformAuthorityRecoveryState.Pending,
@@ -27,6 +32,9 @@ internal static class SupportBundleScenarios
                 Check(!text.Contains("private", StringComparison.OrdinalIgnoreCase) && !text.Contains(new string('B', 32)),
                     "Private fields escaped the export allowlist");
                 using var document = JsonDocument.Parse(text);
+                var controls = document.RootElement.GetProperty("controllers");
+                Check(!text.Contains(new string('D', 64)) && controls.GetProperty("backend").GetString() == "VIIPER" &&
+                    controls.GetProperty("emulation").GetString() == "DualSense", "Expose controller mode without device identity");
                 var worker = document.RootElement.GetProperty("workers")[0];
                 Check(worker.GetProperty("failureCategory").GetString() == "other", "Unknown failure code was copied");
                 Check(worker.GetProperty("failureAtUtc").GetDateTimeOffset() == at, "Failure time changed during export");

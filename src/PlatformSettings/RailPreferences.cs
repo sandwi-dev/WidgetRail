@@ -1,0 +1,86 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace WidgetRail.PlatformSettings;
+
+// Rail organization is independent of the shell's complete widget order. Inactive
+// members keep their places. A folder can never contain another folder.
+public sealed record RailFolder(string Name, string[] Members);
+
+public sealed record RailPreferences
+{
+    public string Style { get; init; } = "Floating";
+    public int Size { get; init; } = 40;
+    public int Gap { get; init; } = 14;
+    public int Magnification { get; init; } = 40;
+    public bool CenterSelection { get; init; } = true;
+    public bool LiveIcons { get; init; } = true;
+    public string[] StaticIcons { get; init; } = [];
+    public string[] Dividers { get; init; } = [];
+    public RailFolder[] Folders { get; init; } = [];
+
+    public RailFolder? FolderFor(string id) => Folders.FirstOrDefault(f => f.Members.Contains(id, StringComparer.Ordinal));
+
+    public RailPreferences Assign(string id, string? name)
+    {
+        var result = Folders.Select(f => f with
+        {
+            Members = f.Name == name ? f.Members.Append(id).Distinct(StringComparer.Ordinal).ToArray()
+                : f.Members.Where(x => x != id).ToArray()
+        }).Where(f => f.Members.Length != 0).ToList();
+        if (name is not null && !result.Any(f => f.Name == name))
+            result.Add(new(name, [id]));
+        var next = this with { Folders = result.ToArray() };
+        next.Validate();
+        return next;
+    }
+
+    internal void Validate()
+    {
+        static bool Items(string[]? ids) => ids is { Length: <= 256 } &&
+            ids.All(s => s is { Length: > 0 and <= 128 } && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')) &&
+            ids.Distinct(StringComparer.Ordinal).Count() == ids.Length;
+        if (Style is not ("Floating" or "Solid" or "Minimal") || Size is < 28 or > 48 ||
+            Gap is < 6 or > 24 || Magnification is < 0 or > 50 || !Items(StaticIcons) || !Items(Dividers) ||
+            Folders is not { Length: <= 32 } || Folders.Any(f => f is null || f.Name is not { Length: > 0 and <= 32 } ||
+                f.Name.Trim() != f.Name || f.Name.Any(char.IsControl) || f.Members is not { Length: > 0 } || !Items(f.Members)) ||
+            Folders.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Folders.Length ||
+            !Items(Folders.SelectMany(f => f.Members).ToArray()))
+            throw Invalid();
+    }
+
+    internal static PlatformSettingsException Invalid() => new("invalid_rail", "Choose a unique group name and a supported rail layout.");
+}
+
+public sealed class RailPreferencesStore(PlatformSettingsPaths paths)
+{
+    private readonly ProfileStateFile file = new(paths.RootDirectory, "rail-layout");
+    private const int Limit = 128 * 1024;
+    public async Task<RailPreferences> LoadAsync(CancellationToken token = default)
+    {
+        var bytes = await file.ReadAsync(Limit, RailPreferences.Invalid, token).ConfigureAwait(false);
+        if (bytes is null) return new();
+        try
+        {
+            StrictJson.RejectDuplicateProperties(bytes);
+            var value = JsonSerializer.Deserialize(bytes, RailJson.Default.RailPreferences) ?? throw RailPreferences.Invalid();
+            value.Validate();
+            return value;
+        }
+        catch (JsonException) { throw RailPreferences.Invalid(); }
+    }
+
+    public async Task SaveAsync(RailPreferences value, CancellationToken token = default)
+    {
+        value.Validate();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, RailJson.Default.RailPreferences);
+        if (bytes.Length > Limit) throw RailPreferences.Invalid();
+        await using var held = await file.LockAsync(token).ConfigureAwait(false);
+        await file.ReplaceAsync(bytes, token).ConfigureAwait(false);
+    }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(RailPreferences))]
+internal partial class RailJson : JsonSerializerContext;

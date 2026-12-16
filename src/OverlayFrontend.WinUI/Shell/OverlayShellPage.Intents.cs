@@ -20,7 +20,7 @@ internal sealed partial class OverlayShellPage
     private HostChoiceDialog? hostChoiceDialog;
     private TaskCompletionSource? hostChoiceCompletion;
     private PinnedSurface? hostChoicePin;
-    private bool HostChoiceActive => hostChoiceDialog is not null || webAppEditor is not null;
+    private bool HostChoiceActive => gameDraft is not null || hostChoiceDialog is not null || webAppEditor is not null;
     private bool HostChoiceHasForeground => hostChoicePin is { } pin
         ? ReferenceEquals(pinned, pin) && pin.IsCurrent && PinnedInputActive : foreground;
     internal Func<Uri, CancellationToken, Task<bool>>? OpenExternalWebPageRequested { get; set; }
@@ -388,6 +388,8 @@ internal sealed partial class OverlayShellPage
         shellGestures.ReleaseDigitalButtons(frame);
         var admission = dialog.ControllerAdmission.Observe(frame, visible && HostChoiceHasForeground);
         if (admission == Input.DialogControllerAdmissionResult.Unavailable) dialog.ResetController();
+        if (identifyButton is not null && (admission == Input.DialogControllerAdmissionResult.Ready || frame.Connected == 0) &&
+            identifyButton(frame)) return true;
         if (admission != Input.DialogControllerAdmissionResult.Ready) return true;
         dialog.SampleScroll(frame.State.RightThumbX, frame.State.RightThumbY, Environment.TickCount64);
         var direction = frame.DpadNavigation.Phase != NavigationPhase.None ? frame.DpadNavigation : frame.StickNavigation;

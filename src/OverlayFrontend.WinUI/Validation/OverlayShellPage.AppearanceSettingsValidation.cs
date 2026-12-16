@@ -91,7 +91,11 @@ internal sealed partial class OverlayShellPage
                 await Back("category.overlay");
                 await Invoke("category.overlay");
                 await Wait(() => Ready("overlay.position"));
-                Check(Find("overlay.startup") is null, "development Settings omit unavailable startup registration");
+                // The shell advertises registration in all configurations. Only
+                // a worker under the registered installation root can change it.
+                Check(Node(surface?.CurrentBinding?.View.Root, "overlay.startup") is { IsDisabled: true } &&
+                    Find("overlay.startup") is Control { IsEnabled: false },
+                    "Isolated Settings exposes startup status but cannot change Windows startup registration");
                 foreach (var option in new[] { ("left", OverlayPosition.BottomLeft), ("right", OverlayPosition.BottomRight), ("center", OverlayPosition.Center) })
                 {
                     await Choose("overlay.position", option.Item1, value => value.OverlayPosition == option.Item2, () => Appearance.OverlayPosition == option.Item2);
@@ -158,9 +162,18 @@ internal sealed partial class OverlayShellPage
                     FocusManager.GetFocusedElement(XamlRoot) is DependencyObject focused &&
                     AutomationProperties.GetAutomationId(focused).StartsWith("Widget." + id + ".Option.", StringComparison.Ordinal));
                 phase = "apply " + optionId;
-                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(Popup(optionId)!);
+                var item = (ToggleMenuFlyoutItem)Popup(optionId)!;
+                var clicked = false;
+                item.Click += (_, _) => clicked = true;
+                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(item);
                 ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
-                await Settled(saved, applied);
+                try { await Settled(saved, applied); }
+                catch (TimeoutException error)
+                {
+                    var stored = saved((await store.LoadAsync()).Appearance);
+                    throw new InvalidOperationException($"Selection {optionId}: clicked={clicked}, checked={item.IsChecked}, saved={stored}, " +
+                        $"applied={applied()}, popup={surface?.HasTransientControl}, ready={Ready(id)}", error);
+                }
                 await Wait(() => Node(surface?.CurrentBinding?.View.Root, id) is { IsBusy: not true } node &&
                     node.SelectOptions.Any(value => value.Id == option && value.IsSelected));
                 phase = "close " + optionId;

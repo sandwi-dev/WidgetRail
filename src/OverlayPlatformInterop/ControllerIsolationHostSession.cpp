@@ -1,4 +1,5 @@
 #include "ControllerIsolationHostSession.h"
+#include "GameInputQueryRuntime.h"
 #include "DualSenseHidReader.h"
 
 #include "ControllerIsolationInputTransport.h"
@@ -7,12 +8,18 @@
 #include "ControllerIsolationRoutingSession.h"
 #include "HidHideConfigurationAdapter.h"
 #include "ViGEmOutputAdapter.h"
+#if defined(WRAIL_VIIPER_VALIDATION)
+#include "ViiperOutput.h"
+#endif
 #include "GuideInputCompatibility.h"
+#include "ControllerOpenShortcut.h"
 
 #include <windows.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -47,7 +54,12 @@ public:
 #else
     LocalOutput() noexcept : adapter_(OfficialViGEmApi()) {}
 #endif
+    bool SetFeedbackSignal(ControllerWakeSignal signal) noexcept override {
+        adapter_.SetFeedbackSignal(signal);
+        return true;
+    }
     bool OpenOwnedTarget() noexcept override { return adapter_.Open(); }
+    bool RevalidateOwnedTarget() noexcept override { return adapter_.RevalidateOwnedTarget(); }
     bool Submit(const GamepadState& state) noexcept override { return adapter_.Submit(state); }
     bool TakeLatestFeedback(ControllerRumbleState& state) noexcept override {
         return adapter_.TakeLatestFeedback(state);
@@ -61,36 +73,111 @@ private:
     ViGEmOutputAdapter adapter_;
 };
 
+// A 25 ms UI sample can miss a complete tap. Track the selected reader's
+// verified reports instead. At most one recent toggle can await the UI.
+class SelectedShortcut final {
+public:
+    void Enable(bool enabled) noexcept {
+        std::scoped_lock lock(mutex_);
+        if (enabled_ == enabled) return;
+        enabled_ = enabled;
+        pending_.reset();
+        armed_ = !held_;
+    }
+    void RetireReader() noexcept {
+        std::scoped_lock lock(mutex_);
+        pending_.reset();
+        held_ = consumed_ = false;
+        armed_ = true; // the next reader must pass its neutral barrier
+    }
+    GamepadState Observe(GamepadState state) noexcept {
+        constexpr std::uint16_t mask = 0x30; // View/Menu or Create/Options
+        const auto buttons = static_cast<std::uint8_t>((state.buttons & mask) >> 4);
+        std::scoped_lock lock(mutex_);
+        held_ = buttons != 0;
+        if (!held_) consumed_ = false;
+        if (enabled_ && input::ObserveViewMenuButtons(buttons, armed_, consumed_)) {
+            pending_ = GetTickCount64();
+            consumed_ = true;
+        }
+        // Keep raw readings for neutral checks. A lone View or Menu is still
+        // delivered immediately, including any first press before a chord.
+        if (consumed_) state.buttons &= static_cast<std::uint16_t>(~mask);
+        return state;
+    }
+    bool Poll(bool& consumed) noexcept {
+        std::scoped_lock lock(mutex_);
+        consumed = consumed_;
+        const auto at = std::exchange(pending_, std::nullopt);
+        return at && GetTickCount64() - *at <= 250;
+    }
+private:
+    std::mutex mutex_;
+    bool enabled_{}, held_{}, consumed_{}, armed_{true};
+    std::optional<ULONGLONG> pending_;
+};
+
 // A selected-reader session may retire while the enabled host keeps one game
 // device. Every handoff neutralizes and discards old feedback before reuse.
 class RetainedControllerOutput final : public ControllerIsolationOutput {
 public:
-    explicit RetainedControllerOutput(ControllerIsolationOutput& output) : output_(output) {}
+    RetainedControllerOutput(ControllerIsolationOutput& output, SelectedShortcut& shortcut,
+                             const std::atomic_bool& changing)
+        : output_(output), shortcut_(shortcut), changing_(changing) {}
+    void SetMap(const ControllerButtonMap& next) noexcept {
+        map_ = next;
+        custom_ = map_ != ControllerButtonMap{};
+    }
     ~RetainedControllerOutput() override { if (open_) output_.RemoveOwnedTarget(); }
     bool OpenOwnedTarget() noexcept override {
+        if (failed_) return false;
         if (!open_) open_ = output_.OpenOwnedTarget();
+        if (open_ && !output_.Healthy()) return false;
         ControllerRumbleState ignored;
         (void)output_.TakeLatestFeedback(ignored);
         return open_;
     }
-    bool Submit(const GamepadState& state) noexcept override { return open_ && output_.Submit(state); }
+    bool Healthy() const noexcept override { return !failed_ && (!open_ || output_.Healthy()); }
+    bool RevalidateOwnedTarget() noexcept override {
+        // The reader may have disappeared before initial neutral, so there
+        // need not be a virtual device yet.
+        return !failed_ && (!open_ || output_.RevalidateOwnedTarget());
+    }
+    bool SubmitNeutral() noexcept override { return open_ && output_.SubmitNeutral(); }
+    bool Submit(const GamepadState& state) noexcept override {
+        if (!open_) return false;
+        const auto physical = shortcut_.Observe(state);
+        // A foreground change can arrive in the middle of draining a batch.
+        // Stop forwarding until the owner has contained input and handed off.
+        if (changing_.load(std::memory_order_acquire)) return true;
+        return output_.Submit(custom_ ? map_.Apply(physical) : physical);
+    }
     bool TakeLatestFeedback(ControllerRumbleState& state) noexcept override { return output_.TakeLatestFeedback(state); }
     ControllerDeviceNodeIdentity OwnedDeviceInstance() const noexcept override {
         return open_ ? output_.OwnedDeviceInstance() : ControllerDeviceNodeIdentity{};
     }
     void RemoveOwnedTarget() noexcept override {
-        if (open_ && !output_.Submit({})) { output_.RemoveOwnedTarget(); open_ = false; }
+        if (open_ && !output_.SubmitNeutral()) {
+            output_.RemoveOwnedTarget();
+            open_ = false;
+            failed_ = true;
+        }
         ControllerRumbleState ignored;
         (void)output_.TakeLatestFeedback(ignored);
     }
 private:
     ControllerIsolationOutput& output_;
-    bool open_{};
+    SelectedShortcut& shortcut_;
+    const std::atomic_bool& changing_;
+    ControllerButtonMap map_{};
+    bool custom_{};
+    bool open_{}, failed_{};
 };
 
 class LocalQueues final : public ControllerIsolationGuideSink,
                           public ControllerIsolationHostInputSink {
 public:
+    SelectedShortcut shortcut;
     void SetNotify(ControllerIsolationHostSession::Notify notify, void* context) noexcept {
         notify_ = notify; context_ = context;
     }
@@ -100,22 +187,26 @@ public:
         latestInput_.reset();
         return input_.BeginInteraction();
     }
-    void RetireInteraction() noexcept {
+    void RetireInteraction(bool retiringReader = false) noexcept {
         std::scoped_lock l(mutex_);
         input_.RetireInteraction();
+        if (retiringReader) { guides_.clear(); shortcut.RetireReader(); }
         latestInput_.reset();
     }
     bool PublishInput(const GamepadState& state, std::uint64_t ordinal) noexcept override {
         std::scoped_lock l(mutex_);
-        if (!input_.Push(state, ordinal)) return false;
-        latestInput_ = state;
+        const auto routed = shortcut.Observe(state);
+        if (!input_.Push(routed, ordinal)) return false;
+        latestInput_ = routed;
         return true;
     }
     bool PublishGuide(bool pressed, std::uint64_t, std::uint64_t ordinal) noexcept override {
         {
             std::scoped_lock lock(mutex_);
+            const auto now = GetTickCount64();
+            DropExpiredGuides(now);
             if (guides_.size() == 32) return false;
-            guides_.push_back(ordinal | (pressed ? 0ULL : (1ULL << 63)));
+            guides_.push_back({ordinal | (pressed ? 0ULL : (1ULL << 63)), now});
         }
         NotifyPlatform();
         return true;
@@ -134,15 +225,20 @@ public:
     }
     std::uint64_t TakeGuide() noexcept {
         std::scoped_lock l(mutex_);
+        DropExpiredGuides(GetTickCount64());
         if (guides_.empty()) return 0;
-        const auto result = guides_.front(); guides_.pop_front();
+        const auto result = guides_.front().encoded; guides_.pop_front();
         return result;
     }
 private:
     mutable std::mutex mutex_;
     ControllerIsolationInputEventQueue input_;
     std::optional<GamepadState> latestInput_;
-    std::deque<std::uint64_t> guides_;
+    struct GuideEdge { std::uint64_t encoded, queuedAt; };
+    std::deque<GuideEdge> guides_;
+    void DropExpiredGuides(std::uint64_t now) noexcept {
+        while (!guides_.empty() && now - guides_.front().queuedAt > 250) guides_.pop_front();
+    }
     ControllerIsolationHostSession::Notify notify_{};
     void* context_{};
 };
@@ -168,16 +264,39 @@ struct ControllerIsolationHostSession::Impl final {
 #endif
     std::mutex mutex;
     std::condition_variable changed;
+    struct WakeSignal final {
+        HANDLE value{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+        WakeSignal() = default;
+        WakeSignal(const WakeSignal&) = delete;
+        WakeSignal& operator=(const WakeSignal&) = delete;
+        ~WakeSignal() { if (value) CloseHandle(value); }
+        void Set() const noexcept { if (value) SetEvent(value); }
+        ControllerWakeSignal Signal() noexcept {
+            return {[](void* context) noexcept { static_cast<WakeSignal*>(context)->Set(); }, this};
+        }
+        void Wait(DWORD timeout) const noexcept {
+            if (!value || WaitForSingleObject(value, timeout) == WAIT_FAILED) Sleep(1);
+        }
+    } wake;
+    bool feedbackSignaled{};
     std::jthread thread;
     LocalQueues queues;
+    ControllerButtonMap desiredMap{};
+    std::atomic_bool mapPending{};
     LocalControllerProgress progress{LocalControllerProgress::Disabled};
     GamepadState latest{};
     std::wstring diagnostic;
     std::deque<std::wstring> pendingDiagnostics;
     bool startupDone{}, desiredOverlay{};
     bool retryDiscovery{};
+    unsigned failedReaderStarts{};
+    std::uint32_t outputKind{1};
+    ControllerKey preferred{}, selectedKey{};
+    // Odd while suspended. Even an entire suspend/resume between pump calls
+    // invalidates the previous reader and all of its queued input.
+    std::atomic_uint64_t powerEpoch{};
     std::optional<SelectedControllerDiscoveryStatus> waitingDiscovery;
-    bool preparingInput{};
+    bool preparingInput{}, activationPending{}, failurePending{}, cleanupVerified{};
     bool dualSense{};
     std::uint64_t sessionGeneration{};
     std::uint64_t desiredGeneration{}, appliedGeneration{};
@@ -211,35 +330,34 @@ struct ControllerIsolationHostSession::Impl final {
         LocalOwnerLease owner;
         try {
             if (!owner.Acquire(cleanupFailure)) { FinishStartup(cleanupFailure); return; }
-            LocalOutput nativeOutput;
-            ControllerIsolationOutput& underlying =
-#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
-                test ? *test->output :
-#endif
-                nativeOutput;
-            RetainedControllerOutput output(underlying);
-            do {
-                retryDiscovery = false;
-                RunOwned(stop, cleanupFailure, output);
-                if (!cleanupFailure.empty() || !retryDiscovery || stop.stop_requested()) break;
-                for (unsigned wait = 0; wait < 25 && !stop.stop_requested(); ++wait) Sleep(10);
-            } while (!stop.stop_requested());
+            RunOwned(stop, cleanupFailure);
         } catch (const std::exception&) {
             FinishStartup(L"Controller isolation setup/routing exception.");
         } catch (...) {
             FinishStartup(L"Controller isolation unexpected setup/routing exception.");
         }
-        if (!cleanupFailure.empty()) {
+        // Signal only after scoped output retirement and policy restoration.
+        // The serialized platform owner joins this thread before switching input.
+        bool signal{};
+        {
             std::scoped_lock lock(mutex);
-            if (!diagnostic.empty()) diagnostic += L" ";
-            diagnostic += cleanupFailure;
-            progress = LocalControllerProgress::Fault;
-            startupDone = true;
-            changed.notify_all();
+            cleanupVerified = cleanupFailure.empty();
+            if (!cleanupVerified) {
+                if (!diagnostic.empty()) diagnostic += L" ";
+                diagnostic += cleanupFailure;
+                progress = LocalControllerProgress::Fault;
+                startupDone = true;
+                changed.notify_all();
+            }
+            if (!stop.stop_requested() && progress == LocalControllerProgress::Fault) {
+                activationPending = false;
+                signal = failurePending = true;
+            }
         }
+        if (signal) queues.NotifyPlatform();
     }
 
-    void RunOwned(std::stop_token stop, std::wstring& cleanupFailure, ControllerIsolationOutput& output) {
+    void RunOwned(std::stop_token stop, std::wstring& cleanupFailure) {
         const auto journalPath =
 #if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
             test ? test->journalPath :
@@ -249,6 +367,12 @@ struct ControllerIsolationHostSession::Impl final {
         if (std::filesystem::exists(journalPath.parent_path() / L"session.bin")) {
             FinishStartup(L"A legacy controller-isolation journal requires original recovery."); return;
         }
+#if defined(WRAIL_VIIPER_VALIDATION)
+        if (ViiperRetirementPending()) {
+            FinishStartup(L"Windows is still removing the previous controller. Try again shortly.");
+            return;
+        }
+#endif
         NativeLocalPolicyEffects nativeEffects;
         LocalPolicyEffects& hidhide =
 #if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
@@ -260,73 +384,183 @@ struct ControllerIsolationHostSession::Impl final {
             (priorFound && !RestoreLocalPolicy(journalPath, prior, hidhide, failure))) {
             FinishStartup(failure); return;
         }
-        SelectedControllerDescriptor descriptor;
-        const auto ownedOutput = output.OwnedDeviceInstance();
-        const auto discovery =
-#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
-            test ? (test->discover ? test->discover(test->discoveryContext, descriptor) :
-                (descriptor = test->descriptor, SelectedControllerDiscoveryStatus::Ready)) :
-#endif
-            DiscoverCurrentPhysicalController(GetTickCount64() | 1, descriptor, &ownedOutput);
-        if (discovery != SelectedControllerDiscoveryStatus::Ready) {
-            // Hotplug enumeration can briefly include incomplete device ancestry
-            // or more than one candidate. Neither authorizes selecting/hiding a
-            // device, but neither is a policy-cleanup failure. Prior owned policy
-            // has already been restored above; retry through the existing bounded
-            // discovery cadence instead of latching Fault and disabling polling.
-            if (waitingDiscovery != discovery) {
-                waitingDiscovery = discovery;
-                QueueDiagnostic(L"Controller isolation waiting for safe discovery status=" +
-                    std::to_wstring(static_cast<unsigned>(discovery)));
-            }
-            retryDiscovery = true;
-            std::scoped_lock lock(mutex);
-            latest = {}; progress = LocalControllerProgress::WaitingForController;
-            startupDone = true; changed.notify_all();
-            return;
-        }
-        if (waitingDiscovery) {
-            QueueDiagnostic(L"Controller isolation safe discovery resumed.");
-            waitingDiscovery.reset();
-        }
-        { std::scoped_lock lock(mutex); dualSense = descriptor.enrollment.deviceFamily == NativeDualSenseFamily; }
-        HidHideSnapshot before; std::uint32_t error{}; std::wstring executableDevicePath;
-        const bool pathResolved =
-#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
-            test ? (executableDevicePath = L"test-reader", true) :
-#endif
-            ControllerIsolationDosDevicePath(CurrentExecutable().wstring(), executableDevicePath, error);
-        if (!pathResolved || !hidhide.Read(before, error)) {
-            FinishStartup(L"Controller isolation HidHide preflight error=" + std::to_wstring(error)); return;
-        }
-        std::set<std::wstring> hideTargets{std::wstring(descriptor.deviceInstanceId.view())};
-#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
-        if (test) hideTargets.insert(test->additionalHideTargets.begin(), test->additionalHideTargets.end());
-        else
-#endif
-        if (!DiscoverSelectedControllerHideTargets(descriptor.deviceInstanceId, hideTargets)) {
-            FinishStartup(L"Selected controller gamepad interfaces could not be identified safely."); return;
-        }
-        const auto plan = PlanHidHideApply(before, executableDevicePath, hideTargets);
+        // One enablement owns one hiding journal. Reader generations may end
+        // on unplug, but Windows must not expose the pad before we rediscover it.
         LocalPolicyRecord record;
-        if (!plan.plan || !SaveLocalPolicy(journalPath, plan.plan->journal, record, failure)) {
-            FinishStartup(failure.empty() ? L"Controller isolation policy plan rejected." : failure); return;
-        }
-        // Every return and exception after publication goes through exact-owned
-        // restoration. Reader/output objects are declared later and retire first.
-        LocalPolicyCleanup cleanup(journalPath, record, hidhide, cleanupFailure);
-        HidHideSnapshot observed;
-        if (!hidhide.Apply(before, plan.plan->desired, observed, error)) {
-            FinishStartup(L"Controller isolation HidHide apply error=" + std::to_wstring(error)); return;
-        }
+        std::optional<LocalPolicyCleanup> cleanup;
+        std::optional<HidHidePolicyGuard> policyGuard;
+        std::optional<SelectedControllerDescriptor> selection;
+        HidHideSnapshot protectedPolicy;
+        std::set<std::wstring> protectedTargets;
+        std::unique_ptr<ControllerIsolationOutput> ownedOutputAdapter;
 #if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
-        const bool guideCompatibilityAvailable =
-            test && test->pollGuideCompatibility;
-#else
-        widgetrail::input::XInputGuideCompatibility guideCompatibility;
-        const bool guideCompatibilityAvailable = descriptor.enrollment.deviceFamily != NativeDualSenseFamily &&
-            guideCompatibility.Initialize();
+        if (!test)
 #endif
+        {
+            if (outputKind == 1) ownedOutputAdapter = std::make_unique<LocalOutput>();
+#if defined(WRAIL_VIIPER_VALIDATION)
+            else if (outputKind == 2 || outputKind == 3)
+                ownedOutputAdapter = MakeViiperOutput(outputKind, stop, wake.value);
+#endif
+            if (!ownedOutputAdapter) { FinishStartup(L"Controller output unavailable."); return; }
+        }
+        ControllerIsolationOutput& adapter =
+#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
+            test ? *test->output :
+#endif
+            *ownedOutputAdapter;
+        feedbackSignaled = adapter.SetFeedbackSignal(wake.Signal());
+        RetainedControllerOutput output(adapter, queues.shortcut, mapPending);
+        // Destruction order on shutdown: neutralize and retire the reader,
+        // drain GameInput queries, then unplug the virtual controller. The
+        // last runtime release can wait on the unplug notification itself.
+        auto queryLifetime = widgetrail::platform::RetainGameInputQueries();
+        unsigned interfaceRetries{};
+        for (bool first = true; !stop.stop_requested(); first = false) {
+            if (!first) {
+                for (unsigned wait = 0; wait < 25 && !stop.stop_requested(); ++wait) Sleep(10);
+                if (stop.stop_requested()) break;
+            }
+            const auto epoch = powerEpoch.load();
+            if (epoch & 1) continue;
+            if (policyGuard && policyGuard->Changed()) {
+                FinishStartup(L"Controller hiding policy changed outside WidgetRail."); return;
+            }
+            if (!output.Healthy()) { FinishStartup(L"Virtual controller disconnected."); return; }
+            // Generation tokens change, physical identity does not. Filter during
+            // enumeration too, so an earlier-sorting neighbor cannot starve us.
+            const auto token = GetTickCount64() | 1;
+            auto identity = selection ? selection->enrollment : SelectedControllerEnrollment{};
+            identity.enrollmentToken = token;
+            const auto* requested = selection ? &identity : nullptr;
+            SelectedControllerDescriptor descriptor;
+            const auto ownedOutput = output.OwnedDeviceInstance();
+            const auto* filter = preferred == ControllerKey{} ? nullptr : &preferred;
+            auto discovery =
+#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
+                test ? (test->discover ? test->discover(test->discoveryContext, descriptor) :
+                    (descriptor = test->descriptor, SelectedControllerDiscoveryStatus::Ready)) :
+#endif
+                DiscoverCurrentPhysicalController(token, descriptor, &ownedOutput, requested, filter);
+            if (filter && *filter != descriptor.enrollment.normalizedPnpPathDigest)
+                discovery = SelectedControllerDiscoveryStatus::Unavailable;
+#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
+            // Injected discovery supplies hardware evidence, the owner issues its token.
+            if (test) descriptor.enrollment.enrollmentToken = token;
+#endif
+            if (selection && discovery == SelectedControllerDiscoveryStatus::Ready &&
+                (selection->deviceInstanceId.view() != descriptor.deviceInstanceId.view() ||
+                 !SameStableControllerIdentity(*requested, descriptor.enrollment))) {
+                discovery = SelectedControllerDiscoveryStatus::Unavailable;
+            }
+            if (discovery != SelectedControllerDiscoveryStatus::Ready) {
+                // A genuinely absent device can remain asleep indefinitely.
+                failedReaderStarts = 0;
+                if (waitingDiscovery != discovery) {
+                    waitingDiscovery = discovery;
+                    QueueDiagnostic(L"Controller isolation waiting for safe discovery status=" +
+                        std::to_wstring(static_cast<unsigned>(discovery)));
+                }
+                std::scoped_lock lock(mutex);
+                latest = {}; progress = LocalControllerProgress::WaitingForController;
+                startupDone = true; changed.notify_all();
+                continue;
+            }
+            if (waitingDiscovery) {
+                QueueDiagnostic(L"Controller isolation safe discovery resumed.");
+                waitingDiscovery.reset();
+            }
+            { std::scoped_lock lock(mutex); dualSense = descriptor.enrollment.deviceFamily == NativeDualSenseFamily; }
+            HidHideSnapshot before; std::uint32_t error{}; std::wstring executableDevicePath;
+            const bool pathResolved =
+#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
+                test ? (executableDevicePath = L"test-reader", true) :
+#endif
+                ControllerIsolationDosDevicePath(CurrentExecutable().wstring(), executableDevicePath, error);
+            if (!pathResolved || !hidhide.Read(before, error)) {
+                FinishStartup(L"Controller isolation HidHide preflight error=" + std::to_wstring(error)); return;
+            }
+            std::set<std::wstring> hideTargets{std::wstring(descriptor.deviceInstanceId.view())};
+            bool resolved{};
+#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
+            if (test) {
+                hideTargets.insert(test->additionalHideTargets.begin(), test->additionalHideTargets.end());
+                resolved = !test->resolveCollections || test->resolveCollections(test->collectionsContext, hideTargets);
+            } else
+#endif
+            {
+                resolved = DiscoverSelectedControllerHideTargets(descriptor.deviceInstanceId, hideTargets);
+            }
+            if (!resolved || (selection && hideTargets != protectedTargets)) {
+                // A composite device's gamepad interface may arrive after the
+                // parent. Do not forward, unhide it or adopt any new nodes.
+                if (++interfaceRetries <= 8) {
+                    // First startup may still be waiting on this worker. Let
+                    // the UI stay responsive throughout device enumeration.
+                    std::scoped_lock lock(mutex);
+                    latest = {};
+                    progress = LocalControllerProgress::WaitingForController;
+                    startupDone = true;
+                    changed.notify_all();
+                    continue;
+                }
+                FinishStartup(L"Selected controller gamepad interfaces could not be identified safely."); return;
+            }
+            interfaceRetries = 0;
+            if (selection) {
+                LocalPolicyRecord saved;
+                bool found{};
+                if (before != protectedPolicy ||
+                    !LoadLocalPolicy(journalPath, saved, found, failure) || !found ||
+                    saved.encoded != record.encoded) {
+                    FinishStartup(L"Controller isolation changed while disconnected; access must be restored.");
+                    return;
+                }
+                if (!output.RevalidateOwnedTarget()) {
+                    FinishStartup(L"Retained virtual controller identity or neutral confirmation failed.");
+                    return;
+                }
+                QueueDiagnostic(L"Controller isolation revalidated physical device, hiding and virtual output.");
+            } else {
+                const auto plan = PlanHidHideApply(before, executableDevicePath, hideTargets);
+                if (!plan.plan || !SaveLocalPolicy(journalPath, plan.plan->journal, record, failure)) {
+                    FinishStartup(failure.empty() ? L"Controller isolation policy plan rejected." : failure); return;
+                }
+                cleanup.emplace(journalPath, record, hidhide, cleanupFailure);
+                HidHideSnapshot observed;
+                if (!hidhide.Apply(before, plan.plan->desired, observed, error) || observed != plan.plan->desired) {
+                    FinishStartup(L"Controller isolation HidHide apply or verification failed error=" + std::to_wstring(error)); return;
+                }
+                selection = descriptor;
+                protectedPolicy = std::move(observed);
+                policyGuard.emplace(protectedPolicy);
+                protectedTargets = std::move(hideTargets);
+            }
+            retryDiscovery = false;
+            if (powerEpoch.load() != epoch) continue;
+            // A USB import may take seconds. Never block the frontend or queue
+            // physical readings while the virtual controller enumerates.
+            if (outputKind > 1 && !output.OwnedDeviceInstance().valid()) {
+                {
+                    std::scoped_lock lock(mutex);
+                    progress = LocalControllerProgress::Preparing;
+                    preparingInput = startupDone = true;
+                    changed.notify_all();
+                }
+                const auto opened = output.OpenOwnedTarget();
+                { std::scoped_lock lock(mutex); preparingInput = false; }
+                if (!opened) { FinishStartup(L"VIIPER controller did not become ready."); return; }
+                if (powerEpoch.load() != epoch || stop.stop_requested()) continue;
+            }
+            RunReader(stop, descriptor, output, epoch, *policyGuard);
+            if (!retryDiscovery || stop.stop_requested()) break;
+            QueueDiagnostic(L"Controller isolation waiting for the same physical device with hiding retained.");
+        }
+    }
+
+    void RunReader(std::stop_token stop, const SelectedControllerDescriptor& descriptor,
+                   RetainedControllerOutput& output, std::uint64_t epoch, const HidHidePolicyGuard& policyGuard) {
+        queues.RetireInteraction(true);
         auto ownedSource =
 #if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
             test ? std::unique_ptr<SelectedControllerSource>{} :
@@ -343,6 +577,7 @@ struct ControllerIsolationHostSession::Impl final {
         if (test && test->throwAfterApply) throw std::runtime_error("injected post-apply allocation failure");
 #endif
         ControllerIsolationRoutingSession routing(*source, output, queues, {}, &queues);
+        routing.readerIngress().SetSignal(wake.Signal());
         if (sessionGeneration == std::numeric_limits<std::uint64_t>::max()) {
             FinishStartup(L"Controller session generation exhausted."); return;
         }
@@ -351,14 +586,24 @@ struct ControllerIsolationHostSession::Impl final {
         if (result == ControllerIsolationRoutingResult::Waiting) {
             { std::scoped_lock lock(mutex); preparingInput = true; progress = LocalControllerProgress::AwaitingNeutral;
               latest = {}; startupDone = true; changed.notify_all(); }
-            while (!stop.stop_requested() && result == ControllerIsolationRoutingResult::Waiting) {
+            while (!stop.stop_requested() && powerEpoch.load() == epoch && !policyGuard.Changed() &&
+                   result == ControllerIsolationRoutingResult::Waiting) {
                 result = routing.Pump(GetTickCount64()); Sleep(1);
             }
             { std::scoped_lock lock(mutex); preparingInput = false; }
         }
         if (stop.stop_requested()) return;
+        if (policyGuard.Changed()) { FinishStartup(L"Controller hiding policy changed during preparation."); return; }
+        if (powerEpoch.load() != epoch) {
+            retryDiscovery = true;
+            return;
+        }
         if (result != ControllerIsolationRoutingResult::Applied) {
             if (result == ControllerIsolationRoutingResult::ReaderUnavailable) {
+                if (++failedReaderStarts >= 8) {
+                    FinishStartup(L"Selected controller repeatedly enumerated without an available reader.");
+                    return;
+                }
                 retryDiscovery = true;
                 std::scoped_lock lock(mutex);
                 latest = {}; progress = LocalControllerProgress::WaitingForController;
@@ -368,8 +613,22 @@ struct ControllerIsolationHostSession::Impl final {
             FinishStartup(L"Controller isolation reader/output prepare failed result=" +
                 std::to_wstring(static_cast<unsigned>(result))); return;
         }
+        failedReaderStarts = 0;
+        const bool useCompatibility = descriptor.enrollment.deviceFamily != NativeDualSenseFamily &&
+            !source->HasDeviceGuide();
+#if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
+        const bool guideCompatibilityAvailable = useCompatibility && test && test->pollGuideCompatibility;
+#else
+        widgetrail::input::XInputGuideCompatibility guideCompatibility;
+        const bool guideCompatibilityAvailable = useCompatibility && guideCompatibility.Initialize();
+#endif
         bool startContained{};
-        { std::scoped_lock lock(mutex); startContained = desiredOverlay; }
+        {
+            std::scoped_lock lock(mutex);
+            startContained = desiredOverlay;
+            output.SetMap(desiredMap);
+            mapPending.store(false, std::memory_order_release);
+        }
         if (startContained) {
             if (!queues.BeginInteraction()) { FinishStartup(L"Controller interaction generation exhausted."); return; }
             result = routing.HoldContained(authority, GetTickCount64());
@@ -377,14 +636,15 @@ struct ControllerIsolationHostSession::Impl final {
             result = routing.CommitPlaying(authority, kNeutralDwellInputMilliseconds, GetTickCount64());
         }
         const auto startupAt = GetTickCount64();
-        while (!stop.stop_requested() && !startContained && routing.state() != ControllerIsolationRoutingState::Playing &&
+        while (!stop.stop_requested() && powerEpoch.load() == epoch &&
+               !startContained && routing.state() != ControllerIsolationRoutingState::Playing &&
                result != ControllerIsolationRoutingResult::Faulted &&
                GetTickCount64() - startupAt < 2'000) {
             result = routing.Pump(GetTickCount64()); Sleep(1);
         }
         if (routing.state() != ControllerIsolationRoutingState::Playing &&
             routing.state() != ControllerIsolationRoutingState::OverlayInteraction) {
-            if (routing.fault() == RoutingFault::DeviceDisconnected) {
+            if (powerEpoch.load() != epoch || routing.fault() == RoutingFault::DeviceDisconnected) {
                 retryDiscovery = true;
                 std::scoped_lock lock(mutex);
                 latest = {}; progress = LocalControllerProgress::WaitingForController;
@@ -393,8 +653,17 @@ struct ControllerIsolationHostSession::Impl final {
             }
             FinishStartup(L"Controller isolation startup neutral barrier failed."); return;
         }
-        { std::scoped_lock lock(mutex); progress = ConvertProgress(routing.state());
-          startupDone = true; changed.notify_all(); }
+        {
+            std::scoped_lock lock(mutex);
+            progress = ConvertProgress(routing.state());
+            // One notification per successfully bound reader. Transitions
+            // between playing and overlay control reuse the same reader.
+            selectedKey = descriptor.enrollment.normalizedPnpPathDigest;
+            activationPending = !stop.stop_requested() && powerEpoch.load() == epoch;
+            startupDone = true;
+            changed.notify_all();
+        }
+        queues.NotifyPlatform();
         QueueDiagnostic(descriptor.enrollment.deviceFamily == NativeDualSenseFamily
             ? L"Controller isolation selected native DualSense after live input verification"
             : L"Controller isolation selected physical GameInput controller");
@@ -406,9 +675,32 @@ struct ControllerIsolationHostSession::Impl final {
         std::wstring firstFailure;
         LocalControllerOwnerAction inFlight{LocalControllerOwnerAction::None};
         while (!stop.stop_requested()) {
+            if (powerEpoch.load() != epoch) {
+                retryDiscovery = true;
+                break;
+            }
+            if (policyGuard.Changed()) {
+                firstFailure = L"Controller hiding policy changed outside WidgetRail.";
+                break;
+            }
+            if (!output.Healthy()) {
+                firstFailure = L"Virtual controller disconnected.";
+                break;
+            }
             bool wantsOverlay{};
             std::uint64_t generation{};
-            { std::scoped_lock lock(mutex); wantsOverlay = desiredOverlay; generation = desiredGeneration; }
+            {
+                std::scoped_lock lock(mutex);
+                // Reuse the same drain, neutral report and physical-release
+                // barrier as opening and closing the overlay. No UI is opened.
+                if (mapPending && inFlight == LocalControllerOwnerAction::None &&
+                    routing.state() == ControllerIsolationRoutingState::OverlayInteraction) {
+                    output.SetMap(desiredMap);
+                    mapPending.store(false, std::memory_order_release);
+                }
+                wantsOverlay = desiredOverlay || mapPending.load();
+                generation = desiredGeneration;
+            }
             const auto action = inFlight == LocalControllerOwnerAction::None
                 ? DecideLocalControllerOwnerAction(ConvertProgress(routing.state()), wantsOverlay)
                 : LocalControllerOwnerAction::None;
@@ -426,6 +718,7 @@ struct ControllerIsolationHostSession::Impl final {
             }
             if (result != ControllerIsolationRoutingResult::Applied &&
                 result != ControllerIsolationRoutingResult::Waiting) {
+                retryDiscovery = routing.fault() == RoutingFault::DeviceDisconnected;
                 firstFailure = L"Controller isolation local transition rejected result=" +
                     std::to_wstring(static_cast<unsigned>(result)); break;
             }
@@ -449,6 +742,11 @@ struct ControllerIsolationHostSession::Impl final {
                         true, now * 1'000, ++guideCompatibilityOrdinal);
                 }
             }
+            if (result == ControllerIsolationRoutingResult::Faulted) {
+                retryDiscovery = routing.fault() == RoutingFault::DeviceDisconnected;
+                firstFailure = L"Controller isolation routing fault=" +
+                    std::to_wstring(static_cast<unsigned>(routing.fault())); break;
+            }
             const bool transitionComplete =
                 ((inFlight == LocalControllerOwnerAction::Enter ||
                   inFlight == LocalControllerOwnerAction::Recontain) &&
@@ -458,8 +756,15 @@ struct ControllerIsolationHostSession::Impl final {
                   routing.state() == ControllerIsolationRoutingState::Playing));
             if (transitionComplete || result != ControllerIsolationRoutingResult::Waiting)
                 inFlight = LocalControllerOwnerAction::None;
-            { std::scoped_lock lock(mutex); progress = ConvertProgress(routing.state());
+            { std::scoped_lock lock(mutex);
+              const auto previous = progress;
+              progress = ConvertProgress(routing.state());
               latest = routing.currentState();
+              // The close barrier observes a fresh neutral without submitting
+              // a physical report. Rearm when it finishes.
+              if (previous == LocalControllerProgress::AwaitingNeutral &&
+                  progress == LocalControllerProgress::Playing && (latest.buttons & 0x30) == 0)
+                  queues.shortcut.Observe(latest);
               const bool desiredApplied = wantsOverlay
                   ? routing.state() == ControllerIsolationRoutingState::OverlayInteraction
                   : routing.state() == ControllerIsolationRoutingState::Playing ||
@@ -468,18 +773,23 @@ struct ControllerIsolationHostSession::Impl final {
                   generation == desiredGeneration)
                   appliedGeneration = generation;
               changed.notify_all(); }
-            if (result == ControllerIsolationRoutingResult::Faulted) {
-                retryDiscovery = routing.fault() == RoutingFault::DeviceDisconnected;
-                firstFailure = L"Controller isolation routing fault=" +
-                    std::to_wstring(static_cast<unsigned>(routing.fault())); break;
+            // Edge, disconnect, output feedback and overlay requests wake the
+            // owner directly. Retain watchdog and Guide deadlines when idle.
+            const bool steady = routing.state() == ControllerIsolationRoutingState::Playing ||
+                                routing.state() == ControllerIsolationRoutingState::OverlayInteraction;
+            DWORD timeout = feedbackSignaled && steady && inFlight == LocalControllerOwnerAction::None ? 20 : 1;
+            if (guideCompatibilityAvailable && timeout > 1) {
+                const auto current = GetTickCount64();
+                if (current >= nextGuideCompatibilityPoll) continue;
+                timeout = static_cast<DWORD>(std::min<std::uint64_t>(timeout, nextGuideCompatibilityPoll - current));
             }
-            Sleep(1);
+            wake.Wait(timeout);
         }
-        queues.RetireInteraction();
+        queues.RetireInteraction(true);
         if (routing.state() != ControllerIsolationRoutingState::Disabled) (void)routing.Stop(authority);
-        (void)cleanup.Finish();
         std::scoped_lock lock(mutex);
-        if (retryDiscovery && cleanupFailure.empty()) {
+        activationPending = false;
+        if (retryDiscovery) {
             latest = {}; progress = LocalControllerProgress::WaitingForController;
         } else if (!firstFailure.empty()) {
             diagnostic = firstFailure;
@@ -499,13 +809,15 @@ ControllerIsolationHostSession::ControllerIsolationHostSession(TestDependencies 
 #endif
 
 bool ControllerIsolationHostSession::Start(bool enabled, std::wstring& diagnostic,
-    Notify notify, void* context, bool overlayVisible) noexcept {
+    Notify notify, void* context, bool overlayVisible, std::uint32_t outputKind, ControllerKey preferred) noexcept {
     if (!enabled) return false;
     try {
         if (!impl_) impl_ = std::make_unique<Impl>();
         if (impl_->thread.joinable()) { diagnostic = L"Controller isolation already configured."; return false; }
         impl_->queues.SetNotify(notify, context);
         impl_->desiredOverlay = overlayVisible;
+        impl_->outputKind = outputKind;
+        impl_->preferred = preferred;
         impl_->thread = std::jthread([this](std::stop_token stop) { impl_->Run(stop); });
     } catch (...) {
         diagnostic = L"Controller isolation thread/allocation failed.";
@@ -524,6 +836,7 @@ bool ControllerIsolationHostSession::PrepareOverlay(std::wstring& diagnostic) no
     if (impl_->progress == LocalControllerProgress::Fault) { diagnostic = impl_->diagnostic; return false; }
     impl_->desiredOverlay = true;
     const auto requestedGeneration = ++impl_->desiredGeneration;
+    impl_->wake.Set();
     if (impl_->progress == LocalControllerProgress::WaitingForController ||
         impl_->preparingInput)
         return true;
@@ -543,11 +856,56 @@ bool ControllerIsolationHostSession::PrepareOverlay(std::wstring& diagnostic) no
     return contained;
 }
 
+bool ControllerIsolationHostSession::SetGameplayMap(const ControllerButtonMap& mapping) noexcept {
+    if (!impl_ || !mapping.valid()) return false;
+    std::scoped_lock lock(impl_->mutex);
+    if (impl_->progress == LocalControllerProgress::Fault) return false;
+    if (mapping == impl_->desiredMap) return true;
+    impl_->desiredMap = mapping;
+    impl_->mapPending.store(true, std::memory_order_release);
+    impl_->wake.Set();
+    return true;
+}
+
+void ControllerIsolationHostSession::SetSuspended(bool suspended) noexcept {
+    if (!impl_) return;
+    // All notifications enter through the serialized platform session.
+    if ((impl_->powerEpoch.load() & 1) != static_cast<unsigned>(suspended)) {
+        ++impl_->powerEpoch;
+        impl_->wake.Set();
+    }
+}
+
+ControllerKey ControllerIsolationHostSession::SelectedKey() const noexcept {
+    if (!impl_) return {};
+    std::scoped_lock lock(impl_->mutex);
+    return impl_->progress == LocalControllerProgress::Playing || impl_->progress == LocalControllerProgress::Contained
+        ? impl_->selectedKey : ControllerKey{};
+}
+
+bool ControllerIsolationHostSession::TakeFailure(bool& verified, std::wstring& diagnostic) noexcept {
+    verified = false;
+    if (!impl_) return false;
+    std::scoped_lock lock(impl_->mutex);
+    if (!std::exchange(impl_->failurePending, false)) return false;
+    verified = impl_->cleanupVerified;
+    diagnostic.swap(impl_->diagnostic);
+    return true;
+}
+
+bool ControllerIsolationHostSession::TakeActivation() noexcept {
+    if (!impl_) return false;
+    std::scoped_lock lock(impl_->mutex);
+    return std::exchange(impl_->activationPending, false) &&
+        !(impl_->powerEpoch.load() & 1) && impl_->progress != LocalControllerProgress::Fault;
+}
+
 void ControllerIsolationHostSession::CloseOverlay() noexcept {
     if (!impl_) return;
     std::scoped_lock lock(impl_->mutex);
     impl_->desiredOverlay = false;
     ++impl_->desiredGeneration;
+    impl_->wake.Set();
 }
 
 bool ControllerIsolationHostSession::Poll(ControllerIsolationHostReading& reading,
@@ -558,7 +916,6 @@ bool ControllerIsolationHostSession::Poll(ControllerIsolationHostReading& readin
     reading.progress = impl_->progress; reading.state = impl_->latest;
     reading.dualSense = impl_->dualSense;
     reading.queuedInput = impl_->queues.Pop(reading.state, reading.remainingInputStates);
-    reading.guideEvent = impl_->queues.TakeGuide();
     diagnostic = impl_->TakeDiagnosticLocked();
     return impl_->progress != LocalControllerProgress::Fault;
 }
@@ -568,7 +925,9 @@ bool ControllerIsolationHostSession::PollGuide(std::uint64_t& guideEvent,
     guideEvent = 0;
     if (!impl_) return false;
     std::scoped_lock lock(impl_->mutex);
-    guideEvent = impl_->queues.TakeGuide();
+    if (!(impl_->powerEpoch.load() & 1) && (impl_->progress == LocalControllerProgress::Playing ||
+        impl_->progress == LocalControllerProgress::Contained))
+        guideEvent = impl_->queues.TakeGuide();
     diagnostic = impl_->TakeDiagnosticLocked();
     return impl_->progress != LocalControllerProgress::Fault;
 }
@@ -579,19 +938,32 @@ bool ControllerIsolationHostSession::active() const noexcept {
     return LocalControllerIsolationConfigured(impl_->progress);
 }
 
+void ControllerIsolationHostSession::SetViewMenuShortcut(bool enabled) noexcept {
+    if (impl_) impl_->queues.shortcut.Enable(enabled);
+}
+
+bool ControllerIsolationHostSession::PollViewMenuShortcut(bool& consumed) noexcept {
+    consumed = false;
+    if (!impl_ || (impl_->powerEpoch.load() & 1)) return false;
+    std::scoped_lock lock(impl_->mutex);
+    if (impl_->progress != LocalControllerProgress::Playing && impl_->progress != LocalControllerProgress::Contained)
+        return false;
+    return impl_->queues.shortcut.Poll(consumed);
+}
+
 bool ControllerIsolationHostSession::NativeShortcutButtons(std::uint16_t& buttons) const noexcept {
     buttons = 0;
     if (!impl_) return false;
     std::scoped_lock lock(impl_->mutex);
-    if (!impl_->dualSense || (impl_->progress != LocalControllerProgress::Playing &&
-        impl_->progress != LocalControllerProgress::Contained && impl_->progress != LocalControllerProgress::AwaitingNeutral)) return false;
+    if (impl_->progress != LocalControllerProgress::Playing &&
+        impl_->progress != LocalControllerProgress::Contained && impl_->progress != LocalControllerProgress::AwaitingNeutral) return false;
     buttons = impl_->latest.buttons;
     return true;
 }
 
 void ControllerIsolationHostSession::Stop() noexcept {
     if (!impl_) return;
-    if (impl_->thread.joinable()) { impl_->thread.request_stop(); impl_->thread.join(); }
+    if (impl_->thread.joinable()) { impl_->thread.request_stop(); impl_->wake.Set(); impl_->thread.join(); }
 }
 
 void ControllerIsolationHostSession::Reset() noexcept {

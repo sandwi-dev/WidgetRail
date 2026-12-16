@@ -56,16 +56,54 @@ journaled delta, and exits without selecting a controller, creating a virtual
 target, or starting fresh hiding. It retains the record when policy drift or a
 record replacement prevents exact recovery.
 
+In Exclusive control, the View + Menu shortcut (Create + Options on DualSense)
+uses reports from the selected controller. A complete short chord survives a
+UI polling interval. A lone View or Menu button is forwarded immediately. If
+the buttons arrive separately the game can see the first one. Once the chord
+forms, both buttons are consumed until they are released. Guide/PS delivery
+uses one event queue. A supported GameInput system-button callback is bound
+to the selected device. Xbox 360-class drivers keep the legacy XInput Guide
+fallback, which cannot prove which physical pad owns a slot.
+
+On xusb22, the initial USB parent alone cannot authorize hiding. The native
+owner waits for a single associated IG gamepad before publishing policy.
+Discovery retries are bounded and do not stop the UI thread.
+
 The routing thread serializes ordinary reports against neutral transitions.
+Input reports, rumble feedback, suspend/resume, opening, closing and stop
+wake the routing thread directly. A bounded timeout still checks target health
+and the physical Guide compatibility deadline. Reader teardown drains callbacks
+before the wake event is released. Driver status queries and mutation share a
+process-local lock because HidHide opens its control device exclusively. An
+observed change to the protected policy pauses the owner.
+
 Opening the overlay drains the pre-transition input boundary and submits neutral
 before local overlay input is admitted. Closing retains neutral until the
 release barrier completes, then resumes from a current reading. A bounded local
 edge queue preserves controller taps and Guide edges for the host; it cannot
-backpressure game-facing output. Disconnect, stale readings, output failure, or
-queue corruption retire only the owned target.
+backpressure game-facing output. Disconnect and suspend retire the physical reader and its queued events.
+The virtual controller stays neutral and the exact hiding rules stay in place.
+Rediscovery filters for the same device and validates the journal and visible
+gamepad interfaces before forwarding resumes. Changing the USB port or
+switching transports can require turning Exclusive control off and on again.
+On XUSB devices Windows can change the IG slot on reconnect. The native reader
+includes recorded alternate gamepad nodes in the initial transaction only when
+their container and recorded USB parent match the selected device. An unseen
+interface, changed ownership record or output loss interrupts the session.
+After verified cleanup the platform resumes ordinary input and reports the
+pause to the host. Unverified cleanup retains the journal for Settings recovery.
+
+### Local VIIPER validation
+
+Normal builds use ViGEmBus. An opt-in x64 build can also use the separate
+[VIIPER validation helper](../../scripts/viiper/README.md). Only that build
+advertises the alternative backend. The preference is applied at the next
+enablement. It never migrates a live controller on preference change or wake.
+The host owns input and the one-shot activation and pause notices, including
+when the overlay is closed.
 
 Normal WinUI frontend shutdown stops callback admission and the routing thread,
-neutralizes and removes only its ViGEm target, then restores only the journaled
+neutralizes and removes only its own virtual target, then restores only the journaled
 HidHide delta. Application crash survival and forwarding after frontend exit
 are intentionally not guarantees of this application-lifetime design; the next
 startup can attempt bounded local policy recovery.

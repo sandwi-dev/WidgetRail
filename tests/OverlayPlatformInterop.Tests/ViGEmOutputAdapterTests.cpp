@@ -150,11 +150,33 @@ void OwnedIdentityIsLimitedToTheTargetLifetime() {
           "ambiguous output correlation fails closed and removes only the acquired target");
 }
 
-void ExactLifecycleAndReportMapping() {
+void RevalidateRetainedIdentity() {
     FakeBackend backend;
     activeBackend = &backend;
     const auto api = Api();
     ViGEmOutputAdapter adapter(api);
+    Check(adapter.Open(), "reconnect fixture opens");
+    const auto oldIdentity = adapter.ownedDeviceInstance();
+    Check(adapter.RevalidateOwnedTarget() && backend.reports.size() == 2 && backend.reports.back() == GamepadState{},
+          "same target receives a fresh neutral at reader reattachment");
+    backend.targetIdentity += L"-other";
+    Check(!adapter.RevalidateOwnedTarget() && backend.reports.size() == 2 &&
+          adapter.ownedDeviceInstance() == oldIdentity && backend.peerTargets == 3,
+          "a different device on the same slot cannot inherit report authority");
+    Check(!adapter.Submit(GamepadState{0x1000}) && backend.reports.size() == 2,
+          "target identity failure stops all forwarding until retirement");
+    adapter.RemoveOwnedTarget();
+    Check(!adapter.targetOwned() && !adapter.ownedDeviceInstance().valid() && backend.peerTargets == 3,
+          "mismatch retirement releases only the acquired connection");
+}
+
+void ExactLifecycleAndReportMapping() {
+    FakeBackend backend;
+    activeBackend = &backend;
+    const auto api = Api();
+    unsigned wakes{};
+    ViGEmOutputAdapter adapter(api);
+    adapter.SetFeedbackSignal({[](void* value) noexcept { ++*static_cast<unsigned*>(value); }, &wakes});
     Check(adapter.Open() && adapter.status() == ViGEmAdapterStatus::Ready &&
               adapter.targetOwned() && backend.reports.size() == 1 &&
               backend.reports.front() == GamepadState{},
@@ -172,6 +194,7 @@ void ExactLifecycleAndReportMapping() {
           "every fixed report field reaches the exact target unchanged");
     backend.feedback(backend.feedbackContext, 255, 64);
     backend.feedback(backend.feedbackContext, 128, 32);
+    Check(wakes == 2, "each rumble publication wakes the routing owner");
     ControllerRumbleState feedback;
     Check(adapter.TakeLatestFeedback(feedback) &&
               feedback.lowFrequency == 128.0F / 255.0F &&
@@ -245,6 +268,7 @@ void UpdateAndRemovalFailuresRemainBounded() {
 int main() {
     ExactLifecycleAndReportMapping();
     OwnedIdentityIsLimitedToTheTargetLifetime();
+    RevalidateRetainedIdentity();
     FailuresCleanUpOnlyAcquiredOwnership();
     UpdateAndRemovalFailuresRemainBounded();
     std::cout << "ViGEmOutputAdapterTests passed (" << checks << " checks)\n";

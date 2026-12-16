@@ -12,13 +12,14 @@ public sealed partial class MainWindow
         {
             // WM_POWERBROADCAST is observed through the existing window monitor;
             // no new window procedure or input router is installed.
-            if (cleanupStarted || args.Message.MessageId != 0x0218 || RootFrame.Content is not Shell.OverlayShellPage page) return;
-            switch (unchecked((uint)(nint)args.Message.WParam))
-            {
-                case 0x04: page.SetReplaySuspended(true); break; // PBT_APMSUSPEND
-                case 0x07: // PBT_APMRESUMESUSPEND (can follow automatic resume)
-                case 0x12: page.SetReplaySuspended(false); break; // PBT_APMRESUMEAUTOMATIC
-            }
+            if (cleanupStarted || args.Message.MessageId != 0x0218) return;
+            var powerEvent = unchecked((uint)(nint)args.Message.WParam);
+            // PBT_APMSUSPEND, PBT_APMRESUMESUSPEND and PBT_APMRESUMEAUTOMATIC.
+            // The input owner is resident even before a shell page exists.
+            if (powerEvent is not (0x04 or 0x07 or 0x12)) return;
+            var suspended = powerEvent == 0x04;
+            input?.SetControllerSuspended(suspended);
+            if (RootFrame.Content is Shell.OverlayShellPage page) page.SetReplaySuspended(suspended);
         };
     }
 }

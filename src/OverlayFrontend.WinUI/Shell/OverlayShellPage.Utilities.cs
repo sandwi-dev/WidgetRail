@@ -26,7 +26,7 @@ internal sealed partial class OverlayShellPage
 {
     private const string SystemTaskViewId = "system-task-view";
     internal Func<Task<WindowsTaskViewResult>>? SystemTaskViewRequested { get; set; }
-    private bool SystemTaskViewFocused => shownUtility == ShellUtility.Tasks && utilityPanel?.FocusedId == SystemTaskViewId;
+    private bool SystemTaskViewFocused => shownUtility == ShellUtility.Tasks && utilityPanel?.FocusedId is SystemTaskViewId or GameKeyboardId;
     private static ShellUtilityEntry SystemTaskViewEntry() => new(SystemTaskViewId, "Windows Task View. Open Windows' app switcher.", SystemTaskViewId,
         () => new ShellUtilityActionRow("Windows Task View", "Open Windows’ app switcher", "\uE7C4"));
     private enum ShellUtility { Notifications, Tasks }
@@ -142,7 +142,8 @@ internal sealed partial class OverlayShellPage
         else
         {
             utilityWindows = [];
-            panel.Update((ShellUtilityEntry[])[SystemTaskViewEntry()]);
+            keyboardDescription = KeyboardDefault;
+            panel.Update((ShellUtilityEntry[])[SystemTaskViewEntry(), GameKeyboardEntry()]);
             panel.SetStatus(taskStatus ?? "Finding open windows…");
             utilityRefresh = RunUtilityTasksAsync(panel, utilityCancellation.Token);
         }
@@ -233,6 +234,7 @@ internal sealed partial class OverlayShellPage
     {
         try
         {
+            await LoadKeyboardDescriptionAsync(panel, token);
             do { await RefreshUtilityTasksAsync(panel, token); await Task.Delay(2000, token); }
             while (!token.IsCancellationRequested);
         }
@@ -249,7 +251,7 @@ internal sealed partial class OverlayShellPage
                 if (!ReferenceEquals(utilityPanel, panel) || token.IsCancellationRequested) return;
                 utilityWindows = windows;
                 panel.SetCount(windows.Count);
-                panel.Update((ShellUtilityEntry[])[SystemTaskViewEntry(), .. windows.Select(window => new ShellUtilityEntry(window.WindowId,
+                panel.Update((ShellUtilityEntry[])[SystemTaskViewEntry(), GameKeyboardEntry(), .. windows.Select(window => new ShellUtilityEntry(window.WindowId,
                     $"{window.ApplicationName}. {window.Title}. {(window.IsMinimized ? "Minimized" : "Open")}", window,
                     () => TaskWindowRow(window), DismissLabel: "Close"))]);
                 panel.SetStatus(taskStatus ?? (windows.Count == 0 ? "No other application windows are open." : ""));
@@ -299,7 +301,7 @@ internal sealed partial class OverlayShellPage
         };
         return row;
     }
-    private async Task ActivateUtilityItemAsync(ShellUtilityPanel panel, ShellUtility kind, string id)
+    private async Task ActivateUtilityItemAsync(ShellUtilityPanel panel, ShellUtility kind, string id, bool configureKeyboard = false)
     {
         if (!ReferenceEquals(panel, utilityPanel) || panel.Busy || !visible || !foreground) return;
         if (kind == ShellUtility.Notifications)
@@ -310,6 +312,15 @@ internal sealed partial class OverlayShellPage
             if (entry is null || !catalogItems.Any(widget => widget.Id == entry.Widget))
             { browsers.Notifications.Dismiss(notificationId); panel.SetStatus("This notification is no longer available."); return; }
             CloseUtilityPanel(); await OpenUtilityNotificationAsync(id); return;
+        }
+        if (id == GameKeyboardId && GameKeyboardRequested is not null)
+        {
+            CloseUtilityPanel();
+            try { await GameKeyboardRequested(configureKeyboard); }
+            catch (OperationCanceledException) { }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            { if (!retired) KeyboardNotice("Couldn’t open the keyboard. Try again."); }
+            return;
         }
         if (id == SystemTaskViewId)
         {
@@ -369,6 +380,11 @@ internal sealed partial class OverlayShellPage
     {
         if (!ReferenceEquals(panel, utilityPanel) || panel.Busy || !visible || !foreground) return;
         if (kind == ShellUtility.Tasks && id == SystemTaskViewId) return;
+        if (kind == ShellUtility.Tasks && id == GameKeyboardId)
+        {
+            await ActivateUtilityItemAsync(panel, kind, id, true);
+            return;
+        }
         if (kind == ShellUtility.Notifications)
         { if (long.TryParse(id, out var notification)) browserOwner?.Notifications.Dismiss(notification); return; }
         panel.Busy = true;

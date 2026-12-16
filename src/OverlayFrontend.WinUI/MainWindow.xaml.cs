@@ -220,6 +220,9 @@ public sealed partial class MainWindow : Window
         }
         page.ReturnFromPinnedRequested += () => { Activate(); input?.AcquireForeground(); page.QueueEntryFocus(); };
         page.HostTaskActivationRequested = request => RunHostTaskHandoffAsync(page, request);
+        page.GameKeyboardRequested = configure => OpenGameKeyboardAsync(page, configure);
+        page.GameKeyboardTarget = () => foregroundReturnTarget is { } target && !page.OwnsBrowserUiProcess(target.ProcessId)
+            ? mappingWindows.ResolveControllerApplication(target) : null;
         page.SystemTaskViewRequested = () => OpenSystemTaskViewAsync(page);
         page.OpenExternalWebPageRequested = (uri, token) => OpenExternalWebPageAsync(page, uri, token);
         page.OpenCaptureFolderRequested = (path, fileName, current, token) => OpenCaptureFolderAsync(page,path,fileName,current,token);
@@ -235,10 +238,13 @@ public sealed partial class MainWindow : Window
                 input = new(DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this));
                 page.ControllerSettingsLoaded += input.ApplyControllerSettings;
                 page.ControllerControlStatusRequested = input.ReadControllerControlAsync;
+                input.ExclusiveControlActivated += page.NotifyExclusiveControlActive;
+                input.ExclusiveControlPaused += page.NotifyExclusiveControlPaused;
                 page.ControllerControlPreferenceReceived += input.ApplyControllerControlPreference;
                 input.FrameReceived += page.Receive;
                 input.Failed += error => ReportInputFailure(page, error);
                 input.ToggleRequested += ToggleOverlay;
+                InitializeMapping(page, options.SettingsRoot);
                 input.InitializeControllerSettings(async () =>
                     (await new WidgetRail.PlatformSettings.PlatformSettingsStore(new(options.SettingsRoot)).LoadAsync()).Controllers);
                 if (!startHidden) input.PrepareShow();
@@ -312,6 +318,8 @@ public sealed partial class MainWindow : Window
 
     private void ReportInputFailure(Shell.OverlayShellPage page, Exception error)
     {
+        CloseGameKeyboard();
+        SetMappingControl(false);
         input?.Dispose();
         input = null;
         page.ReportFailure(error);
@@ -364,6 +372,9 @@ public sealed partial class MainWindow : Window
     {
         if (cleanupStarted) return;
         cleanupStarted = true;
+        CloseGameKeyboard();
+        unsentDraft = null;
+        StopMappingObservation();
         systemTray?.Dispose(); systemTray = null;
         mouseSession?.Dispose(); mouseSession = null;
         nativeBrowserDialog?.Dispose(); nativeBrowserDialog = null;

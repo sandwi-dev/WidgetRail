@@ -133,6 +133,27 @@ void PartialWriteRetainsObservedRecoveryEvidence() {
 }
 
 int main() {
+    const HidHideSnapshot policy{{L"reader"}, {L"device"}, true, false};
+    {
+        HidHidePolicyGuard guard(policy);
+        guard.Observe(policy);
+        Check(!guard.Changed(), "identical driver status leaves routing enabled");
+        HidHidePolicyGuard competing(policy);
+        Check(competing.Changed(), "another owner cannot displace the guard");
+        auto drift = policy;
+        drift.active = false;
+        guard.Observe(drift);
+        guard.Observe(policy);
+        Check(guard.Changed(), "a known loss of isolation stays latched until retirement");
+    }
+    {
+        HidHidePolicyGuard guard(policy);
+        Check(!guard.Changed(), "a new session starts without stale observation");
+        auto drift = policy;
+        drift.deviceInstanceIds.clear();
+        guard.Observe(drift);
+        Check(guard.Changed(), "loss of one protected interface is detected");
+    }
     DriverEmptyMultiStringIsAcceptedWithoutWeakeningShape();
     ForeignDriftCausesNoMutation();
     SameOwnerPerformsExactReadback();

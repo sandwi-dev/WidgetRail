@@ -6,6 +6,7 @@ using WidgetRail.WidgetStyling;
 var tests = new (string Name, Func<Task> Run)[]
 {
     ("New recording preferences use Auto while persisted explicit options remain explicit", RecordingDefaults),
+    ("Controller profiles preserve defaults, automatic selection and atomic edits", ControllerProfileTests.Run),
     ("Overlay keyboard shortcuts preserve legacy choices and reject malformed chords", OverlayShortcutTests.Run),
     ("Browser cleanup preserves updates and isolates resets, uninstalls and reinstalls", BrowserProfileLifecycleTests.Run),
     ("All built-in themes remain isolated, selectable and readable", ThemeDesignTests.Run),

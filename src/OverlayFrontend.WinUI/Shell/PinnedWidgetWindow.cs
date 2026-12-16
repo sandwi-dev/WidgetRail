@@ -114,6 +114,8 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
                     hasForeground = ((long)args.Message.WParam & 0xffff) != 0;
                     UpdateFocusVisibility(); ForegroundChanged?.Invoke(hasForeground);
                 }
+                if (nonActivatingInput && args.Message.MessageId == 0x0021)
+                { args.Handled = true; args.Result = 3; return; } // MA_NOACTIVATE
                 if (Interactive || DesktopInput) return;
                 if (args.Message.MessageId == 0x0084) { args.Handled = true; args.Result = -1; } // HTTRANSPARENT
                 else if (args.Message.MessageId == 0x0021) { args.Handled = true; args.Result = 3; } // MA_NOACTIVATE
@@ -201,9 +203,13 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
     internal void SetInteraction(bool enabled) => SetInputMode(enabled, desktop: false);
     internal void SetDesktopInput(bool enabled) => SetInputMode(false, enabled);
 
-    private void SetInputMode(bool enabled, bool desktop)
+    private bool nonActivatingInput;
+    internal void SetNonActivatingInput() => SetInputMode(false, true, keepForeground: true);
+
+    private void SetInputMode(bool enabled, bool desktop, bool keepForeground = false)
     {
         DemandAlive();
+        nonActivatingInput = keepForeground;
         var acceptsPointer = enabled || desktop;
         if (acceptsPointer) SetPointerActivation(null);
         Interactive = enabled;
@@ -215,6 +221,7 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
         var style = ExtendedStyle | ExtendedWindowStyle.ToolWindow | ExtendedWindowStyle.Layered;
         style = acceptsPointer ? style & ~(ExtendedWindowStyle.NoActivate | ExtendedWindowStyle.Transparent)
             : style | ExtendedWindowStyle.NoActivate | ExtendedWindowStyle.Transparent;
+        if (keepForeground) style |= ExtendedWindowStyle.NoActivate;
         OverlayWindowFrame.SetExtendedStyleWithoutActivation(Handle, (nint)(uint)style);
         content.IsHitTestVisible = acceptsPointer;
         ReconcileOrder();

@@ -66,6 +66,11 @@ internal sealed class NativeMenuNavigator : IDisposable
         return focused is MenuFlyoutItemBase item && parents.ContainsKey(item) ? item : remembered;
     }
     internal void FocusFirst() => Focus(menu.Items.FirstOrDefault(Available));
+    internal void FocusItem(MenuFlyoutItemBase item)
+    {
+        if (parents.ContainsKey(item) && Available(item)) Focus(item);
+        else FocusFirst();
+    }
     private static bool Available(MenuFlyoutItemBase item) => item is not MenuFlyoutSeparator && item.IsEnabled && item.Visibility == Visibility.Visible;
     private void Focus(MenuFlyoutItemBase? item)
     {

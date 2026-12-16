@@ -19,7 +19,13 @@ reference, not a decoder or a desktop file-access bypass. See [Artwork caching](
 
 Semantic icons can follow the user's theme. A package can also declare supported
 SVG icon assets and refer to them through `WidgetIcon`, with a semantic fallback.
-The manifest controls those assets; raw SVG bytes do not belong in a view snapshot.
+The manifest controls those assets. Keep raw SVG bytes out of view snapshots.
+
+WinUI reserves the icon slot while a package SVG loads. Ordinary controls
+show the fallback after 150 ms if loading is slow. Rail and radial slots
+wait for a failed load before showing a fallback. A confirmed failure
+reveals the fallback immediately. A semantic glyph used by itself appears
+immediately. Supply a meaningful fallback and accessible name for each action.
 
 Preserve provider-brand colors when appropriate rather than treating every logo
 as a monochrome symbol. See [Icon assets and provenance](widget-icon-provenance.md).

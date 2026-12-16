@@ -222,6 +222,9 @@ internal static partial class SvgIconNormalizer
         if (name is "fill" or "stroke" &&
             !ColorRegex().IsMatch(value) && value is not "none" and not "currentColor")
             throw Invalid("svg_color", $"SVG {name} color is unsupported.");
+        // A validated hexadecimal paint such as #606e76 is not a number
+        // in scientific notation. Only geometric values have numeric bounds.
+        if (name is "fill" or "stroke" && value.StartsWith('#')) return;
         if (name == "transform") ValidateTransform(value);
         if (name == "viewBox") ValidateViewBox(value);
         if (name == "d") ValidatePathData(value);

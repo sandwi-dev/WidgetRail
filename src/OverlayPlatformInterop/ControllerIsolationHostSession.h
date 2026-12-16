@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ControllerIsolationCore.h"
+#include "ControllerButtonMap.h"
+#include "ControllerIsolationReader.h"
 
 #include <cstdint>
 #include <memory>
@@ -37,14 +39,13 @@ enum class LocalControllerOwnerAction : std::uint8_t { None, Enter, Recontain, C
 struct ControllerIsolationHostReading final {
     GamepadState state{};
     LocalControllerProgress progress{LocalControllerProgress::Disabled};
-    std::uint64_t guideEvent{};
     std::uint32_t remainingInputStates{};
     bool queuedInput{};
     bool dualSense{};
 };
 
 // Application-lifetime controller owner. Its private routing thread is the only
-// caller of GameInput, the routing state machine and the ViGEm target. The UI
+// caller of GameInput, the routing state machine and the selected virtual target. The UI
 // thread only requests mode changes and consumes bounded local snapshots.
 class ControllerIsolationHostSession final {
 public:
@@ -56,12 +57,20 @@ public:
     using Notify = void (*)(void*) noexcept;
     [[nodiscard]] bool Start(bool enabled, std::wstring& diagnostic,
                              Notify notify = nullptr, void* context = nullptr,
-                             bool overlayVisible = false) noexcept;
+                             bool overlayVisible = false, std::uint32_t outputKind = 1,
+                             ControllerKey preferred = {}) noexcept;
+    [[nodiscard]] ControllerKey SelectedKey() const noexcept;
     [[nodiscard]] bool PrepareOverlay(std::wstring& diagnostic) noexcept;
     void CloseOverlay() noexcept;
+    [[nodiscard]] bool TakeActivation() noexcept;
+    [[nodiscard]] bool TakeFailure(bool& cleanupVerified, std::wstring& diagnostic) noexcept;
+    void SetSuspended(bool suspended) noexcept;
     [[nodiscard]] bool Poll(ControllerIsolationHostReading&, std::wstring&) noexcept;
     [[nodiscard]] bool PollGuide(std::uint64_t&, std::wstring&) noexcept;
     [[nodiscard]] bool active() const noexcept;
+    [[nodiscard]] bool SetGameplayMap(const ControllerButtonMap& mapping) noexcept;
+    void SetViewMenuShortcut(bool enabled) noexcept;
+    [[nodiscard]] bool PollViewMenuShortcut(bool& consumed) noexcept;
     [[nodiscard]] bool NativeShortcutButtons(std::uint16_t& buttons) const noexcept;
     void Stop() noexcept;
     void Reset() noexcept;
@@ -79,6 +88,8 @@ public:
         void* discoveryContext{};
         SelectedControllerDescriptor descriptor{};
         std::set<std::wstring> additionalHideTargets;
+        bool (*resolveCollections)(void*, std::set<std::wstring>&){};
+        void* collectionsContext{};
         std::filesystem::path journalPath;
         bool throwAfterApply{};
     };

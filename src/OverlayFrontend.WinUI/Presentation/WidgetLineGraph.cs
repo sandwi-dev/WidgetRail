@@ -24,7 +24,7 @@ internal sealed partial class WidgetLineGraph : UserControl
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     private LineGraphDefinition? graph;
 
-    internal WidgetLineGraph()
+    internal WidgetLineGraph(bool compact = false)
     {
         IsTabStop = false; IsHitTestVisible = false; Height = 150; MinHeight = 80;
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -33,6 +33,12 @@ internal sealed partial class WidgetLineGraph : UserControl
         Grid.SetRow(plot, 1); Grid.SetRow(lower, 2);
         plot.Children.Add(grid); plot.Children.Add(line); plot.Children.Add(latest); plot.Children.Add(empty);
         root.Children.Add(upper); root.Children.Add(plot); root.Children.Add(lower);
+        if (compact)
+        {
+            Height = double.NaN; MinHeight = 0; root.RowSpacing = 0;
+            upper.Visibility = lower.Visibility = grid.Visibility = Visibility.Collapsed;
+            line.StrokeThickness = 1.5;
+        }
         Content = root;
         plot.SizeChanged += (_, _) => Draw();
         RegisterPropertyChangedCallback(ForegroundProperty, (_, _) => ApplyBrush());

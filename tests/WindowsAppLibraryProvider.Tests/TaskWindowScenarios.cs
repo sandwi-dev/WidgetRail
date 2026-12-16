@@ -81,10 +81,47 @@ internal static class TaskWindowScenarios
         await Assert.ThrowsAsync<BrokerException>(() => catalog.CloseAsync(changed[0].WindowId, default));
     }
 
+    public static async Task StalledCatalog()
+    {
+        using var release = new ManualResetEventSlim();
+        var observer = new Observer();
+        var control = new Control();
+        var executor = new ShellStaExecutor(TimeSpan.FromMilliseconds(300));
+        var first = new WindowsRunningAppObservation("app", "process-1", "Editor")
+            { Window = new(101, 101, 0, 11, "Editor", Title: "Document A") };
+        observer.Items = [first];
+        var catalog = new WindowsTaskWindowCatalog(observer, control, executor,
+            item => new(item.Window!.Handle.ToString("X"), item.Window.ProcessId, "1", item.Window.ClassName));
+        var original = (await catalog.GetWindowsAsync(default)).Single();
+        var thread = await executor.RunAsync(_ => Thread.CurrentThread, default);
+        observer.Items = [];
+        observer.Stall = release;
+        try
+        {
+            var scan = catalog.GetWindowsAsync(default);
+            var close = catalog.CloseAsync(original.WindowId, default);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => scan.WaitAsync(TimeSpan.FromSeconds(4)));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => close);
+        }
+        finally { release.Set(); }
+        Assert.True(thread.Join(TimeSpan.FromSeconds(3)));
+        Assert.Equal((nint)0, control.Closed);
+        observer.Stall = null;
+        observer.Items = [first];
+        await catalog.CloseAsync(original.WindowId, default);
+        Assert.Equal((nint)101, control.Closed);
+        Assert.Equal(original.WindowId, (await catalog.GetWindowsAsync(default)).Single().WindowId);
+    }
+
     private sealed class Observer : IWindowsRunningAppObserver
     {
         internal IReadOnlyList<WindowsRunningAppObservation> Items = [];
-        public IReadOnlyList<WindowsRunningAppObservation> Observe(CancellationToken cancellationToken) => Items;
+        internal ManualResetEventSlim? Stall;
+        public IReadOnlyList<WindowsRunningAppObservation> Observe(CancellationToken cancellationToken)
+        {
+            Stall?.Wait();
+            return Items;
+        }
     }
 
     private sealed class Control : IWindowsTaskWindowControl

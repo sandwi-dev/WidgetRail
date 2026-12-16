@@ -602,3 +602,5 @@
 .spotify-volume-row { width: 100%; min-width: 0px; gap: 10px; align: center; }
 .spotify-volume-icon { width: 22px; height: 22px; }
 .spotify-volume-slider { min-width: 0px; flex-grow: 1; }
+
+.playback-rail-progress { min-height: 2px; color: #ffffff; background: rgba(0, 0, 0, .72); corner-radius: 1px; }

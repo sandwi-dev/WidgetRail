@@ -12,3 +12,7 @@
 .performance-error { color: var(--danger, var(--text)); }
 .performance-warning { color: var(--warning, var(--text)); }
 .performance-pin { padding: 12px; gap: 8px; }
+
+.rail-sample { background: var(--surface-raised); corner-radius: 8px; gap: 0; }
+.rail-reading { color: var(--text); font-weight: 600; font-size: 13px; max-lines: 1; }
+.rail-plot { color: var(--accent); min-height: 0; }

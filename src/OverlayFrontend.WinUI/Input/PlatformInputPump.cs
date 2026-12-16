@@ -17,8 +17,7 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
     private readonly ControllerHandoffRelease handoffRelease = new();
     internal Task<bool> WaitForHandoffReleaseAsync() => handoffRelease.Begin();
     internal void CancelHandoffRelease() => handoffRelease.Cancel();
-    private readonly PlatformInputDiagnostics diagnostics = new(PlatformInputDiagnostics.DefaultPath,
-        reportFailure: error => Diagnostics.FrontendFailureLog.Current.Write("controller-diagnostics", error));
+    private readonly PlatformInputDiagnostics diagnostics;
     private OverlayPlatformSession? session;
     private volatile bool closed;
     private bool visible;
@@ -29,6 +28,8 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
     private long diagnosticsCheckAt = Environment.TickCount64 + 2000;
     public event Action<ControllerFrame>? FrameReceived;
     public event Action? ToggleRequested;
+    internal event Action? ExclusiveControlActivated;
+    internal event Action<bool>? ExclusiveControlPaused;
     internal event Action<nint>? ExternalForegroundObserved;
     // This excludes host-owned auxiliary UI from dismissal only. It never
     // grants that process overlay/controller input ownership.
@@ -49,8 +50,11 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
         }
     }
 
-    public PlatformInputPump(DispatcherQueue dispatcher, nint hwnd, IOverlayPlatformNative? backend = null)
+    public PlatformInputPump(DispatcherQueue dispatcher, nint hwnd, IOverlayPlatformNative? backend = null,
+        string? diagnosticsPath = null)
     {
+        diagnostics = new(diagnosticsPath ?? PlatformInputDiagnostics.DefaultPath,
+            reportFailure: error => Diagnostics.FrontendFailureLog.Current.Write("controller-diagnostics", error));
         this.dispatcher = dispatcher;
         ownedWindow = hwnd;
         nativeBackend = backend ?? new OverlayPlatformNative();
@@ -103,6 +107,7 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
     {
         if (closed || session is null) return;
         visible = value;
+        VisibilityForMapping?.Invoke(value);
         if (!value) handoffRelease.Cancel();
         if (controllerRecoveryBlocked) return;
         var foreground = IsForegroundProcess();
@@ -140,6 +145,12 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
         return confirmed;
     }
 
+    // Keep native interaction contained until the keyboard closes. Delivery is
+    // exclusively to the host keyboard. Do not claim foreground for widgets.
+    internal bool CanTypeInGame => IsActive && !controllerRecoveryBlocked &&
+        session?.ControllerControlState == PlatformControllerControlState.Active;
+    internal Action<ControllerFrame>? GameKeyboardInput { get; set; }
+
     private void Read()
     {
         if (Environment.TickCount64 >= diagnosticsCheckAt)
@@ -149,6 +160,18 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
                 $"written={diagnostics.WrittenCount} completed={diagnostics.Completion.IsCompleted}");
         }
         if (session is null || !visible || controllerRecoveryBlocked) return;
+        if (GameKeyboardInput is { } keyboard)
+        {
+            session.RetryPendingNotifications();
+            if (!CanTypeInGame) { keyboard(default); return; }
+            for (var i = 0; i < 16 && GameKeyboardInput == keyboard; i++)
+            {
+                var sample = session.ReadController(false, Now);
+                keyboard(sample);
+                if (sample.RemainingFrames == 0) break;
+            }
+            return;
+        }
         if (guideTimer.Interval.TotalMilliseconds > 25) UpdateGuidePolling();
         var candidate = GetForegroundWindow();
         if (IsCurrentExternalForeground(candidate) && ExternalForegroundObserved is not null && DeferExternalForegroundDismissal?.Invoke() != true)
@@ -230,6 +253,15 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
             ToggleRequested?.Invoke();
             RecordWindowState("Guide handler completed");
         }
+        if (value.Kind == PlatformEventKind.ExclusiveControlPaused && session is not null)
+        {
+            appliedOutput = PlatformControllerOutput.Off;
+            controllerRecoveryBlocked = session.ControllerControlState == PlatformControllerControlState.RecoveryRequired;
+            ResetControllerOwnership();
+            diagnostics.Write($"Exclusive control paused. Recovery required={controllerRecoveryBlocked}");
+            ExclusiveControlPaused?.Invoke(controllerRecoveryBlocked);
+        }
+        if (value.Kind == PlatformEventKind.ExclusiveControlActivated) ExclusiveControlActivated?.Invoke();
         if (value.Kind == PlatformEventKind.LegacyGuidePollingChanged) UpdateGuidePolling();
         if (value.Kind is PlatformEventKind.VisibilityChanged or PlatformEventKind.FocusChanged)
             diagnostics.Write($"Native window state event={value.Kind} value={value.Value}");
@@ -257,6 +289,7 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
         {
             controllerRecoveryBlocked = true;
             navigationTimer.Stop(); guideTimer.Stop(); inputOwnership.Reset();
+            GameKeyboardInput?.Invoke(default);
             diagnostics.Write("Controller recovery required; Settings recovery and any enabled keyboard shortcut remain available.");
         }
         catch (Exception error)

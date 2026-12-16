@@ -34,6 +34,7 @@ public sealed partial class MainWindow
     internal void ShowOverlay()
     {
         if (cleanupStarted) return;
+        CloseGameKeyboard();
         CancelTaskHandoff();
         if (input?.PrepareShow() == false) return;
         RememberForegroundReturn();

@@ -68,9 +68,9 @@ internal sealed partial class OverlayShellPage
                 await Action("installed.filter.builtin");
                 await Until(() => Collection()?.NativeView.Items.Count == 1);
                 Check(Nodes().All(node => node.ActionId is not ("installed.next-page" or "installed.previous-page")), "Normal widget management has no community-only pagination");
-                await Action("installed.filter.community");
+                await Action("installed.filter.installed");
                 await Until(() => Collection()?.NativeView.Items.Count == 12);
-                var tab = Descendants(surface!).OfType<Control>().Single(control => AutomationProperties.GetAutomationId(control) == "Widget.installed.filter.community");
+                var tab = Descendants(surface!).OfType<Control>().Single(control => AutomationProperties.GetAutomationId(control) == "Widget.installed.filter.installed");
                 tab.Focus(FocusState.Keyboard);
                 surface!.MoveFocus(FocusNavigationDirection.Down);
                 await Until(() => Collection()?.FocusedRow() is not null);
@@ -79,7 +79,7 @@ internal sealed partial class OverlayShellPage
                 collection.NativeView.ScrollIntoView(collection.NativeView.Items[11]);
                 await Until(() => collection.NativeView.ContainerFromIndex(11) is Control);
                 ((Control)collection.NativeView.ContainerFromIndex(11)).Focus(FocusState.Keyboard);
-                await Until(() => collection.FocusedRow() is { } row && row.Item.Key.StartsWith("community.", StringComparison.Ordinal));
+                await Until(() => collection.FocusedRow() is { } row && row.Item.Key.StartsWith("installed.", StringComparison.Ordinal));
                 var returnKey = collection.FocusedRow()!.Item.Key;
                 Check(collection.ActualHeight > 100, "The list receives a usable bounded viewport");
                 Check(await collection.InvokeFocusedInputAsync(ControllerButton.A, ControllerEventPhase.Pressed), "A opens a realized widget row");
@@ -105,7 +105,15 @@ internal sealed partial class OverlayShellPage
                 var refresh = Descendants(surface!).OfType<Control>().Single(control => AutomationProperties.GetAutomationId(control) == "Widget.installed.retry");
                 refresh.Focus(FocusState.Keyboard);
                 var scroll = Descendants(Collection()!).OfType<ScrollViewer>().First();
+                double? LastBottom()
+                {
+                    var list = Collection()!.NativeView;
+                    if (list.ContainerFromIndex(11) is not FrameworkElement row) return null;
+                    return row.TransformToVisual(list).TransformBounds(new(0, 0, row.ActualWidth, row.ActualHeight)).Bottom;
+                }
                 var offset = scroll.VerticalOffset;
+                var extentBefore = scroll.ExtentHeight;
+                var lastBefore = LastBottom();
                 var reveals = Collection()!.FocusedViewportRevealCount;
                 var viewportBefore = scroll.ViewportHeight;
                 before = surface!.CurrentBinding!.Frame.Authority.SnapshotSequence;
@@ -115,7 +123,8 @@ internal sealed partial class OverlayShellPage
                 Check(FocusManager.GetFocusedElement(XamlRoot) is DependencyObject focused && AutomationProperties.GetAutomationId(focused) == "Widget.installed.retry",
                     "Viewport changes do not reclaim focus after leaving the list");
                 samples.Add(new { phase = "Unfocused shrink", offsetBefore = offset, offsetAfter = scroll.VerticalOffset,
-                    viewportBefore, viewportAfter = scroll.ViewportHeight, revealsBefore = reveals, revealsAfter = Collection()!.FocusedViewportRevealCount });
+                    viewportBefore, viewportAfter = scroll.ViewportHeight, extentBefore, extentAfter = scroll.ExtentHeight,
+                    lastBefore, lastAfter = LastBottom(), revealsBefore = reveals, revealsAfter = Collection()!.FocusedViewportRevealCount });
                 Check(Collection()!.FocusedViewportRevealCount == reveals, "An unfocused viewport resize issues no host focus-reveal request");
                 Check(Math.Abs((scroll.VerticalOffset + scroll.ViewportHeight) - (offset + viewportBefore)) <= 1,
                     "Native resize anchoring preserves the visible end of the unfocused list");

@@ -20,6 +20,18 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
         internal readonly List<(Button Button, FontIcon Icon, TextBlock Text, SolidColorBrush Fill, SolidColorBrush Ink, SolidColorBrush Edge)> Cells = [];
     }
     private GuideLayer front = new(), back = new();
+    private string? dockTitle;
+    internal string? DockTitle
+    {
+        set
+        {
+            if (dockTitle == value) return;
+            dockTitle = value;
+            stage.Caption.Text = value ?? "";
+            stage.InvalidateMeasure();
+            ApplyPalette();
+        }
+    }
     private GuidePanel stage => front.Panel;
     private List<(Button Button, FontIcon Icon, TextBlock Text, SolidColorBrush Fill, SolidColorBrush Ink, SolidColorBrush Edge)> cells => front.Cells;
     private readonly Grid layers = new();
@@ -105,6 +117,8 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
             AutomationProperties.SetAccessibilityView(text, AccessibilityView.Raw);
             layer.Cells.Add((button, icon, text, fill, ink, edge)); typography.Add(icon); typography.Add(text); layer.Panel.Children.Add(button);
         }
+        layer.Panel.AddChrome();
+        typography.Add(layer.Panel.Caption);
         layer.Panel.Fitted += () => { if (ReferenceEquals(layer, front)) UpdateHelp(); };
     }
 
@@ -137,16 +151,22 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
     private void ApplyPalette()
     {
         if (palette is not { } colors) return;
+        var grouped = !string.IsNullOrEmpty(dockTitle) && !colors.HighContrast;
+        stage.Caption.Foreground = ShellChromePalette.Brush(colors.Text);
+        stage.Backing.Background = ShellChromePalette.Brush(colors.Surface with
+            { A = motionAppearance.Transparency == TransparencyPreference.Reduced ? (byte)255 : (byte)234 });
+        stage.Backing.BorderBrush = ShellChromePalette.Brush(colors.Text with { A = 52 });
+        stage.Backing.Visibility = grouped ? Visibility.Visible : Visibility.Collapsed;
         for (var i = 0; i < cells.Count; i++)
         {
             var primary = i < current.Count && current[i].Prompt == ControllerPrompt.A;
             var cell = cells[i];
             var fill = primary ? colors.Selected : colors.Surface;
             fill.A = colors.HighContrast || motionAppearance.Transparency == TransparencyPreference.Reduced ? byte.MaxValue : (byte)216;
-            cell.Fill.Color = fill;
-            cell.Ink.Color = primary ? colors.SelectedText : colors.Text;
+            cell.Fill.Color = grouped ? Microsoft.UI.Colors.Transparent : fill;
+            cell.Ink.Color = primary && !grouped ? colors.SelectedText : colors.Text;
             var edge = cell.Ink.Color; edge.A = colors.HighContrast ? byte.MaxValue : (byte)64;
-            cell.Edge.Color = edge;
+            cell.Edge.Color = grouped ? Microsoft.UI.Colors.Transparent : edge;
             cell.Text.Foreground = cell.Ink; cell.Icon.Foreground = cell.Ink;
         }
     }
@@ -190,6 +210,7 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
             WidgetGlyphs.Apply(cell.Icon, new() { Id = "shell.guide", Kind = ViewNodeKind.ControllerGlyph, ControllerPrompt = hint.Prompt }, WidgetControllerPrompts.PlayStation);
             AutomationProperties.SetName(cell.Button, WidgetGlyphs.AccessibleName(hint.Prompt, WidgetControllerPrompts.PlayStation) + ": " + hint.Label);
         }
+        stage.Caption.Text = dockTitle ?? "";
         stage.Hints = current;
         ApplyPalette();
         stage.InvalidateMeasure();
@@ -225,6 +246,19 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
         internal double Anchor { get; set; } = .5;
         internal bool Interactive { get; set; } = true;
         private const double Gap = 10;
+        internal readonly TextBlock Caption = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 190, IsHitTestVisible = false };
+        internal readonly Border Backing = new() { CornerRadius = new(14), BorderThickness = new(1), IsHitTestVisible = false };
+        private int cellCount;
+        internal void AddChrome()
+        {
+            cellCount = Children.Count;
+            Canvas.SetZIndex(Backing, -1);
+            Children.Add(Backing);
+            Children.Add(Caption);
+            AutomationProperties.SetAccessibilityView(Caption, AccessibilityView.Raw);
+        }
         protected override Size MeasureOverride(Size availableSize)
         {
             // Every cell remains measured so navigation never changes guide height.
@@ -239,7 +273,18 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
             Selected = ControllerGuideModel.Fit(Hints, Children.Select(child => child.DesiredSize.Width).ToArray(), finalSize.Width, Gap);
             var width = Selected.Sum(i => Children[i].DesiredSize.Width) + Math.Max(0, Selected.Count - 1) * Gap;
             var x = Math.Max(0, (finalSize.Width - width) * Anchor);
-            for (var i = 0; i < Children.Count; ++i)
+            // Fit the commands first. A long name never displaces a shortcut.
+            var extra = Math.Max(0, finalSize.Width - width);
+            var title = Caption.Text.Length > 0 && extra > Caption.DesiredSize.Width + 50
+                ? Caption.DesiredSize.Width + 22 : 0;
+            var inset = Math.Min(9, (extra - title) * .5);
+            var extent = width + title + 2 * inset;
+            x = Math.Max(0, (finalSize.Width - extent) * Anchor);
+            Backing.Arrange(new Rect(x, 3, extent, Math.Max(0, finalSize.Height - 6)));
+            Caption.Opacity = title > 0 ? 1 : 0;
+            Caption.Arrange(new Rect(x + inset + 7, 0, Math.Max(0, title - 22), finalSize.Height));
+            x += title + inset;
+            for (var i = 0; i < cellCount; ++i)
             {
                 var shown = Selected.Contains(i);
                 var child = Children[i];

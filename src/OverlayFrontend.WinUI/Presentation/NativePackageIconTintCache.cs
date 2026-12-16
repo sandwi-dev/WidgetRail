@@ -198,7 +198,10 @@ internal sealed class NativePackageIconTintCache : IDisposable, IAsyncDisposable
             using var svgStream = new InMemoryRandomAccessStream();
             await svgStream.WriteAsync(payload.NormalizedSvg.ToArray().AsBuffer()).AsTask(); svgStream.Seek(0);
             token.ThrowIfCancellationRequested();
-            var svg = new SvgImageSource { RasterizePixelWidth = extent, RasterizePixelHeight = extent };
+            // Width/height of the staging element are logical DIPs. The SVG
+            // raster and decoded mask are physical pixels. Using the logical
+            // extent twice loses detail on high-DPI displays.
+            var svg = new SvgImageSource { RasterizePixelWidth = pixels, RasterizePixelHeight = pixels };
             if (await NativeAsync(svg.SetSourceAsync(svgStream), "svg") != SvgImageSourceLoadStatus.Success) throw new InvalidDataException("Native SVG decode failed.");
             token.ThrowIfCancellationRequested();
             image = new() { Source = svg, Width = extent, Height = extent, Stretch = Stretch.Uniform, IsHitTestVisible = false };
@@ -225,7 +228,9 @@ internal sealed class NativePackageIconTintCache : IDisposable, IAsyncDisposable
             encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, pixelsBuffer);
             await encoder.FlushAsync().AsTask(); png.Seek(0);
             token.ThrowIfCancellationRequested();
-            surface = LoadedImageSurface.StartLoadFromStream(png, new Size(extent, extent));
+            // The PNG is already bounded by the entry's reserved byte count.
+            // Decode it at its encoded size without a second DIP-sized cap.
+            surface = LoadedImageSurface.StartLoadFromStream(png);
             var ready = new TaskCompletionSource<LoadedImageSourceLoadStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
             void Completed(LoadedImageSurface sender, LoadedImageSourceLoadCompletedEventArgs args) => ready.TrySetResult(args.Status);
             surface.LoadCompleted += Completed;

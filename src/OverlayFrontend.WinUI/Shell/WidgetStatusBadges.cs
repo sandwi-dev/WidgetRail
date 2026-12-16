@@ -8,7 +8,23 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 /// <summary>Non-interactive adornments. The containing widget remains the single focus target.</summary>
 internal sealed partial class WidgetStatusBadges : Grid
 {
-    private (WidgetStatus Status, ShellChromePalette Palette, bool Compact)? rendered;
+    private (WidgetStatus Status, ShellChromePalette Palette, bool Compact, bool Integrated)? rendered;
+    private TimeSpan travel;
+    private ProductionShellGeometry.DockPose? lastPose;
+    internal void Place(ProductionShellGeometry.DockPose pose, TimeSpan duration)
+    {
+        if (travel != duration)
+        {
+            travel = duration;
+            primary.TranslationTransition = duration == TimeSpan.Zero ? null : new() { Duration = duration };
+            secondary.TranslationTransition = duration == TimeSpan.Zero ? null : new() { Duration = duration };
+        }
+        lastPose = pose;
+        if (primary.Visibility == Visibility.Visible) primary.Translation = new(pose.BadgeX, pose.BadgeTop, 0);
+        if (secondary.Visibility == Visibility.Visible)
+            secondary.Translation = rendered?.Integrated == true
+                ? new(pose.DotX, pose.DotY, 0) : new(pose.BadgeX, pose.BadgeBottom, 0);
+    }
     private readonly Border primary = Badge(VerticalAlignment.Top);
     private readonly Border secondary = Badge(VerticalAlignment.Bottom);
     internal WidgetStatusBadges()
@@ -24,12 +40,33 @@ internal sealed partial class WidgetStatusBadges : Grid
         MinWidth = 18, Height = 18, Padding = new(3, 0, 3, 0), CornerRadius = new(9), BorderThickness = new(1),
         HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = vertical, Visibility = Visibility.Collapsed,
     };
-    internal void Update(WidgetStatus status, ShellChromePalette palette, bool compact)
+    internal void Update(WidgetStatus status, ShellChromePalette palette, bool compact, bool integratedRecording = false)
     {
-        if (rendered == (status, palette, compact)) return;
-        rendered = (status, palette, compact);
+        if (rendered == (status, palette, compact, integratedRecording)) return;
+        rendered = (status, palette, compact, integratedRecording);
+        if (integratedRecording && status.Recording)
+        {
+            Paint(primary, status.Pending > 0 ? WidgetStatusKind.Notifications : WidgetStatusKind.None, status.Count, palette);
+            secondary.Visibility = Visibility.Visible;
+            secondary.MinWidth = 0;
+            secondary.Padding = new(0);
+            secondary.Height = secondary.Width = 12;
+            secondary.CornerRadius = new(6);
+            secondary.BorderThickness = new(1.5);
+            secondary.BorderBrush = ShellChromePalette.Brush(palette.Surface);
+            secondary.Background = ShellChromePalette.Brush(palette.Recording);
+            secondary.Child = null;
+            if (lastPose is { } ready) Place(ready, TimeSpan.Zero);
+            return;
+        }
+        secondary.Width = double.NaN;
+        secondary.Height = secondary.MinWidth = 18;
+        secondary.CornerRadius = new(9);
+        secondary.BorderThickness = new(1);
+        secondary.Padding = new(3, 0, 3, 0);
         Paint(primary, compact ? status.Radial : status.Pending > 0 ? WidgetStatusKind.Notifications : WidgetStatusKind.None, status.Count, palette);
         Paint(secondary, compact ? WidgetStatusKind.None : status.Activity, "", palette);
+        if (lastPose is { } pose) Place(pose, TimeSpan.Zero);
     }
     private static void Paint(Border badge, WidgetStatusKind kind, string count, ShellChromePalette palette)
     {
@@ -40,7 +77,13 @@ internal sealed partial class WidgetStatusBadges : Grid
         badge.Background = ShellChromePalette.Brush(emphasized ? palette.Selected : palette.Surface);
         badge.BorderBrush = ShellChromePalette.Brush(palette.HighContrast ? palette.Text : palette.Surface);
         var foreground = ShellChromePalette.Brush(emphasized ? palette.SelectedText : palette.Text);
-        if (kind == WidgetStatusKind.Notifications)
+        if (kind == WidgetStatusKind.Recording && !palette.HighContrast)
+        {
+            badge.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 40, 19, 27));
+            badge.Child = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 10, Height = 10,
+                Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 94, 110)) };
+        }
+        else if (kind == WidgetStatusKind.Notifications)
             badge.Child = new TextBlock { Text = count, FontSize = 10, FontWeight = new() { Weight = 600 },
                 Foreground = foreground, TextAlignment = TextAlignment.Center, TextLineBounds = TextLineBounds.Tight,
                 VerticalAlignment = VerticalAlignment.Center };

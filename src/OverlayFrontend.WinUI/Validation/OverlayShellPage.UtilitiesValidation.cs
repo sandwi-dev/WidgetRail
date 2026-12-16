@@ -61,7 +61,10 @@ internal sealed partial class OverlayShellPage
         while (utilityPanel?.ContainsFocus != true)
         { if (Environment.TickCount64 >= deadline) throw new TimeoutException($"Reopened utility did not receive focus: panel={utilityPanel is not null} pending={utilityPanel?.HasPendingFocus} icon={UtilityIconFocused} radial={RadialOpen} interactive={interactive} switching={switching} foreground={foreground} focused={FocusManager.GetFocusedElement(XamlRoot)?.GetType().Name}."); await Task.Delay(20); }
         if (shellGestures.Owns(ControllerButton.A)) throw new InvalidOperationException("Released A remained owned after handoff and reentry.");
-        utilityPanel!.Move(1); // The first row opens Windows Task View; exercise an app row here.
+        utilityPanel!.Move(1);
+        while (utilityPanel.HasPendingFocus || utilityPanel.FocusedId != GameKeyboardId)
+        { if (Environment.TickCount64 >= deadline) throw new TimeoutException("Keyboard utility did not receive focus."); await Task.Delay(20); }
+        utilityPanel.Move(1); // Pass both host actions and exercise an application row.
         while (utilityPanel.HasPendingFocus || utilityPanel.FocusedId is null || SystemTaskViewFocused)
         { if (Environment.TickCount64 >= deadline) throw new TimeoutException("App row focus did not settle after reentry."); await Task.Delay(20); }
         var activation = HostTaskActivationRequested;
@@ -143,6 +146,40 @@ internal sealed partial class OverlayShellPage
                 var selected = panel!.FocusedId;
                 await RefreshUtilityTasksAsync(panel, lifetime.Token);
                 Check(panel.FocusedId == selected, "Window refresh preserves focused identity");
+                panel.Move(1);
+                await Until(() => panel.FocusedId == GameKeyboardId);
+                Check(panel.FocusedDismissLabel == "Typing mode", "Game keyboard X edits the typing mode");
+                var keyboard = GameKeyboardRequested;
+                try
+                {
+                    var opens = 0;
+                    var changed = 0;
+                    GameKeyboardRequested = configure =>
+                    {
+                        if (configure) changed++;
+                        else opens++;
+                        return Task.CompletedTask;
+                    };
+                    await Button(ControllerButton.X);
+                    Check(changed == 1 && opens == 0 && utilityPanel is null, "X requests mode selection once");
+                    FocusUtility(ShellUtility.Tasks);
+                    await Until(() => utilityPanel is not null && utilityWindows.Count > 0);
+                    NavigateTray(FocusNavigationDirection.Up);
+                    await Until(() => utilityPanel?.FocusedId == SystemTaskViewId);
+                    utilityPanel!.Move(1);
+                    await Until(() => utilityPanel.FocusedId == GameKeyboardId);
+                    await Button(ControllerButton.A);
+                    Check(opens == 1 && utilityPanel is null, "Game keyboard opens once after closing the task panel");
+                }
+                finally { GameKeyboardRequested = keyboard; }
+                FocusUtility(ShellUtility.Tasks);
+                await Until(() => utilityPanel is not null && utilityWindows.Count > 0);
+                NavigateTray(FocusNavigationDirection.Up);
+                await Until(() => utilityPanel?.ContainsFocus == true && utilityPanel?.FocusedId == SystemTaskViewId);
+                panel = utilityPanel!;
+                taskRows = FindControl<ListView>(panel, "Overlay.Utility.List")!;
+                panel.Move(1);
+                await Until(() => panel.FocusedId == GameKeyboardId);
                 panel.Move(1);
                 await Until(() => panel.FocusedDismissLabel == "Close" &&
                     taskRows.Items.Cast<ListViewItem>().Any(row => ((ShellUtilityRowContent)row.Content).HintShown));

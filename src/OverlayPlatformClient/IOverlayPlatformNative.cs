@@ -16,6 +16,10 @@ public interface IOverlayPlatformNative
     uint ControllerPrerequisites();
     uint ControllerControlState(nint handle);
     PlatformStatus SetExclusiveControl(nint handle, uint enabled);
+    PlatformStatus SetExclusiveControlOutput(nint handle, PlatformControllerOutput output, ReadOnlySpan<byte> preferred);
+    PlatformStatus SetGameplayMap(nint handle, ReadOnlySpan<ushort> outputs);
+    bool TryGetSelectedControllerKey(nint handle, Span<byte> key);
+    PlatformStatus SetControllerSuspended(nint handle, uint suspended);
     PlatformStatus SetWindowState(nint handle, uint visible, uint focused);
     PlatformStatus PrepareVisible(nint handle);
     PlatformStatus DrainEvent(nint handle, ulong nowMilliseconds, ref PlatformEvent value, out uint hasEvent);

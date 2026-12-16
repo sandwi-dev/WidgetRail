@@ -64,7 +64,9 @@ public:
     ViGEmOutputAdapter(const ViGEmOutputAdapter&) = delete;
     ViGEmOutputAdapter& operator=(const ViGEmOutputAdapter&) = delete;
 
+    void SetFeedbackSignal(ControllerWakeSignal signal) noexcept { feedbackSignal_ = signal; }
     [[nodiscard]] bool Open() noexcept;
+    [[nodiscard]] bool RevalidateOwnedTarget() noexcept;
     [[nodiscard]] bool Submit(const GamepadState& state) noexcept override;
     [[nodiscard]] bool TakeLatestFeedback(
         ControllerRumbleState& state) noexcept;
@@ -95,6 +97,7 @@ private:
     bool feedbackRegistered_{};
     std::atomic<std::uint64_t> feedbackSequence_{};
     std::atomic<std::uint16_t> feedbackMotors_{};
+    ControllerWakeSignal feedbackSignal_{};
     std::uint64_t consumedFeedbackSequence_{};
     ViGEmAdapterStatus status_{ViGEmAdapterStatus::Closed};
     std::uint32_t rawError_{};

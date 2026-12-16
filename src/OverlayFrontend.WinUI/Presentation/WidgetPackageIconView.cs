@@ -9,7 +9,7 @@ using Windows.Storage.Streams;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 
-/// <summary>Native SVG source with an immediately available semantic fallback.</summary>
+/// <summary>Native SVG source with a reserved semantic fallback.</summary>
 internal sealed partial class WidgetPackageIconView : ContentControl, IDisposable
 {
     private readonly WidgetNativePackageIcon icon;
@@ -92,6 +92,18 @@ internal sealed partial class WidgetPackageIconView : ContentControl, IDisposabl
         NativePackageIconTint.For(image)?.RefreshSize(Math.Min(image.Width, image.Height));
         QueueRasterSize();
     }
+    private double peakPaintScale = 1;
+    // Fixed by the owner at layout time, never sampled from a moving element.
+    internal double PeakPaintScale
+    {
+        set
+        {
+            if (peakPaintScale == value) return;
+            peakPaintScale = value;
+            QueueRasterSize();
+        }
+    }
+
     private void QueueRasterSize()
     {
         if (disposed || rasterQueued) return;
@@ -115,7 +127,7 @@ internal sealed partial class WidgetPackageIconView : ContentControl, IDisposabl
         }
         // Share artwork's physical-pixel policy: DPI, ancestor layout zoom and
         // declared motion envelopes, without sampling transient animation frames.
-        var demand = NativeArtworkDemand.TargetPixels(this);
+        var demand = NativeArtworkDemand.TargetPixels(this, peakPaintScale);
         var aspect = icon.AspectRatio;
         var needed = aspect >= 1 ? Math.Min(demand.Width, demand.Height * aspect) : Math.Min(demand.Height, demand.Width / aspect);
         var pixels = Math.Clamp(Math.Ceiling(needed / 32) * 32, 1, ProtocolConstants.MaximumPackageIconRasterDimension);
@@ -159,6 +171,8 @@ internal sealed partial class WidgetPackageIconView : ContentControl, IDisposabl
     {
         if (disposed || userIconKey == key) return;
         userIconKey = key;
+        if (!source.IsCompleted && !ShowPendingFallback && Content is FontIcon placeholder)
+            placeholder.Opacity = 0;
         var image = await source;
         if (disposed || userIconKey != key) return;
         if (image is not null) Content = new Image { Source = image, Stretch = Stretch.Uniform, IsHitTestVisible = false };
@@ -262,14 +276,24 @@ internal sealed partial class WidgetNativePackageIcon : IDisposable
         var token = lifetime.Token;
         var icon = new FontIcon();
         WidgetGlyphs.Apply(icon, new() { Id = "package-icon", Kind = ViewNodeKind.Icon, Glyph = fallback, AccessibilityLabel = name }, false);
-        // A paging shell can reserve the slot without flashing unrelated artwork.
-        // Keep the placeholder loaded for native raster admission; reveal it only
-        // on a real failure. Ordinary widget controls retain immediate fallbacks.
-        if (asset is not null && !ShowPendingFallback) icon.Opacity = 0;
+        // Keep the glyph in layout for sizing, accessibility and raster admission.
+        // A real glyph-only control needs no waiting period.
+        if (asset is not null) icon.Opacity = 0;
         displayed = icon; publish(icon);
         if (asset is null) return;
         retry = LoadAsync;
-        _ = LoadAsync();
+        var load = LoadAsync();
+        if (ShowPendingFallback && !load.IsCompleted) _ = RevealIfSlowAsync();
+
+        async Task RevealIfSlowAsync()
+        {
+            // Let a fast decode win without flashing a different symbol. Keep
+            // ordinary controls identifiable during a slow fetch or retry.
+            await Task.Delay(150);
+            if (!disposed && !token.IsCancellationRequested && ReferenceEquals(displayed, icon) && loading)
+                icon.Opacity = 1;
+        }
+
         async Task LoadAsync()
         {
             if (disposed || loading || succeeded || token.IsCancellationRequested || identity != next) return;

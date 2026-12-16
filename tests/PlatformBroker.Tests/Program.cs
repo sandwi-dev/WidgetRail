@@ -39,6 +39,7 @@ var allTests = new (string Name, Func<Task> Run)[]
     ("Widget notifications are intrinsic bounded and available in background", NotificationBrokerTests.Authority),
     ("Widget activity is intrinsic scoped and clears", ActivityBrokerTests.Authority),
     ("Addressed widget summaries respect consent, worker identity and retirement", WidgetSummaryTests.Authority),
+    ("Controller layouts require host authority and displayed interaction", ControllerProfileAuthority.Run),
     ("Marketplace management is intrinsic narrow and cannot smuggle mutations through reads", MarketplaceBrokerTests.Authority),
     ("Permission requests bind declarations and persist only explicit host decisions", PermissionRequestTests.ConsentAsync),
     ("Permission prompts expire and cancel on interaction loss and worker retirement", PermissionRequestTests.LifetimeAsync),
@@ -196,7 +197,7 @@ static Task CapabilityDomainAuthorityIsSingular()
     Assert.True(rootFields.Any(field => field.Name == "_subscriptions"));
     Assert.True(rootFields.Any(field => field.Name == "_dashboardGestureAuthorities"));
     Assert.True(rootFields.Any(field => field.Name == "_eventSequence"));
-    Assert.Equal(17, rootFields.Count(field =>
+    Assert.Equal(18, rootFields.Count(field =>
         field.FieldType.Name.EndsWith("CapabilityDomain", StringComparison.Ordinal)));
 
     Type[] domainTypes =
@@ -204,6 +205,7 @@ static Task CapabilityDomainAuthorityIsSingular()
         // Ordinary service domains do not own consent. PermissionCapabilityDomain
         // is the explicit consent-management exception: tested separately for
         // requester scoping and host-only completion, never operation authorization.
+        typeof(ControllerMappingCapabilityDomain),
         typeof(NotificationCapabilityDomain),
         typeof(WebSessionCapabilityDomain),
         typeof(ActivityCapabilityDomain),
@@ -523,7 +525,13 @@ static async Task AppLibraryIconsAreBounded()
 
 static Task CapabilityVocabularyIsClosed()
 {
-    Assert.Equal(58, PlatformCapabilities.All.Count);
+    Assert.Equal(59, PlatformCapabilities.All.Count);
+    Assert.True(PlatformCapabilities.TryGet(PlatformCapabilities.ControllerProfilesV1, out var mapper));
+    Assert.True(mapper.InFlightContinuationOperations!.SetEquals(["profiles.identify"]));
+    Assert.True(mapper.Operations.SetEquals(["profiles.read", "profiles.save", "profiles.delete", "profiles.apply", "profiles.identify"]));
+    Assert.Equal(BrokerCapabilityKind.Read, mapper.KindForOperation("profiles.read"));
+    Assert.True(!mapper.AllowsBackground && !mapper.AllowsDashboardGesture &&
+        !PlatformCapabilities.IsManifestDeclarable(mapper.Id));
     Assert.True(PlatformCapabilities.TryGet(PlatformCapabilities.CaptureLibraryRecycleLinkedV1,out var linkedRecycle));
     Assert.Equal(BrokerCapabilityKind.Control,linkedRecycle.KindForOperation("capture-library.recycle-linked"));
     Assert.True(linkedRecycle.Operations.SetEquals(["capture-library.recycle-linked"])&&!linkedRecycle.AllowsBackground&&!linkedRecycle.AllowsDashboardGesture);
@@ -582,7 +590,8 @@ static Task CapabilityVocabularyIsClosed()
             capability.Id != PlatformCapabilities.CaptureLibrarySaveV1 &&
             capability.Id != PlatformCapabilities.WindowCaptureV1 &&
             capability.Id != PlatformCapabilities.FilesReadV1 &&
-            capability.Id != PlatformCapabilities.ProviderDocumentsV1)
+            capability.Id != PlatformCapabilities.ProviderDocumentsV1 &&
+            capability.Id != PlatformCapabilities.ControllerProfilesV1)
         .All(capability => capability.InFlightContinuationOperations is null ||
             capability.InFlightContinuationOperations.Count == 0));
     Assert.True(PlatformCapabilities.All.Single(capability => capability.Id == PlatformCapabilities.WindowCaptureV1)

@@ -16,6 +16,13 @@ struct OpenShortcutSample final {
     std::uint8_t buttons{};
 };
 
+// One source must have released both buttons before its next chord.
+// Used by public polled snapshots and the serialized isolation reader.
+inline bool ObserveViewMenuButtons(std::uint8_t buttons, bool& armed, bool consumed) noexcept {
+    if (buttons == 0) armed = true;
+    return buttons == 3 && armed && !consumed;
+}
+
 class ViewMenuChordTracker final {
 public:
     [[nodiscard]] bool Update(std::span<const OpenShortcutSample> samples);

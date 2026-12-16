@@ -25,6 +25,7 @@ internal sealed class ReplayNativePlatform : IOverlayPlatformNative
         frame.DpadNavigation = new() { Direction = direction, Phase = NavigationPhase.Pressed };
         frames.Enqueue(frame);
     }
+    internal void Enqueue(ControllerFrame sample) => frames.Enqueue(sample);
     public void Activate()
     {
         var frame = ControllerFrame.Create();
@@ -40,14 +41,50 @@ internal sealed class ReplayNativePlatform : IOverlayPlatformNative
         signals.Enqueue(value);
     }
     public uint GetAbiVersion() => PlatformAbi.Version;
-    public PlatformStatus Create(in PlatformCreateOptions options, out nint handle) { handle = 1; return PlatformStatus.Ok; }
+    private PlatformCreateOptions callbacks;
+    private readonly Queue<PlatformEvent> lifecycle = new();
+    public PlatformStatus Create(in PlatformCreateOptions options, out nint handle)
+    {
+        callbacks = options;
+        handle = 1;
+        return PlatformStatus.Ok;
+    }
+    internal unsafe void ReportControllerEvent(PlatformEventKind kind)
+    {
+        if (callbacks.EventAvailable == 0) throw new InvalidOperationException("No live event receiver.");
+        var value = PlatformEvent.Create();
+        value.Kind = kind;
+        lifecycle.Enqueue(value);
+        ((delegate* unmanaged[Stdcall]<nint, void>)callbacks.EventAvailable)(callbacks.CallbackContext);
+    }
     public PlatformStatus Initialize(nint handle) => PlatformStatus.Ok;
-    public void Shutdown(nint handle) { frames.Clear(); signals.Clear(); }
+    public void Shutdown(nint handle) { callbacks = default; lifecycle.Clear(); frames.Clear(); signals.Clear(); }
     public void Destroy(nint handle) { DestroyCalls++; Shutdown(handle); }
     public uint HasGameInput(nint handle) => 0;
     public uint RequiresLegacyGuidePolling(nint handle) => FastGuidePolling ? 1U : 0U;
     public uint ControllerPrerequisites() => ControllerPrerequisiteFlags;
     public uint ControllerControlState(nint handle) => (uint)ControlState;
+    public PlatformControllerOutput RequestedOutput { get; private set; }
+    public string? PreferredKey { get; private set; }
+    public bool RejectGameplayMap { get; set; }
+    public ushort[] GameplayMap { get; private set; } = [];
+    public PlatformStatus SetGameplayMap(nint handle, ReadOnlySpan<ushort> outputs)
+    {
+        if (RejectGameplayMap) return PlatformStatus.ControllerIsolationUnavailable;
+        GameplayMap = outputs.ToArray();
+        return PlatformStatus.Ok;
+    }
+    public bool TryGetSelectedControllerKey(nint handle, Span<byte> key)
+    {
+        key.Fill(0xAB);
+        return true;
+    }
+    public PlatformStatus SetExclusiveControlOutput(nint handle, PlatformControllerOutput output, ReadOnlySpan<byte> preferred)
+    {
+        PreferredKey = preferred.IsEmpty ? null : Convert.ToHexString(preferred);
+        RequestedOutput = output;
+        return SetExclusiveControl(handle, output == PlatformControllerOutput.Off ? 0u : 1u);
+    }
     public PlatformStatus SetExclusiveControl(nint handle, uint enabled)
     {
         ExclusiveControlCalls++; ExclusiveControlRequests.Add(enabled);
@@ -57,10 +94,15 @@ internal sealed class ReplayNativePlatform : IOverlayPlatformNative
             : FailedControlState;
         return result;
     }
+    public PlatformStatus SetControllerSuspended(nint handle, uint suspended) => PlatformStatus.Ok;
     public PlatformStatus SetWindowState(nint handle, uint visible, uint focused) => PlatformStatus.Ok;
     public PlatformStatus PrepareVisible(nint handle) => PrepareVisibleResult;
     public PlatformStatus DrainEvent(nint handle, ulong nowMilliseconds, ref PlatformEvent value, out uint hasEvent)
-    { hasEvent = 0; return PlatformStatus.Ok; }
+    {
+        hasEvent = lifecycle.TryDequeue(out var next) ? 1u : 0u;
+        if (hasEvent != 0) value = next;
+        return PlatformStatus.Ok;
+    }
     public PlatformStatus PollLegacyGuide(nint handle, ulong nowMilliseconds, ref PlatformEvent value, out uint hasEvent)
     { GuidePollCalls++; hasEvent = signals.TryDequeue(out var signal) ? 1U : 0U; if (hasEvent != 0) value = signal; return PlatformStatus.Ok; }
     public PlatformStatus PrimeController(nint handle, uint foregroundConfirmed, ulong nowMilliseconds) => PlatformStatus.Ok;
@@ -69,6 +111,7 @@ internal sealed class ReplayNativePlatform : IOverlayPlatformNative
         ReadControllerCalls++;
         if (frames.TryDequeue(out var next)) frame = next;
         else frame.Connected = 1;
+        if (ControlState == PlatformControllerControlState.Active) frame.ForegroundExclusive = 1;
         return PlatformStatus.Ok;
     }
     public PlatformStatus SetOwnedWindows(nint handle, nuint overlay, nuint backdrop) => PlatformStatus.Ok;

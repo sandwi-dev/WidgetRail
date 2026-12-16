@@ -114,6 +114,45 @@ does not change. Guide hints align with the chosen corner and remain centered
 in Center mode. B opens the radial chooser from the rail or the root of a widget;
 directional navigation into the rail continues to use the rail.
 
+Open **Settings → Appearance → Widget dock → Customize…**. Floating uses
+desktop acrylic when available. Minimal leaves the background clear and
+Solid uses an opaque fill. Changing the background keeps your icon size.
+Adjust size, spacing, magnification and live icons independently.
+
+**Keep selection centered** is on by default. A scrolling dock tries to
+center keyboard and controller focus and the widget opened from the radial
+chooser. The first and last icons stay near the edges. Turn it off to
+scroll only as needed to reveal the selection. Both modes animate radial
+switches when scrolling is needed and motion is enabled.
+Magnification can be turned off. The accent line marks the selected widget.
+Hovering lifts nearby icons without opening a widget. Keyboard and
+controller focus add an outline that moves with the icon. Status badges
+keep their size. The rail and live icons stay visible while the radial
+chooser handles input. Opening a widget from the chooser scrolls its icon
+or group into view while the widget keeps focus.
+
+While replay is recording, a dot marks the recording and a thin ring shows
+how much of the requested replay is ready. Spotify and YouTube Music can
+show the current cover, a small app icon and elapsed playback. When cover
+art is unavailable the app icon and playback badge remain.
+
+Scroll the rail to
+browse. Drag an icon to move it, or tap Y or press F2 to start reordering.
+
+Open the widget’s **Commands → Dock** menu to insert a divider, group
+widgets or choose **Turn off live icon for this widget**. This keeps the
+regular icon visible even when the widget supplies live content. Choose
+**Turn on live icon for this widget** to allow it again. Turning off
+**Live icons** in dock settings disables live content for all widgets
+and preserves individual choices. Host status badges remain visible.
+
+Activate a group to choose a member. Back returns to the group. With
+a group open, click another group to switch directly, click its own icon
+to close it, or click a widget to open it. The radial chooser still
+lists each widget separately and returns to the
+individual widget when you go Back. Groups show a mosaic and combined
+status badges. Keep a widget outside a group to see its own live content.
+
 Reorder widgets to keep your frequent actions close together. The tray's
 controller guide shows the reorder and reload actions. You can disable widgets
 you do not use. Settings stays enabled so you can manage the application.

@@ -82,6 +82,7 @@ internal sealed partial class RadialChooserView : ContentControl, IDisposable
     internal int RetainedIconCount => retainedIcons.Count;
     internal Func<BridgeWidgetDescriptor, WidgetStatus>? StatusFor { get; set; }
     private ShellChromePalette? badgePalette;
+    internal Func<BridgeWidgetDescriptor, WidgetPackageIconView?>? PreparedIconFor { get; set; }
     internal Action<WidgetPackageIconView, BridgeWidgetDescriptor>? ApplyWebAppIcon { get; set; }
     private readonly Func<BridgeWidgetDescriptor, string, CancellationToken, Task<WidgetPresentationPackageIcon>> resolveIcon;
     private readonly ShellChromeStyles chrome;
@@ -269,9 +270,15 @@ internal sealed partial class RadialChooserView : ContentControl, IDisposable
                 if (item is not null)
                 {
                     if (!retainedIcons.TryGetValue(item.Id, out var retained))
+                    {
                         retained = (new WidgetPackageIconView { Width = 40, Height = 40, FontSize = 40,
                             ShowPendingFallback = false, HorizontalAlignment = HorizontalAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center }, 0);
+                        // Share only the prepared package paint. Each surface owns
+                        // its view, lifetime and size. Update below rechecks identity.
+                        if (!item.IsUserWebApp && PreparedIconFor?.Invoke(item) is { } prepared)
+                            retained.View.InheritPreparedIcon(prepared);
+                    }
                     retainedIcons[item.Id] = (retained.View, ++iconUse);
                     if (!ReferenceEquals(entry.Icon, retained.View))
                     {
@@ -281,11 +288,7 @@ internal sealed partial class RadialChooserView : ContentControl, IDisposable
                     }
                     var stage = (Grid)entry.Button.Content;
                     if (!stage.Children.Contains(entry.Icon)) stage.Children.Insert(0, entry.Icon);
-                    var asset = item.IconAssets.FirstOrDefault(candidate => candidate.AssetId == item.PackageIcon?.AssetId);
-                    var generation = $"{item.Id}|{item.InstanceId}|{item.RuntimeGeneration}|{item.PresentationGeneration}|{item.PackageContentDigest}|{asset?.SourceSha256}|{asset?.NormalizedSha256}";
-                    entry.Icon.Update(new() { Id = "radial.icon", Kind = ViewNodeKind.Icon, Glyph = item.Icon,
-                        PackageIcon = item.PackageIcon, AccessibilityLabel = item.Name },
-                        (reference, token) => resolveIcon(item, reference.AssetId, token), generation, null);
+                    entry.Icon.UpdateCatalogIcon(item, resolveIcon);
                     ApplyWebAppIcon?.Invoke(entry.Icon, item);
                 }
 

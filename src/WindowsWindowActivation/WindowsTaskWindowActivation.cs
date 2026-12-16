@@ -45,6 +45,10 @@ public sealed partial class WindowsTaskWindowActivation(Action<string>? diagnost
         return activated;
     }
 
+    // Text delivery must never follow an owned dialog, even within the same process.
+    public bool IsExactForeground(TaskWindowTarget target) =>
+        IsCurrent(target) && (ulong)(nuint)GetForegroundWindow() == target.Handle;
+
     public bool IsTargetForeground(TaskWindowTarget target)
     {
         var foreground = GetForegroundWindow();

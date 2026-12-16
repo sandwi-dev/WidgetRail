@@ -5,7 +5,7 @@ namespace WidgetRail.WidgetProtocol;
 
 public static class SnapshotJson
 {
-    private static readonly ProtocolJsonContext Context = new(CreateOptions());
+    internal static readonly ProtocolJsonContext Context = new(CreateOptions());
 
     public static byte[] Serialize(ViewSnapshot snapshot)
     {

@@ -20,7 +20,7 @@ with authored state and native accessibility/focus recovery.
 | Capture and restricted documents | [Capture and Game Help](widget-capture-and-game-help.md) |
 | Saved captures, external folders and host-owned replay | [Capture Library](capture-library.md) |
 | Quiet notifications, categories and destinations | [Widget notifications](widget-notifications.md) |
-| Independent widget activity and badges | [Widget activity](widget-activity.md) |
+| Independent widget activity, badges and live dock icons | [Widget activity](widget-activity.md) |
 | Widget-to-widget routing and feedback | [Intents](widget-intents.md) |
 | Describe a view | [UI elements](declarative-ui.md) |
 | Compose a navigation shell or custom header | [Presentation composition](presentation-composition.md) |

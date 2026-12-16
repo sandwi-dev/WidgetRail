@@ -1,5 +1,6 @@
 #include "../../src/OverlayPlatformInterop/ControllerIsolationHostSession.h"
 #include "../../src/OverlayPlatformInterop/LocalControllerPolicy.h"
+#include "../../src/OverlayPlatformInterop/GameInputQueryRuntime.h"
 #include "../../src/OverlayPlatformInterop/DualSenseConnectionProbe.h"
 #include "../../src/OverlayPlatformInterop/DualSenseHidReader.h"
 #include <atomic>
@@ -15,7 +16,7 @@ namespace widgetrail::isolation {
 // Native discovery is never reached by the injected production owner in this suite.
 std::unique_ptr<SelectedControllerSource> CreateGameInputSelectedControllerReader() noexcept { std::abort(); }
 std::unique_ptr<SelectedControllerSource> CreateDualSenseSelectedControllerReader() noexcept { std::abort(); }
-SelectedControllerDiscoveryStatus DiscoverCurrentPhysicalController(std::uint64_t, SelectedControllerDescriptor&, const ControllerDeviceNodeIdentity*) noexcept { std::abort(); }
+SelectedControllerDiscoveryStatus DiscoverCurrentPhysicalController(std::uint64_t, SelectedControllerDescriptor&, const ControllerDeviceNodeIdentity*, const SelectedControllerEnrollment*, const ControllerKey*) noexcept { std::abort(); }
 bool DiscoverSelectedControllerHideTargets(const ControllerDeviceNodeIdentity&, std::set<std::wstring>&) noexcept { std::abort(); }
 }
 namespace {
@@ -52,12 +53,15 @@ struct Source final : SelectedControllerSource {
     bool connected{true};
     std::uint64_t timestamp{100};
     std::atomic_bool blockSample{}, sampleEntered{};
-    std::atomic_int stopped{};
+    bool selectedGuide{};
+    bool HasDeviceGuide() const noexcept override { return selectedGuide; }
+    std::atomic_int prepared{}, stopped{};
     SelectedControllerPrepareStatus Prepare(
         const SelectedControllerEnrollment& enrollment,
         ControllerIsolationReaderIngress& value,
         SelectedControllerEnrollment& preparedEnrollment) noexcept override {
         std::scoped_lock lock(mutex);
+        ++prepared;
         ingress = &value;
         preparedEnrollment = enrollment;
         return SelectedControllerPrepareStatus::Ready;
@@ -77,18 +81,42 @@ struct Source final : SelectedControllerSource {
     void PauseNextProducer() { ingress->PauseNextProducerForTest(); }
     bool ProducerPaused() { return ingress->ProducerPausedForTest(); }
     void ReleaseProducer() { ingress->ReleaseProducerForTest(); }
-    void Stop() noexcept override { std::scoped_lock lock(mutex); ingress = nullptr; ++stopped; }
+    void Stop() noexcept override {
+        std::scoped_lock lock(mutex);
+        // Failure and destructor can both request idempotent cleanup. Count
+        // only actual transitions from a prepared reader to a retired one.
+        if (ingress) ++stopped;
+        ingress = nullptr;
+    }
 };
 struct Output final : ControllerIsolationOutput {
     std::mutex mutex;
     GamepadState last{};
     int reports{};
+    std::atomic_int chords{};
     std::atomic_int removals{};
     std::atomic_int opens{};
     bool failOpen{};
+    ControllerWakeSignal wake;
+    bool SetFeedbackSignal(ControllerWakeSignal signal) noexcept override { wake = signal; return true; }
+    std::atomic_bool healthy{true}, sameTarget{true};
+    std::atomic_int validations{};
+    bool RevalidateOwnedTarget() noexcept override { ++validations; return healthy && sameTarget; }
+    bool Healthy() const noexcept override { return healthy.load(); }
     bool OpenOwnedTarget() noexcept override { ++opens; return !failOpen; }
-    bool Submit(const GamepadState& value) noexcept override { std::scoped_lock lock(mutex); last = value; ++reports; return true; }
-    void RemoveOwnedTarget() noexcept override { ++removals; }
+    bool Submit(const GamepadState& value) noexcept override {
+        std::scoped_lock lock(mutex);
+        if ((value.buttons & 0x30) == 0x30) ++chords;
+        last = value;
+        ++reports;
+        return true;
+    }
+    std::weak_ptr<widgetrail::platform::GameInputQueryCache> queries;
+    bool queriesReleasedBeforeRemoval{};
+    void RemoveOwnedTarget() noexcept override {
+        queriesReleasedBeforeRemoval = queries.expired();
+        ++removals;
+    }
     bool Is(GamepadState value) { std::scoped_lock lock(mutex); return last == value; }
 };
 struct CompatibilityGuide final {
@@ -181,6 +209,7 @@ void SetupCleanup(const std::filesystem::path& root) {
         dependency.throwAfterApply = failure == 3;
         ControllerIsolationHostSession owner(dependency); std::wstring error;
         Check(!owner.Start(true, error) && !error.empty(), "actual owner returns explicit setup failure");
+        Check(!owner.TakeActivation(), "failed setup cannot report activation");
         owner.Stop();
         Check(effects.state == before && !std::filesystem::exists(path), "allocation partial-apply or exception restores owned policy through production cleanup");
     }
@@ -198,6 +227,8 @@ void OwnerTransitions(const std::filesystem::path& root) {
     ControllerIsolationHostSession owner(Dependencies(
         root / L"owner" / L"local-session.v1", effects, &source, output,
         &compatibilityGuide));
+    auto platformQueries = widgetrail::platform::RetainGameInputQueries();
+    output.queries = platformQueries;
     std::wstring error; Check(owner.Start(true, error), "actual routing thread starts");
     Check(Until([&] { return compatibilityGuide.polls > 0; }),
         "routing thread owns physical XInput Guide polling");
@@ -218,10 +249,17 @@ void OwnerTransitions(const std::filesystem::path& root) {
             "second actual owner cannot restore or replace active policy");
         second.Stop();
     }
+    GamepadState chord{}; chord.buttons = 0x30;
+    std::uint16_t buttons{};
+    Check(source.Publish(ControllerReaderEventKind::Reading, chord) &&
+        Until([&] { return owner.NativeShortcutButtons(buttons) && buttons == chord.buttons; }),
+        "isolated GameInput exposes View + Menu through the selected reader");
     GamepadState down{}; down.buttons = 0x1000;
     Check(source.Publish(ControllerReaderEventKind::Reading, down) && Until([&] { return output.Is(down); }),
         "playing progresses without UI polling or rendering");
+    Check(owner.TakeActivation(), "successful initial startup reported");
     Check(owner.PrepareOverlay(error) && output.Is({}), "actual enter neutral before admission");
+    Check(!owner.TakeActivation(), "overlay interaction does not repeat activation");
     source.Publish(ControllerReaderEventKind::Reading, {});
     source.Publish(ControllerReaderEventKind::Reading, down);
     source.Publish(ControllerReaderEventKind::Reading, {});
@@ -234,7 +272,11 @@ void OwnerTransitions(const std::filesystem::path& root) {
         if (sawPress && value.state == GamepadState{}) sawRelease = true;
         if (value.queuedInput && value.state == down) queuedPress = true;
         if (queuedPress && value.queuedInput && value.state == GamepadState{}) queuedRelease = true;
-        if (value.guideEvent) ++guides;
+        std::uint64_t event{};
+        if (owner.PollGuide(event, error) && event) {
+            Check(((event >> 63) != 0) == (guides == 1), "Guide edges retain press/release order");
+            ++guides;
+        }
         return sawPress && sawRelease && queuedPress && queuedRelease && guides == 2;
     }), "actual owner delivers short tap and Guide edges once");
     Check(queuedPress && queuedRelease, "actual owner marks preserved press/release as history");
@@ -258,7 +300,10 @@ void OwnerTransitions(const std::filesystem::path& root) {
     source.Publish(ControllerReaderEventKind::Disconnected);
     Check(Until([&] { ControllerIsolationHostReading value; (void)owner.Poll(value, error); return value.progress == LocalControllerProgress::WaitingForController; }) && owner.active(),
         "selected-controller loss stays configured without legacy fallback");
+    platformQueries.reset();
+    Check(!output.queries.expired(), "controller worker did not retain its query runtime through reconnect");
     owner.Stop(); Check(output.removals == 1 && source.stopped > 0, "actual owner shutdown retires source and exact target once");
+    Check(output.queriesReleasedBeforeRemoval, "virtual unplug raced the final query lease");
 }
 
 void VisibleStartupAndHeldDisconnect(const std::filesystem::path& root) {
@@ -291,7 +336,12 @@ void VisibleStartupAndHeldDisconnect(const std::filesystem::path& root) {
     ControllerIsolationHostSession raced(Dependencies(root / L"discovery-race" / L"local-session.v1", racedEffects, &racedSource, racedOutput));
     Check(raced.Start(true, error) && raced.progress() == LocalControllerProgress::WaitingForController,
           "disconnect between discovery and first reading returns to waiting");
+    const auto deadline = GetTickCount64() + 4500;
+    while (raced.progress() != LocalControllerProgress::Fault && GetTickCount64() < deadline) Sleep(10);
     raced.Stop();
+    bool verified{};
+    Check(raced.TakeFailure(verified, error) && verified && racedSource.prepared == 8 && racedSource.stopped == 8,
+          "repeated ready-but-unreadable device pauses after bounded retries and restores input");
     Check(racedOutput.opens == 0 && !racedEffects.state.active, "discovery race leaves no output or hidden device");
 }
 
@@ -333,7 +383,7 @@ void DualSenseDiscoveryRequiresLiveInput() {
         "fresh report proves the exact candidate and closes before isolation starts");
 }
 
-void DualSenseLossSelectsLiveNeighbor(const std::filesystem::path& root) {
+void DualSenseLossWaitsForOriginal(const std::filesystem::path& root) {
     Effects effects; Source source; Output output;
     auto dependencies = Dependencies(root / L"native-disconnect" / L"local-session.v1", effects, &source, output);
     struct Discovery {
@@ -370,15 +420,20 @@ void DualSenseLossSelectsLiveNeighbor(const std::filesystem::path& root) {
         "the connected native controller owns input while gameplay remains neutral");
     discovery.nativeLive = false;
     Check(source.Publish(ControllerReaderEventKind::Disconnected), "native disconnect is delivered");
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::WaitingForController; }),
+        "disconnect waits instead of giving the game another player's controller");
+    Sleep(350);
+    Check(owner.progress() == LocalControllerProgress::WaitingForController &&
+        effects.writes == 1 && effects.state.deviceInstanceIds.contains(nativeId) &&
+        !effects.state.deviceInstanceIds.contains(std::wstring(discovery.other.deviceInstanceId.view())),
+        "a live neighbor cannot take over or cause the native rule to be released");
+    discovery.nativeLive = true;
     Check(Until([&] {
         ControllerIsolationHostReading current;
-        return owner.Poll(current, error) && !current.dualSense && current.progress == LocalControllerProgress::Contained;
-    }), "stale native metadata cannot trap rediscovery instead of selecting the live neighbor");
-    Check(output.opens == 1 && output.removals == 0 && output.Is({}),
-        "replacement retains the same neutral virtual controller");
-    Check(!effects.state.deviceInstanceIds.contains(nativeId) &&
-        effects.state.deviceInstanceIds.contains(std::wstring(discovery.other.deviceInstanceId.view())),
-        "handoff restores the disconnected controller before hiding only the live replacement");
+        return owner.Poll(current, error) && current.dualSense && current.progress == LocalControllerProgress::Contained;
+    }), "live DualSense recovers directly into the open overlay");
+    Check(output.opens == 1 && output.removals == 0 && output.Is({}) && effects.writes == 1,
+        "same neutral virtual controller and uninterrupted hiding across reconnect");
     owner.Stop();
     Check(output.removals == 1 && !effects.state.active && effects.state.deviceInstanceIds.empty(),
         "stopping after native handoff restores owned policy");
@@ -429,8 +484,9 @@ void AutomaticSelectionLifetime(const std::filesystem::path& root) {
         Check(Until([&] { return discovery.calls >= previousCalls + 2; }) &&
                   owner.progress() == LocalControllerProgress::WaitingForController &&
                   output.opens == 1 && output.removals == 0 && output.Is({}) &&
-                  !effects.state.active && !std::filesystem::exists(dependencies.journalPath),
-              "uncertain hotplug identity retries without hiding a device or retiring neutral output");
+                  effects.state.active && effects.writes == 1 && std::filesystem::exists(dependencies.journalPath) &&
+                  effects.state.deviceInstanceIds.contains(L"selected-device"),
+              "uncertain hotplug keeps existing hiding and neutral output without adopting a new device");
         ControllerIsolationHostReading waiting;
         Check(owner.Poll(waiting, error) &&
                   waiting.progress == LocalControllerProgress::WaitingForController,
@@ -438,7 +494,7 @@ void AutomaticSelectionLifetime(const std::filesystem::path& root) {
     }
     discovery.descriptor.enrollment.enrollmentToken = 2;
     discovery.descriptor.enrollment.deviceId[0] = 2;
-    discovery.descriptor.enrollment.containerId[0] = 4;
+    // The transient GameInput device ID changes, while the PnP identity remains stable.
     { std::scoped_lock lock(source.mutex); source.connected = true; source.state = held; ++source.timestamp; }
     discovery.available = true;
     Check(Until([&] { return owner.progress() == LocalControllerProgress::AwaitingNeutral; }) && output.Is({}),
@@ -476,6 +532,364 @@ void CompositeGamepadCleanup(const std::filesystem::path& root) {
           "composite shutdown restores exactly the previous HidHide policy");
 }
 
+void ReconnectStress(const std::filesystem::path& root, bool dualSense, int cycles) {
+    Effects effects; Source source; Output output;
+    const auto path = root / (dualSense ? L"dual" : L"xinput") / L"local-session.v1";
+    auto dependencies = Dependencies(path, effects, &source, output);
+    if (dualSense) {
+        dependencies.descriptor.enrollment.deviceFamily = NativeDualSenseFamily;
+        dependencies.descriptor.enrollment.vendorId = 0x054c;
+        dependencies.descriptor.enrollment.productId = 0x0ce6;
+    }
+    dependencies.additionalHideTargets.insert(L"gamepad-collection");
+    effects.state.active = true;
+    effects.state.deviceInstanceIds.insert(L"externally-hidden");
+    const auto before = effects.state;
+    ControllerIsolationHostSession owner(dependencies);
+    std::wstring error;
+    Check(owner.Start(true, error), "stress starts with existing user policy");
+    Check(owner.TakeActivation() && !owner.TakeActivation(), "one activation event for successful startup");
+    const auto protectedPolicy = effects.state;
+    Check(protectedPolicy.deviceInstanceIds.size() == 3, "controller interfaces and user rule protected");
+    for (int i = 0; i < cycles; ++i) {
+        GamepadState button{}; button.buttons = 0x1000;
+        Check(source.Publish(ControllerReaderEventKind::Reading, button) &&
+            Until([&] { return output.Is(button); }), "fresh press reaches one output");
+        Check(source.Publish(ControllerReaderEventKind::GuidePressed) &&
+            source.Publish(ControllerReaderEventKind::Disconnected), "disconnect with pending guide");
+        Check(Until([&] { return owner.progress() == LocalControllerProgress::WaitingForController; }) &&
+            output.Is({}) && effects.state == protectedPolicy && effects.writes == 1 &&
+            std::filesystem::exists(path), "neutral output and no policy write on disconnect");
+        Check(!owner.TakeActivation(), "waiting for a disconnected device cannot announce success");
+        std::uint64_t guide{};
+        Check(owner.PollGuide(guide, error) && !guide, "no stale Guide across readers");
+        { std::scoped_lock lock(source.mutex); source.connected = true; source.state = button; ++source.timestamp; }
+        Check(Until([&] { return owner.progress() == LocalControllerProgress::AwaitingNeutral; }) &&
+            output.Is({}), "held button cannot reach game during reconnect");
+        Check(source.Publish(ControllerReaderEventKind::Reading, {}) &&
+            Until([&] { return owner.progress() == LocalControllerProgress::Playing; }) &&
+            output.Is({}) && effects.state == protectedPolicy &&
+            effects.writes == 1 && output.opens == 1 && output.removals == 0, "reconnect keeps exact output and journal");
+        Check(owner.TakeActivation() && !owner.TakeActivation(), "exactly one activation per verified reconnect");
+        Check(output.validations >= i + 1, "retained output is revalidated before each reader resumes");
+    }
+    owner.Stop();
+    Check(!owner.TakeActivation(), "no activation after shutdown");
+    Check(effects.state == before && effects.writes == 2 && output.removals == 1 &&
+        !std::filesystem::exists(path), "one final restore preserves foreign rules");
+}
+
+void PowerCycle(const std::filesystem::path& root) {
+    Effects effects; Source source; Output output;
+    const auto path = root / L"power" / L"local-session.v1";
+    ControllerIsolationHostSession owner(Dependencies(path, effects, &source, output));
+    std::wstring error;
+    Check(owner.Start(true, error), "power session starts");
+    GamepadState button{}; button.buttons = 0x1000;
+    Check(source.Publish(ControllerReaderEventKind::Reading, button) &&
+        Until([&] { return output.Is(button); }), "input active before suspend");
+    owner.SetSuspended(true);
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::WaitingForController; }) &&
+        output.Is({}) && effects.writes == 1, "suspend neutralizes game and keeps hiding");
+    Sleep(320);
+    Check(!source.Publish(ControllerReaderEventKind::Reading, button), "suspended reader remains retired");
+    owner.SetSuspended(false);
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::AwaitingNeutral; }) &&
+        output.Is({}), "resume waits on held buttons");
+    Check(source.Publish(ControllerReaderEventKind::Reading, {}) &&
+        Until([&] { return owner.progress() == LocalControllerProgress::Playing; }), "wake resumes on neutral");
+    const auto stopped = source.stopped.load();
+    owner.SetSuspended(false);
+    Sleep(50);
+    Check(source.stopped == stopped && owner.PrepareOverlay(error), "duplicate wake does not interrupt input");
+    owner.SetSuspended(true);
+    owner.SetSuspended(false);
+    Check(Until([&] { return source.stopped > stopped && owner.progress() == LocalControllerProgress::Contained; }) &&
+        effects.writes == 1 && output.opens == 1 && output.Is({}), "quick sleep retains containment and isolation");
+    owner.SetSuspended(true);
+    owner.Stop();
+    Check(!effects.state.active && output.removals == 1 && !std::filesystem::exists(path),
+        "stop while suspended performs final cleanup");
+}
+
+void CompositeEnumeration(const std::filesystem::path& root) {
+    struct Collections {
+        std::atomic<unsigned> stage{};
+        static bool Resolve(void* context, std::set<std::wstring>& targets) {
+            const auto state = static_cast<Collections*>(context)->stage.load();
+            if (state == 0) return ControllerCollectionsReady(L"xusb22", 0, 0);
+            targets.insert(state == 1 ? L"HID-old" : L"HID-new");
+            if (state == 1) targets.insert(L"HID-new");
+            if (state == 2) targets.insert(L"HID-old");
+            if (state == 3) targets.insert(L"HID-unknown");
+            return true;
+        }
+    } collections;
+    Effects effects; Source source; Output output;
+    const auto path = root / L"interface-wait" / L"local-session.v1";
+    auto deps = Dependencies(path, effects, &source, output);
+    deps.resolveCollections = Collections::Resolve;
+    deps.collectionsContext = &collections;
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    Check(owner.Start(true, error) && owner.progress() == LocalControllerProgress::WaitingForController &&
+        source.prepared == 0 && effects.writes == 0 && output.opens == 0 && !std::filesystem::exists(path),
+        "arrival of USB parent alone does not apply hiding or open output");
+    collections.stage = 1;
+    Check(Until([&]{return owner.TakeActivation();}) && output.opens == 1 && effects.writes == 1 &&
+        effects.state.deviceInstanceIds.size() == 3, "journal protects both recorded interfaces of the selected controller");
+    auto reconnect = [&](unsigned stage) {
+        Check(source.Publish(ControllerReaderEventKind::Disconnected) &&
+            Until([&]{return owner.progress() == LocalControllerProgress::WaitingForController;}),
+            "composite disconnect retains a neutral target");
+        collections.stage = stage;
+        std::scoped_lock lock(source.mutex);
+        source.connected = true;
+        source.state = {};
+        ++source.timestamp;
+    };
+    reconnect(2);
+    Check(Until([&]{return owner.TakeActivation();}) && output.opens == 1 && effects.writes == 1,
+        "recorded alias rotation resumes without any hiding rewrite");
+    reconnect(3);
+    const auto deadline = GetTickCount64() + 6000;
+    bool restored{};
+    while (!owner.TakeFailure(restored, error) && GetTickCount64() < deadline) Sleep(10);
+    owner.Stop();
+    Check(restored && !effects.state.active && !std::filesystem::exists(path) &&
+        output.opens == 1 && output.removals == 1 && source.prepared == 2 && effects.writes == 2 &&
+        !owner.TakeActivation(), "new unprotected interface pauses once without adopting another identity");
+}
+
+void SelectedGuideOnly(const std::filesystem::path& root, bool sony) {
+    Effects effects; Source source; Output output; CompatibilityGuide compatibility;
+    source.selectedGuide = !sony;
+    auto deps = Dependencies(root / (sony ? L"ps" : L"guide") / L"local-session.v1", effects, &source, output, &compatibility);
+    if (sony) {
+        deps.descriptor.enrollment.deviceFamily = NativeDualSenseFamily;
+        deps.descriptor.enrollment.vendorId = 0x054c;
+        deps.descriptor.enrollment.productId = 0x0ce6;
+    }
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    Check(owner.Start(true, error), "selected Guide fixture starts");
+    compatibility.pending = 1;
+    Check(source.Publish(ControllerReaderEventKind::GuidePressed) &&
+        source.Publish(ControllerReaderEventKind::GuideReleased) &&
+        source.Publish(ControllerReaderEventKind::Reading, GamepadState{0x1000}) &&
+        Until([&]{return output.Is(GamepadState{0x1000});}), "selected Guide pair reaches the routing thread");
+    ControllerIsolationHostReading snapshot;
+    Check(owner.Poll(snapshot, error), "ordinary polling cannot consume a Guide edge");
+    std::uint64_t event{};
+    Check(owner.PollGuide(event, error) && event && !(event >> 63) &&
+        owner.PollGuide(event, error) && (event >> 63) &&
+        owner.PollGuide(event, error) && !event, "Guide or PS delivered exactly once");
+    Check(source.Publish(ControllerReaderEventKind::GuidePressed) &&
+        source.Publish(ControllerReaderEventKind::Reading, {}) &&
+        Until([&]{return output.Is({});}), "queue another Guide before simulated UI stall");
+    Sleep(320);
+    Check(owner.PollGuide(event, error) && !event && compatibility.polls == 0,
+          "expired Guide is discarded and unrelated XInput slots cannot toggle the selected device");
+    owner.Stop();
+}
+
+void GameplayMap(const std::filesystem::path& root, bool sony) {
+    ControllerButtonMap map;
+    // Physical B and X both send RS. RS sends B. Disable Y.
+    map.outputs[13] = map.outputs[14] = 0x80;
+    map.outputs[7] = 0x2000;
+    map.outputs[15] = 0;
+    Check(map.valid() && map.Apply({0xe000}).buttons == 0x80 &&
+          map.Apply({0x4000}).buttons == 0x80 && !map.Apply({0x8000}).buttons,
+          "combined sources must remain pressed while either source is down");
+    GamepadState axes{0, 210, 170, -10000, 255, 12221, -505};
+    Check(map.Apply(axes) == axes, "analog channels unaffected");
+    for (unsigned bit = 0; bit < 16; ++bit) {
+        auto invalid = map;
+        invalid.outputs[bit] = (ControllerButtonMap::Editable & (1u << bit)) ? 0x20 : 0x1000;
+        Check(!invalid.valid(), "reserved input or destination modified");
+    }
+    Effects effects; Source source; Output output;
+    auto deps = Dependencies(root / (sony ? L"mapping-ds" : L"mapping-x") / L"local-session.v1", effects, &source, output);
+    if (sony) {
+        deps.descriptor.enrollment.deviceFamily = NativeDualSenseFamily;
+        deps.descriptor.enrollment.vendorId = 0x054c;
+        deps.descriptor.enrollment.productId = 0x0ce6;
+    }
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    Check(owner.Start(true, error), "mapper fixture starts");
+    owner.SetViewMenuShortcut(true);
+    auto publish = [&](std::uint16_t bits) {
+        return source.Publish(ControllerReaderEventKind::Reading, GamepadState{bits});
+    };
+    auto sent = [&](std::uint16_t bits) { return Until([&] { return output.Is(GamepadState{bits}); }); };
+    auto playing = [&] { return Until([&] { return owner.progress() == LocalControllerProgress::Playing; }); };
+    Check(publish(0x2000) && sent(0x2000), "original B");
+    Check(owner.SetGameplayMap(map) && sent(0), "map change neutralizes the held button");
+    Check(publish(0) && playing() && publish(0x2000) && sent(0x80), "remap after physical release");
+    Check(publish(0) && sent(0), "button released");
+    bool consumed{};
+    Check(publish(0x2030) && sent(0x80) && owner.PollViewMenuShortcut(consumed) && consumed,
+          "raw shortcut detected before gameplay mapping");
+    Check(publish(0) && sent(0) && owner.PrepareOverlay(error), "enter mapper with neutral output");
+    Check(publish(0x2000) && Until([&] {
+        ControllerIsolationHostReading value;
+        return owner.Poll(value,error) && value.state.buttons == 0x2000;
+    }) && output.Is({}), "overlay sees physical B and the game sees no press");
+    auto invalid = map;
+    invalid.outputs[13] = 0x3000;
+    Check(!owner.SetGameplayMap(invalid), "chord rejected");
+    Check(owner.SetGameplayMap({}), "reset profile while editing");
+    owner.CloseOverlay();
+    Check(publish(0) && playing() && publish(0x2000) && sent(0x2000) && output.opens == 1,
+          "reset uses same target and original B after neutral");
+    owner.Stop();
+}
+
+void SelectedShortcutEdges(const std::filesystem::path& root, bool sony) {
+    Effects effects; Source source; Output output;
+    auto deps = Dependencies(root / (sony ? L"chord-ds" : L"chord-x") / L"local-session.v1", effects, &source, output);
+    if (sony) {
+        deps.descriptor.enrollment.deviceFamily = NativeDualSenseFamily;
+        deps.descriptor.enrollment.vendorId = 0x054c;
+        deps.descriptor.enrollment.productId = 0x0ce6;
+    }
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    bool held{};
+    Check(owner.Start(true, error), "shortcut fixture starts");
+    auto publish = [&](std::uint16_t bits) {
+        return source.Publish(ControllerReaderEventKind::Reading, GamepadState{bits});
+    };
+    const auto forwarded = [&](std::uint16_t bits) {
+        return Until([&] { return output.Is(GamepadState{bits}); });
+    };
+    const auto take = [&] { return owner.PollViewMenuShortcut(held); };
+    Check(publish(0x30) && forwarded(0x30) && !take(), "Guide scheme leaves the other chord available to games");
+    owner.SetViewMenuShortcut(true);
+    Check(publish(0x10) && forwarded(0x10) && publish(0x30) && forwarded(0x30) && !take(),
+        "held buttons cannot open the overlay on a scheme change");
+    Check(publish(0) && forwarded(0) && publish(0x20) && forwarded(0x20),
+        "standalone View is immediate after release");
+    const auto previous = output.chords.load();
+    Check(publish(0x1030) && forwarded(0x1000) && take() && held && !take() && held,
+        "a chord toggles once, preserving an unrelated face button");
+    Check(publish(0x10) && forwarded(0) && !take() && held,
+        "a half-released shortcut stays consumed");
+    Check(publish(0) && publish(0x30) && publish(0) && publish(0x2000) && forwarded(0x2000) &&
+        take() && !held && !take() && output.chords == previous,
+        "a full tap between UI polls toggles exactly once without virtual chord leakage");
+    Check(publish(0) && forwarded(0) && owner.PrepareOverlay(error), "shortcut fixture enters the overlay");
+    Check(publish(0x30) && publish(0) && Until([&] { return take(); }) && !take() && output.Is({}),
+        "a short chord also works while contained");
+    Check(publish(0x30) && source.Publish(ControllerReaderEventKind::Disconnected) &&
+        Until([&] { return owner.progress() == LocalControllerProgress::WaitingForController; }) && !take(),
+        "an undelivered chord is discarded on disconnect");
+    { std::scoped_lock lock(source.mutex); source.connected = true; source.state = {}; ++source.timestamp; }
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::Contained; }) && !take(),
+        "reconnect does not replay the old chord");
+    Check(publish(0x30) && publish(0) && Until([&] { return take(); }) && !take(),
+        "the reconnected reader can toggle immediately after neutral");
+    owner.CloseOverlay();
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::Playing; }) &&
+        publish(0x30) && publish(0) && publish(0x1000) && forwarded(0x1000), "chord test resumes");
+    Sleep(320);
+    Check(!take() && !held && output.chords == previous, "expired tap cannot toggle late");
+    owner.SetViewMenuShortcut(false);
+    Check(publish(0x30) && forwarded(0x30), "Guide selection returns the chord to gameplay");
+    owner.Stop();
+}
+
+void PreferredController(const std::filesystem::path& root) {
+    Effects effects; Source source; Output output;
+    auto deps = Dependencies(root / L"preferred" / L"local-session.v1", effects, &source, output);
+    auto expected = deps.descriptor.enrollment.normalizedPnpPathDigest;
+    struct Discovery {
+        SelectedControllerDescriptor descriptor;
+        std::atomic_bool original{};
+        static SelectedControllerDiscoveryStatus Observe(void* context, SelectedControllerDescriptor& descriptor) noexcept {
+            auto& self = *static_cast<Discovery*>(context);
+            descriptor = self.descriptor;
+            if (!self.original) descriptor.enrollment.normalizedPnpPathDigest[0] ^= 1;
+            return SelectedControllerDiscoveryStatus::Ready;
+        }
+    } discovery{deps.descriptor};
+    deps.discover = Discovery::Observe;
+    deps.discoveryContext = &discovery;
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    Check(owner.Start(true, error, nullptr, nullptr, false, 1, expected) &&
+        owner.progress() == LocalControllerProgress::WaitingForController && owner.SelectedKey() == ControllerKey{} &&
+        effects.writes == 0 && output.opens == 0, "preferred controller ignores another pad of the same model");
+    discovery.original = true;
+    Check(Until([&]{return owner.SelectedKey() == expected;}) && output.opens == 1 && effects.writes == 1,
+        "only a verified preferred reader can activate the output");
+    owner.Stop();
+    Check(effects.writes == 2 && output.removals == 1, "preferred controller restores one policy");
+}
+
+void ReplacedTargetDuringDisconnect(const std::filesystem::path& root) {
+    Effects effects; Source source; Output output;
+    const auto path = root / L"replaced-output" / L"local-session.v1";
+    ControllerIsolationHostSession owner(Dependencies(path, effects, &source, output));
+    std::wstring error;
+    Check(owner.Start(true, error) && owner.TakeActivation(), "target replacement fixture starts");
+    Check(source.Publish(ControllerReaderEventKind::Disconnected) &&
+          Until([&]{return owner.progress() == LocalControllerProgress::WaitingForController;}),
+          "replacement happens while original reader is retired");
+    output.sameTarget = false;
+    { std::scoped_lock lock(source.mutex); source.connected = true; ++source.timestamp; }
+    bool restored{};
+    Check(Until([&]{return owner.TakeFailure(restored, error);}) && restored &&
+        error.find(L"virtual controller") != std::wstring::npos && !owner.TakeActivation(),
+        "a changed target pauses safely without a successful reconnect notification");
+    owner.Stop();
+    Check(source.prepared == 1 && output.validations == 1 && output.opens == 1 &&
+          output.removals == 1 && output.Is({}) && !effects.state.active && !std::filesystem::exists(path),
+          "no new target or reader, original policy and neutral state restored");
+}
+
+void OutputLoss(const std::filesystem::path& root) {
+    for (bool blocked : {false, true}) {
+        Effects effects; Source source; Output output;
+        effects.failRestore = blocked;
+        const auto path = root / (blocked ? L"blocked-loss" : L"output-loss") / L"local-session.v1";
+        ControllerIsolationHostSession owner(Dependencies(path, effects, &source, output));
+        std::wstring error;
+        Check(owner.Start(true, error), "output loss fixture starts");
+        output.healthy = false;
+        bool restored{};
+        Check(Until([&] { return owner.TakeFailure(restored, error); }) && restored != blocked &&
+              !error.empty(), "output loss publishes verified recovery outcome");
+        Check(!owner.TakeActivation() && !owner.TakeFailure(restored, error) &&
+              std::filesystem::exists(path) == blocked && effects.state.active == blocked &&
+              output.opens == 1 && output.removals == 1, "no duplicate notice, retry or orphaned output");
+        owner.Stop();
+        if (blocked) {
+            effects.failRestore = false;
+            Check(RecoverLocalControllerPolicy(path, effects, error) && !effects.state.active,
+                "unverified cleanup stays recoverable");
+        }
+    }
+}
+
+void RefuseChangedReconnectJournal(const std::filesystem::path& root) {
+    Effects effects; Source source; Output output;
+    const auto path = root / L"changed-reconnect" / L"local-session.v1";
+    ControllerIsolationHostSession owner(Dependencies(path, effects, &source, output));
+    std::wstring error;
+    Check(owner.Start(true, error), "changed journal starts");
+    Check(source.Publish(ControllerReaderEventKind::Disconnected) &&
+        Until([&] { return owner.progress() == LocalControllerProgress::WaitingForController; }), "disconnect before drift");
+    Put(path, "external-replacement");
+    { std::scoped_lock lock(source.mutex); source.connected = true; source.state = {}; ++source.timestamp; }
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::Fault; }), "journal drift prevents reconnection");
+    owner.Stop();
+    Check(output.Is({}) && output.removals == 1 && effects.writes == 1 && std::filesystem::exists(path),
+        "changed journal cannot authorize forwarding or cleanup");
+}
+
 void PendingTransitionsAreSingleFlight(const std::filesystem::path& root) {
     Effects effects; Source source; Output output;
     ControllerIsolationHostSession owner(Dependencies(
@@ -510,11 +924,31 @@ void PendingTransitionsAreSingleFlight(const std::filesystem::path& root) {
     owner.Stop();
 }
 }
-int main() {
+int main(int argc, char** argv) {
+    const int cycles = argc == 2 && std::string_view(argv[1]) == "--stress" ? 100 : 1;
     const auto root = std::filesystem::temp_directory_path() / (L"wrail-local-owner-" + std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(root);
-    try { ParserAndRecovery(root); SetupCleanup(root); OwnerTransitions(root);
-          PendingTransitionsAreSingleFlight(root); DualSenseDiscoveryRequiresLiveInput(); DualSenseLossSelectsLiveNeighbor(root); AutomaticSelectionLifetime(root); VisibleStartupAndHeldDisconnect(root); CompositeGamepadCleanup(root); }
+    try {
+          if (argc == 2 && std::string_view(argv[1]) == "--soak") {
+              const auto start = GetTickCount64();
+              unsigned batches{};
+              DWORD initialHandles{};
+              do {
+                  ReconnectStress(root, false, 30);
+                  ReconnectStress(root, true, 30);
+                  DWORD handles{};
+                  Check(GetProcessHandleCount(GetCurrentProcess(), &handles) != FALSE, "sample process handles");
+                  if (!batches++) initialHandles = handles;
+                  Check(handles <= initialHandles + 4, "bounded handle count across simulated controller lifetimes");
+                  std::cout << "elapsed-ms=" << GetTickCount64() - start << " reconnects=" << batches * 60
+                            << " handles=" << handles << std::endl;
+              } while (GetTickCount64() - start < 3'600'000);
+          } else { ReconnectStress(root, false, cycles); ReconnectStress(root, true, cycles); }
+          CompositeEnumeration(root); SelectedGuideOnly(root, false); SelectedGuideOnly(root, true);
+          SelectedShortcutEdges(root, false); SelectedShortcutEdges(root, true);
+          GameplayMap(root, false); GameplayMap(root, true);
+          PowerCycle(root); PreferredController(root); ReplacedTargetDuringDisconnect(root); OutputLoss(root); RefuseChangedReconnectJournal(root); ParserAndRecovery(root); SetupCleanup(root); OwnerTransitions(root);
+          PendingTransitionsAreSingleFlight(root); DualSenseDiscoveryRequiresLiveInput(); DualSenseLossWaitsForOriginal(root); AutomaticSelectionLifetime(root); VisibleStartupAndHeldDisconnect(root); CompositeGamepadCleanup(root); }
     catch (const std::exception& error) { std::cerr << "FAILED: " << error.what() << "\nRetained: " << root << '\n'; return 1; }
     std::filesystem::remove_all(root);
     std::cout << "LocalControllerOwnerTests passed " << checks << " checks\n";

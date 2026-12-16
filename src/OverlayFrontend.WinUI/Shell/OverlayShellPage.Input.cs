@@ -55,7 +55,7 @@ internal sealed partial class OverlayShellPage
         }
         if (ReceiveIntroduction(frame)) return;
         if (ReceiveWebAppEditor(frame) || ReceiveSystemFilePicker(frame) || ReceiveLocalInstall(frame)) return;
-        if (ReceiveHostChoice(frame)) return;
+        if (ReceiveDraft(frame) || ReceiveHostChoice(frame)) return;
         if (nativeBrowserPickerActive) { heldAction.Reset(); rightStick.Reset(); return; }
         if (ReceivePinnedPlacement(frame)) { heldAction.Reset(); return; }
         if (retired || !visible || frame.Connected == 0 || frame.Primed != 0) { heldAction.Reset(); rightStick.Reset(); return; }

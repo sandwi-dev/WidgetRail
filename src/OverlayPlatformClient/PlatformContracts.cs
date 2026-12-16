@@ -11,7 +11,7 @@ public enum PlatformStatus : uint
 {
     Ok, InvalidArgument, InvalidVersion, NotInitialized, ShutDown, AllocationFailed, ControllerIsolationUnavailable
 }
-public enum PlatformEventKind : uint { None, GuideToggleRequested, LegacyGuidePollingChanged, VisibilityChanged, FocusChanged }
+public enum PlatformEventKind : uint { None, GuideToggleRequested, LegacyGuidePollingChanged, VisibilityChanged, FocusChanged, ExclusiveControlActivated, ExclusiveControlPaused }
 public enum GuideSource : uint { None, GameInput, LegacyCompatibility, DualSenseHid }
 public enum NavigationDirection : uint { None, Left, Right, Up, Down }
 public enum NavigationPhase : uint { None, Pressed, Repeated }
@@ -27,10 +27,14 @@ public enum PlatformControllerPrerequisites : uint
     HidHide = 1,
     ViGEmBus = 2,
     GameInputGuide = 4,
+    ViiperReady = 8,
+    ViiperSupported = 16,
     All = HidHide | ViGEmBus | GameInputGuide
 }
 
 /// <summary>Native isolation state; values match OverlayPlatformInterop.h.</summary>
+public enum PlatformControllerOutput : uint { Off, ViGEmXbox360, ViiperXbox360, ViiperDualSense }
+
 public enum PlatformControllerControlState : uint
 {
     Unavailable = 0, Off = 1, Starting = 2, Active = 3,

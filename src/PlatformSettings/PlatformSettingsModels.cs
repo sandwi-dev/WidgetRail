@@ -154,8 +154,39 @@ public sealed record AppearanceSettings
 [JsonConverter(typeof(JsonStringEnumConverter<ControllerOpenShortcut>))]
 public enum ControllerOpenShortcut { Guide, ViewMenu }
 
+[JsonConverter(typeof(JsonStringEnumConverter<ControllerBackend>))]
+public enum ControllerBackend { ViGEmBus, Automatic, Viiper }
+
+[JsonConverter(typeof(JsonStringEnumConverter<EmulatedController>))]
+public enum EmulatedController { Xbox360, DualSense }
+
+public enum ControllerOutputRoute { Unavailable, ViGEmXbox360, ViiperXbox360, ViiperDualSense }
+
 public sealed record ControllerSettings
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreferredController { get; init; }
+    public static bool IsControllerKey(string? value) => value is { Length: 64 } &&
+        value.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F') && value.Any(c => c != '0');
+
+    // Default-valued fields stay absent in existing profile files.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ControllerBackend Backend { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public EmulatedController Emulation { get; init; }
+
+    public ControllerOutputRoute ResolveOutput(bool viGEmReady, bool viiperReady) =>
+        (Backend, Emulation) switch
+        {
+            (ControllerBackend.Viiper or ControllerBackend.Automatic, EmulatedController.DualSense)
+                when viiperReady => ControllerOutputRoute.ViiperDualSense,
+            (ControllerBackend.Viiper or ControllerBackend.Automatic, EmulatedController.Xbox360)
+                when viiperReady => ControllerOutputRoute.ViiperXbox360,
+            (ControllerBackend.ViGEmBus or ControllerBackend.Automatic, EmulatedController.Xbox360)
+                when viGEmReady => ControllerOutputRoute.ViGEmXbox360,
+            _ => ControllerOutputRoute.Unavailable,
+        };
+
     /// <summary>Legacy F1 preference, read only when OverlayShortcut is absent.</summary>
     public bool F1ShortcutEnabled { get; init; }
     public OverlayShortcutSettings? OverlayShortcut { get; init; }
@@ -306,6 +337,12 @@ public static class PlatformSettingsValidator
             Add("$.controllers", "required", "Controller settings are required.");
         else if (document.Controllers.Revision < 0 || document.Controllers.Revision > 9_007_199_254_740_990L)
             Add("$.controllers.revision", "invalid_revision", "Controller settings revision is invalid.");
+        if (document.Controllers?.PreferredController is { } preferred && !ControllerSettings.IsControllerKey(preferred))
+            Add("$.controllers.preferredController", "invalid_controller", "Invalid preferred controller.");
+        if (document.Controllers is { } controls &&
+            (!Enum.IsDefined(controls.Backend) || !Enum.IsDefined(controls.Emulation) ||
+             controls.Backend == ControllerBackend.ViGEmBus && controls.Emulation != EmulatedController.Xbox360))
+            Add("$.controllers.backend", "invalid_output", "Select a compatible controller backend and emulation.");
         if (document.Controllers is not null && !Enum.IsDefined(document.Controllers.OpenShortcut))
             Add("$.controllers.openShortcut", "invalid_enum", "Controller shortcut is invalid.");
         if (document.Controllers?.OverlayShortcut is { } shortcut && !shortcut.IsWellFormed())

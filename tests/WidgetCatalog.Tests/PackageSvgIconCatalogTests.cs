@@ -10,6 +10,9 @@ internal static class PackageSvgIconCatalogTests
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">" +
             "<style>.mark{fill:currentColor;stroke:#fff;stroke-width:1}</style>" +
             "<path class=\"mark\" d=\"M2 12 L12 2 L22 12 L12 22 Z\"/></svg>";
+        var paint = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke="#606e76" fill="#91e6ae"/></svg>""";
+        _ = SvgIconNormalizer.Normalize(Encoding.UTF8.GetBytes(paint));
+        RequireThrows(() => SvgIconNormalizer.Normalize(Encoding.UTF8.GetBytes(paint.Replace("cx=\"8\"", "cx=\"606e76\""))));
         var normalized = SvgIconNormalizer.Normalize(Encoding.UTF8.GetBytes(source));
         var repeated = SvgIconNormalizer.Normalize(Encoding.UTF8.GetBytes(source));
         Require(normalized.Bytes.SequenceEqual(repeated.Bytes) &&

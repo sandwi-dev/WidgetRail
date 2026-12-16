@@ -10,6 +10,13 @@ namespace widgetrail::isolation {
 
 class ControllerIsolationOutput : public VirtualOutputEffects {
 public:
+    // Set once, before the first target opens. Poll-only transports keep
+    // their existing bounded feedback cadence.
+    virtual bool SetFeedbackSignal(ControllerWakeSignal) noexcept { return false; }
+    [[nodiscard]] virtual bool Healthy() const noexcept { return true; }
+    // Called at physical reattachment, outside the report loop. A surviving
+    // process or cached identity cannot by itself establish target ownership.
+    [[nodiscard]] virtual bool RevalidateOwnedTarget() noexcept { return Healthy(); }
     [[nodiscard]] virtual bool OpenOwnedTarget() noexcept = 0;
     [[nodiscard]] virtual bool TakeLatestFeedback(
         ControllerRumbleState&) noexcept { return false; }

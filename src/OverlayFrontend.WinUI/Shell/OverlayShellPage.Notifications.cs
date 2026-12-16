@@ -4,12 +4,67 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using WidgetRail.OverlayFrontend.WinUI.Browser;
 using WidgetRail.WidgetBridge;
+using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class OverlayShellPage
 {
     private NotificationCenter? notificationCenter;
+    private readonly object hostNoticeOwner = new();
+
+    // Resident input can become active before the first overlay opening.
+    // Reuse this center when the lazy browser and widget services start.
+    private NotificationCenter EnsureNotificationCenter()
+    {
+        if (notificationCenter is null)
+        {
+            notificationCenter = new(options.SettingsRoot);
+            notificationCenter.BannerRequested += QueueNotificationBanner;
+        }
+        return notificationCenter;
+    }
+
+    internal void NotifyExclusiveControlPaused(bool recoveryRequired) =>
+        _ = ShowHostNoticeAsync(recoveryRequired
+            ? "Open Settings → Controllers → Exclusive control to restore controller access."
+            : "Normal input restored. Retry in Settings → Controllers when ready.",
+            "controller-paused", "Exclusive control paused");
+
+    internal void NotifyExclusiveControlActive() =>
+        _ = ShowHostNoticeAsync("Double input in a running game? Reconnect the controller or restart the game.",
+            "controller-active", "Exclusive control active");
+
+    internal void NotifyAutomaticLayout(string? layout, string app, Func<bool> current) =>
+        _ = ShowHostNoticeAsync(layout is null ? app : $"{layout} · {app}", "automatic-layout",
+            layout is null ? "Default controls restored" : "Controller layout active",
+            widgetId: "controller-mapper", current: current);
+
+    private async Task ShowHostNoticeAsync(string text, string id, string title,
+        WidgetNotificationRetention retention = WidgetNotificationRetention.BannerOnly, string widgetId = "settings",
+        Func<bool>? current = null)
+    {
+        if (retired) return;
+        try
+        {
+            var center = EnsureNotificationCenter();
+            await center.Ready;
+            bool Available() => !retired && ReferenceEquals(notificationCenter, center) && (current?.Invoke() ?? true);
+            if (!Available()) return;
+            center.Publish(widgetId, hostNoticeOwner, new(id, new WidgetNotification(id, title)
+            {
+                Body = text,
+                Visibility = WidgetNotificationVisibility.Always,
+                Interaction = WidgetNotificationInteraction.Informational,
+                Retention = retention,
+            }), Available);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!retired) Diagnostics.FrontendFailureLog.Current.Write("host-notice", error);
+        }
+    }
+
     private void InitializeNotifications()
     {
         owner!.Session.NotificationReceived += ReceiveWidgetNotification;
@@ -17,7 +72,6 @@ internal sealed partial class OverlayShellPage
         owner.Session.AppUpdateChanged += ReceiveAppUpdate;
         startupUpdateCheck = CheckAppUpdatesAfterStartupAsync();
         browserOwner!.Notifications.Changed += RefreshWebappStatus;
-        browserOwner.NotificationBannerRequested += QueueNotificationBanner;
     }
     private async Task ShowNotificationPreferencesAsync(BridgeWidgetDescriptor widget, string? categoryId = null)
     {

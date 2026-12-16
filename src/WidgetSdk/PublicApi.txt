@@ -1824,6 +1824,8 @@ method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.<Clone>$()
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.ToString() -> string
+method WidgetRail.WidgetSdk.WidgetRailService.ClearIconAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetRailService.SetIconAsync(WidgetRail.WidgetSdk.WidgetElement content, string accessibleName, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.<Clone>$() -> WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.Deconstruct(out System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetRecentActivity> Activities) -> void
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.Equals(object? obj) -> bool
@@ -3207,6 +3209,7 @@ property WidgetRail.WidgetSdk.WidgetPinningService WidgetRail.WidgetSdk.WidgetHo
 property WidgetRail.WidgetSdk.WidgetPowerService WidgetRail.WidgetSdk.WidgetHostServices.Power { get; }
 property WidgetRail.WidgetSdk.WidgetPrivateSecretService WidgetRail.WidgetSdk.WidgetHostServices.PrivateSecrets { get; }
 property WidgetRail.WidgetSdk.WidgetPrivateStateService WidgetRail.WidgetSdk.WidgetHostServices.PrivateState { get; }
+property WidgetRail.WidgetSdk.WidgetRailService WidgetRail.WidgetSdk.WidgetHostServices.Rail { get; }
 property WidgetRail.WidgetSdk.WidgetRecentActivityKind WidgetRail.WidgetSdk.WidgetRecentActivity.Kind { get; set; }
 property WidgetRail.WidgetSdk.WidgetRecentActivityService WidgetRail.WidgetSdk.WidgetHostServices.RecentActivity { get; }
 property WidgetRail.WidgetSdk.WidgetResourceError? WidgetRail.WidgetSdk.WidgetCursorResourceSnapshot<TItem>.Error { get; set; }
@@ -4230,6 +4233,7 @@ type sealed class WidgetRail.WidgetSdk.WidgetPrivateStateSnapshot : System.IEqua
 type sealed class WidgetRail.WidgetSdk.WidgetPrivateStateValue<T> : System.IEquatable<WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>>
 type sealed class WidgetRail.WidgetSdk.WidgetQueryResource<TQuery,TValue>
 type sealed class WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue> : System.IEquatable<WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>>
+type sealed class WidgetRail.WidgetSdk.WidgetRailService
 type sealed class WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged : System.IEquatable<WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged>
 type sealed class WidgetRail.WidgetSdk.WidgetRecentActivity : System.IEquatable<WidgetRail.WidgetSdk.WidgetRecentActivity>
 type sealed class WidgetRail.WidgetSdk.WidgetRecentActivityService

@@ -19,7 +19,23 @@ public sealed class WidgetActivityService
     private readonly object gate = new();
     private Pending? pending, sending;
     private WidgetActivity? accepted;
-    private bool pumping;
+    private RailIcon? icon;
+    private byte[]? iconContent;
+
+    internal ValueTask<WidgetActivityReceipt> SetIconAsync(RailIcon? value, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        byte[]? content = null;
+        if (value != null)
+        {
+            if (!value.IsValid()) throw new ArgumentException("Use a bounded, non-interactive rail icon.", nameof(value));
+            content = SnapshotJson.Serialize(value.ToSnapshot());
+            if (content.Length > RailIcon.MaximumBytes) throw new ArgumentException("Rail icon too large.", nameof(value));
+            value = value with { Root = SnapshotJson.Deserialize(content).Root.DefaultFocusPresentation! };
+        }
+        return ChangeAsync("rail", null, token, true, value, content);
+    }
+    private bool pumping, legacyHost;
     private long nextSend;
     internal WidgetActivityService(IWidgetCapabilityClient client) => this.client = client;
     private readonly Dictionary<string, WidgetActivity> sources = new(StringComparer.Ordinal);
@@ -32,7 +48,8 @@ public sealed class WidgetActivityService
     /// <summary>Remove only this component's contribution; other activity remains active.</summary>
     public ValueTask<WidgetActivityReceipt> ClearAsync(string source, CancellationToken cancellationToken = default) =>
         ChangeAsync(source, null, cancellationToken);
-    private ValueTask<WidgetActivityReceipt> ChangeAsync(string source, WidgetActivity? value, CancellationToken cancellationToken)
+    private ValueTask<WidgetActivityReceipt> ChangeAsync(string source, WidgetActivity? value, CancellationToken cancellationToken,
+        bool publishIcon = false, RailIcon? nextIcon = null, byte[]? content = null)
     {
         if (string.IsNullOrEmpty(source) || source.Length > 64 || source.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_')))
             throw new ArgumentException("Activity source must be 1–64 ASCII letters, digits, dots, hyphens or underscores.", nameof(source));
@@ -41,13 +58,19 @@ public sealed class WidgetActivityService
         var start = false;
         lock (gate)
         {
-            if (value is null || value == new WidgetActivity()) sources.Remove(source);
+            if (publishIcon)
+            {
+                if (icon?.AccessibleName != nextIcon?.AccessibleName || icon?.ProgressTimestamp != nextIcon?.ProgressTimestamp ||
+                    !content.AsSpan().SequenceEqual(iconContent))
+                    (icon, iconContent) = (nextIcon, content);
+            }
+            else if (value is null || value == new WidgetActivity()) sources.Remove(source);
             else
             {
                 if (!sources.ContainsKey(source) && sources.Count >= 16) throw new InvalidOperationException("A widget can report at most 16 activity sources.");
                 sources[source] = value;
             }
-            var activity = new WidgetActivity(sources.Values.Any(s => s.LocalAudio), sources.Values.Any(s => s.RemotePlayback), sources.Values.Any(s => s.Recording));
+            var activity = new WidgetActivity(sources.Values.Any(s => s.LocalAudio), sources.Values.Any(s => s.RemotePlayback), sources.Values.Any(s => s.Recording)) { Icon = icon };
             if (pending?.Value == activity) result = pending.Completion.Task;
             else if (pending is null && sending?.Value == activity) result = sending.Completion.Task;
             else
@@ -84,8 +107,18 @@ public sealed class WidgetActivityService
             try
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                var receipt = await client.InvokeAsync(WidgetActivityCapabilities.Report, current.Value, deadline.Token).ConfigureAwait(false)
-                    ?? throw new WidgetCapabilityException("malformed_response", "Activity response is invalid.");
+                async Task<WidgetActivityReceipt> Report(WidgetActivity value) =>
+                    await client.InvokeAsync(WidgetActivityCapabilities.Report, value, deadline.Token).ConfigureAwait(false)
+                        ?? throw new WidgetCapabilityException("malformed_response", "Activity response is invalid.");
+                WidgetActivityReceipt receipt;
+                try { receipt = await Report(legacyHost ? current.Value with { Icon = null } : current.Value).ConfigureAwait(false); }
+                catch (WidgetCapabilityException ex) when (!legacyHost && ex.ErrorCode == "invalid_payload" && current.Value.Icon != null)
+                {
+                    // Pre-icon hosts reject any optional property. Preserve their existing
+                    // activity signals without continually retrying the larger payload.
+                    receipt = await Report(current.Value with { Icon = null }).ConfigureAwait(false);
+                    legacyHost = receipt.Accepted;
+                }
                 lock (gate) { if (receipt.Accepted) accepted = current.Value; }
                 current.Completion.TrySetResult(receipt);
             }

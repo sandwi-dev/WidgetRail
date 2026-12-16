@@ -118,6 +118,7 @@ public static class PlatformCapabilities
     public const string WidgetSummaryPublishV1 = "widgets.summary.publish.v1";
     public const string WidgetNotificationsV1 = "widget.notifications.v1";
     public const string WidgetPermissionsV1 = "widget.permissions.v1";
+    public const string ControllerProfilesV1 = "controllers.profiles.v1";
     public const string WidgetMarketplaceV1 = "widgets.marketplace.v1";
     public const string CaptureLibrarySaveV1 = "media.capture-library.save.v1";
     public const string CaptureLibraryManageV1 = BrokerTransportOperations.CaptureLibraryManageV1;
@@ -369,6 +370,10 @@ public static class PlatformCapabilities
                 ReadOperations: Set("permissions.check", "permissions.status"),
                 AccessPolicy: BrokerCapabilityAccessPolicy.HostGranted, AllowsBackground: true,
                 BackgroundOperations: Set("permissions.check", "permissions.status", "permissions.cancel")),
+            [ControllerProfilesV1] = new(ControllerProfilesV1, 1, BrokerCapabilityKind.Control,
+                Set("profiles.read", "profiles.save", "profiles.delete", "profiles.apply", "profiles.identify"), Set(),
+                ReadOperations: Set("profiles.read"), AccessPolicy: BrokerCapabilityAccessPolicy.HostGranted,
+                InFlightContinuationOperations: Set("profiles.identify")),
             [WidgetMarketplaceV1] = new(WidgetMarketplaceV1,1,BrokerCapabilityKind.Control,
                 Set("marketplace.status","marketplace.refresh","marketplace.inventory","marketplace.download","marketplace.install","marketplace.cancel","marketplace.download-updates","marketplace.install-updates","marketplace.themes",
                     "marketplace.theme-status","marketplace.theme-install","marketplace.theme-install-apply","marketplace.theme-apply"),Set(),

@@ -164,21 +164,29 @@ internal sealed partial class PackageIconValidationPage : Page, IAsyncDisposable
             Check(cache.PreparationCount == preparations, "Select and inline icon share one mask by admitted content hash");
             presenter.DismissTransientControl();
             asset = "late"; Apply();
-            Check(icon.Content is FontIcon, "replacement immediately clears prior asset to semantic fallback");
+            Check(icon.Content is FontIcon { Opacity: 0 }, "replacement clears stale art without painting a temporary glyph");
+            await Until(() => icon.Content is FontIcon { Opacity: 1 });
+            Check(true, "slow controls reveal their semantic fallback while the request is still pending");
             asset = "blue"; Apply();
             await Until(() => icon.Content is Image);
             var replacement = icon.Content;
             late.SetResult(Bytes("red")); await Task.Delay(75);
             Check(ReferenceEquals(replacement, icon.Content), "late asset response cannot replace new icon identity");
             asset = "broken"; Apply(); await Until(() => diagnostics.Contains("package_icon_decode_failed") || diagnostics.Contains("package_icon_unavailable"));
-            Check(icon.Content is FontIcon, "native decode failure retains semantic fallback");
+            Check(icon.Content is FontIcon { Opacity: 1 }, "native decode failure retains semantic fallback");
             asset = "missing"; Apply(); await Until(() => diagnostics.Contains("package_icon_unavailable"));
-            Check(icon.Content is FontIcon, "missing inventory or decode leaves semantic fallback without failing widget");
+            Check(icon.Content is FontIcon { Opacity: 1 }, "missing inventory or decode leaves semantic fallback without failing widget");
             byte[]? raster = null; int rasterWidth = 0, rasterHeight = 0;
             cache.RasterizedForTesting = (bytes, width, height) => { raster = bytes.ToArray(); rasterWidth = width; rasterHeight = height; };
             tintAsset = "alpha"; Apply();
             await Until(() => raster is not null && tintView.Content is ImageIcon alphaIcon && NativePackageIconTint.For(alphaIcon) is not null);
             cache.RasterizedForTesting = null;
+            using (var retained = await cache.AcquireAsync(Bytes("alpha"), 128, CancellationToken.None))
+            {
+                var decoded = retained.Surface.DecodedPhysicalSize;
+                Check(decoded.Width == rasterWidth && decoded.Height == rasterHeight,
+                    $"Tint surface retained the native {rasterWidth} × {rasterHeight} pixels at {XamlRoot.RasterizationScale:P0} display scale");
+            }
             byte Alpha(int x, int y) => raster![(y * rasterWidth + x) * 4 + 3];
             Check(Alpha(0, 0) == 0 && Math.Abs(Alpha(rasterWidth / 10, rasterHeight / 10) - 128) <= 2 &&
                 Math.Abs(Alpha(rasterWidth / 2, rasterHeight / 2) - 192) <= 2,

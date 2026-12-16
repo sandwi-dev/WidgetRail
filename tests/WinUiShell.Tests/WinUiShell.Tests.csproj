@@ -16,6 +16,8 @@
     <Compile Include="..\..\src\OverlayFrontend.WinUI\Shell\IntroductionProgress.cs" Link="IntroductionProgress.cs" />
     <Compile Include="..\..\src\OverlayFrontend.WinUI\Input\WindowsTaskView.cs" Link="WindowsTaskView.cs" />
     <Compile Include="..\..\src\OverlayFrontend.WinUI\Input\GuardedKeyboardChord.cs" Link="GuardedKeyboardChord.cs" />
+    <Compile Include="..\..\src\OverlayFrontend.WinUI\Input\GuardedKeyboardChord.Game.cs" Link="GuardedKeyboardChord.Game.cs" />
+    <Compile Include="..\..\src\OverlayFrontend.WinUI\Presentation\KeyboardEdit.cs" Link="KeyboardEdit.cs" />
     <Compile Include="..\..\src\OverlayFrontend.WinUI\Input\TaskSwitchConfirmation.cs" Link="TaskSwitchConfirmation.cs" />
     <ProjectReference Include="..\..\src\WindowsWindowActivation\WindowsWindowActivation.csproj" />
     <Compile Include="..\..\src\OverlayFrontend.WinUI\ApplicationRestart.cs" Link="ApplicationRestart.cs" />

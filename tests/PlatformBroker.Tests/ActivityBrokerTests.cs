@@ -21,6 +21,14 @@ internal static class ActivityBrokerTests
         catch (BrokerException) { }
         try { await broker.ExecuteAsync(request with { Payload = BrokerJson.ToElement(new { widgetId = "other", localAudio = true }) }); throw new Exception("Custom identity accepted"); }
         catch (BrokerException error) when (error.Code == "invalid_payload") { }
+        var validIcon = new RailIcon(new() { Kind = ViewNodeKind.Text, Id = "label", Text = "68%" }, "GPU");
+        var forged = new WidgetActivity { Icon = validIcon with { Root = validIcon.Root with { ActionId = "click" } } };
+        try { await broker.ExecuteAsync(request with { RequestId = 12, Payload = BrokerJson.ToElement(forged) });
+            throw new Exception("Action routed through a rail icon"); }
+        catch (BrokerException error) when (error.Code == "invalid_payload") { }
+        await Task.Delay(150);
+        await broker.ExecuteAsync(request with { RequestId = 13, Payload = BrokerJson.ToElement(new WidgetActivity { Icon = validIcon }) });
+        if (calls != 3) throw new Exception("Decorative report did not reach the host");
         broker.SetLifecycle(BrokerLifecycleState.Destroying);
         try { await broker.ExecuteAsync(request); throw new Exception("Retired worker reported activity"); }
         catch (BrokerException) { }

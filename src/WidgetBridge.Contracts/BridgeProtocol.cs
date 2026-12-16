@@ -19,6 +19,9 @@ public static class BridgeProtocol
     public const int AbsoluteMaximumMessageBytes = ProtocolConstants.MaximumEncodedArtworkFrameBytes;
 }
 
+public sealed record BridgeMappingTarget(Guid? Ticket, string? Key, string? Name, Guid? AppliedProfile, bool DetectionFailed, bool PlayStation = false);
+public sealed record BridgeMappingSelection(Guid? Ticket, Guid? ProfileId, Guid Revision);
+
 internal static class BridgeMessageTypes
 {
     public const string TakeWebSessions = "web-sessions-take";
@@ -32,6 +35,7 @@ internal static class BridgeMessageTypes
     public const string GetPlatformAppearance = "get-platform-appearance";
     public const string PreviewCatalogueTheme = "preview-catalogue-theme";
     public const string CatalogueThemeStyles = "catalogue-theme-styles";
+    public const string ControllerMapping = "controller-mapping";
     public const string ControllerControl = "controller-control";
     public const string WindowPreviewPermissions = "window-preview-permissions";
     public const string TakeCapture = "capture-take";

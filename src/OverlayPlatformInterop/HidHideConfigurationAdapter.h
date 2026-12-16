@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <span>
+#include <atomic>
 #include <string>
 
 namespace widgetrail::isolation {
@@ -51,6 +52,24 @@ struct HidHideSnapshotTransaction final {
     const HidHideSnapshot& desired,
     HidHideSnapshot& observedAfter,
     std::uint32_t& nativeError) noexcept;
+
+// The current owner holds one guard during an enabled session. Successful
+// driver status reads also check this exact policy without opening another
+// handle in the routing loop. A changed policy latches until teardown.
+class HidHidePolicyGuard final {
+public:
+    explicit HidHidePolicyGuard(const HidHideSnapshot& expected);
+    ~HidHidePolicyGuard();
+    HidHidePolicyGuard(const HidHidePolicyGuard&) = delete;
+    HidHidePolicyGuard& operator=(const HidHidePolicyGuard&) = delete;
+    [[nodiscard]] bool Changed() const noexcept { return changed_.load(); }
+    void Observe(const HidHideSnapshot& snapshot) noexcept {
+        if (snapshot != expected_) changed_.store(true);
+    }
+private:
+    HidHideSnapshot expected_;
+    std::atomic_bool changed_{};
+};
 
 // Short-lived exclusive owner of HidHide's documented WDM control device.
 // Each mutation is a bounded read/plan/write/readback transaction; callers

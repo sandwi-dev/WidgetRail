@@ -10,7 +10,9 @@ manifest. GameInput's static loader uses the separately installed runtime; its
 redistributable is copied but never installed by this script.
 TestPolicy runs synthetic controller policies, injected driver adapters and the
 production DLL's pre-initialization ABI. Actual hardware reads are opt-in through
-TestHardwareInput and are never included in TestPolicy.
+TestHardwareInput and are never included in TestPolicy. BuildControllerOutputProbe
+only builds the manual Xbox comparison executable for a VIIPER validation directory.
+Run that test separately with approval and no attached controller.
 #>
 [CmdletBinding()]
 param(
@@ -21,6 +23,8 @@ param(
     [string]$OutputDirectory,
     [switch]$NoRestore,
     [switch]$TestPolicy,
+    [switch]$ViiperValidation,
+    [switch]$BuildControllerOutputProbe,
     [switch]$TestHardwareInput,
     [switch]$TestForeground,
     [switch]$TestProcessLifecycle
@@ -28,13 +32,20 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($BuildControllerOutputProbe -and !$ViiperValidation) {
+    throw 'The manual output comparison needs a VIIPER validation build.'
+}
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $platformDirectory = Join-Path $repositoryRoot 'src\OverlayPlatformInterop'
 $platformTestDirectory = Join-Path $repositoryRoot 'tests\OverlayPlatformInterop.Tests'
 $viGEmDirectory = Join-Path $repositoryRoot 'third_party\ViGEmClient'
 $dependencyProject = Join-Path $platformDirectory 'NativeDependencies.csproj'
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
-    $OutputDirectory = Join-Path $repositoryRoot "artifacts\winui-platform\$Configuration"
+    $OutputDirectory = if ($ViiperValidation) {
+        Join-Path $repositoryRoot "artifacts\viiper-validation\platform\$Configuration"
+    } else {
+        Join-Path $repositoryRoot "artifacts\winui-platform\$Configuration"
+    }
 }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $objectDirectory = Join-Path $OutputDirectory 'obj'
@@ -122,10 +133,22 @@ $arguments = @('/nologo', '/MP2', '/FS', '/MT', '/std:c++20', '/utf-8', '/EHsc',
 ) + $libraryArguments + @('gameinput.lib', 'user32.lib', 'gdi32.lib', 'hid.lib', 'xinput9_1_0.lib', 'bcrypt.lib',
     'advapi32.lib', 'shell32.lib', 'setupapi.lib', 'cfgmgr32.lib', 'ole32.lib', 'oleaut32.lib',
     'ntdll.lib', 'userenv.lib', 'ws2_32.lib')
+function Write-ViiperImageHash([string]$Image, [string]$Directory) {
+    $bytes = [Convert]::FromHexString((Get-FileHash -LiteralPath $Image -Algorithm SHA256).Hash)
+    Set-Content -LiteralPath (Join-Path $Directory 'ViiperValidationHash.h') -Value (
+        'constexpr std::array<unsigned char,32> ViiperValidationHash{' + ($bytes -join ',') + '};') -Encoding ascii
+}
+if ($ViiperValidation) {
+    $helper = Join-Path $repositoryRoot 'artifacts/viiper-validation/WidgetRail.Viiper.exe'
+    if (-not (Test-Path -LiteralPath $helper)) { throw "Run scripts/viiper/Build-Helper.ps1 first." }
+    Copy-Item -LiteralPath $helper -Destination $OutputDirectory -Force
+    Write-ViiperImageHash -Image $helper -Directory $objectDirectory
+    $arguments = @('/DWRAIL_VIIPER_VALIDATION', "/I$objectDirectory", (Join-Path $platformDirectory 'ViiperOutput.cpp')) + $arguments
+}
 $originalPath = $env:PATH
 function Invoke-PlatformContractTest {
     param([string]$Name, [string[]]$Sources = @(), [string[]]$Definitions = @(),
-        [string[]]$Libraries = @(), [string[]]$TestArguments = @())
+        [string[]]$Libraries = @(), [string[]]$TestArguments = @(), [string]$TestDirectory = $OutputDirectory)
     $testObjects = Join-Path $objectDirectory $Name
     New-Item -ItemType Directory -Path $testObjects -Force | Out-Null
     $testSources = @((Join-Path $platformTestDirectory ($Name + '.cpp'))) +
@@ -133,13 +156,13 @@ function Invoke-PlatformContractTest {
     $testCompilerArguments = @('/nologo','/MT','/std:c++20','/utf-8','/EHsc','/W4','/permissive-',
         '/DUSING_GAMEINPUT','/DUNICODE','/D_UNICODE','/DWIN32_LEAN_AND_MEAN','/DNOMINMAX') +
         $Definitions + $includeArguments + @("/I$platformDirectory") + $testSources + @(
-            "/Fo:$testObjects\", "/Fe:$OutputDirectory\$Name.exe", '/link', '/SUBSYSTEM:CONSOLE') +
+            "/Fo:$testObjects\", "/Fe:$TestDirectory\$Name.exe", '/link', '/SUBSYSTEM:CONSOLE') +
         $libraryArguments + $Libraries
     & $compiler @testCompilerArguments *> (Join-Path $logDirectory "$Name-build.txt")
     if ($LASTEXITCODE -ne 0) { throw "$Name compile failed; see $logDirectory/$Name-build.txt" }
     $stdout = Join-Path $logDirectory "$Name-tests.txt"
     $stderr = Join-Path $logDirectory "$Name-errors.txt"
-    $start = @{ FilePath=(Join-Path $OutputDirectory "$Name.exe"); WindowStyle='Hidden'; PassThru=$true;
+    $start = @{ FilePath=(Join-Path $TestDirectory "$Name.exe"); WindowStyle='Hidden'; PassThru=$true;
         RedirectStandardOutput=$stdout; RedirectStandardError=$stderr }
     if ($TestArguments.Count) { $start.ArgumentList = $TestArguments }
     $process = Start-Process @start
@@ -157,7 +180,35 @@ try {
     $imports = & $dumpbin /nologo /dependents (Join-Path $OutputDirectory 'OverlayPlatformInterop.dll')
     if ($LASTEXITCODE -ne 0) { throw 'Dependency inspection failed.' }
     $imports | Set-Content -LiteralPath (Join-Path $logDirectory 'dependencies.txt') -Encoding utf8
+    if ($BuildControllerOutputProbe) {
+        # Link the exact two adapters compiled into this validation platform.
+        # No execution here or in contract tests. This requires real drivers.
+        $probeObjects = @('ViGEmOutputAdapter','ViGEmClient','ViiperOutput','ControllerIsolationReader',
+            'ControllerIsolationCore','GameInputSelectedControllerReader','DualSenseHidReader') |
+            ForEach-Object { Join-Path $objectDirectory "$_.obj" }
+        $probeArguments = @('/nologo','/MT','/std:c++20','/utf-8','/EHsc','/W4','/permissive-',
+            '/DUNICODE','/D_UNICODE','/DWIN32_LEAN_AND_MEAN','/DNOMINMAX',
+            '/DWRAIL_VIGEM_NATIVE_BACKEND','/DWRAIL_GAMEINPUT_ISOLATION_READER') +
+            $optimization + $includeArguments + @("/I$platformDirectory",
+                (Join-Path $platformTestDirectory 'ControllerOutputRoundTrip.cpp'),
+                "/Fo:$objectDirectory\ControllerOutputRoundTrip.obj",
+                "/Fe:$OutputDirectory\ControllerOutputRoundTrip.exe") + $probeObjects +
+            @('/link','/SUBSYSTEM:CONSOLE') + $libraryArguments + @('xinput.lib','gameinput.lib','windowsapp.lib',
+                'cfgmgr32.lib','user32.lib','setupapi.lib','bcrypt.lib','advapi32.lib','ole32.lib','hid.lib')
+        & $compiler @probeArguments
+        if ($LASTEXITCODE) { throw "Controller output probe build failed with exit code $LASTEXITCODE." }
+    }
     if ($TestPolicy) {
+        if ($ViiperValidation) {
+            # Keep the peer and hash separate from the live helper. This test
+            # must never connect to a driver or enumerate real devices.
+            $peer = Join-Path $repositoryRoot 'artifacts/viiper-validation/WidgetRail.ViiperFixture.exe'
+            $testDir = Join-Path $objectDirectory 'ViiperTransportTests'
+            New-Item -ItemType Directory -Path $testDir -Force | Out-Null
+            Copy-Item -LiteralPath $peer -Destination (Join-Path $testDir 'WidgetRail.Viiper.exe') -Force
+            Write-ViiperImageHash -Image $peer -Directory $testDir
+            Invoke-PlatformContractTest 'ViiperTransportTests' @('ViiperOutput.cpp','ControllerIsolationReader.cpp') -TestDirectory $testDir -Definitions @('/DWRAIL_GAMEINPUT_ISOLATION_READER', '/DWRAIL_VIIPER_STUB_DEVNODE', "/I$testDir") -Libraries @('bcrypt.lib','cfgmgr32.lib')
+        }
         Invoke-PlatformContractTest 'ControllerInputOwnershipTests'
         Invoke-PlatformContractTest 'ControllerOpenShortcutTests' @('ControllerOpenShortcut.cpp') -Libraries @('gameinput.lib','xinput9_1_0.lib')
         Invoke-PlatformContractTest 'GuideInputCompatibilityTests' @('GuideInputCompatibility.cpp') -Libraries @('user32.lib')

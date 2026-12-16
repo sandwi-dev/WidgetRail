@@ -160,7 +160,9 @@ var allTests = new (string Name, Func<Task> Run)[]
     ("Shell sources execute on the bounded STA lane", SourcesUseStaLane),
     ("Real AppsFolder scan is read-only bounded and sanitized", NativeAppsFolderSmoke),
     ("Real Start Menu scan is read-only bounded and sanitized", NativeReadOnlySmoke),
-    ("Shell STA watchdog permanently poisons a stalled lane", ShellStaWatchdogPoisons),
+    ("Shell STA watchdog isolates stalled work and recovers only after exit", ShellStaRecovery),
+    ("Shell STA caller cancellation and ordinary errors keep a healthy lane", ShellStaCancellation),
+    ("Task switcher retains validated targets across an abandoned scan", TaskWindowScenarios.StalledCatalog),
 };
 
 var installedSourcePolicyOnly =
@@ -874,25 +876,80 @@ static async Task SteamFailurePreservesLastGood()
     Assert.Equal(WindowsAppLibraryKind.Game, refreshed.Single().Kind);
 }
 
-static async Task ShellStaWatchdogPoisons()
+static async Task ShellStaRecovery()
 {
-    var executor = new ShellStaExecutor(TimeSpan.FromMilliseconds(100));
-    using var release = new ManualResetEventSlim();
-    var started = new TaskCompletionSource(
-        TaskCreationOptions.RunContinuationsAsynchronously);
-    var stalled = executor.RunAsync(
-        _ =>
+    var executor = new ShellStaExecutor(TimeSpan.FromMilliseconds(300));
+    var bound = TimeSpan.FromSeconds(5);
+    var executions = 0;
+    for (var round = 0; round < 4; ++round)
+    {
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canceled = false;
+        var stalled = executor.RunAsync(token =>
         {
-            started.TrySetResult();
+            Interlocked.Increment(ref executions);
+            started.SetResult(Thread.CurrentThread);
             release.Wait();
+            canceled = token.IsCancellationRequested;
             return true;
-        }, CancellationToken.None);
-    await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    await Assert.ThrowsAsync<InvalidOperationException>(
-        () => stalled.WaitAsync(TimeSpan.FromSeconds(2)));
-    await Assert.ThrowsAsync<InvalidOperationException>(
-        () => executor.RunAsync(_ => true, CancellationToken.None));
-    release.Set();
+        }, default);
+        var thread = await started.Task.WaitAsync(bound);
+        try
+        {
+            // Include admission waiters beyond the capacity of the queue.
+            var queued = Enumerable.Range(0, ShellStaExecutor.MaximumQueuedOperations * 2)
+                .Select(_ => executor.RunAsync(token => Interlocked.Increment(ref executions), default)).ToArray();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => stalled.WaitAsync(bound));
+            Assert.True(error.InnerException is TimeoutException);
+            await Task.WhenAll(queued.Select(task =>
+                Assert.ThrowsAsync<InvalidOperationException>(() => task))).WaitAsync(bound);
+            for (int i = 0; i < 256; i++)
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    executor.RunAsync(_ => Interlocked.Increment(ref executions), default));
+            Assert.True(thread.IsAlive);
+            Assert.Equal(round + 1, executions);
+        }
+        finally { release.Set(); }
+        Assert.True(thread.Join(bound));
+        Assert.True(canceled);
+        Assert.True(stalled.IsFaulted);
+        // Multiple consumers racing to reconnect must all use one fresh STA.
+        var recovered = await Task.WhenAll(Enumerable.Range(0, 24).Select(_ =>
+            Task.Run(() => executor.RunAsync(token => Thread.CurrentThread, default)))).WaitAsync(bound);
+        Assert.Equal(1, recovered.Distinct().Count());
+        Assert.False(ReferenceEquals(thread, recovered[0]));
+        if (OperatingSystem.IsWindows()) Assert.Equal(ApartmentState.STA, recovered[0].GetApartmentState());
+        Assert.Equal(round + 1, executions);
+    }
+}
+
+static async Task ShellStaCancellation()
+{
+    var executor = new ShellStaExecutor(TimeSpan.FromSeconds(3));
+    using var cancel = new CancellationTokenSource();
+    using var release = new ManualResetEventSlim();
+    var started = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var ran = false;
+    var active = executor.RunAsync(token =>
+    {
+        started.SetResult(Thread.CurrentThread);
+        release.Wait();
+        return token.IsCancellationRequested;
+    }, cancel.Token);
+    var original = await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    try
+    {
+        var queued = executor.RunAsync(_ => ran = true, cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => queued);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => active);
+    }
+    finally { release.Set(); }
+    await Assert.ThrowsAsync<TimeoutException>(() =>
+        executor.RunAsync<int>(_ => throw new TimeoutException("provider error"), default));
+    Assert.Equal(original, await executor.RunAsync(_ => Thread.CurrentThread, default));
+    Assert.False(ran);
 }
 
 static async Task NativeReadOnlySmoke()

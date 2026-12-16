@@ -226,24 +226,7 @@ internal sealed partial class FileBrowserDialog
         };
         if (Keyboard is { } keyboard)
         {
-            if (nav.Phase != NavigationPhase.None)
-                keyboard.MoveFocus(direction);
-            foreach (var (mask, button) in Input.ControllerGestureOwnership.DigitalButtons)
-            {
-                if ((frame.PressedButtons & mask) != 0)
-                    keyboard.Handle(button, ControllerEventPhase.Pressed);
-                if ((frame.ReleasedButtons & mask) != 0)
-                    keyboard.Handle(button, ControllerEventPhase.Released);
-            }
-            if (frame.LeftTriggerPressed != 0)
-                keyboard.Handle(ControllerButton.LeftTrigger, ControllerEventPhase.Pressed);
-            if (frame.RightTriggerPressed != 0)
-                keyboard.Handle(ControllerButton.RightTrigger, ControllerEventPhase.Pressed);
-            if (frame.LeftTriggerReleased != 0)
-                keyboard.Handle(ControllerButton.LeftTrigger, ControllerEventPhase.Released);
-            if (frame.RightTriggerReleased != 0)
-                keyboard.Handle(ControllerButton.RightTrigger, ControllerEventPhase.Released);
-            keyboard.SampleHeldButtons(frame.State.Buttons, frame.PressedButtons, Environment.TickCount64);
+            keyboard.ReceiveKeyboardFrame(frame);
             return;
         }
         if (typeFilter.IsDropDownOpen)

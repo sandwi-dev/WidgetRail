@@ -405,3 +405,13 @@ and reading status. It never starts a check, download, installation or recovery
 as a side effect of navigation. Pending ordinary widget notifications may use
 `OpenIntent` with any valid sender-declared intent contract; see
 [widget notifications](widget-notifications.md).
+
+### Exclusive control setup
+
+`WidgetIntentContracts.ExclusiveControl` declares
+`widgetrail.settings.exclusive-control.open`, version 1. The payload must be
+an empty object. Controller Mapper uses `OpenWidget` to reach the existing
+Settings → Controllers → Exclusive control page. Settings checks current
+driver readiness and keeps the switch and recovery actions under user
+control. This request cannot turn the feature on, change a saved preference
+or select a device.

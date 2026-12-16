@@ -49,6 +49,14 @@ template <std::size_t Size>
 
 } // namespace
 
+bool ControllerCollectionsReady(const std::wstring_view service,
+    const std::size_t gamepadChildren, const std::size_t liveSlots) noexcept {
+    if (liveSlots > 1 || liveSlots > gamepadChildren) return false;
+    if (service.size() == 6 && StartsWithIdentity(service, L"XUSB22"))
+        return gamepadChildren == 1 && liveSlots == 1;
+    return true;
+}
+
 bool ControllerDeviceNodeIdentity::valid() const noexcept {
     if (length == 0 || length >= value.size() || value[length] != L'\0')
         return false;
@@ -142,11 +150,15 @@ ControllerDeviceAncestry ClassifyControllerDeviceAncestry(
         if (!backend.ReadNodeService(node, service) ||
             (service.length != 0 && !service.valid()))
             return ControllerDeviceAncestry::Unknown;
-        constexpr std::wstring_view viGEmService = L"VIGEMBUS";
-        if (service.length == viGEmService.size() && std::equal(
-                service.view().begin(), service.view().end(), viGEmService.begin(),
-                [](wchar_t actual, wchar_t expected) { return std::towupper(actual) == expected; }))
-            return ControllerDeviceAncestry::KnownVirtualOutput;
+        const auto serviceIs = [&](std::wstring_view expected) {
+            return service.length == expected.size() && std::equal(
+                service.view().begin(), service.view().end(), expected.begin(),
+                [](wchar_t actual, wchar_t upper) { return std::towupper(actual) == upper; });
+        };
+        if (serviceIs(L"VIGEMBUS")) return ControllerDeviceAncestry::KnownVirtualOutput;
+        // usbip-win2 can also import a remote physical controller. Its virtual
+        // host controller proves neither local physical origin nor ownership.
+        if (serviceIs(L"USBIP2_UDE")) return ControllerDeviceAncestry::SoftwareEnumerated;
         ControllerDeviceNodeToken parent{};
         if (!backend.Parent(node, parent))
             return ControllerDeviceAncestry::Unknown;
@@ -324,6 +336,7 @@ bool ControllerIsolationReaderIngress::Publish(
                 connected,
             };
             cell.sequence.store(position + 1, std::memory_order_release);
+            signal_.Notify();
             return true;
         }
         if (difference < 0) {
@@ -392,6 +405,7 @@ void ControllerIsolationReaderIngress::Fail(
     auto expected = ControllerReaderFault::None;
     (void)fault_.compare_exchange_strong(
         expected, fault, std::memory_order_release, std::memory_order_relaxed);
+    signal_.Notify();
 }
 
 } // namespace widgetrail::isolation

@@ -20,8 +20,8 @@ bool ViewMenuChordTracker::Update(const std::span<const OpenShortcutSample> samp
         const auto buttons = sample.buttons & 3;
         anyButtons |= buttons != 0;
         const auto entry = armed_.try_emplace(sample.source, false).first;
-        if (buttons == 0) entry->second = true;
-        else if (buttons == 3 && entry->second && !consumed_) trigger = true;
+        if (ObserveViewMenuButtons(static_cast<std::uint8_t>(buttons), entry->second, consumed_))
+            trigger = true;
     }
     if (!anyButtons) consumed_ = false;
     if (trigger) consumed_ = true;

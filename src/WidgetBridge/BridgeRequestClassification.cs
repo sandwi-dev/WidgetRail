@@ -10,6 +10,7 @@ internal enum BridgeRequestKind
     GetPlatformAppearance,
     PreviewCatalogueTheme,
     ControllerControl,
+    ControllerMapping,
     ApplicationControl,
     CompleteTaskActivation,
     ActivateHostTaskWindow,
@@ -174,6 +175,7 @@ internal static class BridgeRequestClassifier
                 BridgeMessageTypes.GetPlatformAppearance => Appearance(request.Payload),
                 BridgeMessageTypes.PreviewCatalogueTheme => BridgeRequestKey.Global(BridgeRequestKind.PreviewCatalogueTheme),
                 BridgeMessageTypes.ControllerControl => ControllerControl(request.Payload),
+                BridgeMessageTypes.ControllerMapping => BridgeRequestKey.Global(BridgeRequestKind.ControllerMapping),
                 BridgeMessageTypes.GetReplayStatus or BridgeMessageTypes.TakeReplayWork or BridgeMessageTypes.CheckReplayCommand or BridgeMessageTypes.CompleteReplayCommand or
                     BridgeMessageTypes.SaveReplay or BridgeMessageTypes.StopReplay or BridgeMessageTypes.ReplayPowerState or
                     BridgeMessageTypes.ReleaseMediaPlayer or BridgeMessageTypes.CaptureCapabilities or BridgeMessageTypes.TakeCapture or BridgeMessageTypes.CheckCapture or BridgeMessageTypes.RecordingCapture or

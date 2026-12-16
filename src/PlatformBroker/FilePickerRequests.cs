@@ -5,6 +5,8 @@ public sealed record HostFilePickerRequest(string Id,BrokerWidgetIdentity Widget
 {
     public string? CommitLabel { get; init; }
     public bool IsWindowChoice { get; init; }
+    public ControllerButtonPrompt? ButtonPrompt { get; init; }
+    public bool IsButtonChoice => ButtonPrompt is not null;
 }
 
 /// <summary>Trusted host completion of a native picker; package payloads never supply selected paths.</summary>
@@ -21,6 +23,28 @@ public static class FilePickerRequests
     {
         var selected = await ChooseAsync(new(Guid.NewGuid().ToString("N"), widget, title, false) { IsWindowChoice = true }, current, token).ConfigureAwait(false);
         return selected.SingleOrDefault();
+    }
+
+    internal static async Task<ControllerButtonChoice> ChooseButtonAsync(BrokerWidgetIdentity widget, ControllerButtonPrompt prompt, CancellationToken token)
+    {
+        var result = await ChooseAsync(new(Guid.NewGuid().ToString("N"), widget, "Identify button", false)
+            { ButtonPrompt = prompt }, () => !token.IsCancellationRequested, token).ConfigureAwait(false);
+        return new(result.Length == 0 ? null : Enum.Parse<ControllerButton>(result[0]),
+            result.Length == 2 ? Enum.Parse<ControllerButton>(result[1]) : null);
+    }
+
+    public static bool CompleteButton(string id, ControllerButton? button, ControllerButton? output = null)
+    {
+        lock (Gate)
+        {
+            RetireStale();
+            if (pending is not { View.IsButtonChoice: true } request || request.View.Id != id) return false;
+            var prompt = request.View.ButtonPrompt!;
+            if (button is { } key && (!ControllerLayout.Buttons.Contains(key) || prompt.Source is { } source && source != key) ||
+                output is { } target && (button is null || !prompt.Remap || !ControllerLayout.Buttons.Contains(target)))
+                throw new BrokerException("invalid_payload", "Choose a remappable controller button.");
+            return request.Completion.TrySetResult(button is null ? [] : output is null ? [button.Value.ToString()] : [button.Value.ToString(), output.Value.ToString()]);
+        }
     }
 
     private static async Task<string[]> ChooseAsync(HostFilePickerRequest prompt,Func<bool> current,CancellationToken token)
@@ -45,7 +69,7 @@ public static class FilePickerRequests
             RetireStale();
             if(pending is not {} request||request.View.Id!=id)return false;
             var selected=paths?.ToArray()??[];
-            if (request.View.IsWindowChoice && selected.Length != 0) return false;
+            if ((request.View.IsWindowChoice || request.View.IsButtonChoice) && selected.Length != 0) return false;
             if(selected.Length>(request.View.Multiple?WidgetFileContract.MaximumFiles:1)||selected.Any(path=>
                 string.IsNullOrWhiteSpace(path)||!Path.IsPathFullyQualified(path)||path.Length>32760||path.Any(char.IsControl)))
                 throw new BrokerException("invalid_payload","The selected files are invalid.");

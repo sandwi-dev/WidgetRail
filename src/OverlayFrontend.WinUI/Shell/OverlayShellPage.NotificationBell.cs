@@ -41,6 +41,11 @@ internal sealed partial class OverlayShellPage
         foreach (var icon in new[] { notificationBell, taskSwitcherButton, ManagePinsButton, FavoriteMenuButton, ReturnFromPinButton })
         {
             palette.PaintButton(icon);
+            if (!palette.HighContrast && dock.Style != "Minimal")
+            {
+                icon.Background = ShellChromePalette.Brush(Microsoft.UI.Colors.Transparent);
+                icon.BorderBrush = ShellChromePalette.Brush(Microsoft.UI.Colors.Transparent);
+            }
         }
         utilityPlacement = null;
         PositionUtilityPanel();
@@ -74,7 +79,7 @@ internal sealed partial class OverlayShellPage
             return true;
         }
         if (direction == (left ? FocusNavigationDirection.Left : FocusNavigationDirection.Right) &&
-            FocusedTrayWidget() is { } widget && catalogItems.IndexOf(widget) == (left ? 0 : catalogItems.Count - 1))
+            FocusedTrayWidget() is { } widget && RailItems.IndexOf(widget) == (left ? 0 : RailItems.Count - 1))
         { (left ? taskSwitcherButton : notificationBell).Focus(FocusState.Keyboard); return true; }
         return false;
     }

@@ -37,7 +37,7 @@ internal static partial class SettingsPresentation
     {
         ArgumentNullException.ThrowIfNull(state);
         var header = Header(state);
-        if (state.Loading && state.Page is not (SettingsPage.Root or SettingsPage.Extensions or SettingsPage.ExtensionDetails))
+        if (state.Loading && state.Page is not (SettingsPage.Root or SettingsPage.About or SettingsPage.Extensions or SettingsPage.ExtensionDetails))
         {
             view = View(header, PageScope("settings.loading.section",
                 UI.LoadingIndicator("settings.loading.indicator", "Loading settings"),
@@ -90,24 +90,31 @@ internal static partial class SettingsPresentation
 
     public static StackElement Header(SettingsPresentationState state)
     {
-        var children = new List<WidgetElement>
-        {
-            state.Page == SettingsPage.Root
-                ? UI.Row("settings.header.row",
-                    UI.Icon(WidgetGlyph.Settings, "settings.home.mark", "Settings").Classes("home-mark"),
-                    UI.Text("Settings", "settings.title", "Settings").Classes("home-title"))
-                    .Classes("settings-header-row", "home-header")
-                : UI.Row("settings.header.row",
-                    UI.Button("‹ Back", "back", "settings.back").Classes("header-action") with { AccessibilityLabel = "Back" },
-                    UI.Text("Settings", "settings.title", "Settings").Classes("settings-title", "header-title"))
-                    .Classes("settings-header-row"),
-        };
+        var row = state.Page == SettingsPage.Root
+            ? UI.Row("settings.header.row",
+                UI.Icon(WidgetGlyph.Settings, "settings.home.mark", "Settings").Classes("home-mark"),
+                UI.Text("Settings", "settings.title", "Settings").Classes("home-title"))
+                .Classes("settings-header-row", "home-header")
+            : UI.Row("settings.header.row",
+                UI.Button("‹ Back", "back", "settings.back").Classes("header-action") with { AccessibilityLabel = "Back" },
+                UI.Text("Settings", "settings.title", "Settings").Classes("settings-title", "header-title"))
+                .Classes("settings-header-row");
         if (state.Status != "Ready" && state.Status != "Settings load when this widget becomes visible")
-            children.Add(UI.Toast("Settings",
+        {
+            var notice = UI.Toast("Settings",
                 state.Status.Length <= UI.MaximumToastMessageCharacters ? state.Status : state.Status[..(UI.MaximumToastMessageCharacters - 1)] + "…",
                 state.Error ? ToastTone.Danger : state.Busy ? ToastTone.Info : ToastTone.Neutral,
-                "settings.toast").Classes("settings-toast"));
-        return UI.Stack("settings.header", children.ToArray()).Classes("settings-header");
+                "settings.toast").Classes("settings-toast");
+            // Short confirmations fit in the existing heading. A separate footer
+            // would resize the scroll viewport twice for each save or refresh.
+            if (!state.Error && state.Status.Length <= 36 && state.Page is
+                SettingsPage.InstalledWidgets or SettingsPage.Appearance or SettingsPage.Accessibility or SettingsPage.Overlay)
+            {
+                row = row with { Children = [.. row.Children, notice.AddClasses("settings-header-feedback")] };
+            }
+            else return UI.Stack("settings.header", row, notice).Classes("settings-header");
+        }
+        return UI.Stack("settings.header", row).Classes("settings-header");
     }
 
     private static StackElement ComposeRoot(StackElement header, WidgetElement content, string scope, string? initialFocus)
@@ -252,6 +259,8 @@ internal static partial class SettingsPresentation
             Field("Acrylic effects", UI.Switch("Acrylic effects", appearance.AcrylicEffects,
                 "acrylic-effects.toggle", "appearance.acrylic-effects", isDisabled: false, showLabel: false).Busy(busy),
                 "Disable background blur to reduce graphics work."),
+            Field("Widget dock", UI.Button("Customize…", "appearance.dock.edit", "appearance.dock").Busy(busy).Classes("setting-row"),
+                "Change the rail style, icons, spacing and magnification."),
             UI.Text("Animations", "appearance.animations.heading").Classes("section-heading"),
             UI.Text("Reduced motion in Accessibility overrides these effects.", "appearance.motion.help").Classes("page-help"),
             Field("Animate overlay opening and closing", UI.Switch("Animate overlay opening and closing", appearance.AnimateOverlayVisibility,

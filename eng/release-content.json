@@ -26,6 +26,7 @@
     "games-apps",
     "audio-mixer",
     "network-controls",
+    "controller-mapper",
     "power",
     "browser"
   ],

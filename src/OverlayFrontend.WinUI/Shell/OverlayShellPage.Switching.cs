@@ -21,6 +21,8 @@ internal sealed partial class OverlayShellPage
     {
         if (retired || owner is null) return false;
         if (BridgeDisconnected) { ShowBridgeRecovery(); return false; }
+        // Commit the reveal with this selection, never on a wheel preview.
+        var enteringFromRadial = enterWidget && RadialOpen;
         var reopeningRun = overlayReopen && !enterWidget && id == activeWidget ? surface?.CurrentBinding?.Frame.Authority.WorkerRun : null;
         if (id != activeWidget) cataloguePreviewCancellation?.Cancel();
         if (enterWidget || id != activeWidget) CloseUtilityPanel();
@@ -177,7 +179,10 @@ internal sealed partial class OverlayShellPage
                         incoming.Presenter.ResizeWidgetContent(extent, WidgetSurface);
                     Mark("committed");
                     ShowPresentationStatus(incoming.Descriptor.Name);
-                    Tray.SelectedItem = Tray.Items.Cast<BridgeWidgetDescriptor>().FirstOrDefault(widget => widget.Id == id);
+                    var slot = RailRepresentative(id);
+                    Tray.SelectedItem = slot;
+                    if (enteringFromRadial && slot != null) RevealDockSlot(slot);
+                    if (dock.FolderFor(id) is { } folder) lastFolderItem[folder.Name] = id;
                     preferences = preferences with { LastWidget = id, ReopenWidget = true };
                     Task outgoingSuspension = Task.CompletedTask;
                     if (previous is not null && !ReferenceEquals(previous, incoming))

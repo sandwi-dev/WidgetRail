@@ -269,6 +269,7 @@ public sealed class WidgetHostServices
         Permissions = new WidgetPermissionService(capabilityClient);
         Notifications = new WidgetNotificationService(capabilityClient);
         Activity = new WidgetActivityService(capabilityClient);
+        Rail = new WidgetRailService(Activity);
         Marketplace = new WidgetMarketplaceService(capabilityClient);
         WebSessions = new WidgetWebSessionService(capabilityClient);
         Pinning = new WidgetPinningService(capabilityClient);
@@ -299,6 +300,7 @@ public sealed class WidgetHostServices
     public WidgetPermissionService Permissions { get; }
     public WidgetNotificationService Notifications { get; }
     public WidgetActivityService Activity { get; }
+    public WidgetRailService Rail { get; }
     public WidgetMarketplaceService Marketplace { get; }
     public WidgetWebSessionService WebSessions { get; }
     public WidgetPinningService Pinning { get; }

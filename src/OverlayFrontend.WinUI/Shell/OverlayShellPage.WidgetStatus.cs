@@ -43,8 +43,16 @@ internal sealed partial class OverlayShellPage
             RemotePlayback: !widget.IsStopped && activity?.RemotePlayback == true, Stopped: widget.IsStopped,
             Failed: !widget.IsStopped && (owner?.Session.GetState(widget.Id)?.Failure is not null ||
                 browserOwner?.NeedsAttention(widget.Id) == true || mediaOwner?.GetFailure(widget.Id) is not null),
-            Recording: !widget.IsStopped && (activity?.Recording == true || browserOwner?.Capturing(widget.Id) == true || nativeCaptureActivityWidget==widget.Id));
+            Recording: !widget.IsStopped && (activity?.Recording == true || browserOwner?.Capturing(widget.Id) == true || nativeCaptureActivityWidget==widget.Id || ReplayFill(widget.Id).HasValue));
     }
+    private static string? IconImage(WidgetRail.WidgetProtocol.ViewNode node)
+    {
+        if (node.ImageSource is not null) return node.ImageSource;
+        foreach (var child in node.Children)
+            if (IconImage(child) is { } uri) return uri;
+        return null;
+    }
+
     private void QueueWidgetStatusRefresh()
     {
         if (retired || statusRefreshQueued) return;
@@ -58,17 +66,47 @@ internal sealed partial class OverlayShellPage
             pendingByWidget = browserOwner?.Notifications.Entries.GroupBy(entry => entry.Widget, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
             var palette = ShellChromePalette.Resolve(ShellPalette, Appearance);
+            var peak = ProductionShellGeometry.Lens(0, RailIconSize, railGeometry.TileSize + dock.Gap, dock.Magnification);
+            var motion = DockMotion;
             foreach (var tile in statusTiles)
             {
+                tile.SetDockQuality(peak, motion);
                 if (tile.Descriptor is not { } descriptor) continue;
+                tile.SetRailPalette(palette, dock.Dividers.Contains(descriptor.Id));
                 var status = StatusFor(descriptor);
-                tile.SetStatus(status, palette);
-                if (Tray.ContainerFromItem(descriptor) is Control target && AutomationProperties.GetName(target) != status.Describe(descriptor.Name))
+                var folder = dock.FolderFor(descriptor.Id);
+                if (folder is not null)
                 {
-                    AutomationProperties.SetName(target, status.Describe(descriptor.Name));
-                    Presentation.NativePopupTheme.SetToolTip(target, status.Describe(descriptor.Name));
+                    var members = catalogItems.Where(m => folder.Members.Contains(m.Id)).ToArray();
+                    tile.SetFolder(members.Take(4).ToArray(), palette);
+                    var states = members.Select(StatusFor).ToArray();
+                    status = new(states.Sum(s => s.Pending), states.Any(s => s.Audio), states.Any(s => s.RemotePlayback),
+                        states.All(s => s.Stopped), states.Any(s => s.Failed), states.Any(s => s.Recording));
+                }
+                else tile.SetFolder(null, palette);
+                var decorate = visible && !IsMediaFullscreen && folder == null && !status.Stopped && !status.Failed &&
+                    dock.LiveIcons && !palette.HighContrast && !dock.StaticIcons.Contains(descriptor.Id) && DockSlotVisible(descriptor);
+                var ready = decorate ? ReplayFill(descriptor.Id) : null;
+                tile.SetReplayRing(ready);
+                var activity = decorate && ready is null
+                    ? reportedActivities.GetValueOrDefault(descriptor.Id) : null;
+                ImageSource? artwork = null;
+                if (activity?.Activity.Icon is { } content && IconImage(content.Root) is { } uri)
+                {
+                    artwork = retainedSurfaces.GetValueOrDefault(descriptor.Id)?.Presenter.BorrowDockArtwork(uri, activity);
+                    if (artwork is null) activity = null;
+                }
+                var live = tile.SetLiveIcon(activity, artwork, Appearance, systemUi.AnimationsEnabled);
+                var description = status.Describe(folder == null ? descriptor.Name : folder.Name + " group");
+                if (live) description += ". " + activity!.Activity.Icon!.AccessibleName;
+                tile.SetStatus(status, palette);
+                if (Tray.ContainerFromItem(descriptor) is Control target && AutomationProperties.GetName(target) != description)
+                {
+                    AutomationProperties.SetName(target, description);
+                    Presentation.NativePopupTheme.SetToolTip(target, description);
                 }
             }
+            UpdateDockLens();
             radialView?.RefreshBadges();
         })) statusRefreshQueued = false;
     }

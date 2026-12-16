@@ -15,6 +15,7 @@ internal sealed partial class OverlayShellPage
     private void RequestTrayFocus(object item)
     {
         if (FocusRadialWidget(item)) { ClearTrayFocus(); return; }
+        if (item is BridgeWidgetDescriptor descriptor && RailRepresentative(descriptor.Id) is { } slot) item = slot;
         pendingTrayFocus = (item, selectionVersion);
         Tray.LayoutUpdated -= RestoreTrayFocus;
         Tray.LayoutUpdated += RestoreTrayFocus;
@@ -51,6 +52,9 @@ internal sealed partial class OverlayShellPage
         // Collapsing the retained widget during hide makes XAML choose another
         // focusable control. That fallback is not a user transfer to the tray.
         if (retired || !visible || fullscreenLayer.IsOpen || fullscreenLayer.IsRestoringFocus || FocusedTrayWidget() is not { } descriptor) return;
+        // During light dismiss WinUI briefly focuses the old group before
+        // routing the pointer to the clicked tile. It isn't a new selection.
+        if (trayMenu is { GroupPicker: true } menu && menu.Owner.Id == descriptor.Id) return;
         if (utilityPanel is { } panel && !nativeTrayFocusTransferAllowed)
         {
             if (utilityEntered) panel.RestoreEntryFocus();
@@ -65,11 +69,16 @@ internal sealed partial class OverlayShellPage
         // GettingFocus and GotFocus can straddle an asynchronous selection. A
         // completion of the previous entry is not a fresh tray selection intent.
         if (switching && nativeTrayFocusSelection != selectionVersion) return;
+        // A move can briefly focus the neighbor occupying the old slot. Only
+        // the explicitly moved widget owns the rearrangement transaction.
+        if (reordering && !RadialOpen && Tray.SelectedItem is BridgeWidgetDescriptor selected &&
+            selected.Id != descriptor.Id) return;
         RecordFocusTransfer("tray");
         CloseUtilityPanel();
         SetInteractive(false);
         if (descriptor.Id != requestedWidget) { trayHold.Cancel(); FinishTrayReorder(); CloseTrayMenu(false); }
         Tray.SelectedItem = descriptor;
+        if (!RadialOpen && dock.FolderFor(descriptor.Id) is not null) { UpdateTrayHelp(); return; }
         if (descriptor.Id != requestedWidget) _ = SelectAsync(descriptor.Id, enterWidget: false);
         else UpdateTrayHelp();
     }

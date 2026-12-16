@@ -84,9 +84,40 @@ internal sealed partial class WidgetViewPresenter
         return FocusedBinding()?.Element as WidgetIndexedCollectionView;
     }
 
+    internal bool AdvanceDockProgress(long started)
+    {
+        if (disposed || !IsDockFragment) return false;
+        var elapsed = Math.Max(0, Environment.TickCount64 - started) / 1000d;
+        var running = false;
+        foreach (var (id, binding) in bindings)
+        {
+            if (binding.Element is not Microsoft.UI.Xaml.Controls.ProgressBar progress ||
+                !declarations.TryGetValue(id, out var entry)) continue;
+            progress.Value = Math.Clamp((entry.Node.Value ?? 0) + elapsed, progress.Minimum, progress.Maximum);
+            running |= progress.Value < progress.Maximum;
+        }
+        return running;
+    }
+
+    internal bool IsDockFragment { get; init; }
+    internal ImageSource? DockArtwork { get; set; }
+    internal Action<string>? ArtworkReady { get; set; }
+
+    internal ImageSource? BorrowDockArtwork(string uri, WidgetPresentationActivity report)
+    {
+        if (disposed || frame is null || frame.Authority.WorkerRun != report.WorkerRun ||
+            frame.Authority.RuntimeGeneration != report.Authority.RuntimeGeneration ||
+            frame.Authority.WidgetInstanceId != report.Authority.WidgetInstanceId ||
+            frame.Authority.SessionGeneration != report.Authority.SessionGeneration) return null;
+        return imageDemands.Values.FirstOrDefault(d => d.Identity == uri && d.Completed)?.Native?.LastDecode?.Image;
+    }
+
     private void UpdateImage(Binding binding, WidgetArtworkView image, ViewNode node)
     {
         image.ApplyStyle(ResolveArtworkStyle(binding, node));
+        // A rail never admits a URL, file handle or fetch. Reuse an image
+        // already decoded by this exact run's ordinary presentation.
+        if (IsDockFragment) { image.Source = DockArtwork; return; }
         image.ConfigureFallback(ComputedStyle(node, "image-fallback")?.Text == "label" ? node.AccessibilityLabel : null, appearance.TextScale);
         UpdateArtwork(binding, node, value =>
         {
@@ -94,6 +125,7 @@ internal sealed partial class WidgetViewPresenter
             TraceArtworkReview(node.Id, image.Source is not null, value is not null);
             var firstPixels = image.Source is null && value is not null;
             image.Source = value;
+            if (value is not null && node.ImageSource is { } uri) ArtworkReady?.Invoke(uri);
             image.SetUnavailable(value is null);
             if (value is null) { if (artworkReveals.Remove(binding, out var old)) old.Dispose(); return; }
             if (!firstPixels || binding.MotionHost?.ArtworkLayer is not { } layer) return;

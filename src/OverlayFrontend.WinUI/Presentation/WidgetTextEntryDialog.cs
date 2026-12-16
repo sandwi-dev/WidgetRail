@@ -53,8 +53,10 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     internal Action? GuideChanged { get; set; }
 
     internal WidgetTextEntryDialog(ViewNode node, Action<bool> finish, bool multiline = false, bool allowSubmit = false, string commitLabel = "Done", string? description = null,
-        Func<KeyboardEdit, Task<KeyboardTextState>>? liveEdit = null, bool compact = false)
+        Func<KeyboardEdit, Task<KeyboardTextState>>? liveEdit = null, bool compact = false, Action? moveGameKeyboard = null)
     {
+        if (moveGameKeyboard is not null && liveEdit is null) throw new ArgumentException(nameof(liveEdit));
+        gameKeyboard = moveGameKeyboard is not null;
         this.liveEdit = liveEdit;
         inputKind = node.TextEntryInputKind ?? TextEntryInputKind.Ordinary;
         protectedInput = node.TextEntryInputKind == TextEntryInputKind.Sensitive;
@@ -110,19 +112,30 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         AddKey("Right", "CaretRight", 4, 4, 4, () => MoveCaret(1), ControllerPrompt.RightBumper);
         AddKey("Shift", "Shift", 4, 8, 4, ToggleShift, ControllerPrompt.LeftTrigger);
         AddKey("Symbols", "Symbols", 4, 12, 4, () => { repeat.Reset(); symbols = !symbols; RefreshCharacters(); });
-        spaceKey = AddKey("Space", "Space", 4, 16, 4, () => Insert(" "), ControllerPrompt.Menu);
-        AddKey("Backspace", "Backspace", 5, 0, IsSensitive ? 4 : 5, () => Backspace(), ControllerPrompt.X);
-        AddKey("Clear", "Clear", 5, IsSensitive ? 4 : 5, 3, Clear, ControllerPrompt.Y);
-        if (IsSensitive) AddKey("Show", "Reveal", 5, 7, 3, TogglePassword, ControllerPrompt.RightStickPress);
-        AddKey("Paste", "Paste", 5, IsSensitive ? 10 : 8, 4, () => _ = PasteAsync(), ControllerPrompt.View);
-        AddKey(DismissLabel, "Cancel", 5, IsSensitive ? 14 : 12, IsSensitive ? 3 : 4, () => Complete(false), ControllerPrompt.B);
-        AddKey(commitLabel, "Commit", 5, IsSensitive ? 17 : 16, IsSensitive ? 3 : 4, () => Complete(true), ControllerPrompt.RightTrigger);
-        if (this.multiline || allowSubmit)
+        spaceKey = AddKey("Space", "Space", 4, 16, 4, () => Insert(" "), gameKeyboard ? ControllerPrompt.Y : ControllerPrompt.Menu);
+        if (moveGameKeyboard is not null)
         {
-            keys.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            if (this.multiline) AddKey("New line", "NewLine", 6, 0, allowSubmit ? 10 : 20, () => Insert("\n"));
-            if (allowSubmit) AddKey(IsLive ? "Send Enter" : "Apply + Enter", "Submit", 6, this.multiline ? 10 : 0, this.multiline ? 10 : 20,
-                () => { if (IsLive) SendLive(new(KeyboardEditKind.Key, Key: "Enter", KeyCode: 13)); else { SubmitRequested = true; Complete(true); } });
+            AddKey("Backspace", "Backspace", 5, 0, 6, () => Backspace(), ControllerPrompt.X);
+            AddKey("Move", "Move", 5, 6, 4, moveGameKeyboard);
+            AddKey("Close", "Cancel", 5, 10, 5, () => Complete(false), ControllerPrompt.B);
+            AddKey("Send Enter", "Submit", 5, 15, 5,
+                () => SendLive(new(KeyboardEditKind.Key, Key: "Enter", KeyCode: 13)));
+        }
+        else
+        {
+            AddKey("Backspace", "Backspace", 5, 0, IsSensitive ? 4 : 5, () => Backspace(), ControllerPrompt.X);
+            AddKey("Clear", "Clear", 5, IsSensitive ? 4 : 5, 3, Clear, ControllerPrompt.Y);
+            if (IsSensitive) AddKey("Show", "Reveal", 5, 7, 3, TogglePassword, ControllerPrompt.RightStickPress);
+            AddKey("Paste", "Paste", 5, IsSensitive ? 10 : 8, 4, () => _ = PasteAsync(), ControllerPrompt.View);
+            AddKey(DismissLabel, "Cancel", 5, IsSensitive ? 14 : 12, IsSensitive ? 3 : 4, () => Complete(false), ControllerPrompt.B);
+            AddKey(commitLabel, "Commit", 5, IsSensitive ? 17 : 16, IsSensitive ? 3 : 4, () => Complete(true), ControllerPrompt.RightTrigger);
+            if (this.multiline || allowSubmit)
+            {
+                keys.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                if (this.multiline) AddKey("New line", "NewLine", 6, 0, allowSubmit ? 10 : 20, () => Insert("\n"));
+                if (allowSubmit) AddKey(IsLive ? "Send Enter" : "Apply + Enter", "Submit", 6, this.multiline ? 10 : 0, this.multiline ? 10 : 20,
+                    () => { if (IsLive) SendLive(new(KeyboardEditKind.Key, Key: "Enter", KeyCode: 13)); else { SubmitRequested = true; Complete(true); } });
+            }
         }
         WidgetControllerPrompts.Changed += RefreshPrompts;
         RefreshPrompts();
@@ -310,6 +323,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     {
         repeat.Reset();
         reveal?.Stop(); reveal = null;
+        if (gameKeyboard) ClearGameWords();
         RetireSuggestions();
         RetireCaret();
         ThemeLease?.Dispose(); ThemeLease = null;
@@ -344,7 +358,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         if (completed || direction == FocusNavigationDirection.None) return;
         keyboardInputStarted = true;
         if (ExpandForController() || NavigateSuggestions(direction)) return;
-        if (FocusManager.GetFocusedElement(XamlRoot) is not Button key || !commands.ContainsKey(key))
+        if (SelectedKey is not Button key || !commands.ContainsKey(key))
         { (rememberedKey ?? DefaultKey).Focus(FocusState.Keyboard); return; }
         var row = Grid.GetRow(key);
         Button? target = null;
@@ -357,10 +371,13 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
         else if (direction is FocusNavigationDirection.Up or FocusNavigationDirection.Down)
         {
             var nextRow = (row + keys.RowDefinitions.Count + (direction == FocusNavigationDirection.Up ? -1 : 1)) % keys.RowDefinitions.Count;
+            if (gameKeyboard && nextRow == 0 && !gameWords.Any(word => word.Visibility == Visibility.Visible))
+                nextRow = direction == FocusNavigationDirection.Up ? keys.RowDefinitions.Count - 1 : 1;
             var center = Grid.GetColumn(key) + Grid.GetColumnSpan(key) / 2d;
             target = commands.Keys.Where(item => item.Visibility==Visibility.Visible && item.IsEnabled && Grid.GetRow(item) == nextRow)
                 .OrderBy(item => Math.Abs(Grid.GetColumn(item) + Grid.GetColumnSpan(item) / 2d - center)).FirstOrDefault();
         }
+        if (gameKeyboard) { if (target is not null) SelectGameKey(target); return; }
         target?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         target?.Focus(FocusState.Keyboard);
     }
@@ -368,7 +385,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     {
         keyboardInputStarted = true;
         if (completed || ExpandForController() || ActivateSuggestion()) return;
-        if (!completed && FocusManager.GetFocusedElement(XamlRoot) is Button key && commands.TryGetValue(key, out var action)) action();
+        if (!completed && SelectedKey is Button key && commands.TryGetValue(key, out var action)) action();
     }
     internal void Handle(ControllerButton button, ControllerEventPhase phase, bool byWord = false)
     {
@@ -384,7 +401,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
             return;
         }
         if (phase == ControllerEventPhase.Repeated && button is not (ControllerButton.A or ControllerButton.X or ControllerButton.LeftBumper or ControllerButton.RightBumper or ControllerButton.DPadUp or ControllerButton.DPadDown or ControllerButton.DPadLeft or ControllerButton.DPadRight)) return;
-        if (button is ControllerButton.X or ControllerButton.LeftBumper or ControllerButton.RightBumper) FocusControllerKey();
+        if (!gameKeyboard && button is (ControllerButton.X or ControllerButton.LeftBumper or ControllerButton.RightBumper)) FocusControllerKey();
         switch (button)
         {
             case ControllerButton.A:
@@ -394,7 +411,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
             case ControllerButton.X: Backspace(byWord); break;
             case ControllerButton.Menu:
             case ControllerButton.View: break; // Hardware release sampling preserves the global visibility chord.
-            case ControllerButton.Y: Clear(); break;
+            case ControllerButton.Y: if (gameKeyboard) Insert(" "); else Clear(); break;
             case ControllerButton.LeftTrigger: ToggleShift(); break;
             case ControllerButton.RightTrigger: Complete(true); break;
             case ControllerButton.LeftBumper: MoveCaret(-1,byWord); break;
@@ -416,7 +433,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
             XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled };
         AutomationProperties.SetAutomationId(key, "Widget.TextEntry." + id);
         // Visible key labels already name the action; prompted keys keep their explicit accessible names below.
-        key.Click += (_, _) => { if (!completed) { keyboardInputStarted = true; action(); } };
+        key.Click += (_, _) => { if (!completed) { keyboardInputStarted = true; if (gameKeyboard) SelectGameKey(key); action(); } };
         commands.Add(key, action);
         if (prompt is { } semantic)
         {
@@ -576,7 +593,7 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
     }
 
     private readonly Button spaceKey;
-    private object? CharacterRepeatIdentity => FocusManager.GetFocusedElement(XamlRoot) is Button key &&
+    private object? CharacterRepeatIdentity => SelectedKey is Button key &&
         (characters.Contains(key) || ReferenceEquals(key, spaceKey)) ? (key, key.Content) : null;
     internal void ResetRepeat() { repeat.Reset(); utilityShortcuts.Reset(); }
     internal void SampleHeldButtons(ushort down, ushort pressed, long now)
@@ -588,19 +605,19 @@ internal sealed partial class WidgetTextEntryDialog : FrameworkDialog
             ResetRepeat();
             return;
         }
-        if(utilityShortcuts.Sample(down,pressed) is {} utility)
+        if(!gameKeyboard && utilityShortcuts.Sample(down,pressed) is {} utility)
         {
             repeat.Reset();
             if (ExpandForController()) return;
             if(utility==ControllerButton.Menu)Insert(" ");else _=PasteAsync();
         }
         if((down&0x30)!=0){repeat.Reset();return;}
-        if (repeat.Sample(down, pressed, CharacterRepeatIdentity, now, allowWords:!protectedInput) is { } button)
+        if (repeat.Sample(down, pressed, CharacterRepeatIdentity, now, allowWords:!protectedInput && !gameKeyboard) is { } button)
             Handle(button, ControllerEventPhase.Repeated, repeat.ByWord);
     }
     private void FocusControllerKey()
     {
-        if (FocusManager.GetFocusedElement(XamlRoot) is not Button key || !commands.ContainsKey(key))
+        if (SelectedKey is not Button key || !commands.ContainsKey(key))
             (rememberedKey ?? DefaultKey).Focus(FocusState.Keyboard);
     }
 }

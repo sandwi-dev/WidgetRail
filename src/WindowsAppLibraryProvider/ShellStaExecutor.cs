@@ -6,15 +6,45 @@ namespace WidgetRail.WindowsAppLibraryProvider;
 
 /// <summary>
 /// Process-wide bounded, message-pumped STA lane for Shell namespace COM.
-/// Cancellation stops queued work and prevents result publication. A native
-/// call that exceeds the watchdog permanently poisons this lane: callers fail
-/// promptly and the process never accumulates replacement COM apartments.
+/// A timed-out lane rejects all work until its thread has exited (including
+/// COM teardown). Only a subsequent request can start another lane. Never
+/// overlap apartments or replay a possibly side-effecting operation.
 /// </summary>
 internal sealed class ShellStaExecutor : IShellStaExecutor
 {
     internal const int MaximumQueuedOperations = 32;
     internal static readonly TimeSpan DefaultOperationTimeout = TimeSpan.FromSeconds(15);
+    internal static ShellStaExecutor Shared { get; } = new(DefaultOperationTimeout);
 
+    private readonly object _gate = new();
+    private readonly TimeSpan _operationTimeout;
+    private ShellStaLane? _lane;
+
+    internal ShellStaExecutor(TimeSpan operationTimeout)
+    {
+        if (operationTimeout <= TimeSpan.Zero || operationTimeout == Timeout.InfiniteTimeSpan)
+            throw new ArgumentOutOfRangeException(nameof(operationTimeout));
+        _operationTimeout = operationTimeout;
+    }
+
+    public Task<T> RunAsync<T>(Func<CancellationToken, T> operation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        if (cancellationToken.IsCancellationRequested) return Task.FromCanceled<T>(cancellationToken);
+        ShellStaLane lane;
+        lock (_gate)
+        {
+            if (_lane is null || _lane.HasExited) _lane = new ShellStaLane(_operationTimeout);
+            lane = _lane;
+        }
+        return lane.RunAsync(operation, cancellationToken);
+    }
+}
+
+// A generation owns its queue, wake event and watchdogs. No late completion
+// or timeout from this generation can affect the next one.
+internal sealed class ShellStaLane
+{
     private const uint WaitObject0 = 0;
     private const uint WaitFailed = uint.MaxValue;
     private const uint Infinite = uint.MaxValue;
@@ -33,35 +63,34 @@ internal sealed class ShellStaExecutor : IShellStaExecutor
     private IWorkItem? _active;
     private Exception? _poisonReason;
 
-    internal static ShellStaExecutor Shared { get; } = new(DefaultOperationTimeout);
+    private readonly Thread _thread;
+    private CancellationTokenSource? _activeCancellation;
+    internal bool HasExited => !_thread.IsAlive;
 
-    internal ShellStaExecutor(TimeSpan operationTimeout)
+    internal ShellStaLane(TimeSpan operationTimeout)
     {
-        if (operationTimeout <= TimeSpan.Zero || operationTimeout == Timeout.InfiniteTimeSpan)
-            throw new ArgumentOutOfRangeException(nameof(operationTimeout));
         _operationTimeout = operationTimeout;
         _queue = Channel.CreateBounded<IWorkItem>(new BoundedChannelOptions(
-            MaximumQueuedOperations)
+            ShellStaExecutor.MaximumQueuedOperations)
         {
             FullMode = BoundedChannelFullMode.Wait,
-            SingleReader = true,
+            SingleReader = false, // The watchdog can drain the queue concurrently.
             SingleWriter = false,
             AllowSynchronousContinuations = false,
         });
-        var thread = new Thread(Run)
+        _thread = new Thread(Run)
         {
             IsBackground = true,
             Name = "WidgetRail Shell STA",
         };
-        if (OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
+        if (OperatingSystem.IsWindows()) _thread.SetApartmentState(ApartmentState.STA);
+        _thread.Start();
     }
 
     public async Task<T> RunAsync<T>(
         Func<CancellationToken, T> operation,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(operation);
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfPoisoned();
 
@@ -85,22 +114,38 @@ internal sealed class ShellStaExecutor : IShellStaExecutor
             throw;
         }
 
-        _workAvailable.Set();
+        lock (_stateGate)
+        {
+            if (_poisonReason is null) _workAvailable.Set();
+        }
         _ = WatchAsync(item);
         return await item.TypedCompletion.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task WatchAsync(IWorkItem item)
     {
-        await Task.Delay(_operationTimeout).ConfigureAwait(false);
-        if (!item.Completion.IsCompleted)
+        try
+        {
+            await item.Completion.WaitAsync(_operationTimeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException) when (!item.Completion.IsCompleted)
         {
             Poison(new TimeoutException(
-                "A Windows Shell operation exceeded its bounded deadline."));
+                "A Windows Shell operation exceeded its bounded deadline."), item);
+        }
+        catch (Exception) when (item.Completion.IsCompleted)
+        {
+            // The caller receives the operation's own exception or cancellation.
         }
     }
 
     private void Run()
+    {
+        try { RunCore(); }
+        finally { _workAvailable.Dispose(); }
+    }
+
+    private void RunCore()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -188,6 +233,7 @@ internal sealed class ShellStaExecutor : IShellStaExecutor
 
     private void Execute(IWorkItem item)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(item.Cancellation);
         lock (_stateGate)
         {
             if (_poisonReason is not null)
@@ -196,28 +242,36 @@ internal sealed class ShellStaExecutor : IShellStaExecutor
                 return;
             }
             _active = item;
+            _activeCancellation = linked;
         }
-        item.Execute();
-        lock (_stateGate) _active = null;
-    }
-
-    private void Poison(Exception reason)
-    {
-        ArgumentNullException.ThrowIfNull(reason);
-        IWorkItem? active;
+        item.Execute(linked.Token);
         lock (_stateGate)
         {
-            if (_poisonReason is not null) return;
-            _poisonReason = reason;
-            active = _active;
+            _active = null;
+            _activeCancellation = null;
         }
+    }
 
+    private void Poison(Exception reason, IWorkItem? overdue = null)
+    {
+        ArgumentNullException.ThrowIfNull(reason);
         var unavailable = CreateUnavailableException(reason);
-        active?.Fail(unavailable);
+        lock (_stateGate)
+        {
+            if (_poisonReason is not null || overdue?.Completion.IsCompleted == true) return;
+            _poisonReason = reason;
+            _workAvailable.Set();
+            _active?.Fail(unavailable);
+            // CancelAsync marks the token immediately without running callbacks
+            // on the watchdog. The worker still owns disposal after it returns.
+            if (_activeCancellation is { } cancellation) _ = CancelActiveAsync(cancellation);
+        }
         _queue.Writer.TryComplete(unavailable);
         while (_queue.Reader.TryRead(out var queued)) queued.Fail(unavailable);
-        _workAvailable.Set();
     }
+
+    private static async Task CancelActiveAsync(CancellationTokenSource cancellation) =>
+        await cancellation.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     private bool IsPoisoned()
     {
@@ -237,7 +291,8 @@ internal sealed class ShellStaExecutor : IShellStaExecutor
     private interface IWorkItem
     {
         Task Completion { get; }
-        void Execute();
+        CancellationToken Cancellation { get; }
+        void Execute(CancellationToken token);
         void Fail(Exception exception);
     }
 
@@ -250,22 +305,18 @@ internal sealed class ShellStaExecutor : IShellStaExecutor
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task Completion => CompletionSource.Task;
 
-        public void Execute()
+        public CancellationToken Cancellation => cancellationToken;
+
+        public void Execute(CancellationToken token)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                CompletionSource.TrySetCanceled(cancellationToken);
-                return;
-            }
             try
             {
-                var result = operation(cancellationToken);
-                if (cancellationToken.IsCancellationRequested)
-                    CompletionSource.TrySetCanceled(cancellationToken);
-                else
-                    CompletionSource.TrySetResult(result);
+                token.ThrowIfCancellationRequested();
+                var result = operation(token);
+                token.ThrowIfCancellationRequested();
+                CompletionSource.TrySetResult(result);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 CompletionSource.TrySetCanceled(cancellationToken);
             }

@@ -13,7 +13,11 @@ internal static class ControllerSettingsPresentation
         var status = state.Diagnostics.Controllers;
         var failed = status.State == ControllerControlState.Failed;
         var displayedOn = requested && !failed;
-        var canChange = displayedOn || status.CanEnable;
+        var preference = state.Settings.Controllers;
+        var route = preference.ResolveOutput(status.ViGEmBusReady, status.ViiperReady);
+        var canEnable = status.CanEnable && route != ControllerOutputRoute.Unavailable;
+        var canChange = displayedOn || canEnable;
+        var showPicker = status.ViiperSupported || preference.Backend != ControllerBackend.ViGEmBus;
         var toggle = SettingsPresentation.Field("Exclusive control", UI.Switch("Exclusive control", displayedOn,
                 "controllers.exclusive-control.toggle", "controllers.exclusive-control", isDisabled: false, showLabel: false)
             .Busy(state.Busy).Disabled(!canChange).AddClasses("setting-row"),
@@ -29,10 +33,13 @@ internal static class ControllerSettingsPresentation
             ControllerControlState.Stopping => "Turning off…",
             ControllerControlState.Failed => "Exclusive control could not start. Normal controller input has been restored. Turn this on to try again.",
             ControllerControlState.Active => "Active",
-            ControllerControlState.WaitingForController => "Waiting for a controller",
+            ControllerControlState.WaitingForController => "Waiting for a controller. Reconnect the same controller or turn Exclusive control off and back on to switch.",
             ControllerControlState.RecoveryRequired => "Controller access needs to be restored. Select Restore controller access to turn this off and retry cleanup.",
             _ => "Controller status unavailable",
         };
+        if (showPicker && status.State is ControllerControlState.Active or ControllerControlState.WaitingForController)
+            statusText += " · " + (status.UsingViiper ? "VIIPER" : "ViGEmBus") +
+                (status.UsingDualSense ? " · DualSense" : " · Xbox 360");
         var features = state.HostFeatures ?? new();
         if (!details)
         {
@@ -63,6 +70,9 @@ internal static class ControllerSettingsPresentation
                 SettingsPresentation.Field("Exclusive control", (UI.Button((recovery ? "Needs attention" : displayedOn ? "On" : "Off") + "  ›",
                     "open.controller-help", "controllers.help") with { AccessibilityLabel = $"Exclusive control: {(recovery ? "Needs attention" : displayedOn ? "On" : "Off")}" }).Classes("setting-row"),
                     "Manage controller isolation, driver status, and recovery.")]);
+            // Draft mode can be remembered even without exclusive controller support.
+            navigation.Add(SettingsPresentation.Field("Game keyboard", UI.Button("Reset saved modes…", "controllers.typing.reset", "controllers.typing")
+                    .Busy(state.Busy).Classes("setting-row"), "Forget the typing mode for every app. To change one, use the gear beside Game keyboard in Task Switcher."));
             return SettingsPresentation.View(SettingsPresentation.Header(state),
                 SettingsPresentation.PageScope("controllers.page", navigation.ToArray()), "controllers.open-shortcut", "controllers.page");
         }
@@ -73,18 +83,24 @@ internal static class ControllerSettingsPresentation
                     UI.Text("Exclusive control is unavailable on this host.", "controllers.help.unavailable").Classes("page-help")),
                 "settings.back", "controllers.exclusive.page");
         return SettingsPresentation.View(SettingsPresentation.Header(state),
-            SettingsPresentation.PageScope("controllers.exclusive.page",
+            SettingsPresentation.PageScope("controllers.exclusive.page", [
                 UI.Text("Exclusive control", "controllers.exclusive.heading").Classes("page-heading"),
                 toggle,
                 UI.Text($"Status - {statusText}", "controllers.status").Classes("settings-status", "controllers-status"),
                 refresh,
+                .. OutputFields(state, showPicker, route),
                 UI.Text("Required drivers", "controllers.drivers-heading").Classes("section-heading"),
                 Driver("HidHide", "controllers.hidhide", status.HidHideReady,
                     "Keeps the physical controller from also reaching your game."),
-                Driver("ViGEmBus", "controllers.vigem", status.ViGEmBusReady,
-                    "Provides the virtual controller your game uses."),
+                route is ControllerOutputRoute.ViiperXbox360 or ControllerOutputRoute.ViiperDualSense ||
+                    preference.Backend == ControllerBackend.Viiper || preference.Emulation == EmulatedController.DualSense
+                    ? Driver("VIIPER", "controllers.viiper", status.ViiperReady, status.ViiperSupported
+                        ? "Requires the local VIIPER helper and USBip driver."
+                        : "This host does not support VIIPER. Choose Xbox 360 and ViGEmBus to use Exclusive control.")
+                    : Driver("ViGEmBus", "controllers.vigem", status.ViGEmBusReady,
+                        "Provides the virtual controller your game uses."),
                 UI.Text(!status.InputReady ? "Windows controller support is unavailable. Check again before turning this on."
-                    : !canChange ? "Exclusive control is unavailable until the required drivers are ready."
+                    : !canEnable ? "Exclusive control is unavailable until the required drivers are ready."
                     : "The required drivers are ready.", "controllers.requirements-help").Classes("page-help"),
                 UI.Text("Using exclusive control", "controllers.usage-heading").Classes("section-heading"),
                 UI.Text("Turn this off if your controller stops working in a game or you notice unexpected input.",
@@ -92,8 +108,45 @@ internal static class ControllerSettingsPresentation
                 UI.Text("Known issue: a single controller press may register twice in Settings or the Windows app switcher. Turn Exclusive control off if this happens.",
                     "controllers.compatibility-warning").Classes("page-help", "controllers-help", "controllers-warning"),
                 UI.Text("Games and apps that are already open may keep using the previous controller setup. Close and reopen them after changing this setting.",
-                    "controllers.restart-help").Classes("page-help", "controllers-help")),
+                    "controllers.restart-help").Classes("page-help", "controllers-help")]),
             canChange ? "controllers.exclusive-control" : "controllers.refresh", "controllers.exclusive.page");
+    }
+
+    private static IEnumerable<WidgetElement> OutputFields(SettingsPresentationState state, bool show, ControllerOutputRoute route)
+    {
+        var settings = state.Settings.Controllers;
+        var saved = settings.PreferredController is not null;
+        if (saved || settings.ExclusiveControl && state.Diagnostics.Controllers.State == ControllerControlState.Active &&
+            ControllerSettings.IsControllerKey(state.Diagnostics.Controllers.SelectedController))
+        {
+            yield return SettingsPresentation.Field("Use only this controller", UI.Switch("Use only this controller", saved,
+                saved ? "controllers.preferred.clear" : "controllers.preferred.remember", "controllers.preferred",
+                isDisabled: false, showLabel: false).Busy(state.Busy).AddClasses("setting-row"),
+                saved ? "Wait for the saved device on startup. To switch, clear this setting and restart Exclusive control."
+                      : "Remember the active device for future starts. Changing USB ports or connections can change its identity.");
+        }
+        if (!show) yield break;
+        var sony = settings.Emulation == EmulatedController.DualSense;
+        var next = route switch
+        {
+            ControllerOutputRoute.ViGEmXbox360 => "ViGEmBus · Xbox 360",
+            ControllerOutputRoute.ViiperDualSense => "VIIPER · DualSense",
+            ControllerOutputRoute.ViiperXbox360 => "VIIPER · Xbox 360",
+            _ => "Unavailable",
+        };
+        yield return SettingsPresentation.Field("Controller backend", UI.Select("Controller backend", [
+            new("auto", "Automatic", "controllers.backend.auto", IsSelected: settings.Backend == ControllerBackend.Automatic),
+            new("vigem", "ViGEmBus", "controllers.backend.vigem", IsSelected: settings.Backend == ControllerBackend.ViGEmBus, IsDisabled: sony),
+            new("viiper", "VIIPER", "controllers.backend.viiper", IsSelected: settings.Backend == ControllerBackend.Viiper,
+                IsDisabled: !state.Diagnostics.Controllers.ViiperSupported)
+        ], "controllers.backend").Busy(state.Busy) with { ShowLabel = false },
+            settings.ExclusiveControl ? $"Next start · {next}. Turn off and back on to apply." : $"Next start · {next}");
+        yield return SettingsPresentation.Field("Emulated controller", UI.Select("Emulated controller", [
+            new("xbox", "Xbox 360", "controllers.emulation.xbox", IsSelected: !sony),
+            new("dual", "DualSense", "controllers.emulation.dual", IsSelected: sony,
+                IsDisabled: !state.Diagnostics.Controllers.ViiperSupported || settings.Backend == ControllerBackend.ViGEmBus)
+        ], "controllers.emulation").Busy(state.Busy) with { ShowLabel = false },
+            "DualSense requires VIIPER. Select Xbox 360 to switch to ViGEmBus.");
     }
 
     private static WidgetElement Driver(string name, string id, bool ready, string help) =>

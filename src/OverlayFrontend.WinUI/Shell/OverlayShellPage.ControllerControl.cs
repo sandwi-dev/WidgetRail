@@ -1,5 +1,6 @@
 using WidgetRail.PlatformDiagnostics;
 using WidgetRail.PlatformSettings;
+using WidgetRail.WidgetBridge;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
@@ -8,6 +9,25 @@ internal sealed partial class OverlayShellPage
     internal Func<CancellationToken, Task<ControllerControlStatus>>? ControllerControlStatusRequested { get; set; }
     internal event Action<ControllerSettings>? ControllerControlPreferenceReceived;
     private Task? controllerControlPump;
+    internal Func<Task>? MappingRetryRequested { get; set; }
+
+    internal void MappingUnavailable(bool foreground) =>
+        _ = ShowHostNoticeAsync(foreground
+            ? "Default controls active. Choose the game in Task Switcher."
+            : "Default controls active. Check your saved controller profiles.",
+            "controller-mapping", foreground ? "Can’t identify the app" : "Controller profiles unavailable");
+
+    internal async Task<BridgeMappingSelection?> ExchangeMappingAsync(BridgeMappingTarget target)
+    {
+        if (retired || owner is null) return null;
+        try { return await owner.Session.ExchangeMappingTargetAsync(target, lifetime.Token); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return null; }
+        catch (Exception error)
+        {
+            if (!retired) Diagnostics.FrontendFailureLog.Current.Write("controller-mapping-context", error);
+            return null;
+        }
+    }
 
     private async Task PumpControllerControlAsync()
     {

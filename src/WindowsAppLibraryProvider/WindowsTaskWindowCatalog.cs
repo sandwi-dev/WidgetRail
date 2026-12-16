@@ -62,6 +62,7 @@ public sealed class WindowsTaskWindowCatalog
                 });
             }
             if (next is null) return result; // A recorder scan never changes task-switcher authority.
+            cancellation.ThrowIfCancellationRequested();
             targets.Clear();
             foreach (var item in next) targets.Add(item.Key, item.Value);
             return result;

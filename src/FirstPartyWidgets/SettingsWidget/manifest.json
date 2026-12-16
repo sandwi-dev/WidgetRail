@@ -33,6 +33,8 @@
     { "id": "widgetrail.marketplace.open", "version": 1,
       "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } }
   ], "handles": [
+    { "id": "widgetrail.settings.exclusive-control.open", "version": 1,
+      "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } },
     { "id": "widgetrail.settings.appearance.open", "version": 1,
       "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } },
     { "id": "widgetrail.settings.updates.open", "version": 1,

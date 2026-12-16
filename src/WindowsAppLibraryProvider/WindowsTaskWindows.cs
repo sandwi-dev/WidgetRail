@@ -52,6 +52,7 @@ public sealed partial class WindowsAppLibraryProvider
                         PreviewTarget = WindowsRunningAppObserver.PreviewTarget(window),
                     });
                 }
+                token.ThrowIfCancellationRequested();
                 _taskWindowTargets = next;
                 return summaries;
             }, operation.Token).ConfigureAwait(false);
@@ -117,6 +118,7 @@ internal sealed class WindowsTaskWindowControl : IWindowsTaskWindowControl
     {
         var handle = Revalidate(expected, cancellationToken);
         // A posted WM_CLOSE lets the app show save prompts and never waits on its UI thread.
+        cancellationToken.ThrowIfCancellationRequested();
         if (!PostMessageW(handle, 0x0010, 0, 0))
             throw new BrokerException("window_close_denied", "Windows did not allow this window to close.");
     }

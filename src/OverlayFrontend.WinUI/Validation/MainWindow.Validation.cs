@@ -41,7 +41,10 @@ public sealed partial class MainWindow
         var shellConfiguration = Shell.FrontendArguments.Value(arguments, "--shell-config");
         var widgetConfiguration = Shell.FrontendArguments.Value(arguments, "--widget-config");
         var indexedValidationPipe = Shell.FrontendArguments.Value(arguments, "--indexed-validation-pipe");
-        if (validateEmbeddedMedia)
+        // Text entry explicitly tests both a full-width editor and a
+        // 300-DIP narrow presenter. A fixed pixel window conflates those
+        // cases above 200% display scaling.
+        if (validateEmbeddedMedia || validateTextEntry)
         {
             var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
             AppWindow.ResizeClient(new SizeInt32((int)Math.Ceiling(880 * scale), (int)Math.Ceiling(680 * scale)));
@@ -283,7 +286,9 @@ public sealed partial class MainWindow
         // Native fixture entry must acquire actual foreground through the same
         // adapter as production. No FrameReceived/ToggleRequested subscription:
         // physical controller input cannot drive fixture widget actions.
-        input = new(DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var trial = Shell.FrontendArguments.Value(arguments, "--validate-exclusive-control");
+        input = new(DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this),
+            diagnosticsPath: trial is null ? null : trial + ".foreground.log");
         input.PrepareShow();
         validationPlatformActivation = true;
     }
@@ -292,6 +297,10 @@ public sealed partial class MainWindow
     {
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-system-task-view") is { } systemTaskView)
             EnableSystemTaskViewValidation(page, systemTaskView);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-controller-tools") is { } toolsPath)
+            page.ValidateControllerTools(toolsPath, () => TestGameKeyboardAsync(page, toolsPath));
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-app-mapping") is { } mappingPath)
+            ValidateForegroundMapping(page, mappingPath);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-task-cycle") is { } taskCycle &&
             Shell.FrontendArguments.Value(arguments, "--task-cycle-targets") is { } cycleTargets)
             EnableTaskCycleValidation(page, taskCycle, cycleTargets);
@@ -361,7 +370,8 @@ public sealed partial class MainWindow
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-exclusive-control") is { } exclusiveResult)
         {
             var backend = new Validation.ReplayNativePlatform { ControllerPrerequisiteFlags = 7, ExclusiveControlResult = OverlayPlatformClient.PlatformStatus.Ok };
-            exclusiveControlValidationInput = new(DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this), backend);
+            exclusiveControlValidationInput = new(DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this), backend,
+                exclusiveResult + ".controller.log");
             page.ControllerControlStatusRequested = exclusiveControlValidationInput.ReadControllerControlAsync;
             page.ControllerControlPreferenceReceived += exclusiveControlValidationInput.ApplyControllerControlPreference;
             page.EnableExclusiveControlValidation(exclusiveResult, exclusiveControlValidationInput, backend);

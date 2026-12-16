@@ -133,6 +133,7 @@ public sealed partial class PlatformCapabilityBroker : IAsyncDisposable
     private readonly ProviderDocumentCapabilityDomain _documentDomain;
     private readonly PermissionCapabilityDomain _permissionDomain;
     private readonly MarketplaceCapabilityDomain _marketplaceDomain;
+    private readonly ControllerMappingCapabilityDomain _mappingDomain;
     private readonly NotificationCapabilityDomain _notificationDomain;
     private readonly ActivityCapabilityDomain _activityDomain;
     private readonly WidgetSummaryExchange? _summaries;
@@ -177,7 +178,8 @@ public sealed partial class PlatformCapabilityBroker : IAsyncDisposable
         Func<WidgetActivity, CancellationToken, ValueTask<WidgetActivityReceipt>>? activity = null,
         Func<WebSessionCommand, CancellationToken, ValueTask<WebSessionReply>>? webSessions = null,
         WebSessionRegistry.Owner? webSessionOwner = null,
-        WidgetSummaryExchange? summaries = null)
+        WidgetSummaryExchange? summaries = null,
+        Func<ControllerMappingCommand, CancellationToken, ValueTask<ControllerMappingSnapshot>>? controllerMapping = null)
     {
         _identity = authenticatedIdentity ?? throw new ArgumentNullException(nameof(authenticatedIdentity));
         _identity.Validate();
@@ -212,6 +214,7 @@ public sealed partial class PlatformCapabilityBroker : IAsyncDisposable
         _permissionDomain = new(_identity, _declaredCapabilities, _consentStore, RefreshConsentAsync,
             locallyRevoked: id => { lock (_gate) return _revokedCapabilities.Contains(id); });
         _marketplaceDomain = new(marketplace);
+        _mappingDomain = new(_identity, controllerMapping);
         _notificationDomain = new(notifications);
         _activityDomain = new(activity);
         _summaries = summaries;
@@ -421,6 +424,7 @@ public sealed partial class PlatformCapabilityBroker : IAsyncDisposable
                 _summaries.Publish(_publication, request.Payload, requestToken),
             BrokerCapabilityDomain.Notifications => await _notificationDomain.ExecuteAsync(request.Payload, requestToken).ConfigureAwait(false),
             BrokerCapabilityDomain.Permissions => await _permissionDomain.ExecuteAsync(request.Operation, request.Payload, requestToken).ConfigureAwait(false),
+            BrokerCapabilityDomain.ControllerProfiles => await _mappingDomain.ExecuteAsync(request.Operation, request.Payload, requestToken).ConfigureAwait(false),
             BrokerCapabilityDomain.Marketplace => await _marketplaceDomain.ExecuteAsync(request.Operation,request.Payload,requestToken).ConfigureAwait(false),
             BrokerCapabilityDomain.Performance => await _performanceDomain.ExecuteAsync(request.Operation, request.Payload, requestToken).ConfigureAwait(false),
             BrokerCapabilityDomain.ProviderDocuments => _documentDomain.Execute(request.Operation, request.Payload, requestToken),

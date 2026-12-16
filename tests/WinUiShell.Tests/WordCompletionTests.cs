@@ -9,6 +9,41 @@ namespace WinUiShell.Tests;
 public sealed class WordCompletionTests
 {
     [TestMethod]
+    public void GameCompletionSendsOnlyTheSuffixOfTheCurrentWord()
+    {
+        var prefix = new GameWordPrefix();
+        void Type(string text)
+        {
+            foreach (var c in text) prefix.Observe(new(KeyboardEditKind.Insert, c.ToString()), true);
+        }
+        Type("here Hel");
+        Assert.AreEqual("lo", prefix.Suffix("Hello"));
+        Assert.IsNull(prefix.Suffix("Hel"));
+        Assert.IsNull(prefix.Suffix("world"));
+        Assert.IsNull(prefix.Suffix("hello\n"));
+        prefix.Observe(new(KeyboardEditKind.Key, Key: "Backspace"), true);
+        Assert.AreEqual("llo", prefix.Suffix("Hello"));
+        foreach (var key in new[] { "ArrowLeft", "ArrowRight", "Enter", "Delete" })
+        {
+            Type("hel");
+            prefix.Observe(new(KeyboardEditKind.Key, Key: key), true);
+            Assert.IsNull(prefix.Suffix("hello"));
+        }
+        Type("HEL");
+        Assert.AreEqual("LO", prefix.Suffix("HELLO"));
+        prefix.Observe(new(KeyboardEditKind.Insert, "l"), false);
+        Assert.AreEqual("", prefix.Value);
+        foreach (var joined in new[] { "9hel", "foo_hel", "don'thel", new string('z', 40) + "hel" })
+        {
+            Type(" " + joined);
+            Assert.AreEqual("", prefix.Value);
+        }
+        Type(" hel");
+        prefix.Clear();
+        Assert.IsNull(prefix.Suffix("hello"));
+    }
+
+    [TestMethod]
     [DataRow("https://example.com/hel|?q=two#section", "https://example.com/hello?q=two#section")]
     [DataRow("https://hel|.example.com/after", "https://hello.example.com/after")]
     [DataRow("first.hel|+tag@example.com", "first.hello+tag@example.com")]

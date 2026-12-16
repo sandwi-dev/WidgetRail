@@ -86,6 +86,7 @@ public sealed partial class SettingsWidget : Widget
     private bool _busy;
     private bool _error;
     private readonly WidgetTimedMutation _toastExpiry;
+    private readonly WidgetTimedMutation _saveFeedback;
     private string _statusText = "Settings load when this widget becomes visible";
     private bool _toastVisible;
     private long _toastGeneration;
@@ -128,6 +129,7 @@ public sealed partial class SettingsWidget : Widget
         SettingsHostFeatures? hostFeatures = null)
     {
         _toastExpiry = CreateTimedMutation(timeProvider: timeProvider);
+        _saveFeedback = CreateTimedMutation(timeProvider: timeProvider);
         _hostFeatures = hostFeatures ?? new();
         _startup = startup ?? StartupRegistration.CreateForSettingsWorker();
         var paths = store?.Paths ?? PlatformSettingsPaths.CreateDefault();
@@ -222,8 +224,19 @@ public sealed partial class SettingsWidget : Widget
             themePickerFocusId, startupStatus, display, loading, _hostFeatures,
             diagnosticDetails, supportExportFile, marketplace, appUpdates, extensions);
         if (page == SettingsPage.IntentDestination) return RenderIntentDestination(presentation);
+        WidgetView FinishPage(WidgetView current)
+        {
+            var rendered = SettingsPresentation.AnimatePage(current, page, loading, navigation);
+            if (!_hostFeatures.ExclusiveControllerControl || !settingsValid || busy || loading ||
+                !settings.Controllers.ExclusiveControl || rendered.QuickActions?.Count > 0)
+                return rendered;
+            return rendered with
+            {
+                QuickActions = [new WidgetQuickAction(ControllerButton.X, "controllers.dashboard.off", "Turn off Exclusive control")],
+            };
+        }
         if (SettingsPresentation.TryRender(presentation, out var view))
-            return SettingsPresentation.AnimatePage(view, page, loading, navigation);
+            return FinishPage(view);
         var header = SettingsPresentation.Header(presentation);
         view = page switch
         {
@@ -257,7 +270,7 @@ public sealed partial class SettingsWidget : Widget
                     header, busy, permissionState),
             _ => throw new InvalidOperationException($"Unsupported Settings page {page}."),
         };
-        return SettingsPresentation.AnimatePage(view, page, loading, navigation);
+        return FinishPage(view);
     }
 
     protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
@@ -268,8 +281,9 @@ public sealed partial class SettingsWidget : Widget
         {
             try
             {
-                await ReadDisplayAsync(activeLifetime).ConfigureAwait(false);
-                await ReloadAsync(activeLifetime).ConfigureAwait(false);
+                // Display lookup uses its own request and has no dependency on the
+                // profile or catalog. Join both operations before ending activation.
+                await Task.WhenAll(ReadDisplayAsync(activeLifetime), ReloadAsync(activeLifetime)).ConfigureAwait(false);
                 EnsureSettingsStatusPolling();
             }
             catch (OperationCanceledException) when (activeLifetime.IsCancellationRequested) { }
@@ -309,68 +323,97 @@ public sealed partial class SettingsWidget : Widget
             while (!cancellationToken.IsCancellationRequested)
             {
                 await Task.Delay(1_000, cancellationToken).ConfigureAwait(false);
-                if (!await _operationGate.WaitAsync(0, cancellationToken).ConfigureAwait(false)) continue;
-                try
-                {
-                    await ReadPackageNotificationCoreAsync(cancellationToken).ConfigureAwait(false);
-                    if (CurrentPage == SettingsPage.AppUpdates) await ReadAppUpdatesAsync(new("status"), cancellationToken).ConfigureAwait(false);
-                    if (CurrentPage is SettingsPage.Marketplace or SettingsPage.MarketplaceDetails)
-                        await ReadMarketplaceAsync(new("status"), cancellationToken).ConfigureAwait(false);
-                    if (CurrentPage is SettingsPage.Overlay or SettingsPage.Appearance or SettingsPage.Accessibility)
-                        await ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
-                    if (CurrentPage is not (SettingsPage.Controllers or SettingsPage.ControllerHelp)) continue;
-                    ControllerControlStatus status;
-                    try { status = (await _diagnosticsService.GetSnapshotAsync(cancellationToken).ConfigureAwait(false)).Controllers; }
-                    catch (PlatformDiagnosticsException) { status = ControllerControlStatus.Unavailable; }
-                    bool changed;
-                    lock (_stateLock)
-                    {
-                        changed = _diagnostics.Controllers != status;
-                        _diagnostics = _diagnostics with { Controllers = status };
-                    }
-                    if (changed) PublishSettingsChanged();
-                }
-                finally { _operationGate.Release(); }
+                await ReadPackageNotificationAsync(cancellationToken).ConfigureAwait(false);
+                await RefreshPageStatusAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
+    private long pageStatusRevision;
+
+    internal async Task RefreshPageStatusAsync(CancellationToken cancellationToken)
+    {
+        // A periodic status sample may become obsolete. Never make Back wait
+        // for it. Keep provider commands that also reconcile updates serialized.
+        if (!await _operationGate.WaitAsync(0, cancellationToken).ConfigureAwait(false)) return;
+        var page = CurrentPage;
+        var revision = Interlocked.Read(ref pageStatusRevision);
+        try
+        {
+            if (page == SettingsPage.AppUpdates) await ReadAppUpdatesAsync(new("status"), cancellationToken).ConfigureAwait(false);
+            if (page is SettingsPage.Marketplace or SettingsPage.MarketplaceDetails)
+                await ReadMarketplaceAsync(new("status"), cancellationToken).ConfigureAwait(false);
+        }
+        finally { _operationGate.Release(); }
+
+        OverlayDisplayContext? display = null;
+        ControllerControlStatus? status = null;
+        if (page is SettingsPage.Appearance or SettingsPage.Accessibility)
+            display = await GetDisplayAsync(cancellationToken).ConfigureAwait(false);
+        else if (page is SettingsPage.Controllers or SettingsPage.ControllerHelp)
+        {
+            try { status = (await _diagnosticsService.GetSnapshotAsync(cancellationToken).ConfigureAwait(false)).Controllers; }
+            catch (PlatformDiagnosticsException) { status = ControllerControlStatus.Unavailable; }
+        }
+        else return;
+        if (!await _operationGate.WaitAsync(0, cancellationToken).ConfigureAwait(false)) return;
+        try
+        {
+            lock (_stateLock)
+            {
+                if (_page != page || revision != Interlocked.Read(ref pageStatusRevision) || _busy || _initializing) return;
+                if (display is not null && _display != display) _display = display;
+                else if (status is not null && _diagnostics.Controllers != status)
+                    _diagnostics = _diagnostics with { Controllers = status };
+                else return;
+            }
+            PublishSettingsChanged();
+        }
+        finally { _operationGate.Release(); }
+    }
+
+    private async Task<OverlayDisplayContext> GetDisplayAsync(CancellationToken cancellationToken)
+    {
+        try { return await _readinessDiagnosticsService.GetOverlayDisplayAsync(cancellationToken).ConfigureAwait(false); }
+        catch (PlatformDiagnosticsException) { return OverlayDisplayContext.Unavailable; }
+    }
+
     private async Task ReadDisplayAsync(CancellationToken cancellationToken)
     {
-        OverlayDisplayContext display;
-        try { display = await _readinessDiagnosticsService.GetOverlayDisplayAsync(cancellationToken).ConfigureAwait(false); }
-        catch (PlatformDiagnosticsException) { display = OverlayDisplayContext.Unavailable; }
+        var display = await GetDisplayAsync(cancellationToken).ConfigureAwait(false);
         bool changed;
         lock (_stateLock) { changed = _display != display; _display = display; }
-        if (changed) PublishSettingsChanged();
+        if (changed && CurrentPage is SettingsPage.Appearance or SettingsPage.Accessibility)
+            PublishSettingsChanged();
     }
 
     internal async Task ReadPackageNotificationAsync(CancellationToken cancellationToken)
     {
-        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await ReadPackageNotificationCoreAsync(cancellationToken).ConfigureAwait(false); }
-        finally { _operationGate.Release(); }
-    }
-
-    // Called with the operation gate held. Refresh only after an actual package
-    // completion, never on the ordinary empty status poll or via a full reload.
-    private async Task ReadPackageNotificationCoreAsync(CancellationToken cancellationToken)
-    {
+        // The single status loop owns the destructive notification read. An
+        // empty poll never needs the operation gate. A notification is a hint
+        // to reconcile current authority, never a snapshot to apply later.
+        PlatformWidgetPackageNotification notification;
         try
         {
-            var notification = await _readinessDiagnosticsService.TakeWidgetPackageNotificationAsync(cancellationToken).ConfigureAwait(false);
-            if (notification.Message.Length == 0) return;
-            var catalogRead = SettingsReadinessRetry.CatalogAsync(_widgetCatalog.DiscoverAsync, cancellationToken);
-            var installedWarning = await ReloadInstalledWidgetsAsync(cancellationToken, catalogRead).ConfigureAwait(false);
-            var permissionWarning = await ReloadPermissionsAsync(cancellationToken, catalogRead).ConfigureAwait(false);
+            notification = await _readinessDiagnosticsService.TakeWidgetPackageNotificationAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PlatformDiagnosticsException) { return; }
+        if (notification.Message.Length == 0) return;
+
+        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var inventory = CreateInventoryRead(cancellationToken);
+            var installedWarning = await ReloadInstalledWidgetsAsync(cancellationToken, inventory).ConfigureAwait(false);
+            var permissionWarning = await ReloadPermissionsAsync(cancellationToken, inventory).ConfigureAwait(false);
             // Some failed updates can still publish a version (selection failed).
             // Reconcile both projections for every terminal notification, preserving
             // the current page, selected package and focus IDs through existing policy.
             var warning = installedWarning ?? permissionWarning;
             SetOperation(warning ?? notification.Message, false, notification.Failed || warning is not null);
         }
-        catch (PlatformDiagnosticsException) { }
+        finally { _operationGate.Release(); }
     }
 
     public override async ValueTask OnActionAsync(
@@ -378,6 +421,7 @@ public sealed partial class SettingsWidget : Widget
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
+        Interlocked.Increment(ref pageStatusRevision);
         if (await HandleExtensionActionAsync(action, cancellationToken).ConfigureAwait(false)) return;
         if (action.ActionId is "installed.filter.all" or "installed.filter.builtin" or "installed.filter.installed")
         {
@@ -406,7 +450,9 @@ public sealed partial class SettingsWidget : Widget
         lock (_stateLock)
         {
             initializing = _initializing;
-            if (initializing && SettingsNavigationPolicy.TryResolve(action.ActionId, _page, SettingsPage.Permissions, out var target))
+            if (initializing && action.ActionId == "open.app-updates" && _page == SettingsPage.About)
+                _page = SettingsPage.AppUpdates;
+            else if (initializing && SettingsNavigationPolicy.TryResolve(action.ActionId, _page, SettingsPage.Permissions, out var target))
                 _page = target;
         }
         // Home navigation needs no provider data and must not queue behind the
@@ -428,6 +474,16 @@ public sealed partial class SettingsWidget : Widget
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (action.ActionId == "controllers.dashboard.off")
+            {
+                bool offered;
+                lock (_stateLock) offered = _hostFeatures.ExclusiveControllerControl && _settingsValid &&
+                    !_busy && _settings.Controllers.ExclusiveControl && _page != SettingsPage.IntentDestination;
+                if (offered && action.ControllerButton == ControllerButton.X &&
+                    action.Phase == ControllerEventPhase.Pressed)
+                    await SetExclusiveControlAsync(cancellationToken, restore: true).ConfigureAwait(false);
+                return;
+            }
             if (await HandleAppUpdateActionAsync(action, cancellationToken).ConfigureAwait(false)) return;
             if (await HandleMarketplaceActionAsync(action, cancellationToken).ConfigureAwait(false)) return;
             if (action.ActionId == "installed.uninstall.cancel" ||
@@ -442,8 +498,14 @@ public sealed partial class SettingsWidget : Widget
                     PackageCapabilitiesReturnPage(),
                     out var targetPage))
             {
-                if (targetPage is SettingsPage.Overlay or SettingsPage.Appearance or SettingsPage.Accessibility)
-                    await ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
+                // Visible sizing pages refresh on the status tick. Every sizing
+                // mutation still verifies the exact display at the point of use.
+                if (targetPage is SettingsPage.Appearance or SettingsPage.Accessibility)
+                {
+                    bool missing;
+                    lock (_stateLock) missing = string.IsNullOrEmpty(_display.Id);
+                    if (missing) await ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
+                }
                 if (targetPage == SettingsPage.Overlay)
                 {
                     var startup = _startup.Read();
@@ -485,6 +547,14 @@ public sealed partial class SettingsWidget : Widget
                 _hostFeatures.HeldDpadScroll)
             {
                 await ToggleHeldDpadScrollAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (CurrentPage == SettingsPage.ControllerHelp && _hostFeatures.ExclusiveControllerControl &&
+                action.ActionId is "controllers.backend.auto" or "controllers.backend.vigem" or "controllers.backend.viiper" or
+                    "controllers.emulation.xbox" or "controllers.emulation.dual" or
+                    "controllers.preferred.remember" or "controllers.preferred.clear")
+            {
+                await SaveControllerOutputAsync(action.ActionId, cancellationToken).ConfigureAwait(false);
                 return;
             }
             if (action.ActionId is "controllers.exclusive-control.toggle" or "controllers.restore" &&
@@ -614,12 +684,11 @@ public sealed partial class SettingsWidget : Widget
             // Both sections describe the same catalog revision. Validate its
             // package files once per reload, rather than hashing every installed
             // version again for the permissions projection.
-            var catalogRead = SettingsReadinessRetry.CatalogAsync(
-                _widgetCatalog.DiscoverAsync, cancellationToken);
-            var installedWarning = await ReloadInstalledWidgetsAsync(cancellationToken, catalogRead)
+            var inventory = CreateInventoryRead(cancellationToken);
+            var installedWarning = await ReloadInstalledWidgetsAsync(cancellationToken, inventory)
                 .ConfigureAwait(false);
             warning ??= installedWarning;
-            var permissionWarning = await ReloadPermissionsAsync(cancellationToken, catalogRead)
+            var permissionWarning = await ReloadPermissionsAsync(cancellationToken, inventory)
                 .ConfigureAwait(false);
             warning ??= permissionWarning;
             PlatformDiagnosticsSnapshot diagnostics;
@@ -856,7 +925,6 @@ public sealed partial class SettingsWidget : Widget
             }
             mutation = mutation with { DisplayId = currentDisplay.Id };
         }
-        SetOperation("Saving…", busy: true, error: false);
         try
         {
             bool valid;
@@ -865,6 +933,36 @@ public sealed partial class SettingsWidget : Widget
             {
                 valid = _settingsValid;
                 fallback = _settings;
+            }
+            // Selecting the current value must not publish a transient busy
+            // owner that rejects the next, different selection. Check storage
+            // too so an intervening external change can still be overwritten
+            // deliberately. Keep theme, reset, scaling and toggle behavior intact.
+            if (valid && mutation.Kind is (SettingsPreferenceKind.FocusAnimation or SettingsPreferenceKind.SectionAnimation
+                or SettingsPreferenceKind.PageAnimation or SettingsPreferenceKind.ModalAnimation or SettingsPreferenceKind.MotionChoice
+                or SettingsPreferenceKind.ContrastChoice or SettingsPreferenceKind.PositionChoice) &&
+                mutation.Apply(fallback) == fallback)
+            {
+                var current = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
+                if (mutation.Apply(current) == current) return;
+            }
+            // Local saves normally finish inside a frame. Record busy state
+            // immediately under the existing mutation gate, but publish an
+            // intermediate disabled page only if the write is actually slow.
+            lock (_stateLock)
+            {
+                _busy = true;
+                _error = false;
+                StatusMessage = "Saving…";
+                var generation = _toastGeneration;
+                _saveFeedback.ScheduleLatest(TimeSpan.FromMilliseconds(120), () =>
+                {
+                    lock (_stateLock)
+                    {
+                        if (!_busy || generation != _toastGeneration) return;
+                    }
+                    PublishSettingsChanged();
+                });
             }
             var saved = await SettingsPreferencePolicy.PersistAsync(
                     _store, fallback, valid, mutation, cancellationToken)
@@ -883,6 +981,7 @@ public sealed partial class SettingsWidget : Widget
             SetOperation($"Save failed ({exception.Code})", busy: false, error: true);
             return;
         }
+        finally { _saveFeedback.Cancel(); }
         PublishSettingsChanged();
     }
 
@@ -908,6 +1007,61 @@ public sealed partial class SettingsWidget : Widget
                 StatusMessage = saved.Controllers.OpenShortcut == ControllerOpenShortcut.Guide
                     ? "Controller shortcut set to Guide"
                     : "Controller shortcut set to View + Menu";
+            }
+        }
+        catch (PlatformSettingsException exception)
+        {
+            SetOperation($"Save failed ({exception.Code})", busy: false, error: true);
+            return;
+        }
+        PublishSettingsChanged();
+    }
+
+    private async Task SaveControllerOutputAsync(string action, CancellationToken cancellationToken)
+    {
+        ControllerControlStatus status;
+        ControllerSettings shown;
+        lock (_stateLock) { status = _diagnostics.Controllers; shown = _settings.Controllers; }
+        var supported = status.ViiperSupported;
+        if (action == "controllers.preferred.remember")
+        {
+            if (!shown.ExclusiveControl || status.State != ControllerControlState.Active ||
+                shown.PreferredController is not null || !ControllerSettings.IsControllerKey(status.SelectedController)) return;
+        }
+        else if (action == "controllers.preferred.clear")
+        {
+            if (shown.PreferredController is null) return;
+        }
+        else if (!supported && shown.Backend == ControllerBackend.ViGEmBus) return;
+        SetOperation("Saving controller preference…", busy: true, error: false);
+        try
+        {
+            var saved = await _store.UpdateAsync(current =>
+            {
+                var controls = current.Controllers;
+                var selection = action switch
+                {
+                    "controllers.preferred.remember" when controls.ExclusiveControl && controls.Revision == shown.Revision &&
+                        controls.PreferredController is null => controls with { PreferredController = status.SelectedController },
+                    "controllers.preferred.clear" when controls.PreferredController == shown.PreferredController =>
+                        controls with { PreferredController = null },
+                    "controllers.backend.auto" when supported => controls with { Backend = ControllerBackend.Automatic },
+                    "controllers.backend.vigem" when controls.Emulation == EmulatedController.Xbox360 =>
+                        controls with { Backend = ControllerBackend.ViGEmBus },
+                    "controllers.backend.viiper" when supported => controls with { Backend = ControllerBackend.Viiper },
+                    "controllers.emulation.xbox" => controls with { Emulation = EmulatedController.Xbox360 },
+                    "controllers.emulation.dual" when supported && controls.Backend != ControllerBackend.ViGEmBus =>
+                        controls with { Emulation = EmulatedController.DualSense },
+                    _ => controls,
+                };
+                return current with { Controllers = selection };
+            }, cancellationToken).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                _settings = saved;
+                _settingsValid = true;
+                _busy = _error = false;
+                StatusMessage = saved.Controllers.ExclusiveControl ? "Saved for next start" : "Controller preference saved";
             }
         }
         catch (PlatformSettingsException exception)
@@ -1084,8 +1238,16 @@ public sealed partial class SettingsWidget : Widget
         lock (_stateLock) return _permissionState.PackageCapabilitiesReturnPage;
     }
 
+    // One revision per operation. Both projections must observe the same
+    // manifests, including a failed discovery. Never reuse them across updates.
+    private sealed record InventoryRead(Task<WidgetCatalogSnapshot> Catalog, Lazy<IReadOnlyList<WidgetManifest>> Bundled);
+
+    private InventoryRead CreateInventoryRead(CancellationToken token) => new(
+        SettingsReadinessRetry.CatalogAsync(_widgetCatalog.DiscoverAsync, token),
+        new(() => _bundledWidgetRoot is null ? [] : DiscoverBundledManifests(_bundledWidgetRoot)));
+
     private async Task<string?> ReloadPermissionsAsync(CancellationToken cancellationToken,
-        Task<WidgetCatalogSnapshot>? catalogRead = null)
+        InventoryRead? inventory = null)
     {
         IReadOnlyList<SettingsPermissionPackage> packages = [];
         var catalogValid = true;
@@ -1094,14 +1256,12 @@ public sealed partial class SettingsWidget : Widget
         var unknownDeclarations = new SettingsUnknownDeclarationAccumulator();
         try
         {
-            var catalog = await (catalogRead ?? SettingsReadinessRetry.CatalogAsync(
-                    _widgetCatalog.DiscoverAsync,
-                    cancellationToken))
-                .ConfigureAwait(false);
+            inventory ??= CreateInventoryRead(cancellationToken);
+            var catalog = await inventory.Catalog.ConfigureAwait(false);
             var discovered = new Dictionary<string, SettingsPermissionPackage>(StringComparer.Ordinal);
             if (_bundledWidgetRoot is not null)
             {
-                foreach (var manifest in DiscoverBundledManifests(_bundledWidgetRoot))
+                foreach (var manifest in inventory.Bundled.Value)
                 {
                     var package = SettingsPermissionProjectionPolicy.CreatePackage(
                         manifest, manifest.Publisher, unknownDeclarations);
@@ -1413,17 +1573,13 @@ public sealed partial class SettingsWidget : Widget
     }
 
     private async Task<string?> ReloadInstalledWidgetsAsync(CancellationToken cancellationToken,
-        Task<WidgetCatalogSnapshot>? catalogRead = null)
+        InventoryRead? inventory = null)
     {
         try
         {
-            var snapshot = await (catalogRead ?? SettingsReadinessRetry.CatalogAsync(
-                    _widgetCatalog.DiscoverAsync,
-                    cancellationToken))
-                .ConfigureAwait(false);
-            var builtIn = _bundledWidgetRoot is null
-                ? []
-                : DiscoverBundledManifests(_bundledWidgetRoot)
+            inventory ??= CreateInventoryRead(cancellationToken);
+            var snapshot = await inventory.Catalog.ConfigureAwait(false);
+            var builtIn = inventory.Bundled.Value
                     .GroupBy(manifest => manifest.Id, StringComparer.Ordinal)
                     .Select(group => group.First())
                     .OrderBy(manifest => manifest.Name, StringComparer.OrdinalIgnoreCase)
