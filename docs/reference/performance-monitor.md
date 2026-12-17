@@ -87,8 +87,13 @@ Local collector diagnostics are written by the unelevated Bridge to
 file and one previous file, approximately 128 KiB each. The elevated helper sends
 bounded messages through collector protocol v3 and never writes diagnostic files.
 The collector uses generated JSON metadata for its three wire messages.
-The frame reader reuses a bounded character buffer and discards rows over
-8,192 characters, including an oversized row split across multiple reads.
+A dedicated thread reads PresentMon output synchronously while the command
+loop continues to service heartbeats. The reader reuses a bounded character
+buffer and discards rows over 8,192 characters, including rows split across reads.
+Stopping a session closes the owned writer so a silent pipe can unblock.
+The collector waits for both output streams to drain before allowing a restart.
+A drain timeout ends the helper to prevent a stale reader from feeding the
+next session. Reenabling after a helper exit requires Windows approval again.
 Logs include session starts/stops, exit codes, ten-second row/reader health counters,
 connection failures and at most eight bounded stderr chunks per trace. Paths and
 control characters are sanitized; raw frame CSV, capture media and pipe credentials

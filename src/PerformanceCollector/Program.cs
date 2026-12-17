@@ -21,7 +21,15 @@ try
     await CollectorProtocol.WriteAsync(pipe, new CollectorHello(CollectorProtocol.Version, args[5]), connect.Token);
     var collect = 0;
     var runner = new PresentMonRunner(Path.Combine(AppContext.BaseDirectory, "PresentMon.exe"), diagnostics.Write);
-    var worker = runner.RunAsync(() => Volatile.Read(ref collect) != 0, lifetime.Token);
+    var worker = RunCollectorAsync();
+    async Task RunCollectorAsync()
+    {
+        try { await runner.RunAsync(() => Volatile.Read(ref collect) != 0, lifetime.Token); }
+        // A failed reader shutdown is terminal. Wake the command loop even
+        // if the Bridge still has the pipe open and is sending heartbeats.
+        finally { lifetime.Cancel(); }
+    }
+
     try
     {
         while (!parent.HasExited)
@@ -41,7 +49,7 @@ try
     return 0;
 }
 catch (Exception error) when (error is IOException or OperationCanceledException or ArgumentException or
-    InvalidOperationException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+    InvalidOperationException or TimeoutException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
 {
     diagnostics.Write($"collector-failed type={error.GetType().Name} hresult={error.HResult:X8}");
     return 4;

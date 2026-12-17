@@ -82,7 +82,7 @@ internal static class FrameCsvTests
 
     private sealed class ChunkReader(string content, int chunk) : StringReader(content)
     {
-        public override ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken token = default) =>
-            base.ReadAsync(buffer[..Math.Min(chunk, buffer.Length)], token);
+        public override int Read(char[] buffer, int index, int count) =>
+            base.Read(buffer, index, Math.Min(chunk, count));
     }
 }

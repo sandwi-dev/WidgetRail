@@ -40,42 +40,8 @@ public sealed class PresentMonRunner(string executable, Action<string>? diagnost
             try
             {
                 if (!process.Start()) throw new IOException("Collector did not start.");
-                diagnostic?.Invoke($"session-start session={session} child={process.Id} continuous=True display-tracking=True");
-                Volatile.Write(ref _state, "collecting");
-                // Keep draining through shutdown; session cleanup closes the pipes.
-                var stdout = ReadFramesAsync(process.StandardOutput, CancellationToken.None);
-                var stderr = ReadErrorsAsync(process.StandardError, CancellationToken.None);
-                var reportAt = Now + 10;
-                var errors = "";
-                var unexpectedStop = false;
-                try
-                {
-                    while (!process.HasExited && wantsCollection() && !stdout.IsCompleted && !stderr.IsFaulted)
-                    {
-                        if (Now >= reportAt)
-                        {
-                            reportAt = Now + 10;
-                            diagnostic?.Invoke($"session-health rows={Interlocked.Read(ref rows)} accepted={Interlocked.Read(ref acceptedRows)} reader={stdout.Status} errors-reader={stderr.Status}");
-                        }
-                        await Task.Delay(100, token).ConfigureAwait(false);
-                    }
-                    unexpectedStop = wantsCollection() && !token.IsCancellationRequested;
-                }
-                finally
-                {
-                    // A crashed collector can leave its real-time ETW session
-                    // behind. Retire our exact session even after process exit.
-                    await StopSessionAsync(session, process).ConfigureAwait(false);
-                    try
-                    {
-                        await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                        errors = await stderr.ConfigureAwait(false);
-                    }
-                    catch (Exception error) when (error is OperationCanceledException or IOException or TimeoutException)
-                    { diagnostic?.Invoke($"reader-end type={error.GetType().Name} hresult={error.HResult:X8}"); }
-                    diagnostic?.Invoke($"session-stop exit={process.ExitCode} demand={wantsCollection()} rows={Interlocked.Read(ref rows)} accepted={Interlocked.Read(ref acceptedRows)}");
-                }
-                if (unexpectedStop)
+                var errors = await MonitorSessionAsync(process, session, wantsCollection, token).ConfigureAwait(false);
+                if (errors is not null)
                 {
                     _frames.Clear();
                     Volatile.Write(ref _state, FailureState(process.ExitCode, errors));
@@ -90,7 +56,66 @@ public sealed class PresentMonRunner(string executable, Action<string>? diagnost
         }
     }
 
-    internal async Task ReadFramesAsync(TextReader reader, CancellationToken token)
+    internal async Task<string?> MonitorSessionAsync(Process process, string session,
+        Func<bool> wantsCollection, CancellationToken token)
+    {
+        diagnostic?.Invoke($"session-start session={session} child={process.Id} continuous=True display-tracking=True");
+        Volatile.Write(ref _state, "collecting");
+        Task stdout = Task.CompletedTask;
+        Task<string> stderr = Task.FromResult("");
+        var reportAt = Now + 10;
+        var errors = "";
+        var unexpectedStop = false;
+        try
+        {
+            // A token cannot interrupt a synchronous pipe read. Keep draining
+            // both streams while the session closes, even after cancellation.
+            stdout = ReadFramesAsync(process.StandardOutput, CancellationToken.None);
+            stderr = ReadErrorsAsync(process.StandardError, CancellationToken.None);
+            while (!process.HasExited && wantsCollection() && !stdout.IsCompleted && !stderr.IsFaulted)
+            {
+                if (Now >= reportAt)
+                {
+                    reportAt = Now + 10;
+                    diagnostic?.Invoke($"session-health rows={Interlocked.Read(ref rows)} accepted={Interlocked.Read(ref acceptedRows)} reader={stdout.Status} errors-reader={stderr.Status}");
+                }
+                await Task.Delay(100, token).ConfigureAwait(false);
+            }
+            unexpectedStop = wantsCollection() && !token.IsCancellationRequested;
+        }
+        finally
+        {
+            // A crashed collector can leave its real-time ETW session
+            // behind. Retire our exact session even after process exit.
+            // Closing the owned writer releases a reader blocked on a silent
+            // pipe. A timeout must end the helper, never start another reader
+            // over the same accumulator while an old reader may still run.
+            try { await StopSessionAsync(session, process).ConfigureAwait(false); }
+            finally
+            {
+                try
+                {
+                    await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                    errors = await stderr.ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is OperationCanceledException or IOException)
+                { diagnostic?.Invoke($"reader-end type={error.GetType().Name} hresult={error.HResult:X8}"); }
+                catch (TimeoutException)
+                {
+                    diagnostic?.Invoke("reader-shutdown-timeout");
+                    throw;
+                }
+            }
+            diagnostic?.Invoke($"session-stop exit={process.ExitCode} demand={wantsCollection()} rows={Interlocked.Read(ref rows)} accepted={Interlocked.Read(ref acceptedRows)}");
+        }
+        return unexpectedStop ? errors : null;
+    }
+
+    internal Task ReadFramesAsync(TextReader reader, CancellationToken token) =>
+        Task.Factory.StartNew(() => ReadFrames(reader, token), token,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    private void ReadFrames(TextReader reader, CancellationToken token)
     {
         // Allow one extra character for the terminator of a maximum-size row.
         // Drain oversized rows to their terminator without parsing their tails.
@@ -100,7 +125,8 @@ public sealed class PresentMonRunner(string executable, Action<string>? diagnost
         var afterCr = false;
         while (true)
         {
-            var read = await reader.ReadAsync(buffer.AsMemory(pending), token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            var read = reader.Read(buffer, pending, buffer.Length - pending);
             if (read == 0)
             {
                 if (pending > 0 || discarding) Submit(0, pending);
@@ -186,7 +212,7 @@ public sealed class PresentMonRunner(string executable, Action<string>? diagnost
             if (!process.HasExited)
             {
                 process.Kill();
-                await process.WaitForExitAsync().ConfigureAwait(false);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
             }
         }
     }

@@ -3,6 +3,9 @@ using System.Text.Json;
 using WidgetRail.PerformanceTelemetry;
 using WidgetRail.WindowsPerformanceProvider;
 
+if (args is ["--frame-producer", var mode, var session]) return ReaderLifetimeTests.Producer(mode, session);
+if (args is ["--session_name", var testSession, "--terminate_existing_session"] &&
+    testSession.StartsWith("WidgetRail-FPS-test-", StringComparison.Ordinal)) return ReaderLifetimeTests.Stop(testSession);
 if (args is ["--probe-helper", var helper]) return await CollectorProbe.RunAsync(helper);
 if (args is ["--probe-runner", var presentMon, var targetPid, var output])
     return await RunnerProbe.RunAsync(presentMon, int.Parse(targetPid), output);
@@ -41,6 +44,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("CSV quoting, header changes and field limits", FrameCsvTests.Fields),
     ("Fragmented frame reads, oversized rows and cancellation", FrameCsvTests.BufferedReader),
     ("Warmed frame parsing avoids per-row allocations", FrameCsvTests.Allocation),
+    ("Silent and busy frame pipes drain on demand loss and cancellation", ReaderLifetimeTests.StopAndRestart),
+    ("Session cleanup handles early exit and an unresponsive writer", ReaderLifetimeTests.Failure),
     ("Collector protocol enforces numeric-only result bounds", Protocol),
     ("Collector diagnostics are bounded sanitized and rotated without privileged writes", Diagnostics),
     ("Rolling lows use the slowest individual frames, not sampled FPS", FrameStatistics),
