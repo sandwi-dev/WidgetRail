@@ -17,6 +17,8 @@ internal static partial class GalleryTests
         fixture.ReplayStartOutcome = CaptureReplayOutcome.Accepted;
         await fixture.Action(Shortcut(ControllerButton.LeftBumper)!);
         await fixture.Until(() => fixture.Node("capture-library.replay.stop") is not null && Shortcut(ControllerButton.LeftBumper)?.Contains("stop.") == true);
+        Check(fixture.Node("capture-library.replay.controls")?.InitialChildFocusId == "capture-library.replay.stop",
+            "An empty replay buffer has only Stop available");
         var staleStop = Shortcut(ControllerButton.LeftBumper)!;
         fixture.NotifyReplay(fixture.Replay with { Revision = 10, SessionId = new string('b', 32), BufferedDurationSeconds = 5 });
         await fixture.Until(() => Shortcut(ControllerButton.RightBumper)?.EndsWith(new string('b', 32)) == true);
@@ -30,9 +32,13 @@ internal static partial class GalleryTests
                 "Replay button and shortcut use the same session");
         }
         CheckHints();
+        Check(fixture.Node("capture-library.replay.controls")?.InitialChildFocusId == "capture-library.replay.save",
+            "Vertical entry should prefer Save over Stop when a replay is ready");
         await fixture.Action("capture-library.settings"); await fixture.Action("capture-library.section.Replay.open");
         await fixture.Until(() => fixture.Node("capture-library.settings.back") is not null && Shortcut(ControllerButton.RightBumper) is not null);
         CheckHints();
+        Check(fixture.Node("capture-library.replay.controls")?.InitialChildFocusId is null,
+            "Home row navigation should not change settings navigation");
         await fixture.Until(() => fixture.Node("capture-library.replay.last-interruption")?.Text?.Contains("Automatic restart was blocked") == true);
         await fixture.Action("capture-library.settings.back");
         await fixture.Until(() => fixture.Node("capture-library.settings.back") is null && Shortcut(ControllerButton.RightBumper) is not null);
@@ -53,6 +59,9 @@ internal static partial class GalleryTests
             "Selection mode owns the main gallery controls");
         Check(fixture.Node("capture-library.replay.save.hint") is null && fixture.Node("capture-library.replay.stop.hint") is null,
             "Selection mode hides inactive bumper hints");
+        Check(fixture.Node("capture-library.replay.controls")?.InitialChildFocusId == "capture-library.replay.save" &&
+            ViewSnapshotValidator.Validate(fixture.View()).Count == 0,
+            "Selection mode should keep the replay row reachable even without shortcuts");
         await fixture.Action("capture-library.selection.toggle");
         await fixture.Action(Shortcut(ControllerButton.LeftBumper)!);
         await fixture.Until(() => fixture.ReplayStops == 1 && Shortcut(ControllerButton.LeftBumper) == "capture-library.replay.start");

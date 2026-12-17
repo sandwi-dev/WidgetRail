@@ -313,7 +313,11 @@ internal sealed partial class OverlayShellPage
                 await CaptureSettingsListAsync(surface!, path + ".selected.png");
                 var first = Gallery()!.CaptureFocusedItem()!;
                 await Move(FocusNavigationDirection.Up, batch + "share");
+                // Run with both the default profile fixture and replay enabled (auto-start off).
+                var replay = Node("capture-library.replay.controls")?.InitialChildFocusId;
+                if (replay is not null) await Move(FocusNavigationDirection.Up, "Widget." + replay);
                 await Move(FocusNavigationDirection.Up, "Widget.capture-library.selection.toggle");
+                if (replay is not null) await Move(FocusNavigationDirection.Down, "Widget." + replay);
                 await Move(FocusNavigationDirection.Down, batch + "share");
                 await Row(FocusNavigationDirection.Down, first);
                 surface.MoveFocus(FocusNavigationDirection.Right, false);
@@ -322,6 +326,12 @@ internal sealed partial class OverlayShellPage
                 await Move(FocusNavigationDirection.Up, batch + "share");
                 await Move(FocusNavigationDirection.Right, batch + "link");
                 await Move(FocusNavigationDirection.Right, batch + "favorite");
+                if (replay is not null)
+                {
+                    // Favorite is horizontally aligned with Search, far from the replay buttons.
+                    await Move(FocusNavigationDirection.Up, "Widget." + replay);
+                    await Move(FocusNavigationDirection.Down, batch + "favorite");
+                }
                 await Row(FocusNavigationDirection.Down, second);
                 await Move(FocusNavigationDirection.Up, batch + "favorite");
                 await Row(FocusNavigationDirection.Down, second);

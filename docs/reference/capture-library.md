@@ -21,7 +21,10 @@ not need to initialize every quality/audio combination before confirmation.
   retain Windows' yellow capture border.
 - On the main library, **RB / Save replay** saves the current buffer when ready;
   **LB / Start recording** or **Stop recording** controls continuous replay.
-  These shortcuts are inactive during selection. Capture details keep LB/RB for
+  Move Down from the header or Up from the selection actions to enter the replay
+  row. It remembers the last focused command. On first entry it prefers
+  **Save replay** when ready, or **Start now** while waiting.
+  The bumper shortcuts are inactive during selection. Capture details keep LB/RB for
   previous/next capture, and dialogs and media controls retain their own input.
 - In **Assign quick action**, choose a direction and expand **Capture Library**. Its five actions are **Take screenshot**, **Record clip**, **Start replay**, **Save replay** and **Stop replay**. Pressing an assigned direction can wake the widget in the background. When access is needed, the tray offers to open the widget.
 - **Capture settings** groups screenshot resolution/format, recording quality,

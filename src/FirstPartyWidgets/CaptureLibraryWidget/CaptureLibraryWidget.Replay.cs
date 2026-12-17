@@ -185,23 +185,30 @@ public sealed partial class CaptureLibraryWidget
             controls.Add(UI.Text(status.Saving?"Saving…":receipt+$"{status.BufferedDurationSeconds:0}s ready",
                 "capture-library.replay.buffer").Classes("capture-replay-buffer"));
         }
+        var entry = "capture-library.replay.start";
         if(status is not null && (status.Settings.Enabled || ReplaySettingsLocked(status)))
         {
             var hints = !state.Busy && (state.Settings || gallery.Selection?.IsActive != true);
             var canStop = !busy && status.Phase != CaptureReplayPhase.Stopping;
             controls.Add(HintedAction("Stop", ReplayAction("stop", status), canStop && hints ? ControllerButton.LeftBumper : null,
                 busy, id: "capture-library.replay.stop").Disabled(!canStop).AddClasses("capture-replay-command"));
-            if(status.Phase is CaptureReplayPhase.Error or CaptureReplayPhase.Waiting)controls.Add(UI.Button(status.Phase==CaptureReplayPhase.Error?"Try again":"Start now","capture-library.replay.start","capture-library.replay.start").Disabled(busy||draft));
+            if (status.Phase is CaptureReplayPhase.Error or CaptureReplayPhase.Waiting)
+                controls.Add(UI.Button(status.Phase == CaptureReplayPhase.Error ? "Try again" : "Start now",
+                    "capture-library.replay.start", "capture-library.replay.start").Disabled(busy || draft));
+            else entry = "capture-library.replay.stop";
             if(status.Saving||status.Phase is CaptureReplayPhase.Recording or CaptureReplayPhase.Paused)
             {
                 var canSave = !busy && CanSaveReplay(status);
+                if (canSave) entry = "capture-library.replay.save";
                 controls.Add(HintedAction(status.Saving ? "Saving…" : "Save replay", ReplayAction("save", status),
                     canSave && hints ? ControllerButton.RightBumper : null, busy, id: "capture-library.replay.save")
                     .Disabled(!canSave).AddClasses("capture-primary", "capture-replay-command"));
             }
         }
         else controls.Add(UI.Button("Start recording","capture-library.replay.start","capture-library.replay.start").Disabled(busy||draft).Classes("capture-primary"));
-        var row=UI.Row("capture-library.replay.controls",controls.ToArray()).Classes("capture-replay-controls");
+        // Rank the whole row for vertical entry, including the status text on the left.
+        var row = UI.Row("capture-library.replay.controls", controls.ToArray()).Classes("capture-replay-controls");
+        if (!state.Settings) row = row.RememberChildFocus(entry);
         var content=new List<WidgetElement>{row};
         if (status is { Issue: CaptureReplayIssue.AudioUnavailable, Phase: CaptureReplayPhase.Recording or CaptureReplayPhase.Paused })
             content.Add(UI.Text("Reconnecting application audio. Replay is still recording video.",
