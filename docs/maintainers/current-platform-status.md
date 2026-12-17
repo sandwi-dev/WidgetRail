@@ -1,6 +1,6 @@
 # Current platform status
 
-The source tree targets WidgetRail `0.1.0-preview.48`, SDK and CLI `0.4.13-dev`
+The source tree targets WidgetRail `0.1.0-preview.49`, SDK and CLI `0.4.14-dev`
 and presentation protocol 151. Check [versioning](versioning.md) for the
 authoritative files and [GitHub releases](https://github.com/sandwi-dev/WidgetRail/releases)
 for available downloads. Widget packages version independently.

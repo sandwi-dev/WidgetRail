@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <WidgetRailReleaseVersion>0.1.0-preview.48</WidgetRailReleaseVersion>
-    <WidgetRailFileVersion>0.1.0.49</WidgetRailFileVersion>
+    <WidgetRailReleaseVersion>0.1.0-preview.49</WidgetRailReleaseVersion>
+    <WidgetRailFileVersion>0.1.0.50</WidgetRailFileVersion>
   </PropertyGroup>
 </Project>

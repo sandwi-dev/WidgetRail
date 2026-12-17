@@ -41,6 +41,31 @@ internal static class InitialBundleScenarios
             Check((await catalog.DiscoverAsync()).Widgets.Count == 0 && warnings.Count == 0,
                 "Removed package was reinstalled or its archive unnecessarily accessed");
 
+            const string mapperId = "widgetrail.firstparty.controller-mapper";
+            archive = WritePackage(app, mapperId, false);
+            await catalog.InstallAsync(archive);
+            await catalog.SetEnabledAsync(mapperId, true);
+            var mapperVersion = (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion;
+            async Task<BridgeCatalogLoadResult> LoadMapper(string? pin)
+            {
+                await File.WriteAllTextAsync(trustedIndex, JsonSerializer.Serialize(new
+                {
+                    catalogVersion = 1, controllerMapperContentDigest = pin,
+                }));
+                return await BridgeCatalog.LoadWithInstalledAsync(trustedIndex, store, Environment.ProcessPath!);
+            }
+            foreach (var invalid in new[] { null, new string('0', 64) })
+                Check((await LoadMapper(invalid)).Warnings.Count > 0, "Unpinned mapper admitted");
+            var mapper = (await LoadMapper(mapperVersion.ContentDigest)).Catalog.GetConfigured("controller-mapper");
+            Check(WidgetBridgeServer.IsTrustedControllerMapper(mapper) && mapper.ContentLeaseFactory is not null &&
+                mapper.PublisherId.StartsWith("unsigned.", StringComparison.Ordinal) && !mapper.GrantsBundledPermissionDefaults,
+                "Pinned mapper lost its lease or acquired unrelated authority");
+            Check(!WidgetBridgeServer.IsTrustedControllerMapper(mapper with { MatchesControllerMapperRelease = false }) &&
+                !WidgetBridgeServer.IsTrustedControllerMapper(mapper with { RequiresAppContainer = false }),
+                "Mapper admission must require verified bytes and sandbox");
+            await catalog.SetEnabledAsync(mapperId, false);
+            await catalog.UninstallAsync(mapperId);
+
             const string other = "dev.test.optional";
             archive = WritePackage(app, other, false);
             hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archive)));

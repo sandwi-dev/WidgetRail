@@ -1,25 +1,62 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Discord','DiscordWebApp','GameHelp','DisplayProfiles','Twitch','MapGenie','Browser',
-        'AudioMixer','CaptureLibrary','PerformanceMonitor','MediaSessions','GamesApps','NetworkControls','Power')][string]$Widget,
+        'AudioMixer','CaptureLibrary','PerformanceMonitor','MediaSessions','GamesApps','NetworkControls','Power','ControllerMapper')][string]$Widget,
+    [string]$ProductionRoot,
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
     [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$firstParty = $Widget -in @('AudioMixer','CaptureLibrary','PerformanceMonitor','MediaSessions','GamesApps','NetworkControls','Power')
+$firstParty = Test-Path -LiteralPath (Join-Path $repository "src/FirstPartyWidgets/${Widget}Widget/manifest.json")
 $source = Join-Path $repository $(if ($Widget -eq 'Discord') { 'samples/DiscordWebViewWidget' }
     elseif ($Widget -eq 'DiscordWebApp') { 'samples/DiscordWidget' }
     elseif ($firstParty) { "src/FirstPartyWidgets/${Widget}Widget" } else { "samples/${Widget}Widget" })
 $manifest = Get-Content -LiteralPath (Join-Path $source 'manifest.json') -Raw | ConvertFrom-Json
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $repository "artifacts/catalogue-addons/$Widget" }
+function Complete-Package([string]$archive) {
+    $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $([IO.Path]::GetFileName($archive))" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding utf8NoBOM
+    Get-ChildItem -LiteralPath $output -File -Filter '*.wrwidget' | Sort-Object Name | ForEach-Object {
+        "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+    } | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding utf8NoBOM
+    Write-Output "Catalogue package: $archive"
+    Write-Output 'No installation, enabling, permission grant, or publication was performed.'
+}
+
 # Each invocation owns a fresh staging directory; never erase a caller's output tree.
 $work = Join-Path $output ([guid]::NewGuid().ToString('N'))
 $stage = Join-Path $work $(if ($Widget -eq 'Discord') { 'discord/package' } else { 'package-root' })
 $published = Join-Path $work 'published'
 $logs = Join-Path $work 'logs'
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
+if ($Widget -eq 'ControllerMapper') {
+    # The private mapper capability is bound to the release's content digest.
+    # A second compilation could produce a different package for the same version.
+    if (!$ProductionRoot) {
+        $version = ([xml](Get-Content "$repository/eng/WidgetRailRelease.props" -Raw)).Project.PropertyGroup.WidgetRailReleaseVersion
+        $ProductionRoot = "$repository/artifacts/releases/$version/WidgetRail-$version-win-x64"
+    }
+    $index = Get-Content -LiteralPath (Join-Path $ProductionRoot 'initial-widgets.json') -Raw | ConvertFrom-Json
+    $seed = @($index.widgets | Where-Object id -CEQ $manifest.id)
+    $relative = "initial-widgets/$($manifest.id).wrwidget"
+    $package = Join-Path $ProductionRoot $relative
+    if ($seed.Count -ne 1 -or $seed[0].package -cne $relative -or
+        (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ine $seed[0].sha256) {
+        throw 'Controller Mapper requires the verified Production seed from Build-Release.ps1.'
+    }
+    $zip = [IO.Compression.ZipFile]::OpenRead($package)
+    try {
+        $reader = [IO.StreamReader]::new($zip.GetEntry('manifest.json').Open())
+        try { $built = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        if ($built.id -cne $manifest.id -or $built.version -cne $manifest.version) { throw 'Wrong Controller Mapper release.' }
+    } finally { $zip.Dispose() }
+    $archive = Join-Path $output "$($built.id)-$($built.version).wrwidget"
+    [IO.File]::Copy($package, $archive, $false)
+    Complete-Package $archive
+    return
+}
 if ($Widget -eq 'Discord') {
     # This package composes a pinned, minified web backend in addition to managed
     # publication. Reuse its source builder, then the common review/pack path.
@@ -56,10 +93,4 @@ $archive = Join-Path $output "$($manifest.id)-$($manifest.version).wrwidget"
 if (Test-Path -LiteralPath $archive) { throw "Package already exists: $archive. Use a fresh output directory or bump the package version." }
 & $cli pack $stage --output $archive
 if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $archive)) { throw 'Package creation failed.' }
-$hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  $([IO.Path]::GetFileName($archive))" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding utf8NoBOM
-Get-ChildItem -LiteralPath $output -File -Filter '*.wrwidget' | Sort-Object Name | ForEach-Object {
-    "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
-} | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding utf8NoBOM
-Write-Output "Catalogue package: $archive"
-Write-Output 'No installation, enabling, permission grant, or publication was performed.'
+Complete-Package $archive

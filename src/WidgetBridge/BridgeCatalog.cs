@@ -46,6 +46,8 @@ internal sealed record ConfiguredWidget
     /// <summary>Set only after sealed bundled admission; never accepted from JSON.</summary>
     [JsonIgnore]
     public bool GrantsBundledPermissionDefaults { get; init; }
+    [JsonIgnore]
+    internal bool MatchesControllerMapperRelease { get; init; }
     /// <summary>
     /// Trusted host policy. This member is never read from catalog JSON or a
     /// widget manifest; installed community packages are marked during merge.
@@ -157,6 +159,7 @@ internal sealed record ConfiguredWidget
 internal sealed record BridgeCatalogDocument
 {
     public int CatalogVersion { get; init; } = 1;
+    public string? ControllerMapperContentDigest { get; init; }
     public IReadOnlyList<ConfiguredWidget> Widgets { get; init; } = [];
     /// <summary>
     /// Platform-owned packages that intentionally use the same generic worker,
@@ -453,6 +456,7 @@ public sealed class BridgeCatalog
         return new BridgeCatalogLoadResult(new BridgeCatalog(widgets.Values), warnings)
         {
             WidgetRejections = rejections,
+            ControllerMapperContentDigest = document.ControllerMapperContentDigest,
         };
     }
 
@@ -490,7 +494,8 @@ public sealed class BridgeCatalog
                 .DiscoverEnabledAsync(priorityWidgetIds, cancellationToken).ConfigureAwait(false))
             {
                 installed.Add(widget);
-                AppendInstalledWidgets([widget], combined, warnings, installedRoot, workerHost);
+                AppendInstalledWidgets([widget], combined, warnings, installedRoot, workerHost,
+                    trustedLoad.ControllerMapperContentDigest);
                 if (publish is not null)
                     await publish(Result(false), cancellationToken).ConfigureAwait(false);
             }
@@ -526,7 +531,7 @@ public sealed class BridgeCatalog
     }
 
     private static void AppendInstalledWidgets(IEnumerable<CatalogWidget> widgets, List<ConfiguredWidget> combined,
-        List<string> warnings, string installedRoot, string workerHost)
+        List<string> warnings, string installedRoot, string workerHost, string? controllerMapperContentDigest)
     {
         var known = combined.Select(widget => widget.Id).ToHashSet(StringComparer.Ordinal);
         var knownPackages = combined.Select(widget => widget.PackageId)
@@ -546,7 +551,19 @@ public sealed class BridgeCatalog
                 warnings.Add("An enabled installed widget had an ID or name outside bridge bounds and was ignored.");
                 continue;
             }
-            if (!known.Add(manifest.Id) || !knownPackages.Add(manifest.Id))
+            // The host reserves this route for its mapping commands. A Catalogue
+            // install keeps its unsigned identity, sandbox and launch lease.
+            // Only the exact content tree pinned by this host gets the route.
+            var mapper = manifest.Id == "widgetrail.firstparty.controller-mapper";
+            if (manifest.Id == "controller-mapper" || mapper &&
+                (manifest.Publisher != "widgetrail.firstparty" || controllerMapperContentDigest is not { Length: 64 } ||
+                 widget.ActiveVersion.ContentDigest != controllerMapperContentDigest))
+            {
+                warnings.Add("Controller Mapper requires the matching WidgetRail release package.");
+                continue;
+            }
+            var route = mapper ? "controller-mapper" : manifest.Id;
+            if (!known.Add(route) || !knownPackages.Add(manifest.Id))
             {
                 warnings.Add($"Installed widget '{SafeDiagnostic(manifest.Id)}' conflicts with a trusted widget and was ignored.");
                 continue;
@@ -621,8 +638,9 @@ public sealed class BridgeCatalog
                     $"Installed widget '{SafeDiagnostic(manifest.Id)}' has {iconMetadata.Unavailable.Count} unavailable package icon asset(s); semantic fallback remains active.");
             combined.Add(WithFingerprints(new ConfiguredWidget
             {
-                Id = manifest.Id,
+                Id = route,
                 PackageId = manifest.Id,
+                MatchesControllerMapperRelease = mapper,
                 PublisherId = authorityPublisherId,
                 Name = manifest.Name,
                 InstanceId = InstalledWidgetInstanceIdentity.Derive(
@@ -1322,6 +1340,7 @@ public sealed record BridgeCatalogLoadResult(
     bool InstalledCatalogValid = true)
 {
     internal IReadOnlyList<BridgeCatalogWidgetRejection> WidgetRejections { get; init; } = [];
+    internal string? ControllerMapperContentDigest { get; init; }
     internal BridgeInstalledCatalogObservation? InstalledCatalogObservation { get; init; }
 }
 

@@ -27,7 +27,9 @@ function Make-Package([string]$Root, [string]$Id, [string]$Runtime) {
     $entry = if ($application) { 'payload/Widget.exe' } else { 'payload/Widget.dll' }
     Put (Join-Path $package $entry) 'fixture entrypoint'
     Put (Join-Path $package 'styles/default.wrss') '.root { gap: 4px; }'
-    Put (Join-Path $package '.wrail-integrity.json') '{}'
+    Write-ReleaseJson (Join-Path $package '.wrail-integrity.json') @{
+        schemaVersion=1; algorithm='sha256-content-tree-v1'; contentDigest=('b' * 64)
+    }
     Write-ReleaseJson (Join-Path $package 'manifest.json') ([ordered]@{
         id = "widgetrail.test.$Id"; version = '0.1.0'
         entrypoint = $(if ($application) { @{ runtime = 'full-trust-application-v1'; executable = $entry } } else { @{ runtime = 'dotnet-worker'; assembly = $entry } })
@@ -86,6 +88,8 @@ $bareCatalog = Get-Content (Join-Path $bare 'widget-catalog.json') -Raw | Conver
 Check (@($prodCatalog.bundledWidgets).Count -eq 1 -and $prodCatalog.bundledWidgets[0].id -ceq 'marketplace') 'Only Catalogue may remain a trusted bundled widget.'
 $prodInitial = Get-Content (Join-Path $production 'initial-widgets.json') -Raw | ConvertFrom-Json
 $bareInitial = Get-Content (Join-Path $bare 'initial-widgets.json') -Raw | ConvertFrom-Json
+Check ($prodCatalog.controllerMapperContentDigest -ceq ('b' * 64) -and
+       $bareCatalog.controllerMapperContentDigest -ceq $prodCatalog.controllerMapperContentDigest) 'Mapper pin differs between editions.'
 Check (@($bareInitial.widgets).Count -eq 0) 'Bare may not seed optional widgets.'
 $expectedPackages = @($content.productionWidgets | Where-Object { $_ -ne 'marketplace' } | ForEach-Object { "widgetrail.test.$_" })
 Check ((@($prodInitial.widgets.id) -join '|') -ceq ($expectedPackages -join '|')) 'Production initial packages differ.'

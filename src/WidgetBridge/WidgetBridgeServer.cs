@@ -1300,10 +1300,12 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         string.Equals(configured.PublisherId, "widgetrail.firstparty", StringComparison.Ordinal);
 
     internal static bool IsTrustedControllerMapper(ConfiguredWidget configured) =>
-        configured.GrantsBundledPermissionDefaults && configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&
+        configured.Id == "controller-mapper" && configured.PackageId == "widgetrail.firstparty.controller-mapper" &&
+        configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&
         configured.ExecutionTrust == WidgetExecutionTrust.Sandboxed && configured.VerifiedPackageFiles.Count > 0 &&
-        configured.PackageContentDigest.Length == 64 && configured.PackageId == "widgetrail.firstparty.controller-mapper" &&
-        configured.PublisherId == "widgetrail.firstparty";
+        configured.PackageContentDigest.Length == 64 &&
+        (configured.GrantsBundledPermissionDefaults && configured.PublisherId == "widgetrail.firstparty" ||
+         configured.MatchesControllerMapperRelease && configured.PublisherId == $"unsigned.{configured.PackageContentDigest}");
 
     internal static bool IsTrustedMarketplace(ConfiguredWidget configured) =>
         configured.GrantsBundledPermissionDefaults && configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&

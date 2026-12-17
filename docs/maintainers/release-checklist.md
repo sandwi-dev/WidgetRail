@@ -60,7 +60,7 @@ From a clean committed checkout with the [development tools](building.md):
 pwsh -NoProfile -File .\scripts\Build-Release.ps1
 pwsh -NoProfile -File .\scripts\Get-InstallerCompiler.ps1
 pwsh -NoProfile -File .\scripts\Build-Installer.ps1 `
-  -ReleaseRoot .\artifacts\releases\0.1.0-preview.48 `
+  -ReleaseRoot .\artifacts\releases\0.1.0-preview.49 `
   -CompilerPath .\artifacts\tools\installer-compiler\package\tools\ISCC.exe
 ```
 
@@ -131,6 +131,14 @@ foreach ($widget in @('AudioMixer','CaptureLibrary','PerformanceMonitor','MediaS
     ./scripts/Build-MarketplacePackage.ps1 -Widget $widget -OutputDirectory ./artifacts/catalogue-addons/release
 }
 ```
+
+Controller Mapper needs the exact archive seeded by Production. Both editions
+pin the verified content digest to authorize controller mapping. After building
+the editions, export that package with
+`./scripts/Build-MarketplacePackage.ps1 -Widget ControllerMapper -OutputDirectory ./artifacts/catalogue-addons/release`.
+For a custom release path, pass the Production edition folder as `-ProductionRoot`.
+Verify that an enabled installation works with both editions and that a mismatched
+archive cannot use the controller service.
 
 PoB, Spotify, YouTube Music and Playnite retain their package builders because their
 payloads have additional requirements. Check Catalogue inventory against actual

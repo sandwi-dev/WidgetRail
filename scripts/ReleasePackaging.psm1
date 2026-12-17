@@ -222,7 +222,16 @@ function Copy-WidgetRailEditionRuntime {
         Write-ReleaseJson (Join-Path $root 'initial-widgets.json') ([ordered]@{ schemaVersion=1; widgets=@($initial) })
         Copy-ReleaseTree (Join-Path $supplemental 'tools/wrail') (Join-Path $root 'tools/wrail') $root
         [IO.File]::WriteAllText((Join-Path $root 'wrail.cmd'), '@echo off' + "`r`n" + '"%~dp0dotnet\dotnet.exe" "%~dp0tools\wrail\wrail.dll" %*' + "`r`n")
+        # Both editions can install the same optional mapper. Pin its sealed
+        # file tree in the host, independently of the user-writable catalogue.
+        $mapper = @($baseCatalog.bundledWidgets | Where-Object id -CEQ 'controller-mapper')
+        if ($mapper.Count -ne 1) { throw 'Expected one Controller Mapper package.' }
+        $seal = Assert-ReleasePath (Join-Path $build "$($mapper[0].packageRoot)/.wrail-integrity.json") -Within $build
+        $integrity = Get-Content -LiteralPath $seal -Raw | ConvertFrom-Json
+        if ($integrity.schemaVersion -ne 1 -or $integrity.algorithm -cne 'sha256-content-tree-v1' -or
+            $integrity.contentDigest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid Controller Mapper seal.' }
         $catalog = [ordered]@{
+            controllerMapperContentDigest = $integrity.contentDigest
             catalogVersion = $baseCatalog.catalogVersion
             genericWorkerExecutable = $baseCatalog.genericWorkerExecutable
             widgets = @($baseCatalog.widgets)
