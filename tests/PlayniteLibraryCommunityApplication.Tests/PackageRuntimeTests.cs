@@ -136,7 +136,7 @@ public sealed partial class PackageRuntimeTests
         var productionBudget = (long)typeof(PlayniteArtworkContentCache).GetField(
             nameof(PlayniteArtworkContentCache.MaximumRetainedBytes),
             BindingFlags.Static | BindingFlags.NonPublic)!.GetRawConstantValue()!;
-        Assert.AreEqual(134_217_728L, productionBudget);
+        Assert.AreEqual(48L * 1024 * 1024, productionBudget);
         var cache = new PlayniteArtworkContentCache(maximumRetainedBytes: 9);
         var first = new WidgetEncodedArtwork(WidgetArtworkContentType.Png,
             new byte[] { 1, 2, 3, 4 });

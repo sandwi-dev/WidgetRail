@@ -301,6 +301,20 @@ internal sealed partial class PlaynitePerformanceValidationPage : Page
         await File.WriteAllTextAsync(Path.Combine(output, "directional-samples.json"),
             JsonSerializer.Serialize(new { frames, down, up }), lifetime.Token);
         navigationChecks.Add("Reversing controller movement returns to the original item");
+        // After the first reversal WinUI can reclaim a recycled tile for the
+        // identical row, without a new binding callback. Check every landing so
+        // rapid repeats cannot silently skip a pending focus transfer.
+        foreach (var direction in new[] { FocusNavigationDirection.Down, FocusNavigationDirection.Up })
+        {
+            for (var step = 1; step <= steps; step++)
+            {
+                var expected = (direction == FocusNavigationDirection.Down ? step : steps - step) * columns;
+                if (!presenter.MoveFocus(direction))
+                    throw new InvalidOperationException($"Grid rejected {direction} to index {expected}.");
+                await Until(() => FocusedIndex(view) == expected);
+            }
+        }
+        navigationChecks.Add("Second traversal lands on each recycled row in both directions");
         foreach(var query in new[]{"Fixture Game","Fixture Game 00001",""})
         {
             var priorView = View()!;

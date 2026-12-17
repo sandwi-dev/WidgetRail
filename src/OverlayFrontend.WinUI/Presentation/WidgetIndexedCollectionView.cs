@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using PresentationSession = WidgetRail.WidgetPresentationSession.WidgetPresentationSession;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -16,6 +17,10 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
     private readonly PresentationSession session;
     private readonly Action<Exception> failed;
     private readonly Dictionary<SelectorItem, (IndexedItem<WidgetIndexedRow> Slot, EventHandler Changed, WidgetIndexedRowView? LayoutOwner)> containers = [];
+    // WinUI can queue a container for recycling, then reclaim it for the very
+    // same row without changing the binding or raising Loaded again. Keep the
+    // renderer discoverable while its native container is alive.
+    private readonly ConditionalWeakTable<SelectorItem, WidgetIndexedRowView> rowRenderers = new();
     private readonly HashSet<Task> retiring = [];
     private WidgetIndexedRows? source;
     private IndexedItemsSource<WidgetIndexedRow>.Retention? measurementRetention;
@@ -337,7 +342,9 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
         if (containers.Remove(container, out var prior)) prior.Slot.StateChanged -= prior.Changed;
         if (args.InRecycleQueue || args.Item is not IndexedItem<WidgetIndexedRow> slot) return;
         EventHandler changed = (_, _) => UpdateContainer(container, slot);
-        containers.Add(container, (slot, changed, null));
+        var renderer = slot.Value is { } row && rowRenderers.TryGetValue(container, out var retained) &&
+            retained.HasCurrentLayout(row, container) ? retained : null;
+        containers.Add(container, (slot, changed, renderer));
         slot.StateChanged += changed;
         UpdateContainer(container, slot);
     }
@@ -412,6 +419,7 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
     {
         foreach (var subscription in containers.Values) subscription.Slot.StateChanged -= subscription.Changed;
         containers.Clear();
+        rowRenderers.Clear();
     }
     private void Clicked(object sender, ItemClickEventArgs args)
     {

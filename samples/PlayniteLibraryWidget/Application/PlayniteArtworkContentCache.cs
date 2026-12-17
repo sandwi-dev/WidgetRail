@@ -16,7 +16,7 @@ internal readonly record struct PlayniteArtworkCacheStoreResult(
 /// </summary>
 internal sealed class PlayniteArtworkContentCache
 {
-    internal const long MaximumRetainedBytes = 128L * 1024 * 1024;
+    internal const long MaximumRetainedBytes = 48L * 1024 * 1024;
 
     private readonly long _maximumRetainedBytes;
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);

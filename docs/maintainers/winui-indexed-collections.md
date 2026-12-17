@@ -217,6 +217,21 @@ layout and scrolling; the adapter has no scrolling timer or layout engine.
 Pointer/keyboard navigation and disabled scopes cancel pending intent. Grid
 column count follows the same bounded native wrap-panel configuration.
 
+The indexed grid template starts at 160 DIPs per tile for its first measure.
+Without that estimate WinUI can size columns from an empty loading tile and
+create hundreds of containers before the first viewport measurement. Once the
+viewport is available, `UpdateGridWidth` fits the widget's minimum column width,
+maximum column count, padding and display scale. The native offscreen buffer
+and the navigation page cache have separate lifetimes.
+
+A recycle notification ends the slot subscription immediately. WinUI can then
+return the same container for the same row without raising another binding or
+Loaded event. A weak-key lookup lets the host recover the renderer only after
+checking the exact applied row, container and layout. A new row still has to
+report its own layout. The Playnite navigation probe exercises a second round
+trip one row at a time to catch stalled focus transfers that rapid repeats can
+skip over.
+
 ### Native page ownership and content refresh
 
 `IndexedItemsSource` accepts an asynchronous lifetime with each range result.

@@ -268,7 +268,12 @@
     </ItemsPanelTemplate>
     <ItemsPanelTemplate
         x:Key="WidgetIndexedGridPanel">
+        <!-- Bootstrap the first measure at the adaptive grid's default column
+             width. Otherwise a loading tile can measure only a few pixels wide
+             and WinUI realizes hundreds of rows before the viewport is known.
+             UpdateGridWidth replaces this with the authored, DPI-rounded fit. -->
         <ItemsWrapGrid
+            ItemWidth="160"
             Orientation="Horizontal"
             GroupHeaderPlacement="Top" />
     </ItemsPanelTemplate>
