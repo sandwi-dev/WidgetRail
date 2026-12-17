@@ -98,13 +98,16 @@ internal sealed partial class OverlayShellPage
         }
         async Task Choose(HostChoiceDialog dialog, int index)
         {
+            var page = dialog.PageForValidation;
             var list = FindList(dialog); list.SelectedIndex = index;
             list.ScrollIntoView(list.Items[index]); await Task.Delay(50);
             ((ListViewItem)list.Items[index]).Focus(FocusState.Keyboard);
             dialog.ControllerAdmission.Observe(new() { Connected = 1 }, ownsInput: true); dialog.Handle(ControllerButton.A, ControllerEventPhase.Pressed);
             var end = Environment.TickCount64 + 4000;
-            while (ReferenceEquals(hostChoiceDialog, dialog))
-            { if (Environment.TickCount64 > end) throw new TimeoutException("Controller choice did not close dialog"); await Task.Delay(16); }
+            while (dialog.PageForValidation == page)
+            { if (Environment.TickCount64 > end) throw new TimeoutException("Controller choice did not advance the preference page"); await Task.Delay(16); }
+            if (!ReferenceEquals(hostChoiceDialog, dialog) || !dialog.IsOpenForValidation)
+                throw new InvalidOperationException("Notification preferences replaced the native dialog");
         }
         static ListView FindList(DependencyObject element)
         {

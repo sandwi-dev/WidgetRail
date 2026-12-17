@@ -41,10 +41,10 @@ public sealed partial class PerformanceMonitorWidget : Widget
     {
         lock (_gate) { ++_generation; _busy = false; }
         await _loop.ConfigureAwait(false);
-        await PublishRailAsync(null, null, transitionToken).ConfigureAwait(false);
+        await PublishRailAsync(null, null, null, null, transitionToken).ConfigureAwait(false);
     }
 
-    private async Task PublishRailAsync(double? gpu, LineGraphDefinition? history, CancellationToken token)
+    private async Task PublishRailAsync(double? gpu, LineGraphDefinition? history, double? cpu, LineGraphDefinition? cpuHistory, CancellationToken token)
     {
         if (!HostServices.Capabilities.IsAvailable) return;
         try
@@ -54,13 +54,28 @@ public sealed partial class PerformanceMonitorWidget : Widget
                 await HostServices.Rail.ClearIconAsync(token).ConfigureAwait(false);
                 return;
             }
-            var graph = history with { Points = history.Points.Where(p => p.X >= -20).TakeLast(32).ToArray(), XMinimum = -20 };
+            static LineGraphDefinition Recent(LineGraphDefinition source) => source with
+            {
+                Points = source.Points.Where(p => p.X >= -16).TakeLast(16).ToArray(), XMinimum = -16
+            };
+            var graph = Recent(history);
             if (!graph.IsWellFormed()) return;
             var content = UI.Grid("perf.rail", [GridTrack.Star(), GridTrack.Star()], [GridTrack.Star()],
                 UI.Text($"{gpu:0}%", "perf.reading").Classes("rail-reading")
                     .AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Center),
                 UI.LineGraph("GPU", graph, "perf.plot").Classes("rail-plot").InGrid(1)).Classes("rail-sample");
-            await HostServices.Rail.SetIconAsync(content, "GPU usage", token).ConfigureAwait(false);
+            if (cpu is not (>= 0 and <= 100) || cpuHistory == null || Recent(cpuHistory) is not { } processor || !processor.IsWellFormed())
+            {
+                await HostServices.Rail.SetIconAsync(content, "GPU usage", token).ConfigureAwait(false);
+                return;
+            }
+            var wide = UI.Grid("perf.wide", [GridTrack.Star(), GridTrack.Star()], [GridTrack.Pixel(68), GridTrack.Star()],
+                UI.Text($"GPU {gpu:0}%", "perf.gpu.value").Classes("rail-reading"),
+                UI.Text($"CPU {cpu:0}%", "perf.cpu.value").Classes("rail-reading").InGrid(1),
+                UI.LineGraph("GPU", graph, "perf.gpu.plot").Classes("rail-plot").InGrid(0, 1),
+                UI.LineGraph("CPU", processor, "perf.cpu.plot").Classes("rail-plot", "rail-cpu").InGrid(1, 1))
+                .Classes("rail-wide");
+            await HostServices.Rail.SetAdaptiveIconAsync(content, wide, $"GPU {gpu:0}%, CPU {cpu:0}%", 152, token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or OperationCanceledException) { }
     }
@@ -73,15 +88,18 @@ public sealed partial class PerformanceMonitorWidget : Widget
             while (true)
             {
                 await RefreshAsync(generation, token).ConfigureAwait(false);
-                double? gpu;
-                LineGraphDefinition? gpuHistory;
+                double? gpu, cpu;
+                LineGraphDefinition? gpuHistory, cpuHistory;
                 lock (_gate)
                 {
                     if (_generation != generation) return;
                     gpu = _snapshot?.GpuPercent;
-                    gpuHistory = gpu.HasValue ? _history.Graph(s => s.GpuPercent, DateTimeOffset.UtcNow, "%", 100) : null;
+                    cpu = _snapshot?.CpuPercent;
+                    var now = DateTimeOffset.UtcNow;
+                    gpuHistory = gpu.HasValue ? _history.Graph(s => s.GpuPercent, now, "%", 100) : null;
+                    cpuHistory = cpu.HasValue ? _history.Graph(s => s.CpuPercent, now, "%", 100) : null;
                 }
-                Operations.RunLatest("performance.rail", context => new ValueTask(PublishRailAsync(gpu, gpuHistory, context.CancellationToken)));
+                Operations.RunLatest("performance.rail", context => new ValueTask(PublishRailAsync(gpu, gpuHistory, cpu, cpuHistory, context.CancellationToken)));
                 await Task.Delay(1000, token).ConfigureAwait(false);
             }
         }

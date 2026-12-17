@@ -63,7 +63,11 @@ public sealed partial class DiscordWebViewWidget
             var snapshot=state.Snapshot;
             if(snapshot is {HasValue:true,Value.Ready:true})Interlocked.CompareExchange(ref binding.Account,snapshot.Value.Account,null);
             if(snapshot.Status==WidgetResourceStatus.Error || snapshot.HasValue && snapshot.Value?.Ready==true ||
-                hasObservedDiscordAccount && snapshot.HasValue && snapshot.Value?.Ready==false ||
+                // Reconciliation can publish a dock update while the resource
+                // is still refreshing. Its retained signed-out value belongs
+                // to the previous read, not the account being established.
+                hasObservedDiscordAccount && snapshot.Status == WidgetResourceStatus.Ready &&
+                    snapshot.HasValue && snapshot.Value?.Ready==false ||
                 binding.Session is not null && client?.Reference!=binding.Session)ready.TrySetResult();
         }
         // Resource publication already invalidates this widget. Observe that

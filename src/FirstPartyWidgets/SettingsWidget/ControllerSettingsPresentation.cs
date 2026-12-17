@@ -33,7 +33,9 @@ internal static class ControllerSettingsPresentation
             ControllerControlState.Stopping => "Turning off…",
             ControllerControlState.Failed => "Exclusive control could not start. Normal controller input has been restored. Turn this on to try again.",
             ControllerControlState.Active => "Active",
-            ControllerControlState.WaitingForController => "Waiting for a controller. Reconnect the same controller or turn Exclusive control off and back on to switch.",
+            ControllerControlState.WaitingForController => preference.OpenShortcut == ControllerOpenShortcut.Guide
+                ? "Reconnect the same controller or press Guide / PS on another controller to switch."
+                : "Reconnect the same controller or press View + Menu / Create + Options on another controller to switch.",
             ControllerControlState.RecoveryRequired => "Controller access needs to be restored. Select Restore controller access to turn this off and retry cleanup.",
             _ => "Controller status unavailable",
         };
@@ -72,7 +74,7 @@ internal static class ControllerSettingsPresentation
                     "Manage controller isolation, driver status, and recovery.")]);
             // Draft mode can be remembered even without exclusive controller support.
             navigation.Add(SettingsPresentation.Field("Game keyboard", UI.Button("Reset saved modes…", "controllers.typing.reset", "controllers.typing")
-                    .Busy(state.Busy).Classes("setting-row"), "Forget the typing mode for every app. To change one, use the gear beside Game keyboard in Task Switcher."));
+                    .Busy(state.Busy).Classes("setting-row"), "Forget the typing mode for every app. To change one, right-click Game keyboard in Task Switcher or focus it and press X."));
             return SettingsPresentation.View(SettingsPresentation.Header(state),
                 SettingsPresentation.PageScope("controllers.page", navigation.ToArray()), "controllers.open-shortcut", "controllers.page");
         }
@@ -119,11 +121,11 @@ internal static class ControllerSettingsPresentation
         if (saved || settings.ExclusiveControl && state.Diagnostics.Controllers.State == ControllerControlState.Active &&
             ControllerSettings.IsControllerKey(state.Diagnostics.Controllers.SelectedController))
         {
-            yield return SettingsPresentation.Field("Use only this controller", UI.Switch("Use only this controller", saved,
+            yield return SettingsPresentation.Field("Preferred controller at startup", UI.Switch("Preferred controller at startup", saved,
                 saved ? "controllers.preferred.clear" : "controllers.preferred.remember", "controllers.preferred",
                 isDisabled: false, showLabel: false).Busy(state.Busy).AddClasses("setting-row"),
-                saved ? "Wait for the saved device on startup. To switch, clear this setting and restart Exclusive control."
-                      : "Remember the active device for future starts. Changing USB ports or connections can change its identity.");
+                saved ? "Wait for the saved controller at startup. Switching controllers during a session keeps this preference."
+                      : "Remember the current controller for future starts. Otherwise, use an available controller.");
         }
         if (!show) yield break;
         var sony = settings.Emulation == EmulatedController.DualSense;
@@ -141,12 +143,19 @@ internal static class ControllerSettingsPresentation
                 IsDisabled: !state.Diagnostics.Controllers.ViiperSupported)
         ], "controllers.backend").Busy(state.Busy) with { ShowLabel = false },
             settings.ExclusiveControl ? $"Next start · {next}. Turn off and back on to apply." : $"Next start · {next}");
+        var status = state.Diagnostics.Controllers;
+        var runningSony = status.UsingDualSense &&
+            status.State is ControllerControlState.Active or ControllerControlState.WaitingForController;
+        var advice = sony
+            ? "Use only if a game requires DualSense. Windows menus and UAC prompts may not respond."
+            : runningSony
+                ? "DualSense is still active. Windows menus and UAC prompts may not respond. Restart Exclusive control to switch."
+                : "Use Xbox 360 for Windows menus and UAC prompts, even with a DualSense controller. DualSense output requires VIIPER.";
         yield return SettingsPresentation.Field("Emulated controller", UI.Select("Emulated controller", [
-            new("xbox", "Xbox 360", "controllers.emulation.xbox", IsSelected: !sony),
-            new("dual", "DualSense", "controllers.emulation.dual", IsSelected: sony,
+            new("xbox", "Xbox 360 (recommended)", "controllers.emulation.xbox", IsSelected: !sony),
+            new("dual", "DualSense (advanced)", "controllers.emulation.dual", IsSelected: sony,
                 IsDisabled: !state.Diagnostics.Controllers.ViiperSupported || settings.Backend == ControllerBackend.ViGEmBus)
-        ], "controllers.emulation").Busy(state.Busy) with { ShowLabel = false },
-            "DualSense requires VIIPER. Select Xbox 360 to switch to ViGEmBus.");
+        ], "controllers.emulation").Busy(state.Busy) with { ShowLabel = false }, advice);
     }
 
     private static WidgetElement Driver(string name, string id, bool ready, string help) =>

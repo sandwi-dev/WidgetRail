@@ -74,6 +74,26 @@
     "screenshots": ["https://raw.githubusercontent.com/sandwi-dev/WidgetRail/edf39bf174a28d1261dc19752be153df026dfc30/docs/images/widgets/youtube-music.png"]
   },
   {
+    "id": "widgetrail.firstparty.controller-mapper",
+    "publisher": "widgetrail.firstparty",
+    "name": "Controller Mapper",
+    "description": "Remap buttons and sticks, control your desktop and switch layouts by app.",
+    "setupRequirements": [
+      "To use a layout, turn on Exclusive control in Settings → Controllers. You can edit layouts with it off.",
+      "Exclusive control requires HidHide and a supported virtual controller driver."
+    ],
+    "details": [
+      {"section": "Controls", "label": "Button mapping", "value": "Press a button or choose one from the list. Assign a controller button, mouse click, key or shortcut, or disable the button."},
+      {"section": "Controls", "label": "Desktop preset", "value": "Use the left stick to move the pointer and the right stick to scroll. Use the face buttons to click, press Enter or go back with Esc."},
+      {"section": "Profiles", "label": "Activation", "value": "Activate a layout manually or link it to an app and turn on automatic switching. WidgetRail keeps its usual overlay controls and opening shortcuts."},
+      {"section": "Profiles", "label": "PadForge import", "value": "Import supported buttons, clicks, shortcuts and stick pairs from a .pfprofile file. Review skipped mappings before saving."}
+    ],
+    "screenshots": [
+      "https://raw.githubusercontent.com/sandwi-dev/WidgetRail/ad83b56bbf38f4ae7144ea129c9870c1b3750c84/docs/images/widgets/controller-mapper.png",
+      "https://raw.githubusercontent.com/sandwi-dev/WidgetRail/ad83b56bbf38f4ae7144ea129c9870c1b3750c84/docs/images/widgets/controller-mapper-sticks.png"
+    ]
+  },
+  {
     "id": "widgetrail.firstparty.audio-mixer",
     "publisher": "widgetrail.firstparty",
     "name": "Audio Mixer",

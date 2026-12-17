@@ -29,6 +29,23 @@ internal static class ControllerProfileTests
             catch (ArgumentException) { }
         }
 
+        var desktop = ControllerLayout.Desktop.AssignDesktop(X, new(67, KeyModifiers.Control));
+        var native = desktop.Compile();
+        Check(native.Length == 34 && native[32] == 1 && native[33] == 2 && native[12] == 0 &&
+            native[28] == 1 && native[30] == 0x143 && native[4] == 16 && native[5] == 32, "desktop map contract");
+        Check(desktop.Assign(A, null).Controls.Buttons.ContainsKey(A) == false, "disable retained left click");
+        var swap = ControllerLayout.Default.AssignDesktop(A, new(2)).Assign(A, B, true);
+        Check(swap.Controls.Buttons[B].Key == 2 && swap.Bindings[A] == B, "swap lost desktop destination");
+        foreach (var invalid in new DesktopBinding[] { new(0), new(1, KeyModifiers.Control), new(65, (KeyModifiers)8) })
+        {
+            try { desktop.AssignDesktop(A, invalid); throw new Exception("invalid binding accepted"); }
+            catch (System.Text.Json.JsonException) { }
+        }
+        var routed = ControllerLayout.Default.AssignDesktop(LeftTrigger, new(2)).AssignDesktop(RightTrigger, new(67, KeyModifiers.Control));
+        Check(routed.Compile() is { Length: 36 } triggerMap && triggerMap[34] == 2 && triggerMap[35] == 0x143 &&
+            triggerMap[4] == 16 && triggerMap[5] == 32, "Extended trigger map");
+        Check(routed.Reset(LeftTrigger).Reset(RightTrigger).Compile().SequenceEqual(ControllerLayout.Default.Compile()),
+            "Resetting trigger failed to restore pass-through");
         var root = Directory.CreateTempSubdirectory("widgetrail-layouts-");
         try
         {
@@ -39,9 +56,12 @@ internal static class ControllerProfileTests
             Check((await rails.LoadAsync()).CenterSelection, "New docks should center the selection");
             var custom = new RailPreferences { Style = "Solid", Size = 48, CenterSelection = false,
                 StaticIcons = ["youtube"], Magnification = 30, Dividers = ["spotify"] }
-                .Assign("youtube", "Music").Assign("spotify", "Music").Assign("power", "Tools");
+                .Assign("youtube", "Music").Assign("spotify", "Music").Assign("power", "Tools").WithIconWidth("music", "Wide").WithIconWidth("power", "Compact");
             await rails.SaveAsync(custom);
             var readRail = await new RailPreferencesStore(paths).LoadAsync();
+            Check(readRail.IconWidth("music") == "Wide" && readRail.IconWidth("power") == "Compact" &&
+                readRail.WithIconWidth("music", "Automatic").IconWidth("music") == "Automatic" &&
+                readRail.IconWidth("other") == "Automatic", "Per-widget widths round trip and reset");
             Check(!readRail.CenterSelection && readRail.Size == 48 && readRail.StaticIcons.Single() == "youtube",
                 "Dock lost centering opt-out, icon size or live icon override");
             Check(readRail.FolderFor("spotify")!.Members.SequenceEqual(["youtube", "spotify"]) &&

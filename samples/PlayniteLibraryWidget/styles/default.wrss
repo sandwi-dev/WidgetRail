@@ -628,3 +628,9 @@
 .playnite-library-home-summary-meta-compact { min-height:18px; color:#f4f4f4; }
 .playnite-compact-logo { width: 168px; height: 36px; }
 .playnite-details-logo { width: 260px; height: 58px; }
+
+.live-details { gap: 0; }
+.live-title { color: var(--text); font-size: 13px; font-weight: 600; max-lines: 1; }
+.live-detail { color: var(--text-muted); font-size: 12px; max-lines: 1; }
+.live-symbol { width: 24px; height: 24px; color: var(--text); }
+.live-progress { min-height: 2px; color: var(--accent); }

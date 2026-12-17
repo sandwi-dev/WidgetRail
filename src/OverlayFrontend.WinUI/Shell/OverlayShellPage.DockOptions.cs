@@ -52,7 +52,7 @@ internal sealed partial class OverlayShellPage
         RememberRailOrder();
     }
 
-    private async Task ChangeDockAsync(RailPreferences next, string? focus = null)
+    private async Task ChangeDockAsync(RailPreferences next, string? focus = null, HostPreferencePages? pages = null)
     {
         if (retired || !visible || !preferencesLoaded) return;
         try
@@ -62,15 +62,19 @@ internal sealed partial class OverlayShellPage
             focus ??= FocusedTrayWidget()?.Id;
             dock = next;
             ProjectDock();
-            if (!interactive && !RadialOpen && focus != null && RailRepresentative(focus) is { } item) RequestTrayFocus(item);
+            if (!HostChoiceActive && !interactive && !RadialOpen && focus != null && RailRepresentative(focus) is { } item) RequestTrayFocus(item);
         }
         catch (OperationCanceledException) when (retired) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformSettingsException)
-        { await ShowHostNoticeAsync("Couldn’t save the dock layout.", "dock", "Dock"); }
+        {
+            if (pages is not null) await pages.CloseAsync();
+            await ShowHostNoticeAsync("Couldn’t save the dock layout.", "dock", "Dock");
+        }
     }
 
     private async Task EditDockAsync()
     {
+        await using var pages = new HostPreferencePages();
         string? current = null;
         while (!retired && visible && foreground)
         {
@@ -84,11 +88,11 @@ internal sealed partial class OverlayShellPage
                 new("live", "Live icons", Value: dock.LiveIcons ? "On" : "Off"),
             };
             current = await ShowHostPreferenceAsync("Dock", "Use a widget’s Commands menu to arrange groups and dividers.",
-                items, lifetime.Token, currentChoiceId: current, closeLabel: "Done");
+                items, lifetime.Token, currentChoiceId: current, closeLabel: "Done", pages: pages);
             if (current is null) return;
             async Task<string?> Pick(string title, string value, params string[] choices) =>
                 await ShowHostPreferenceAsync(title, "", choices.Select(s => new HostDialogChoice(s, s)).ToArray(),
-                    lifetime.Token, currentChoiceId: value);
+                    lifetime.Token, currentChoiceId: value, pages: pages);
             RailPreferences? next = current switch
             {
                 "style" when await Pick("Appearance", dock.Style, "Floating", "Minimal", "Solid") is { } style =>
@@ -104,8 +108,20 @@ internal sealed partial class OverlayShellPage
                 "live" => dock with { LiveIcons = !dock.LiveIcons },
                 _ => null
             };
-            if (next is not null) await ChangeDockAsync(next);
+            if (next is not null) await ChangeDockAsync(next, pages: pages);
         }
+    }
+
+    private async Task ChooseIconWidthAsync(BridgeWidgetDescriptor item)
+    {
+        var original = dock;
+        var choice = await ShowHostPreferenceAsync("Icon width · " + item.Name, "",
+            (HostDialogChoice[])[new("Automatic", "Automatic", Value: "When space allows"),
+             new("Compact", "Compact", Value: "Square icon"),
+             new("Wide", "Wide", Value: "Expand whenever live")],
+            lifetime.Token, currentChoiceId: original.IconWidth(item.Id));
+        if (choice != null && original == dock && catalogItems.Contains(item))
+            await ChangeDockAsync(dock.WithIconWidth(item.Id, choice), item.Id);
     }
 
     private async Task AssignFolderAsync(BridgeWidgetDescriptor item)

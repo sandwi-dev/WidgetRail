@@ -671,7 +671,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                     {
                         await ReplyAsync(BridgeMessageTypes.Acknowledged, request.RequestId, new { }, token).ConfigureAwait(false);
                         acknowledged = true;
-                    }, pinnedArtwork, artworkRequest.AllowFileSource).ConfigureAwait(false))
+                    }, pinnedArtwork, artworkRequest.AllowFileSource, artworkRequest.RailSequence).ConfigureAwait(false))
                 {
                     configured = resolution.Value.Configured;
                     workerFingerprint = resolution.Value.WorkerFingerprint;
@@ -1316,6 +1316,8 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         Func<IDisposable> processLeaseFactory)
     {
         if(configured.UserWebApp is not null)return new HostWebAppClient(configured);
+        var idleLease = WidgetResidencyPolicies.Resolve(configured.ResidencyPolicy).Mode == WidgetResidencyMode.UnloadAfterIdle
+            ? new WorkerIdleLease() : null;
         var client = new WidgetProcessClient(new WidgetProcessOptions
         {
             ExecutablePath = configured.WorkerExecutable,
@@ -1359,9 +1361,9 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                     appUpdates: _appUpdates.HandleAsync)
                 : _consentStore is null || _platformBackend is null
                     ? null
-                    : CreateCompanionFactory(configured),
+                    : CreateCompanionFactory(configured, idleLease),
         });
-        return new WidgetProcessBridgeClient(client);
+        return new WidgetProcessBridgeClient(client, idleLease);
     }
 
     private PlatformWidgetPackageNotification TakePackageNotification(string generation)
@@ -1511,7 +1513,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
     }
 
     private Func<WidgetProcessCompanionContext, IWidgetProcessCompanionSession>
-        CreateCompanionFactory(ConfiguredWidget configured)
+        CreateCompanionFactory(ConfiguredWidget configured, WorkerIdleLease? idleLease)
     {
         if (_consentStore is null || _platformBackend is null)
             throw new BridgeProtocolException(
@@ -1532,9 +1534,20 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 _capabilityDiagnosticSink?.Invoke(configured.Id, diagnostic),
             notifications: (command, token) => PublishWidgetNotificationAsync(configured, command, token),
             activity: (value, token) => PublishWidgetActivityAsync(configured, value, token),
+            backgroundWork: idleLease?.OpenRun(),
             webSessionWidgetId: configured.Id,
-            controllerMapping: IsTrustedControllerMapper(configured) && _mapping is not null ? _mapping.ExecuteAsync : null,
+            controllerMapping: IsTrustedControllerMapper(configured) && _mapping is not null ? ExecuteControllerMappingAsync : null,
             marketplace: IsTrustedMarketplace(configured) && _marketplace is not null ? HandleMarketplaceWidgetAsync : null);
+    }
+
+    private async ValueTask<ControllerMappingSnapshot> ExecuteControllerMappingAsync(ControllerMappingCommand command, CancellationToken token)
+    {
+        var snapshot = await _mapping!.ExecuteAsync(command, token).ConfigureAwait(false);
+        // The write has committed. Signal a reread without transferring controller
+        // bindings or making delivery a prerequisite for reporting save success.
+        if (command.Action != "read")
+            _ = SendEventAsync(BridgeMessageTypes.ControllerMappingChanged, new { });
+        return snapshot;
     }
 
     private ValueTask<MarketplaceSnapshot> HandleSettingsMarketplaceAsync(MarketplaceCommand command, CancellationToken token)

@@ -567,7 +567,7 @@ static async Task ArtworkRenders()
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3xWQAAAABJRU5ErkJggg==";
     var fake = new FakeMediaHost
     {
-        Sessions = [Session("one", title: "Covered", current: true) with
+        Sessions = [Session("one", title: "Covered", current: true, playing: true) with
         {
             ArtworkPngBase64 = png,
         }],
@@ -580,6 +580,18 @@ static async Task ArtworkRenders()
     Assert.Equal(ViewNodeKind.Image, artwork.Kind);
     Assert.Equal($"data:image/png;base64,{png}", artwork.ImageSource);
     Assert.Equal("Artwork for Covered", artwork.AccessibilityLabel);
+    await WaitUntil(() => fake.Reports.LastOrDefault()?.Icon?.WideWidth == 182);
+    var tile = fake.Reports.Last().Icon!;
+    Assert.True(tile.WideRoot!.Children.Any(n => n.Text == "Covered"));
+    Assert.True(tile.ProgressTimestamp != null && tile.IsValid());
+    var handle = new WidgetArtworkHandle(tile.ImageNode()!.ArtworkHandle!);
+    Assert.True(await widget.OnResolveArtworkAsync(handle) != null);
+    fake.Publish([Session("one", title: "Next", current: true, playing: true)]);
+    await WaitUntil(() => fake.Reports.LastOrDefault()?.Icon?.WideRoot?.Children.Any(n => n.Text == "Next") == true);
+    Assert.True(await widget.OnResolveArtworkAsync(handle) == null);
+    fake.Publish([Session("one", title: "Next", current: true)]);
+    await WaitUntil(() => fake.Reports.LastOrDefault() == new WidgetActivity());
+    Assert.Equal(1, fake.GetCalls);
     Assert.Equal(0, ViewSnapshotValidator.Validate(snapshot).Count);
     await Background(widget);
 }
@@ -971,7 +983,13 @@ file sealed class FakeMediaHost
     internal int SubscriptionCalls { get; private set; }
     internal int CanceledSubscriptions => Volatile.Read(ref _canceledSubscriptions);
 
+    internal readonly System.Collections.Concurrent.ConcurrentQueue<WidgetActivity> Reports = new();
     internal WidgetHostServices Build() => new WidgetTestHostServicesBuilder()
+        .WithHandler(WidgetActivityCapabilities.Report, (value, _) =>
+        {
+            Reports.Enqueue(value);
+            return ValueTask.FromResult(new WidgetActivityReceipt(true));
+        })
             .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(
                 new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id, WidgetPermissionState.Granted)).ToArray())))
         .WithHandler(WidgetMediaCapabilities.GetSessions, GetAsync)

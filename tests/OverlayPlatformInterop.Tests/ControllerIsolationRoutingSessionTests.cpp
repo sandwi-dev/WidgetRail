@@ -591,6 +591,30 @@ void StuckProducerFaultsOnlyAfterRealQueueAge() {
           "paused callback can retire after the session has failed closed");
 }
 
+void ReadingAgeUsesTheCompletedBarrier() {
+    for (const auto observed : {21u, 22u, 123u}) {
+        FakeSource source; FakeOutput output; FakeGuideSink guide;
+        ControllerIsolationRoutingSession session{source, output, guide, {}, nullptr,
+            []() noexcept -> std::uint64_t { return 122; }};
+        const auto authority = Authority();
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == ControllerIsolationRoutingResult::Waiting &&
+              session.Pump(20) == ControllerIsolationRoutingResult::Applied,
+              "clock fixture enters gameplay");
+        Check(source.Publish(ControllerReaderEventKind::Reading, 101, observed, GamepadState{1}), "publish timed report");
+        const auto result = session.Pump(21);
+        if (observed == 22) {
+            Check(result == ControllerIsolationRoutingResult::Applied && output.reports.back().buttons == 1,
+                  "report published after pump start remains valid at the exact age bound");
+        } else {
+            Check(result == ControllerIsolationRoutingResult::Faulted &&
+                  session.fault() == RoutingFault::StaleQueuedReading &&
+                  std::wstring_view(session.failureStage()) == L"drain-core",
+                  "expired and future reports still fault after the drain clock advances");
+        }
+    }
+}
+
 void ContainedInputPreservesTapAndSustainedAnalogOrder() {
     const auto authority = Authority();
     FakeSource source;
@@ -657,6 +681,7 @@ int main() {
     PendingEnterCanBeRecontainedOnHostLoss();
     ControlTrafficCannotStarveReadingPump();
     StuckProducerFaultsOnlyAfterRealQueueAge();
+    ReadingAgeUsesTheCompletedBarrier();
     ContainedInputPreservesTapAndSustainedAnalogOrder();
     std::cout << "ControllerIsolationRoutingSessionTests passed " << checks
               << " checks.\n";

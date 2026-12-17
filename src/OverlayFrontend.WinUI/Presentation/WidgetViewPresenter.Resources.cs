@@ -39,6 +39,7 @@ internal sealed partial class WidgetViewPresenter
 
     private void Retire(Binding binding)
     {
+        RetireElementAnimation(binding);
         if (binding.Children is Motion.WidgetMotionStage stage)
             foreach (var page in retainedPages.Where(page => ReferenceEquals(page.Mount, stage)).ToArray())
                 EvictCachedPage(page);
@@ -100,23 +101,40 @@ internal sealed partial class WidgetViewPresenter
     }
 
     internal bool IsDockFragment { get; init; }
+    internal Action? DockTextChanged { get; set; }
+
+    // Read WinUI's measured glyph layout. Character counts cannot predict
+    // clipping under different fonts, languages, DPI or accessibility scales.
+    internal bool DockTextFits()
+    {
+        var hasText = false;
+        foreach (var binding in bindings.Values)
+        {
+            if (binding.Element is not TextBlock text || string.IsNullOrWhiteSpace(text.Text)) continue;
+            if (text.IsTextTrimmed) return false;
+            hasText = true;
+        }
+        return hasText;
+    }
     internal ImageSource? DockArtwork { get; set; }
     internal Action<string>? ArtworkReady { get; set; }
 
-    internal ImageSource? BorrowDockArtwork(string uri, WidgetPresentationActivity report)
+    internal ImageSource? BorrowDockArtwork(ViewNode image, WidgetPresentationActivity report)
     {
         if (disposed || frame is null || frame.Authority.WorkerRun != report.WorkerRun ||
             frame.Authority.RuntimeGeneration != report.Authority.RuntimeGeneration ||
             frame.Authority.WidgetInstanceId != report.Authority.WidgetInstanceId ||
             frame.Authority.SessionGeneration != report.Authority.SessionGeneration) return null;
-        return imageDemands.Values.FirstOrDefault(d => d.Identity == uri && d.Completed)?.Native?.LastDecode?.Image;
+        if (image.ArtworkHandle is { } handle)
+            return imageDemands.Values.FirstOrDefault(d => d.Identity == "handle::" + handle && d.Completed)?.Native?.LastDecode?.Image;
+        return imageDemands.Values.FirstOrDefault(d => (d.Identity == image.ImageSource || d.Identity == "public:" + image.ImageSource) && d.Completed)?.Native?.LastDecode?.Image;
     }
 
     private void UpdateImage(Binding binding, WidgetArtworkView image, ViewNode node)
     {
         image.ApplyStyle(ResolveArtworkStyle(binding, node));
-        // A rail never admits a URL, file handle or fetch. Reuse an image
-        // already decoded by this exact run's ordinary presentation.
+        // The shell owns visibility and artwork authority. The passive
+        // fragment only paints the pixels it receives.
         if (IsDockFragment) { image.Source = DockArtwork; return; }
         image.ConfigureFallback(ComputedStyle(node, "image-fallback")?.Text == "label" ? node.AccessibilityLabel : null, appearance.TextScale);
         UpdateArtwork(binding, node, value =>
@@ -125,7 +143,7 @@ internal sealed partial class WidgetViewPresenter
             TraceArtworkReview(node.Id, image.Source is not null, value is not null);
             var firstPixels = image.Source is null && value is not null;
             image.Source = value;
-            if (value is not null && node.ImageSource is { } uri) ArtworkReady?.Invoke(uri);
+            if (value is not null && (node.ImageSource ?? node.ArtworkHandle) is { } key) ArtworkReady?.Invoke(key);
             image.SetUnavailable(value is null);
             if (value is null) { if (artworkReveals.Remove(binding, out var old)) old.Dispose(); return; }
             if (!firstPixels || binding.MotionHost?.ArtworkLayer is not { } layer) return;
@@ -286,7 +304,7 @@ internal sealed partial class WidgetViewPresenter
         foreach (var demand in imageDemands.Values) demand.Native?.RefreshPlayback();
     }
 
-    private static ReadOnlyMemory<byte> DecodeInlineArtwork(string source)
+    internal static ReadOnlyMemory<byte> DecodeInlineArtwork(string source)
     {
         var encoded = source.AsSpan(22);
         if (encoded.Length > ((ProtocolConstants.MaximumEncodedArtworkBytes + 2) / 3) * 4)

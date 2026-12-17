@@ -51,7 +51,7 @@ internal readonly record struct WidgetMotionRecipe(WidgetMotionPose From, Widget
             {
                 Translation = pose.Translation + new Vector3((float)(track.OffsetX + sign * track.ShiftX * viewport.X / 100),
                     (float)(track.OffsetY + sign * track.ShiftY * viewport.Y / 100), 0),
-                Scale = pose.Scale * new Vector3((float)track.Scale, (float)track.Scale, 1),
+                Scale = pose.Scale * new Vector3((float)(track.Scale * (track.ScaleX ?? 1)), (float)(track.Scale * (track.ScaleY ?? 1)), 1),
                 Opacity = pose.Opacity * (float)track.Opacity, Rotation = pose.Rotation + (float)track.Rotation,
                 Insets = pose.Insets + new Vector4((float)(left * viewport.X / 100), 0, (float)(right * viewport.X / 100),
                     (float)(track.ClipBottom * viewport.Y / 100)),

@@ -29,6 +29,9 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
     public event Action<ControllerFrame>? FrameReceived;
     public event Action? ToggleRequested;
     internal event Action? ExclusiveControlActivated;
+    internal event Action<uint>? ControllerSwitchRequested;
+    internal uint ControllerSwitch(uint ticket, ControllerSwitchOperation operation) =>
+        closed ? 0 : session?.ControllerSwitch(ticket, operation) ?? 0;
     internal event Action<bool>? ExclusiveControlPaused;
     internal event Action<nint>? ExternalForegroundObserved;
     // This excludes host-owned auxiliary UI from dismissal only. It never
@@ -262,6 +265,8 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
             ExclusiveControlPaused?.Invoke(controllerRecoveryBlocked);
         }
         if (value.Kind == PlatformEventKind.ExclusiveControlActivated) ExclusiveControlActivated?.Invoke();
+        if (value.Kind == PlatformEventKind.ControllerSwitchRequested)
+            TryEnqueue(() => ControllerSwitchRequested?.Invoke(value.Value));
         if (value.Kind == PlatformEventKind.LegacyGuidePollingChanged) UpdateGuidePolling();
         if (value.Kind is PlatformEventKind.VisibilityChanged or PlatformEventKind.FocusChanged)
             diagnostics.Write($"Native window state event={value.Kind} value={value.Value}");

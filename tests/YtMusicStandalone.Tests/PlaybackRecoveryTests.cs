@@ -6,13 +6,14 @@ internal static class PlaybackRecoveryTests
     internal static async Task Run()
     {
         var backend = new FakeProcess();
-        var player = new FakeProcess();
+        var player = new FakeProcess { Origin = "https://app-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.widgetrail.internal" };
         var failures = new List<MusicFailure>();
         await using var service = new MusicService(AppContext.BaseDirectory, 0,
             (_, _) => backend, _ => Task.FromResult<IMusicProcess>(player), reportFailure: failures.Add);
         var tracks = Enumerable.Range(0, 6).Select(i => new MusicItem($"{i:00000000000}", "song", "Song " + i)).ToArray();
         Check(service.GetTrayOffer(service.State, "play-pause") is null, "No transport before playback");
         await service.PlayAsync(tracks, 0, default);
+        Check(backend.Origin == player.Origin && player.Analysis, "Register the live package origin before first load");
         Check(service.GetTrayOffer(service.State, "previous") is null, "No previous song at the start");
         var nextOffer = service.GetTrayOffer(service.State, "next")!;
         Check(await service.InvokeTrayAsync(nextOffer, default) && service.State.Index == 1, "Tray next selects the offered occurrence");
@@ -119,6 +120,8 @@ internal static class PlaybackRecoveryTests
     {
         public event Action<JsonElement>? Event;
         internal long Generation;
+        internal string? Origin;
+        internal bool Analysis;
         internal int Refreshes;
         internal bool FailRefresh;
         internal string? UnavailableId;
@@ -130,7 +133,17 @@ internal static class PlaybackRecoveryTests
         {
             token.ThrowIfCancellationRequested();
             var value = JsonSerializer.SerializeToElement(args, JsonProcess.Json);
-            if (method == "load") Generation = value.GetProperty("generation").GetInt64();
+            if (method == "ready") return Task.FromResult(JsonSerializer.SerializeToElement(new { origin = Origin }));
+            if (method == "player_origin")
+            {
+                Origin = value.GetProperty("origin").GetString();
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { accepted = true }));
+            }
+            if (method == "load")
+            {
+                Analysis = value.GetProperty("analyze").GetBoolean();
+                Generation = value.GetProperty("generation").GetInt64();
+            }
             if (method is "pause" or "play" && value.ValueKind == JsonValueKind.Object && value.TryGetProperty("expectedGeneration", out var expected))
                 return Task.FromResult(JsonSerializer.SerializeToElement(new { applied = expected.GetInt64() == Generation }));
             if (method == "resolve" && HelperFailed) throw new IOException("Fixture helper unavailable");

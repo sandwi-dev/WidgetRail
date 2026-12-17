@@ -11,7 +11,9 @@ public enum PlatformStatus : uint
 {
     Ok, InvalidArgument, InvalidVersion, NotInitialized, ShutDown, AllocationFailed, ControllerIsolationUnavailable
 }
-public enum PlatformEventKind : uint { None, GuideToggleRequested, LegacyGuidePollingChanged, VisibilityChanged, FocusChanged, ExclusiveControlActivated, ExclusiveControlPaused }
+public enum PlatformEventKind : uint { None, GuideToggleRequested, LegacyGuidePollingChanged, VisibilityChanged, FocusChanged, ExclusiveControlActivated, ExclusiveControlPaused, ControllerSwitchRequested }
+public enum ControllerSwitchOperation : uint { Family, Open, Poll, Accept, Cancel, Progress }
+public enum ControllerSwitchProgress : uint { Unavailable, Switching, Active, AwaitingRelease }
 public enum GuideSource : uint { None, GameInput, LegacyCompatibility, DualSenseHid }
 public enum NavigationDirection : uint { None, Left, Right, Up, Down }
 public enum NavigationPhase : uint { None, Pressed, Repeated }

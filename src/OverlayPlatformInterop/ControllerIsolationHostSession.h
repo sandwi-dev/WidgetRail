@@ -63,6 +63,8 @@ public:
     [[nodiscard]] bool PrepareOverlay(std::wstring& diagnostic) noexcept;
     void CloseOverlay() noexcept;
     [[nodiscard]] bool TakeActivation() noexcept;
+    [[nodiscard]] std::uint32_t TakeSwitchRequest() noexcept;
+    [[nodiscard]] std::uint32_t SwitchController(std::uint32_t ticket, std::uint32_t operation) noexcept;
     [[nodiscard]] bool TakeFailure(bool& cleanupVerified, std::wstring& diagnostic) noexcept;
     void SetSuspended(bool suspended) noexcept;
     [[nodiscard]] bool Poll(ControllerIsolationHostReading&, std::wstring&) noexcept;
@@ -92,6 +94,8 @@ public:
         void* collectionsContext{};
         std::filesystem::path journalPath;
         bool throwAfterApply{};
+        bool (*otherDesktop)() noexcept{};
+        SelectedControllerSource* alternative{};
     };
     explicit ControllerIsolationHostSession(TestDependencies dependencies);
 #endif

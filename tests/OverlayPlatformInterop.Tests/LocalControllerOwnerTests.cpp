@@ -3,6 +3,7 @@
 #include "../../src/OverlayPlatformInterop/GameInputQueryRuntime.h"
 #include "../../src/OverlayPlatformInterop/DualSenseConnectionProbe.h"
 #include "../../src/OverlayPlatformInterop/DualSenseHidReader.h"
+#include "../../src/OverlayPlatformInterop/ControllerDesktopOutput.h"
 #include <atomic>
 #include <fstream>
 #include <iostream>
@@ -16,7 +17,7 @@ namespace widgetrail::isolation {
 // Native discovery is never reached by the injected production owner in this suite.
 std::unique_ptr<SelectedControllerSource> CreateGameInputSelectedControllerReader() noexcept { std::abort(); }
 std::unique_ptr<SelectedControllerSource> CreateDualSenseSelectedControllerReader() noexcept { std::abort(); }
-SelectedControllerDiscoveryStatus DiscoverCurrentPhysicalController(std::uint64_t, SelectedControllerDescriptor&, const ControllerDeviceNodeIdentity*, const SelectedControllerEnrollment*, const ControllerKey*) noexcept { std::abort(); }
+SelectedControllerDiscoveryStatus DiscoverCurrentPhysicalController(std::uint64_t, SelectedControllerDescriptor&, const ControllerDeviceNodeIdentity*, const SelectedControllerEnrollment*, const ControllerKey*, const ControllerSearchExclusion*) noexcept { std::abort(); }
 bool DiscoverSelectedControllerHideTargets(const ControllerDeviceNodeIdentity&, std::set<std::wstring>&) noexcept { std::abort(); }
 }
 namespace {
@@ -165,6 +166,17 @@ void ParserAndRecovery(const std::filesystem::path& root) {
     Check(LoadLocalPolicy(path, loaded, found, diagnostic) && found && loaded.encoded == saved.encoded,
         "production parser round trip");
     const std::string valid = saved.encoded;
+    const auto start = valid.find("generation=");
+    const auto generation = valid.substr(start, valid.find('\n',start) + 1 - start);
+    auto legacy = valid;
+    legacy.erase(start, generation.size());
+    Put(path, legacy);
+    Check(LoadLocalPolicy(path, loaded, found, diagnostic) && found && loaded.generation.empty() &&
+          loaded.encoded == legacy, "old journals remain recoverable on startup");
+    Put(path, valid + generation);
+    Check(!LoadLocalPolicy(path, loaded, found, diagnostic), "duplicate generation rejected");
+    Put(path, legacy + "generation=6100\n");
+    Check(!LoadLocalPolicy(path, loaded, found, diagnostic), "invalid generation rejected");
     for (const auto& bad : {std::string("unknown-schema\n"), valid + "activated=1\n", valid.substr(0, valid.size()-1),
                             std::string(128 * 1024 + 1, 'a'), std::string("WidgetRailControllerIsolationLocal=1\n")}) {
         Put(path, bad); diagnostic.clear();
@@ -693,6 +705,259 @@ void SelectedGuideOnly(const std::filesystem::path& root, bool sony) {
     owner.Stop();
 }
 
+struct FakeDesktop {
+    static inline std::vector<INPUT> events;
+    static bool Send(INPUT* input, UINT count) {
+        events.insert(events.end(), input, input + count);
+        return true;
+    }
+    static bool Down(int) { return false; }
+};
+void DesktopMap() {
+    ControllerButtonMap map;
+    map.left = 1; map.right = 2;
+    map.desktop[12] = 1; map.desktop[13] = 1; map.desktop[14] = 0x143;
+    Check(!map.valid(), "never emit controller and desktop for the same button");
+    map.outputs[12] = map.outputs[13] = map.outputs[14] = 0;
+    Check(map.valid(), "pointer, scroll, click, duplicate and ctrl+c");
+    map.desktop[4] = 2;
+    Check(!map.valid(), "Menu remains reserved");
+    map.desktop[4] = 0;
+    map.desktop[14] = 0xff43;
+    Check(!map.valid(), "invalid modifiers rejected");
+    map.desktop[14] = 0x143;
+    ControllerDesktopOutput<FakeDesktop> output;
+    auto& events = FakeDesktop::events;
+    GamepadState state{};
+    state.buttons = 0x7000;
+    state.leftThumbX = 32767; state.rightThumbY = -32767;
+    auto mapped = map.Apply(state);
+    Check(!mapped.buttons && !mapped.leftThumbX && !mapped.rightThumbY, "mapped inputs consumed");
+    output.Observe(map, state);
+    state.buttons = 0x6000;
+    output.Observe(map, state);
+    Check(events.size() == 5 && events[0].ki.wVk == VK_CONTROL && events[1].ki.wVk == 'C' &&
+        events[2].ki.dwFlags == KEYEVENTF_KEYUP && events[3].ki.wVk == VK_CONTROL &&
+        events[4].mi.dwFlags == MOUSEEVENTF_LEFTDOWN, "chord once, one held drag");
+    for (ULONGLONG t = 1; t <= 101; t += 10) output.Tick(t);
+    Check(events.size() == 16 && events[5].mi.dx > 0 && events[14].mi.dwFlags == MOUSEEVENTF_WHEEL &&
+        static_cast<LONG>(events[14].mi.mouseData) < 0, "continuous motion and down wheel on unchanged reports");
+    output.Release();
+    output.Release();
+    Check(events.size() == 17 && events.back().mi.dwFlags == MOUSEEVENTF_LEFTUP &&
+        !output.Tick(200), "one release on containment, no residual movement");
+    state = {}; state.leftThumbX = 7000;
+    output.Observe(map, state);
+    Check(!output.Tick(201), "ignore stick drift");
+    map.desktop[16] = 2;
+    map.desktop[17] = 0x143;
+    Check(map.valid(), "both trigger routes accepted");
+    events.clear();
+    for (auto depth : {29, 30, 29, 26, 25, 255, 24}) {
+        state.leftTrigger = state.rightTrigger = static_cast<std::uint8_t>(depth);
+        output.Observe(map, state);
+    }
+    Check(events.size() == 6 && events[4].mi.dwFlags == MOUSEEVENTF_RIGHTDOWN &&
+        events[5].mi.dwFlags == MOUSEEVENTF_RIGHTUP, "analog threshold hysteresis, one stroke and one held click");
+    map.desktop[17] = 0;
+    state.leftTrigger = state.rightTrigger = 120;
+    output.Observe(map, state);
+    auto triggers = map.Apply(state);
+    Check(triggers.leftTrigger == 0 && triggers.rightTrigger == 120, "only mapped trigger suppressed");
+    output.Release();
+    Check(events.back().mi.dwFlags == MOUSEEVENTF_RIGHTUP, "release trigger drag on handoff");
+    map.desktop[16] = 0xff;
+    Check(!map.valid(), "invalid trigger binding rejected");
+}
+void SwitchController(const std::filesystem::path& root, bool viewMenu) {
+    Effects effects; Source original, other; Output output;
+    struct Discovery {
+        std::atomic_bool lost{};
+        SelectedControllerDescriptor first, second;
+        static SelectedControllerDiscoveryStatus Read(void* context, SelectedControllerDescriptor& result) noexcept {
+            auto& self = *static_cast<Discovery*>(context);
+            result = self.lost ? self.second : self.first;
+            return SelectedControllerDiscoveryStatus::Ready;
+        }
+    } discovery;
+    auto deps = Dependencies(root / (viewMenu ? L"switch-view" : L"switch-guide") / L"local-session.v1", effects, &original, output);
+    discovery.first = deps.descriptor;
+    auto replacement = deps.descriptor;
+    replacement.enrollment.deviceId[0] = 89;
+    replacement.enrollment.containerId[0] = 53;
+    replacement.enrollment.normalizedPnpPathDigest[0] = 23;
+    replacement.deviceInstanceId.value[0] = L'X';
+    replacement.enrollment.deviceFamily = NativeDualSenseFamily;
+    discovery.second = replacement;
+    deps.alternative = &other;
+    deps.discoveryContext = &discovery;
+    deps.discover = Discovery::Read;
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    Check(owner.Start(true,error), "start controller switch test");
+    owner.SetViewMenuShortcut(viewMenu);
+    discovery.lost = true;
+    Check(original.Publish(ControllerReaderEventKind::Disconnected), "selected reader disconnected");
+    Check(Until([&] {return other.prepared.load() != 0;}) && owner.progress() == LocalControllerProgress::WaitingForController,
+          "only watch a replacement after selected reader loss");
+    auto trigger = [&] {
+        Check(other.Publish(ControllerReaderEventKind::Reading, {}), "replacement neutral");
+        Check(other.Publish(viewMenu ? ControllerReaderEventKind::Reading : ControllerReaderEventKind::GuidePressed,
+            GamepadState{0x30}), "replacement shortcut");
+        Check(other.Publish(ControllerReaderEventKind::Reading, {}), "release shortcut");
+        std::uint32_t ticket{};
+        Check(Until([&] { return (ticket=owner.TakeSwitchRequest()) != 0; }), "switch prompt signaled");
+        return ticket;
+    };
+    const auto first = trigger();
+    Check(!owner.SwitchController(first,3) && owner.SwitchController(first,4) && effects.writes == 1,
+          "unopened request cannot switch and cancel leaves policy intact");
+    const auto second = trigger();
+    Check(first != second && !owner.SwitchController(first,3) && owner.PrepareOverlay(error) &&
+          owner.SwitchController(second,1), "fresh request opens, stale request rejected");
+    Sleep(40);
+    Check(other.Publish(ControllerReaderEventKind::Reading, GamepadState{0x1000}) &&
+          Until([&] { return owner.SwitchController(second,2) == 2; }) && output.Is({}),
+          "only confirmation receives A");
+    { std::scoped_lock lock(original.mutex); original.connected = true; }
+    Check(owner.SwitchController(second,3) && !owner.SwitchController(second,3), "single confirmation");
+    Check(owner.SwitchController(second,5) == 1 && !owner.SwitchController(first,5),
+          "acceptance starts a pending switch scoped to the confirmed ticket");
+    Check(Until([&]{ return owner.progress() == LocalControllerProgress::Contained; }) &&
+          owner.SelectedKey() == replacement.enrollment.normalizedPnpPathDigest &&
+          output.opens == 1 && effects.writes == 3 && other.stopped == 1,
+          "restore original hiding then hide exactly the confirmed controller with same virtual output");
+    Check(owner.SwitchController(second,5) == 2, "only the verified new reader completes the switch");
+    Check(!effects.state.deviceInstanceIds.contains(L"selected-device") &&
+          effects.state.deviceInstanceIds.contains(L"Xelected-device"), "only replacement hidden");
+    // The Xbox is already present before the DualSense disconnects.
+    owner.CloseOverlay();
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::Playing; }), "resume on DualSense");
+    discovery.lost = false;
+    Check(original.Publish(ControllerReaderEventKind::Disconnected), "DualSense disconnected after Xbox returned");
+    Check(Until([&] {return other.prepared.load() == 2;}) &&
+          owner.progress() == LocalControllerProgress::WaitingForController, "watch original pad as replacement");
+    auto back = trigger();
+    Check(owner.PrepareOverlay(error) && owner.SwitchController(back,1) && !owner.SwitchController(second,3),
+          "old DualSense ticket cannot confirm the return to Xbox");
+    Sleep(45);
+    Check(other.Publish(ControllerReaderEventKind::Reading, GamepadState{0x1000}) &&
+          Until([&] { return owner.SwitchController(back,2) == 2; }), "Xbox confirms switch");
+    { std::scoped_lock lock(original.mutex); original.connected = true; }
+    Check(owner.SwitchController(back,3) && !owner.SwitchController(second,5) && Until([&] {
+        return owner.progress() == LocalControllerProgress::Contained &&
+               owner.SelectedKey() == discovery.first.enrollment.normalizedPnpPathDigest;
+    }), "Xbox controller resumes after second switch");
+    Check(owner.SwitchController(back,5) == 2, "round-trip completes against the Xbox ticket only");
+    Check(output.opens == 1 && effects.writes == 5 && other.stopped == 2 &&
+          effects.state.deviceInstanceIds.contains(L"selected-device") &&
+          !effects.state.deviceInstanceIds.contains(L"Xelected-device"), "one virtual pad, only Xbox hidden");
+    owner.Stop();
+    Check(effects.writes == 6, "final policy restored after round trip");
+}
+void BusyStartup(const std::filesystem::path& root) {
+    Effects effects; Source source; Output output;
+    auto deps = Dependencies(root / L"busy" / L"local-session.v1", effects, &source, output);
+    deps.descriptor.enrollment.deviceFamily = NativeDualSenseFamily;
+    deps.descriptor.enrollment.vendorId = 0x054c;
+    deps.descriptor.enrollment.productId = 0x0ce6;
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    Check(owner.Start(true, error, nullptr, nullptr, true), "start visible with a DualSense");
+    // Device and routing threads run while WinUI is still constructing the first page.
+    for (int i = 0; i < 640; ++i) {
+        GamepadState input{};
+        input.leftThumbX = static_cast<std::int16_t>(i % 9 * 256 - 1024);
+        if (i == 96) input.buttons = 0x1000;
+        if (i == 344) input.leftTrigger = 215;
+        if (!source.Publish(ControllerReaderEventKind::Reading, input))
+            Check(false, "UI backlog retired the controller reader");
+        if (i % 8 == 7) Sleep(1);
+    }
+    Check(owner.progress() == LocalControllerProgress::Contained && output.Is({}), "busy start retains controller");
+    bool press{}, release{}, trigger{}, triggerUp{};
+    ControllerIsolationHostReading reading;
+    for (int i = 0; i < 32; ++i) {
+        Check(owner.Poll(reading,error), "poll after busy startup");
+        if (reading.state.buttons == 0x1000) press = true;
+        if (press && reading.state.buttons == 0) release = true;
+        if (release && reading.state.leftTrigger == 215) trigger = true;
+        if (trigger && !reading.state.leftTrigger) triggerUp = true;
+        if (!reading.queuedInput) break;
+    }
+    Check(press && release && trigger && triggerUp && !reading.queuedInput,
+          "short tap and trigger edges survive idle drift and a delayed first frame");
+    // A full queue of real transitions must still fail closed with an actionable reason.
+    for (int i = 0; i < 272; ++i) {
+        GamepadState input{};
+        input.buttons = i % 2 == 0 ? 1 : 2;
+        if (!source.Publish(ControllerReaderEventKind::Reading, input)) break;
+        if (i % 8 == 7) Sleep(1);
+    }
+    Check(Until([&] { return !owner.Poll(reading,error) &&
+          error.find(L"stage=overlay-input-queue") != std::wstring::npos; }) && output.Is({}),
+          "real edge overflow retires the target and identifies the UI queue");
+    owner.Stop();
+}
+void DesktopHandoff(const std::filesystem::path& root, bool sony) {
+    Effects effects; Source source; Output output;
+    auto deps = Dependencies(root / (sony ? L"handoff-ds" : L"handoff-x") / L"local-session.v1", effects, &source, output);
+    if (sony) {
+        deps.descriptor.enrollment.deviceFamily = NativeDualSenseFamily;
+        deps.descriptor.enrollment.vendorId = 0x054c;
+        deps.descriptor.enrollment.productId = 0x0ce6;
+    }
+    static std::atomic_bool away{};
+    static std::atomic_int queries{};
+    away = false; queries = 0;
+    deps.otherDesktop = []() noexcept { ++queries; return away.load(); };
+    ControllerIsolationHostSession owner(deps);
+    std::wstring error;
+    auto press = [&](std::uint16_t bits) {
+        return source.Publish(ControllerReaderEventKind::Reading, GamepadState{bits});
+    };
+    auto sent = [&](std::uint16_t bits) { return Until([&] { return output.Is(GamepadState{bits}); }); };
+    auto wait = [&](LocalControllerProgress mode) { return Until([&] { return owner.progress() == mode; }); };
+    auto seen = [&](std::uint16_t bits) {
+        ControllerIsolationHostReading input;
+        return owner.Poll(input,error) && input.state.buttons == bits;
+    };
+    Check(owner.Start(true, error) && queries == 0, "no desktop checks in normal gameplay");
+    ControllerButtonMap map;
+    map.outputs[13] = 0x80;
+    Check(owner.SetGameplayMap(map) && owner.PrepareOverlay(error), "enter with custom controls");
+    Check(press(0x1000) && Until([&] { return seen(0x1000); }) && output.Is({}), "overlay owns physical button");
+    away = true;
+    Check(wait(LocalControllerProgress::AwaitingNeutral) && output.Is({}) && seen(0),
+          "no held press reaches virtual controller during switch");
+    Check(press(0) && wait(LocalControllerProgress::Playing), "physical release enables pass-through");
+    Check(press(0x2000) && sent(0x2000) && seen(0), "no remap and no overlay delivery while away");
+    Check(press(0) && sent(0) && press(2) && sent(2), "fresh dpad reaches virtual output");
+    away = false;
+    Check(wait(LocalControllerProgress::Contained) && sent(0), "return neutralizes output");
+    Sleep(100);
+    Check(seen(0) && press(0), "held dpad does not resume navigation");
+    Check(Until([&] { return seen(0) && error.find(L"overlay input restored") != std::wstring::npos; }),
+          "return clears stored events and waits for a physical release");
+    Check(press(0x2000) && Until([&] { return seen(0x2000); }) && output.Is({}), "overlay resumes with fresh input");
+    away = true;
+    Check(wait(LocalControllerProgress::AwaitingNeutral), "second switch waits");
+    away = false;
+    Check(wait(LocalControllerProgress::Contained) && press(0), "fast return while held recontains");
+    Check(Until([&] { return seen(0) && error.find(L"overlay input restored") != std::wstring::npos; }),
+          "second return releases cleanly");
+    away = true;
+    Check(wait(LocalControllerProgress::Playing), "switch before overlay close");
+    owner.CloseOverlay();
+    away = false;
+    Check(Until([&] { return seen(0) && error.find(L"overlay input restored") != std::wstring::npos; }) &&
+          wait(LocalControllerProgress::Playing), "overlay close during switch honored after return");
+    Check(press(0x2000) && sent(0x80) && output.opens == 1, "original profile and device retained");
+    const auto count = queries.load();
+    Sleep(80);
+    Check(queries == count, "no background desktop polling after overlay closes");
+    owner.Stop();
+}
 void GameplayMap(const std::filesystem::path& root, bool sony) {
     ControllerButtonMap map;
     // Physical B and X both send RS. RS sends B. Disable Y.
@@ -946,7 +1211,9 @@ int main(int argc, char** argv) {
           } else { ReconnectStress(root, false, cycles); ReconnectStress(root, true, cycles); }
           CompositeEnumeration(root); SelectedGuideOnly(root, false); SelectedGuideOnly(root, true);
           SelectedShortcutEdges(root, false); SelectedShortcutEdges(root, true);
-          GameplayMap(root, false); GameplayMap(root, true);
+          DesktopMap(); GameplayMap(root, false); GameplayMap(root, true);
+          SwitchController(root, false); SwitchController(root, true);
+          BusyStartup(root); DesktopHandoff(root, false); DesktopHandoff(root, true);
           PowerCycle(root); PreferredController(root); ReplacedTargetDuringDisconnect(root); OutputLoss(root); RefuseChangedReconnectJournal(root); ParserAndRecovery(root); SetupCleanup(root); OwnerTransitions(root);
           PendingTransitionsAreSingleFlight(root); DualSenseDiscoveryRequiresLiveInput(); DualSenseLossWaitsForOriginal(root); AutomaticSelectionLifetime(root); VisibleStartupAndHeldDisconnect(root); CompositeGamepadCleanup(root); }
     catch (const std::exception& error) { std::cerr << "FAILED: " << error.what() << "\nRetained: " << root << '\n'; return 1; }

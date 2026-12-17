@@ -34,7 +34,7 @@ public sealed partial class WidgetPresentationSession
         }
         foreach (var pair in _artwork.ToArray())
         {
-            if (pair.Value.PinnedSelection is not null || pair.Value.Authority.WidgetId != widgetId) continue;
+            if (pair.Value.Rail || pair.Value.PinnedSelection is not null || pair.Value.Authority.WidgetId != widgetId) continue;
             try { DemandOrdinaryArtworkLocked(pair.Value.Authority, pair.Value.ArtworkHandle); }
             catch (WidgetPresentationSessionException error)
             {
@@ -42,6 +42,39 @@ public sealed partial class WidgetPresentationSession
                 pair.Value.Completion.TrySetException(error);
             }
         }
+    }
+
+    // A dock handle belongs to a particular worker activity, independently
+    // of the currently selected page. It never extends a page's authority.
+    public Task<WidgetPresentationArtwork> ResolveRailArtworkAsync(WidgetPresentationActivity report,
+        CancellationToken cancellationToken = default, bool allowFileSource = false)
+    {
+        WidgetPresentationAuthority authority;
+        var origin = report.Authority;
+        using (_gate.Enter())
+        {
+            ThrowIfTerminalLocked();
+            if (!_descriptors.TryGetValue(origin.WidgetId, out var descriptor))
+                throw new WidgetPresentationSessionException("stale_artwork_authority", "Unknown rail widget.");
+            authority = new(origin.WidgetId, origin.RuntimeGeneration, descriptor.PresentationGeneration,
+                origin.SessionGeneration, origin.WidgetInstanceId, report.Sequence, "rail.host") { WorkerRun = report.WorkerRun };
+        }
+        return ResolveArtworkCoreAsync(authority, report.Activity.Icon?.ImageNode()?.ArtworkHandle ??
+            throw new ArgumentException("No rail handle.", nameof(report)), cancellationToken,
+            allowFileSource: allowFileSource, rail: true);
+    }
+
+    private void DemandRailArtworkLocked(WidgetPresentationAuthority origin, string handle)
+    {
+        ThrowIfTerminalLocked();
+        if (origin.WorkerRun is null || !_descriptors.TryGetValue(origin.WidgetId, out var descriptor) ||
+            descriptor.IsStopped || descriptor.InstanceId != origin.WidgetInstanceId ||
+            descriptor.RuntimeGeneration != origin.RuntimeGeneration || descriptor.PresentationGeneration != origin.PresentationGeneration ||
+            _sessionGenerations.GetValueOrDefault(origin.WidgetId) != origin.SessionGeneration ||
+            activityRuns.GetValueOrDefault(origin.WidgetId) != origin.WorkerRun ||
+            activitySequences.GetValueOrDefault(origin.WidgetId) != origin.SnapshotSequence ||
+            railHandles.GetValueOrDefault(origin.WidgetId) != handle)
+            throw new WidgetPresentationSessionException("stale_artwork_authority", "Rail artwork retired.");
     }
 
     private void DemandOrdinaryArtworkLocked(WidgetPresentationAuthority origin, string handle)

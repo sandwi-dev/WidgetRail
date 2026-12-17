@@ -45,9 +45,9 @@ ControllerIsolationRoutingSession::ControllerIsolationRoutingSession(
     ControllerIsolationOutput& output,
     ControllerIsolationGuideSink& guideSink,
     RoutingBudgets budgets,
-    ControllerIsolationHostInputSink* hostInputSink) noexcept
+    ControllerIsolationHostInputSink* hostInputSink, DrainClock drainClock) noexcept
     : source_(source), output_(output), guideSink_(guideSink),
-      hostInputSink_(hostInputSink), budgets_(budgets), core_(output, budgets) {}
+      hostInputSink_(hostInputSink), drainClock_(drainClock), budgets_(budgets), core_(output, budgets) {}
 
 ControllerIsolationRoutingSession::~ControllerIsolationRoutingSession() {
     if (authority_.valid()) (void)Stop(authority_);
@@ -63,9 +63,11 @@ ControllerIsolationRoutingSession::PrepareSession(
         return ControllerIsolationRoutingResult::RejectedState;
     if (!authority.valid() || !enrollment.valid())
         return ControllerIsolationRoutingResult::RejectedAuthority;
+    failureStage_ = nullptr;
+    readerFault_ = ControllerReaderFault::None;
     authority_ = authority;
     if (!ingress_.Open(authority, enrollment.enrollmentToken)) {
-        Fail();
+        Fail(L"open-reader");
         return ControllerIsolationRoutingResult::ReaderUnavailable;
     }
     SelectedControllerEnrollment preparedEnrollment;
@@ -73,13 +75,13 @@ ControllerIsolationRoutingSession::PrepareSession(
         enrollment, ingress_, preparedEnrollment);
     if (prepared != SelectedControllerPrepareStatus::Ready ||
         !SameStableControllerIdentity(enrollment, preparedEnrollment)) {
-        Fail();
+        Fail(L"prepare-reader");
         return ControllerIsolationRoutingResult::ReaderUnavailable;
     }
     enrollment_ = preparedEnrollment;
     const auto initial = SampleCurrentFence();
     if (!initial) {
-        Fail();
+        Fail(L"initial-sample");
         return ControllerIsolationRoutingResult::ReaderUnavailable;
     }
     if (!ControllerIsolationNeutralEntry(initial->state)) {
@@ -87,7 +89,7 @@ ControllerIsolationRoutingSession::PrepareSession(
             state_ = ControllerIsolationRoutingState::WaitingForInitialNeutral;
             return ControllerIsolationRoutingResult::Waiting;
         }
-        Fail();
+        Fail(L"initial-neutral");
         return ControllerIsolationRoutingResult::RejectedState;
     }
     return FinishPreparation(*initial, nowMilliseconds);
@@ -96,7 +98,7 @@ ControllerIsolationRoutingSession::PrepareSession(
 ControllerIsolationRoutingResult ControllerIsolationRoutingSession::FinishPreparation(
     const DeviceReading& initial, const std::uint64_t nowMilliseconds) noexcept {
     if (!output_.OpenOwnedTarget()) {
-        Fail();
+        Fail(L"open-output");
         return ControllerIsolationRoutingResult::OutputUnavailable;
     }
     outputOwned_ = true;
@@ -105,12 +107,12 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::FinishPrepar
         const auto device = CoreDeviceIdentity(enrollment_);
         begun = core_.BeginSession(authority_, device, initial, nowMilliseconds);
     } catch (...) {
-        Fail();
+        Fail(L"begin-session");
         return ControllerIsolationRoutingResult::Faulted;
     }
     if (begun != CommandResult::Applied ||
         core_.EnterOverlay(authority_, nowMilliseconds) != CommandResult::Applied) {
-        Fail();
+        Fail(L"enter-initial");
         return ControllerIsolationRoutingResult::Faulted;
     }
     state_ = ControllerIsolationRoutingState::PreparedNeutral;
@@ -168,12 +170,12 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::HoldContaine
     if (result == CommandResult::Applied)
         state_ = ControllerIsolationRoutingState::OverlayInteraction;
     else if (result == CommandResult::Faulted)
-        Fail();
+        Fail(L"hold-contained");
     return Convert(result);
 }
 
 ControllerIsolationRoutingResult ControllerIsolationRoutingSession::Pump(
-    const std::uint64_t nowMilliseconds) noexcept {
+    std::uint64_t nowMilliseconds) noexcept {
     if (state_ == ControllerIsolationRoutingState::WaitingForInitialNeutral)
         return WaitForInitialNeutral(nowMilliseconds);
     if (state_ == ControllerIsolationRoutingState::Disabled)
@@ -216,7 +218,7 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::Pump(
     if (state_ == ControllerIsolationRoutingState::AwaitingPlaying) {
         current = SampleCurrentFence();
         if (!current) {
-            Fail();
+            Fail(L"sample-release");
             return ControllerIsolationRoutingResult::Faulted;
         }
     }
@@ -225,7 +227,7 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::Pump(
         state_ = ControllerIsolationRoutingState::Playing;
         return ControllerIsolationRoutingResult::Applied;
     }
-    if (result == CommandResult::Faulted) Fail();
+    if (result == CommandResult::Faulted) Fail(L"tick");
     return Convert(result);
 }
 
@@ -257,7 +259,7 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::Stop(
 ControllerIsolationRoutingResult ControllerIsolationRoutingSession::WaitForInitialNeutral(
     const std::uint64_t nowMilliseconds) noexcept {
     if (ingress_.fault() != ControllerReaderFault::None) {
-        Fail(); return ControllerIsolationRoutingResult::Faulted;
+        Fail(L"initial-ingress"); return ControllerIsolationRoutingResult::Faulted;
     }
     for (std::size_t count = 0; count < ControllerReaderCapacity; ++count) {
         ControllerReaderEvent event;
@@ -267,19 +269,19 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::WaitForIniti
             if (!producerPendingSinceMilliseconds_) producerPendingSinceMilliseconds_ = nowMilliseconds;
             if (nowMilliseconds - *producerPendingSinceMilliseconds_ <= budgets_.maximumQueuedReadingAgeMilliseconds)
                 return ControllerIsolationRoutingResult::Waiting;
-            Fail(); return ControllerIsolationRoutingResult::Faulted;
+            Fail(L"initial-timeout"); return ControllerIsolationRoutingResult::Faulted;
         }
         producerPendingSinceMilliseconds_.reset();
         if (result != ControllerReaderPopResult::Event || event.authority != authority_ ||
             event.deviceEnrollmentToken != enrollment_.enrollmentToken ||
             event.ingressOrdinal != lastConsumedIngressOrdinal_ + 1 ||
             event.kind == ControllerReaderEventKind::Disconnected) {
-            Fail(); return ControllerIsolationRoutingResult::ReaderUnavailable;
+            Fail(L"initial-event"); return ControllerIsolationRoutingResult::ReaderUnavailable;
         }
         lastConsumedIngressOrdinal_ = event.ingressOrdinal;
     }
     const auto current = SampleCurrentFence();
-    if (!current) { Fail(); return ControllerIsolationRoutingResult::ReaderUnavailable; }
+    if (!current) { Fail(L"initial-fence"); return ControllerIsolationRoutingResult::ReaderUnavailable; }
     if (!ControllerIsolationNeutralEntry(current->state)) return ControllerIsolationRoutingResult::Waiting;
     return FinishPreparation(*current, nowMilliseconds);
 }
@@ -356,19 +358,19 @@ ControllerIsolationRoutingSession::DrainIngressThrough(
     const std::uint64_t barrierIngressOrdinal,
     const std::uint64_t nowMilliseconds) noexcept {
     if (ingress_.fault() != ControllerReaderFault::None) {
-        Fail();
+        Fail(L"ingress");
         return DrainIngressResult::Faulted;
     }
     if (barrierIngressOrdinal < lastConsumedIngressOrdinal_ ||
         barrierIngressOrdinal > ingress_.reservedThroughOrdinal()) {
-        Fail();
+        Fail(L"barrier");
         return DrainIngressResult::Faulted;
     }
     while (lastConsumedIngressOrdinal_ < barrierIngressOrdinal) {
         ControllerReaderEvent event;
         auto popped = ingress_.TryPop(event);
         if (popped == ControllerReaderPopResult::Empty) {
-            Fail();
+            Fail(L"empty-ingress");
             return DrainIngressResult::Faulted;
         }
         if (popped == ControllerReaderPopResult::ProducerPending) {
@@ -377,7 +379,7 @@ ControllerIsolationRoutingSession::DrainIngressThrough(
                 return DrainIngressResult::Waiting;
             }
             if (nowMilliseconds < *producerPendingSinceMilliseconds_) {
-                Fail();
+                Fail(L"clock");
                 return DrainIngressResult::Faulted;
             }
             if (nowMilliseconds - *producerPendingSinceMilliseconds_ <=
@@ -388,18 +390,21 @@ ControllerIsolationRoutingSession::DrainIngressThrough(
             // the deadline from being mistaken for a stuck reservation.
             popped = ingress_.TryPop(event);
             if (popped != ControllerReaderPopResult::Event) {
-                Fail();
+                Fail(L"producer-timeout");
                 return DrainIngressResult::Faulted;
             }
         }
         producerPendingSinceMilliseconds_.reset();
         if (popped == ControllerReaderPopResult::Faulted) {
-            Fail();
+            Fail(L"pop-ingress");
             return DrainIngressResult::Faulted;
         }
-        if (event.ingressOrdinal != lastConsumedIngressOrdinal_ + 1 ||
-            !ProcessIngressEvent(event)) {
-            Fail();
+        if (event.ingressOrdinal != lastConsumedIngressOrdinal_ + 1) {
+            Fail(L"ingress-order");
+            return DrainIngressResult::Faulted;
+        }
+        if (!ProcessIngressEvent(event)) {
+            Fail(failureStage_ ? failureStage_ : L"reader-event");
             return DrainIngressResult::Faulted;
         }
         lastConsumedIngressOrdinal_ = event.ingressOrdinal;
@@ -418,9 +423,11 @@ bool ControllerIsolationRoutingSession::ProcessIngressEvent(
     }
     if (event.kind == ControllerReaderEventKind::GuidePressed ||
         event.kind == ControllerReaderEventKind::GuideReleased) {
-        return guideSink_.PublishGuide(
-            event.kind == ControllerReaderEventKind::GuidePressed,
-            event.sourceTimestampMicroseconds, event.ingressOrdinal);
+        if (guideSink_.PublishGuide(event.kind == ControllerReaderEventKind::GuidePressed,
+                                    event.sourceTimestampMicroseconds, event.ingressOrdinal))
+            return true;
+        failureStage_ = L"guide-queue";
+        return false;
     }
     if (event.kind == ControllerReaderEventKind::Reading &&
         sampledFenceTimestamp_) {
@@ -437,10 +444,13 @@ bool ControllerIsolationRoutingSession::ProcessIngressEvent(
     if (admission != ReadingAdmission::Accepted &&
         admission != ReadingAdmission::Duplicate)
         return false;
-    return !hostInputSink_ ||
-        state_ != ControllerIsolationRoutingState::OverlayInteraction ||
-        admission == ReadingAdmission::Duplicate ||
-        hostInputSink_->PublishInput(event.state, event.ingressOrdinal);
+    if (hostInputSink_ && state_ == ControllerIsolationRoutingState::OverlayInteraction &&
+        admission != ReadingAdmission::Duplicate &&
+        !hostInputSink_->PublishInput(event.state, event.ingressOrdinal)) {
+        failureStage_ = L"overlay-input-queue";
+        return false;
+    }
+    return true;
 }
 
 ControllerIsolationRoutingResult
@@ -459,7 +469,7 @@ ControllerIsolationRoutingSession::BeginTransition(
 
 ControllerIsolationRoutingResult
 ControllerIsolationRoutingSession::ContinueTransition(
-    const std::uint64_t nowMilliseconds) noexcept {
+    std::uint64_t nowMilliseconds) noexcept {
     if (!pendingTransition_)
         return ControllerIsolationRoutingResult::RejectedState;
     const auto pending = *pendingTransition_;
@@ -479,14 +489,14 @@ ControllerIsolationRoutingSession::ContinueTransition(
         if (result == CommandResult::Applied) {
             state_ = ControllerIsolationRoutingState::OverlayInteraction;
         } else {
-            Fail();
+            Fail(L"enter-overlay");
         }
         return Convert(result);
     }
 
     const auto current = SampleCurrentFence();
     if (!current) {
-        Fail();
+        Fail(L"close-sample");
         return ControllerIsolationRoutingResult::Faulted;
     }
     const auto result = core_.CloseOverlay(
@@ -495,15 +505,19 @@ ControllerIsolationRoutingSession::ContinueTransition(
     if (result == CommandResult::Waiting) {
         state_ = ControllerIsolationRoutingState::AwaitingPlaying;
     } else {
-        Fail();
+        Fail(L"close-overlay");
     }
     return Convert(result);
 }
 
 bool ControllerIsolationRoutingSession::DrainCore(
-    const std::uint64_t nowMilliseconds) noexcept {
+    std::uint64_t& nowMilliseconds) noexcept {
+    // The producer may timestamp a new report after Pump starts but before
+    // it captures the ingress barrier. Check age against the clock after
+    // collection, never against a producer-provided timestamp.
+    if (drainClock_ && core_.queuedReadings() != 0) nowMilliseconds = drainClock_();
     if (core_.Drain(nowMilliseconds) != CommandResult::Faulted) return true;
-    Fail();
+    Fail(L"drain-core");
     return false;
 }
 
@@ -512,7 +526,7 @@ bool ControllerIsolationRoutingSession::DrainFeedback() noexcept {
     if (!output_.TakeLatestFeedback(feedback)) return true;
     if (!source_.SupportsRumble()) return true;
     if (source_.ApplyRumble(feedback)) return true;
-    Fail();
+    Fail(L"feedback");
     return false;
 }
 
@@ -535,7 +549,9 @@ SelectedDeviceIdentity ControllerIsolationRoutingSession::CoreDeviceIdentity(
     return device;
 }
 
-void ControllerIsolationRoutingSession::Fail() noexcept {
+void ControllerIsolationRoutingSession::Fail(const wchar_t* stage) noexcept {
+    failureStage_ = stage;
+    readerFault_ = ingress_.fault();
     if (authority_.valid() && core_.mode() != RoutingMode::Disabled) {
         (void)core_.StopSession(authority_);
     } else if (outputOwned_) {

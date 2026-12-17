@@ -18,7 +18,10 @@ internal sealed partial class OverlayShellPage
         }
         if (!browsers.PermissionTargets(widget.Id).Contains(pages[index])) return;
         await pages[index].ShowSettingsFromHostAsync((_, title, message, choices, token, focusFirstChoice, preference) =>
-            ShowHostChoiceAsync(title, message, choices, token, configure: dialog => ConfigureBrowserChoice(dialog, focusFirstChoice, preference)));
+            preference is not null
+                ? ShowHostPreferenceAsync(title, message, choices, token, currentChoiceId: preference.CurrentChoiceId,
+                    closeLabel: preference.CloseLabel, pages: preference.Pages)
+                : ShowHostChoiceAsync(title, message, choices, token, configure: dialog => dialog.FocusFirstOptionOnOpen = focusFirstChoice));
     }
     private void RefreshWebappStatus()
     {
@@ -31,21 +34,17 @@ internal sealed partial class OverlayShellPage
 
     private Task<string?> ShowBrowserChoiceAsync(Browser.BrowserSurface browser, string title, string message,
         IReadOnlyList<HostDialogChoice> choices, CancellationToken token, bool focusFirstChoice = false, HostChoicePreference? preference = null) =>
-        ShowBrowserChoiceCoreAsync(browser, title, message, choices, token, dialog => ConfigureBrowserChoice(dialog, focusFirstChoice, preference),
-            directDecisionButtons: !focusFirstChoice && preference is null && choices.Count==1);
-
-    private static void ConfigureBrowserChoice(HostChoiceDialog dialog, bool focusFirstChoice, HostChoicePreference? preference)
-    {
-        if (preference is not null) dialog.ConfigurePreferenceList(preference.CurrentChoiceId, preference.CloseLabel);
-        else dialog.FocusFirstOptionOnOpen = focusFirstChoice;
-    }
+        ShowBrowserChoiceCoreAsync(browser, title, message, choices, token, dialog => dialog.FocusFirstOptionOnOpen = focusFirstChoice,
+            directDecisionButtons: !focusFirstChoice && preference is null && choices.Count==1, preference: preference);
 
     private Task<string?> ShowBrowserChoiceCoreAsync(Browser.BrowserSurface browser, string title, string message,
-        IReadOnlyList<HostDialogChoice> choices, CancellationToken token, Action<HostChoiceDialog>? configure, bool directDecisionButtons = false)
+        IReadOnlyList<HostDialogChoice> choices, CancellationToken token, Action<HostChoiceDialog>? configure, bool directDecisionButtons = false, HostChoicePreference? preference = null)
     {
         if (!browser.CanCompleteSiteDecision || retired || !visible) return Task.FromResult<string?>(null);
         var pin = pinned is { } current && ReferenceEquals(browser.XamlRoot, current.Window.AutomationRoot.XamlRoot) ? current : null;
         if (pin is null && !ReferenceEquals(browser.XamlRoot, XamlRoot)) return Task.FromResult<string?>(null);
+        if (preference is not null)
+            return ShowHostPreferenceAsync(title, message, choices, token, pin, preference.CurrentChoiceId, preference.CloseLabel, preference.Pages);
         return ShowHostChoiceAsync(title, message, choices, token, pinnedOwner: pin, configure: configure, directDecisionButtons: directDecisionButtons);
     }
 }

@@ -81,6 +81,10 @@ public sealed partial class SettingsWidget : Widget
     private Task _settingsStatusTask = Task.CompletedTask;
     private Task _initializationTask = Task.CompletedTask;
     private bool _initializing;
+    private bool _localPreferencesReady;
+    private bool LocalPageReadyLocked => _localPreferencesReady && _page is
+        SettingsPage.Appearance or SettingsPage.Accessibility or SettingsPage.AccessibilityVisual or
+        SettingsPage.ThemePicker or SettingsPage.ThemeVersion or SettingsPage.ThemeRemoval;
     internal Task InitializationTask => _initializationTask;
     private bool _settingsValid = true;
     private bool _busy;
@@ -190,7 +194,7 @@ public sealed partial class SettingsWidget : Widget
             display = _display;
             settings = _settings;
             themes = _themes;
-            loading = _initializing;
+            loading = _initializing && !LocalPageReadyLocked;
             page = _page;
             busy = _busy || loading;
             error = _error;
@@ -276,14 +280,21 @@ public sealed partial class SettingsWidget : Widget
     protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
     {
         Interlocked.Increment(ref _activationLoadCount);
-        lock (_stateLock) { _initializing = true; _busy = true; StatusMessage = "Loading settings…"; }
+        lock (_stateLock)
+        {
+            _initializing = true;
+            _localPreferencesReady = false;
+            _display = OverlayDisplayContext.Unavailable;
+            _busy = true;
+            StatusMessage = "Loading settings…";
+        }
         _initializationTask = Task.Run(async () =>
         {
             try
             {
                 // Display lookup uses its own request and has no dependency on the
                 // profile or catalog. Join both operations before ending activation.
-                await Task.WhenAll(ReadDisplayAsync(activeLifetime), ReloadAsync(activeLifetime)).ConfigureAwait(false);
+                await Task.WhenAll(ReadDisplayAsync(activeLifetime), ReloadAsync(activeLifetime, activation: true)).ConfigureAwait(false);
                 EnsureSettingsStatusPolling();
             }
             catch (OperationCanceledException) when (activeLifetime.IsCancellationRequested) { }
@@ -293,7 +304,11 @@ public sealed partial class SettingsWidget : Widget
             }
             finally
             {
-                lock (_stateLock) { _initializing = false; _busy = false; }
+                lock (_stateLock)
+                {
+                    _initializing = false;
+                    if (!_localPreferencesReady) _busy = false;
+                }
                 PublishSettingsChanged();
             }
         }, CancellationToken.None);
@@ -449,14 +464,21 @@ public sealed partial class SettingsWidget : Widget
         bool initializing;
         lock (_stateLock)
         {
-            initializing = _initializing;
+            // Only locally backed edits may run while package and diagnostics
+            // projections are pending. Never queue one behind a catalog scan.
+            var localEdit = _initializing && LocalPageReadyLocked && (
+                SettingsPreferencePolicy.TryCreate(action.ActionId, out var localPreference) &&
+                    localPreference.Kind != SettingsPreferenceKind.RestoreCaptureConfirmations ||
+                TryThemeIndex(action.ActionId, out _) || action.ActionId is "theme.select" or
+                    "theme.remove.request" or "theme.remove.confirm" or "theme.remove.cancel");
+            initializing = _initializing && !localEdit;
             if (initializing && action.ActionId == "open.app-updates" && _page == SettingsPage.About)
                 _page = SettingsPage.AppUpdates;
             else if (initializing && SettingsNavigationPolicy.TryResolve(action.ActionId, _page, SettingsPage.Permissions, out var target))
                 _page = target;
         }
         // Home navigation needs no provider data and must not queue behind the
-        // initialization operation gate. Settings writes remain unavailable.
+        // initialization operation gate. Mutations on unready pages stay blocked.
         if (initializing) { PublishSettingsChanged(); return; }
         // ReloadAsync owns the same operation gate used by normal actions. Keep
         // refresh outside that critical section so controller refresh cannot
@@ -640,9 +662,10 @@ public sealed partial class SettingsWidget : Widget
 
     private async Task ReloadAsync(
         CancellationToken cancellationToken,
-        string successStatus = "Ready")
+        string successStatus = "Ready", bool activation = false)
     {
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var ownsGate = true;
         try
         {
             SetOperation("Loading settings…", busy: true, error: false);
@@ -681,6 +704,27 @@ public sealed partial class SettingsWidget : Widget
                 string.Equals(entry.Descriptor.Version.ToString(), settings.Appearance.ThemeVersion, StringComparison.Ordinal));
             if (!selectedInstalled)
                 warning ??= "Selected theme is unavailable; choose an installed theme";
+            long preferenceGeneration = 0;
+            if (activation)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                lock (_stateLock)
+                {
+                    _settings = settings;
+                    _settingsValid = settingsValid;
+                    _themes = themes;
+                    _localPreferencesReady = true;
+                    _busy = false;
+                    _error = warning is not null;
+                    StatusMessage = warning ?? "Ready";
+                    preferenceGeneration = _toastGeneration;
+                }
+                // During activation the other pages are still gated by
+                // _initializing. These reads publish only their own projections.
+                _operationGate.Release();
+                ownsGate = false;
+                PublishSettingsChanged();
+            }
             // Both sections describe the same catalog revision. Validate its
             // package files once per reload, rather than hashing every installed
             // version again for the permissions projection.
@@ -706,22 +750,35 @@ public sealed partial class SettingsWidget : Widget
                 warning ??= $"Runtime diagnostics unavailable ({exception.Code})";
             }
             var startupStatus = _startup.Read();
+            if (!ownsGate)
+            {
+                await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                ownsGate = true;
+            }
             lock (_stateLock)
             {
                 _startupStatus = startupStatus;
-                _settings = settings;
-                _settingsValid = settingsValid;
-                _themes = themes;
                 _diagnostics = diagnostics;
-                _busy = false;
-                _error = warning is not null;
-                StatusMessage = warning ?? successStatus;
+                // A local edit can have committed since the inventory started.
+                // Never republish the older settings, themes or save feedback.
+                if (!activation)
+                {
+                    _settings = settings;
+                    _settingsValid = settingsValid;
+                    _themes = themes;
+                    _busy = false;
+                }
+                if (!activation || _toastGeneration == preferenceGeneration)
+                {
+                    _error = warning is not null;
+                    StatusMessage = warning ?? successStatus;
+                }
             }
-            PublishSettingsChanged();
+            if (!activation) PublishSettingsChanged();
         }
         finally
         {
-            _operationGate.Release();
+            if (ownsGate) _operationGate.Release();
         }
     }
 

@@ -7,6 +7,23 @@ using WidgetRail.FirstPartyWidgets.CaptureLibrary;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
+if (args is ["--selection-fixture", var outputRoot, var fixturePng])
+{
+    var root = Path.GetFullPath(outputRoot);
+    if (Directory.Exists(root)) throw new IOException("Choose a new directory for the isolated selection fixture.");
+    var folder = Directory.CreateDirectory(Path.Combine(root, "screens")).FullName;
+    using var store = new CaptureLibraryStore(Path.Combine(root, "profile", "capture-library-v2"), Path.Combine(root, "owned"),
+        WindowsCaptureImageCodec.CreateContextAsync, WindowsCaptureImageCodec.CreateThumbnailAsync, WindowsCaptureImageCodec.InspectAsync);
+    var identity = new BrokerWidgetIdentity("widgetrail.tests.selection", "widgetrail.tests", "selection");
+    var source = await store.AddSourceAsync(folder, "Selection fixture", identity, default);
+    for (int i = 0; i < 36; i++)
+    {
+        var name = $"Screenshot {i + 1:D2}.png";
+        File.Copy(fixturePng, Path.Combine(folder, name));
+        await store.LinkAsync(new(source.Id, name), identity, default);
+    }
+    return 0;
+}
 if(args is ["--linked-recycle-native",var recycleEvidence])
 {
     await LinkedRecycleTests.NativeRecycle(recycleEvidence);

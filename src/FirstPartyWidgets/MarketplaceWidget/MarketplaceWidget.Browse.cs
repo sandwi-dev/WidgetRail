@@ -22,7 +22,7 @@ public sealed partial class MarketplaceWidget
     [
         "widgetrail.firstparty.audio-mixer", "widgetrail.firstparty.performance-monitor", "widgetrail.samples.display-profiles",
         "widgetrail.firstparty.media-sessions", "widgetrail.firstparty.network-controls", "widgetrail.firstparty.games-apps",
-        "widgetrail.firstparty.power",
+        "widgetrail.firstparty.power", "widgetrail.firstparty.controller-mapper", "widgetrail.samples.browser",
     ];
 
     private static WidgetElement CuratedHome(MarketplaceItem[] items, out string? first)

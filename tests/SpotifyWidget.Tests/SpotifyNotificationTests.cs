@@ -44,10 +44,24 @@ internal static class SpotifyNotificationTests
             await Until(() => widget.ViewState == SpotifyWidgetViewState.Ready);
             await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
             var reads = harness.PlaybackCalls;
-            var next = harness.Playback with { Item = harness.Playback.Item! with { Uri = "spotify:track:background", Title = "Background track" } };
+            var next = harness.Playback with { Item = harness.Playback.Item! with { Uri = "spotify:track:background", Title = "Background track", Subtitle = "Artist", ArtworkUrl = "https://example.org/background.png" } };
             harness.PublishTransport(new(next));
             await Until(() => { lock(commands) return commands.Any(c => c.Notification?.Title == "Background track" && !c.UpdateOnly); });
+            await Until(() => { lock (activity) return activity.Any(a => a.Icon is { } icon &&
+                icon.IsValid() && icon.ProgressTimestamp == null &&
+                icon.Root.Children.SelectMany(n => n.Children).Count(n => n.Graph != null) == 2 &&
+                icon.WideRoot?.Children.SelectMany(n => n.Children).Count(n => n.Graph != null) == 2 &&
+                icon.ToolTip == "Background track — Artist" && icon.AccessibleName == "Background track by Artist" &&
+                icon.WideWidth == 172 && icon.WideRoot?.Children.Any(n => n.Text == "Background track") == true &&
+                icon.Root.Children.Prepend(icon.Root).Any(n => n.ImageIsPublicMedia && n.ImageSource == "https://example.org/background.png")); });
             Check(harness.PlaybackCalls == reads);
+            if (Environment.GetEnvironmentVariable("WRAIL_MUSIC_ICON_OUTPUT") is { Length: > 0 } output)
+            {
+                RailIcon cover;
+                lock (activity) cover = activity.First(a => a.Icon?.ToolTip == "Background track — Artist").Icon!;
+                var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss");
+                WidgetRail.Tests.RendererFixtureExporter.Write(output, cover.ToSnapshot(), theme);
+            }
             harness.PublishTransport(new(next with { IsPlaying = false }));
             await Until(() => { lock(activity) return activity.Count > 0 && activity[^1] == new WidgetActivity(); });
             await WidgetTestHost.DestroyAsync(widget);

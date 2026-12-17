@@ -16,6 +16,19 @@ public sealed record RailPreferences
     public bool CenterSelection { get; init; } = true;
     public bool LiveIcons { get; init; } = true;
     public string[] StaticIcons { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? IconWidths { get; init; }
+    public string IconWidth(string id) => IconWidths?.GetValueOrDefault(id) ?? "Automatic";
+
+    public RailPreferences WithIconWidth(string id, string width)
+    {
+        var widths = new Dictionary<string, string>(IconWidths ?? [], StringComparer.Ordinal);
+        if (width == "Automatic") widths.Remove(id);
+        else widths[id] = width;
+        var next = this with { IconWidths = widths.Count > 0 ? widths : null };
+        next.Validate();
+        return next;
+    }
     public string[] Dividers { get; init; } = [];
     public RailFolder[] Folders { get; init; } = [];
 
@@ -42,6 +55,7 @@ public sealed record RailPreferences
             ids.Distinct(StringComparer.Ordinal).Count() == ids.Length;
         if (Style is not ("Floating" or "Solid" or "Minimal") || Size is < 28 or > 48 ||
             Gap is < 6 or > 24 || Magnification is < 0 or > 50 || !Items(StaticIcons) || !Items(Dividers) ||
+            IconWidths != null && (!Items(IconWidths.Keys.ToArray()) || IconWidths.Values.Any(v => v is not ("Wide" or "Compact"))) ||
             Folders is not { Length: <= 32 } || Folders.Any(f => f is null || f.Name is not { Length: > 0 and <= 32 } ||
                 f.Name.Trim() != f.Name || f.Name.Any(char.IsControl) || f.Members is not { Length: > 0 } || !Items(f.Members)) ||
             Folders.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Folders.Length ||

@@ -61,6 +61,7 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
         _transport.Start();
     }
 
+    public event EventHandler? ControllerMappingChanged;
     public event EventHandler<WidgetPresentationChangedEventArgs>? PresentationChanged;
     public event EventHandler<WidgetPresentationInvalidatedEventArgs>? Invalidated;
     public event EventHandler<WidgetPresentationArtworkEventArgs>? ArtworkResolved;
@@ -450,7 +451,7 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
 
     private async Task<WidgetPresentationArtwork> ResolveArtworkCoreAsync(
         WidgetPresentationAuthority authority, string artworkHandle, CancellationToken cancellationToken,
-        WidgetPinnedSelection? selection = null, WidgetPinnedProjection? projection = null, bool allowFileSource = false)
+        WidgetPinnedSelection? selection = null, WidgetPinnedProjection? projection = null, bool allowFileSource = false, bool rail = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(artworkHandle);
         cancellationToken.ThrowIfCancellationRequested();
@@ -461,7 +462,8 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
         using (_gate.Enter())
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (selection is not null && projection is not null) DemandPinnedArtworkLocked(selection, projection, artworkHandle);
+            if (rail) DemandRailArtworkLocked(authority, artworkHandle);
+            else if (selection is not null && projection is not null) DemandPinnedArtworkLocked(selection, projection, artworkHandle);
             else
             {
                 DemandOrdinaryArtworkLocked(authority, artworkHandle);
@@ -471,7 +473,7 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
                     "artwork_saturated", "The presentation artwork request queue is full.");
             demandLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
             demandLifetime.CancelAfter(_options.ArtworkTimeout);
-            _artwork.Add(demandId, new(authority, artworkHandle, demandLifetime.Token, completion, selection, projection, allowFileSource));
+            _artwork.Add(demandId, new(authority, artworkHandle, demandLifetime.Token, completion, selection, projection, allowFileSource, rail));
         }
         var demandToken = demandLifetime.Token;
         var cancellationRegistration = demandToken.Register(() =>
@@ -490,7 +492,7 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
             var admission = projection is null ? RequestAsync(
                 BridgeMessageTypes.ResolveArtwork,
                 new BridgeArtworkRequest(authority.WidgetId, artworkHandle,
-                    authority.RuntimeGeneration, authority.PresentationGeneration, demandId, allowFileSource),
+                    authority.RuntimeGeneration, authority.PresentationGeneration, demandId, allowFileSource, rail ? authority.SnapshotSequence : null),
                 BridgeMessageTypes.Acknowledged, demandToken) : RequestAsync(
                 BridgeMessageTypes.ResolvePinnedArtwork,
                 new BridgePinnedArtworkRequest(1, authority.WidgetId, authority.WidgetInstanceId,
@@ -630,6 +632,11 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
             break;
         case BridgeMessageTypes.CatalogChanged:
             HandleRevisionChanged(envelope.Payload, catalog: true);
+            break;
+        case BridgeMessageTypes.ControllerMappingChanged:
+            if (envelope.Payload.ValueKind != System.Text.Json.JsonValueKind.Object || envelope.Payload.EnumerateObject().Any())
+                throw new BridgeProtocolException("Invalid controller mapping change.");
+            ControllerMappingChanged?.Invoke(this, EventArgs.Empty);
             break;
         case BridgeMessageTypes.WidgetActivityRetired:
             HandleWidgetActivityRetired(envelope.Payload);
@@ -1044,7 +1051,8 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
         }
         try
         {
-            if (pending.PinnedSelection is { } selection && pending.PinnedProjection is { } projection)
+            if (pending.Rail) DemandRailArtworkLocked(pending.Authority, pending.ArtworkHandle);
+            else if (pending.PinnedSelection is { } selection && pending.PinnedProjection is { } projection)
                 DemandPinnedArtworkLocked(selection, projection, pending.ArtworkHandle);
             else DemandOrdinaryArtworkLocked(pending.Authority, pending.ArtworkHandle);
         }
@@ -1308,6 +1316,7 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
 
     private bool RetireStateLocked(string widgetId)
     {
+        RetireRailHandleLocked(widgetId);
         _workerRuns.Remove(widgetId);
         RetireIndexedRangesLocked(widgetId);
         RetireMediaDocumentLocked(widgetId);

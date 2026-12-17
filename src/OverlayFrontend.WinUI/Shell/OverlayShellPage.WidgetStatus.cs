@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using WidgetRail.WidgetBridge;
 using WidgetRail.WidgetPresentationSession;
 namespace WidgetRail.OverlayFrontend.WinUI.Shell;
@@ -13,6 +12,24 @@ internal sealed partial class OverlayShellPage
     private readonly HashSet<WidgetCatalogItemContent> statusTiles = [];
     private Dictionary<string, int> pendingByWidget = new(StringComparer.Ordinal);
     private bool statusRefreshQueued;
+    private readonly Dictionary<string, (string Title, string Detail)> hostDockDetails = new(StringComparer.Ordinal);
+
+    internal void ShowControllerProfile(string? name, string? application)
+    {
+        const string id = "controller-mapper";
+        if (name == null)
+        {
+            if (!hostDockDetails.Remove(id)) return;
+            dockMeasures.Remove(id);
+        }
+        else
+        {
+            var details = (name, application ?? "All apps");
+            if (hostDockDetails.GetValueOrDefault(id) == details) return;
+            hostDockDetails[id] = details;
+        }
+        QueueWidgetStatusRefresh();
+    }
     private readonly HashSet<string> failedStatusWidgets = new(StringComparer.Ordinal);
     private void ObserveWidgetStatusState(WidgetPresentationState state)
     {
@@ -23,6 +40,7 @@ internal sealed partial class OverlayShellPage
     private void ReceiveWidgetActivity(object? sender, WidgetActivityEventArgs args) => DispatcherQueue.TryEnqueue(() =>
     {
         if (retired || owner?.Session.IsHostEffectAuthorityCurrent(args.Activity.Authority) != true) return;
+        InvalidateDockMeasure(args.Activity);
         if (args.Activity.Activity == new WidgetRail.WidgetProtocol.WidgetActivity()) reportedActivities.Remove(args.Activity.Authority.WidgetId);
         else reportedActivities[args.Activity.Authority.WidgetId] = args.Activity;
         QueueWidgetStatusRefresh();
@@ -45,14 +63,6 @@ internal sealed partial class OverlayShellPage
                 browserOwner?.NeedsAttention(widget.Id) == true || mediaOwner?.GetFailure(widget.Id) is not null),
             Recording: !widget.IsStopped && (activity?.Recording == true || browserOwner?.Capturing(widget.Id) == true || nativeCaptureActivityWidget==widget.Id || ReplayFill(widget.Id).HasValue));
     }
-    private static string? IconImage(WidgetRail.WidgetProtocol.ViewNode node)
-    {
-        if (node.ImageSource is not null) return node.ImageSource;
-        foreach (var child in node.Children)
-            if (IconImage(child) is { } uri) return uri;
-        return null;
-    }
-
     private void QueueWidgetStatusRefresh()
     {
         if (retired || statusRefreshQueued) return;
@@ -60,17 +70,25 @@ internal sealed partial class OverlayShellPage
         if (!DispatcherQueue.TryEnqueue(() =>
         {
             statusRefreshQueued = false;
-            if (retired) return;
+            // Logical hide retires input immediately. Leave the outgoing
+            // pixels intact until the window is actually hidden.
+            if (retired || retainingExitPresentation) return;
             foreach (var entry in reportedActivities.ToArray())
-                if (owner?.Session.IsHostEffectAuthorityCurrent(entry.Value.Authority) != true) reportedActivities.Remove(entry.Key);
+                if (owner?.Session.IsHostEffectAuthorityCurrent(entry.Value.Authority) != true)
+                {
+                    reportedActivities.Remove(entry.Key);
+                    dockMeasures.Remove(entry.Key);
+                }
             pendingByWidget = browserOwner?.Notifications.Entries.GroupBy(entry => entry.Widget, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
             var palette = ShellChromePalette.Resolve(ShellPalette, Appearance);
+            dockContrast = palette.HighContrast;
+            RefreshSlotLayout();
             var peak = ProductionShellGeometry.Lens(0, RailIconSize, railGeometry.TileSize + dock.Gap, dock.Magnification);
             var motion = DockMotion;
             foreach (var tile in statusTiles)
             {
-                tile.SetDockQuality(peak, motion);
+                tile.SetDockQuality(peak, motion, dockLayout?.Gap ?? dock.Gap);
                 if (tile.Descriptor is not { } descriptor) continue;
                 tile.SetRailPalette(palette, dock.Dividers.Contains(descriptor.Id));
                 var status = StatusFor(descriptor);
@@ -90,20 +108,33 @@ internal sealed partial class OverlayShellPage
                 tile.SetReplayRing(ready);
                 var activity = decorate && ready is null
                     ? reportedActivities.GetValueOrDefault(descriptor.Id) : null;
-                ImageSource? artwork = null;
-                if (activity?.Activity.Icon is { } content && IconImage(content.Root) is { } uri)
-                {
-                    artwork = retainedSurfaces.GetValueOrDefault(descriptor.Id)?.Presenter.BorrowDockArtwork(uri, activity);
-                    if (artwork is null) activity = null;
-                }
-                var live = tile.SetLiveIcon(activity, artwork, Appearance, systemUi.AnimationsEnabled);
-                var description = status.Describe(folder == null ? descriptor.Name : folder.Name + " group");
-                if (live) description += ". " + activity!.Activity.Icon!.AccessibleName;
+                var image = activity?.Activity.Icon?.ImageNode();
+                var borrowed = image != null && activity != null
+                    ? retainedSurfaces.GetValueOrDefault(descriptor.Id)?.Presenter.BorrowDockArtwork(image, activity) : null;
+                tile.AnimationBrowser = browserOwner;
+                var live = tile.PresentDockIcon(activity, borrowed, Appearance, systemUi.AnimationsEnabled,
+                    QueueWidgetStatusRefresh, owner?.Session);
+                var name = folder == null ? descriptor.Name : folder.Name + " group";
+                var description = status.Describe(name);
+                var icon = live ? activity?.Activity.Icon : null;
+                if (icon != null) description += ". " + icon.AccessibleName;
+                var buffered = ready != null ? (int?)owner?.Session.ReplayStatus?.BufferedDurationSeconds : null;
+                var detail = decorate ? hostDockDetails.GetValueOrDefault(descriptor.Id) : default;
+                tile.SetWideCaption(ready, buffered, palette, status, live, detail.Title, detail.Detail);
+                if (detail.Title != null) description += $". {detail.Title}, {detail.Detail}";
+                if (ready != null && buffered.HasValue) description += $". {buffered}s ready";
                 tile.SetStatus(status, palette);
-                if (Tray.ContainerFromItem(descriptor) is Control target && AutomationProperties.GetName(target) != description)
+                if (Tray.ContainerFromItem(descriptor) is Control target)
                 {
-                    AutomationProperties.SetName(target, description);
-                    Presentation.NativePopupTheme.SetToolTip(target, description);
+                    if (AutomationProperties.GetName(target) != description)
+                        AutomationProperties.SetName(target, description);
+                    // Width and trim state can change without an automation name change.
+                    var hint = icon?.ToolTip ?? icon?.AccessibleName;
+                    if (detail.Title != null) hint = $"{detail.Title} · {detail.Detail}";
+                    if (buffered.HasValue) hint = $"Recording · {buffered}s ready";
+                    var tooltip = hint == null ? status.Describe(name) :
+                        tile.ShowsCompleteDetails ? name : $"{name} · {hint}";
+                    Presentation.NativePopupTheme.SetToolTip(target, tooltip);
                 }
             }
             UpdateDockLens();

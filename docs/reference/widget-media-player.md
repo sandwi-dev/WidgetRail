@@ -73,10 +73,15 @@ width around the selected media for adjacent stills (protocol 142). Give the
 player a bounded height for a predictable preview area. The first item aligns
 left, interior items center, and the last aligns right. A single item uses the
 ordinary centered player. The thumbnail strip owns keyboard and controller
-navigation. Clicking a neighboring still selects its thumbnail. Use
-`.FocusDown("target-id")` to send Down from a focused thumbnail to a host
-focus target in the same widget scope. Preview transport and fullscreen
-navigation continue to use their own controls.
+navigation. Clicking a neighboring still selects its thumbnail.
+
+Use `.FocusLeft("previous")` and `.FocusRight("actions")` to leave the strip at
+its first and last thumbnails. Within the strip, Left and Right still select
+adjacent items. Use `.FocusDown("below")` for a control below the gallery and
+`.FocusUp("back")` for the control above it when the player has no internal
+Up action. Each ID must be a focus target in the same widget scope. Set the
+neighboring button’s return direction to the gallery ID to restore the selected
+thumbnail. Preview transport and fullscreen keep their own controls.
 
 WidgetRail keeps focus previews, inline clips, animations, capture reviews, modal native players, and media galleries out of Windows Media Sessions. This applies to manual playback, autoplay, and fullscreen. Preview controls operate inside the widget. Standalone native players and dedicated embedded media viewports can participate in Windows media controls. An embedded gallery video uses a separate private WebView2 environment, created on first use, because WebView2 applies hardware media-key integration to the whole browser process.
 

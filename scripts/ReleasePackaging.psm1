@@ -101,7 +101,7 @@ function Test-ReleaseInventory {
     }
     if ($manifest.packaging -cne 'winui-unpackaged') { throw 'Release is not an unpackaged WinUI payload.' }
     foreach ($file in @('OverlayFrontend.WinUI.exe', 'OverlayFrontend.WinUI.dll', 'OverlayFrontend.WinUI.runtimeconfig.json',
-        'OverlayPlatformInterop.dll', 'WinUiWindowPreviewNative.dll', 'OverlayFrontend.WinUI.pri',
+        'OverlayPlatformInterop.dll', 'WidgetRail.ControllerRecovery.exe', 'WinUiWindowPreviewNative.dll', 'OverlayFrontend.WinUI.pri',
         'coreclr.dll', 'Microsoft.ui.xaml.dll', 'Microsoft.WindowsAppRuntime.dll')) {
         if (!(Test-Path -LiteralPath (Assert-ReleasePath (Join-Path $Root $file) -Within $Root) -PathType Leaf)) { throw "Required WinUI release file missing: $file" }
     }

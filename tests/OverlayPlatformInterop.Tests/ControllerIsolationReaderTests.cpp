@@ -241,6 +241,27 @@ void RetainedViGEmOutputCannotBecomeAReconnectSource() {
     Check(reconnected.Resolve(selected) == SelectedControllerDiscoveryStatus::Ready && selected == physical,
           "physical reconnect wins even when virtual output sorts first");
 
+    // A paired, disconnected controller can sort before the replacement.
+    // Exclude it before choosing a candidate, including another interface
+    // of the same physical controller. Keep the virtual device ineligible.
+    auto stale = Descriptor(3, L"HID\\A");
+    auto alias = stale;
+    alias.deviceInstanceId = NodeIdentity(L"HID\\B");
+    alias.enrollment.normalizedPnpPathDigest[0] = 77;
+    const ControllerSearchExclusion exclude{stale.enrollment.normalizedPnpPathDigest, &stale.enrollment};
+    for (bool reverse : {false, true}) {
+        SelectedControllerDiscovery alternatives(true);
+        alternatives.Observe(SelectedControllerCandidateKind::KnownVirtualOutput, output);
+        const auto consider = [&](const SelectedControllerDescriptor& candidate) {
+            if (!exclude.Matches(candidate.enrollment))
+                alternatives.Observe(SelectedControllerCandidateKind::Physical, candidate);
+        };
+        consider(reverse ? physical : stale);
+        consider(alias);
+        consider(reverse ? stale : physical);
+        Check(alternatives.Resolve(selected) == SelectedControllerDiscoveryStatus::Ready && selected == physical,
+              "stale paired controller cannot starve the replacement regardless of arrival order");
+    }
     virtualBus.identities[2] = NodeIdentity(L"PCI\\BRIDGE");
     virtualBus.services[2] = NodeIdentity(L"uSbIp2_UdE");
     Check(classify() == ControllerDeviceAncestry::SoftwareEnumerated,

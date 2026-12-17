@@ -163,6 +163,7 @@ public sealed partial class MainWindow : Window
             unchecked((ulong)WinRT.Interop.WindowNative.GetWindowHandle(this)), initiallyVisible: !startHidden);
         RootFrame.Content = page;
         mouseSession = new(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue);
+        page.DialogMouseSession = mouseSession;
         AppWindow.Changed += (_, args) => { if (args.DidVisibilityChange && !AppWindow.IsVisible) mouseSession?.End(); };
         ConfigureDevelopment(page, options);
         ConfigureProductionValidation(page, arguments);
@@ -239,6 +240,7 @@ public sealed partial class MainWindow : Window
                 page.ControllerSettingsLoaded += input.ApplyControllerSettings;
                 page.ControllerControlStatusRequested = input.ReadControllerControlAsync;
                 input.ExclusiveControlActivated += page.NotifyExclusiveControlActive;
+                input.ControllerSwitchRequested += ticket => _ = OfferControllerSwitchAsync(page, ticket);
                 input.ExclusiveControlPaused += page.NotifyExclusiveControlPaused;
                 page.ControllerControlPreferenceReceived += input.ApplyControllerControlPreference;
                 input.FrameReceived += page.Receive;

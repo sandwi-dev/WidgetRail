@@ -460,9 +460,6 @@ static async Task LoadingBeforeReady()
     Assert.True(!Nodes(loading.Root).Any(node => node.Id is "settings.home.subtitle" or "settings.toast"), "Loading home should have neither a subtitle nor a duplicate loading toast.");
     Assert.SequenceEqual(["settings.restart", "settings.restart-silently", "settings.quit"], Buttons(loading.Root).Select(node => node.Id));
     Assert.True(Buttons(loading.Root).All(node => node.IsBusy != true), "Application controls must remain usable during loading.");
-    await Action(widget, "application.quit");
-    await Action(widget, "application.restart");
-    Assert.SequenceEqual([false], service.Requests);
     await Action(widget, "open.about");
     Assert.True(Nodes(Snapshot(widget).Root).Any(node => node.Id == "about.version"), "Static page waited for diagnostics");
     await Action(widget, "open.app-updates");
@@ -472,16 +469,28 @@ static async Task LoadingBeforeReady()
     Assert.Equal(SettingsPage.Root, widget.CurrentPage);
     await Action(widget, "open.appearance");
     var section = Snapshot(widget);
-    Assert.True(Nodes(section.Root).Any(node => node.Id == "settings.loading.indicator"), "Unready section needs a local loading state.");
-    Assert.Equal("settings.loading.back", section.InitialFocusId);
-    Assert.True(!Nodes(section.Root).Any(node => node.Kind is ViewNodeKind.Slider or ViewNodeKind.Select), "Unready section must not expose default setting values.");
+    Assert.True(!widget.InitializationTask.IsCompleted && Nodes(section.Root).Any(node =>
+        node.Id == "appearance.acrylic-effects" && node.IsBusy != true), "Local preferences waited for unrelated diagnostics.");
+    await Action(widget, "acrylic-effects.toggle").AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+    Assert.Equal(false, (await Store(temp.Path).LoadAsync()).Appearance.AcrylicEffects);
     await Action(widget, "back");
     Assert.Equal("settings-root", Snapshot(widget).ActiveInputScopeId);
     await Action(widget, "open.controllers");
+    var waiting = Snapshot(widget);
+    Assert.True(Nodes(waiting.Root).Any(node => node.Id == "settings.loading.indicator"), "Unready section needs a local loading state.");
+    Assert.Equal("settings.loading.back", waiting.InitialFocusId);
+    Assert.True(!Nodes(waiting.Root).Any(node => node.Kind is ViewNodeKind.Slider or ViewNodeKind.Select),
+        "Unready section must not expose default setting values.");
     await Action(widget, "controllers.open-shortcut.toggle");
+    await Action(widget, "application.quit");
+    await Action(widget, "application.restart");
+    Assert.SequenceEqual([false], service.Requests);
     service.Release.TrySetResult(PlatformDiagnosticsSnapshot.Unavailable());
     await widget.InitializationTask;
     Assert.Equal(SettingsPage.Controllers, widget.CurrentPage);
+    await Action(widget, "back");
+    await Action(widget, "open.appearance");
+    Assert.Equal("Off", Nodes(Snapshot(widget).Root).Single(node => node.Id == "appearance.acrylic-effects").Text);
     await Action(widget, "back");
     var ready = Snapshot(widget);
     Assert.Equal("category.overlay", ready.InitialFocusId);

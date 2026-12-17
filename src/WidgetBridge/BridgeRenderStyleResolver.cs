@@ -78,6 +78,8 @@ internal static class BridgeRenderStyleResolver
                 GroupHeader = headerStyle,
                 PreviewFrame = previewFrame,
                 PreviewFooter = previewFooter,
+                Animation = baseStyle.GetValueOrDefault("animation")?.Text.Split(' ')[0] is { } name && name != "none"
+                    ? theme?.Motions.GetValueOrDefault(name) : null,
                 FocusSelectionMotion = node.FocusSelectionMotion is { } selection ? theme?.Motions.GetValueOrDefault(selection) : null,
                 IncomingMotion = node.Transition is { } transition ? MotionFor(transition) : null,
                 OutgoingMotion = node.Transition?.Motion?.Outgoing is { } outgoing ? theme?.Motions.GetValueOrDefault(outgoing) : null,

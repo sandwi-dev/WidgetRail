@@ -12,7 +12,7 @@ public sealed record HostFilePickerRequest(string Id,BrokerWidgetIdentity Widget
 /// <summary>Trusted host completion of a native picker; package payloads never supply selected paths.</summary>
 public static class FilePickerRequests
 {
-    private sealed record Request(HostFilePickerRequest View,Func<bool> Current,TaskCompletionSource<string[]> Completion);
+    private sealed record Request(HostFilePickerRequest View,Func<bool> Current,TaskCompletionSource<string[]> Completion, Action<ControllerButtonChoice>? Pick);
     private static readonly object Gate=new();
     private static Request? pending;
     public static HostFilePickerRequest? Pending {get{lock(Gate){RetireStale();return pending?.View;}}}
@@ -27,34 +27,40 @@ public static class FilePickerRequests
 
     internal static async Task<ControllerButtonChoice> ChooseButtonAsync(BrokerWidgetIdentity widget, ControllerButtonPrompt prompt, CancellationToken token)
     {
-        var result = await ChooseAsync(new(Guid.NewGuid().ToString("N"), widget, "Identify button", false)
-            { ButtonPrompt = prompt }, () => !token.IsCancellationRequested, token).ConfigureAwait(false);
-        return new(result.Length == 0 ? null : Enum.Parse<ControllerButton>(result[0]),
-            result.Length == 2 ? Enum.Parse<ControllerButton>(result[1]) : null);
+        ControllerButtonChoice choice = new(null);
+        await ChooseAsync(new(Guid.NewGuid().ToString("N"), widget, "Identify button", false)
+            { ButtonPrompt = prompt }, () => !token.IsCancellationRequested, token, value => choice = value).ConfigureAwait(false);
+        return choice;
     }
 
-    public static bool CompleteButton(string id, ControllerButton? button, ControllerButton? output = null)
+    public static bool CompleteButton(string id, ControllerButton? button, ControllerButton? output = null,
+        DesktopBinding? desktop = null, bool disable = false)
     {
         lock (Gate)
         {
             RetireStale();
             if (pending is not { View.IsButtonChoice: true } request || request.View.Id != id) return false;
             var prompt = request.View.ButtonPrompt!;
-            if (button is { } key && (!ControllerLayout.Buttons.Contains(key) || prompt.Source is { } source && source != key) ||
-                output is { } target && (button is null || !prompt.Remap || !ControllerLayout.Buttons.Contains(target)))
+            if ((desktop.HasValue || disable) && (!button.HasValue || !prompt.Remap || output.HasValue ||
+                    desktop is { Valid: false } || desktop.HasValue && disable) ||
+                button is { } key && (!ControllerLayout.Inputs.Contains(key) || prompt.Source is { } source && source != key) ||
+                output is { } target && (button is null || ControllerLayout.IsTrigger(button.Value) || !prompt.Remap || !ControllerLayout.Buttons.Contains(target)))
                 throw new BrokerException("invalid_payload", "Choose a remappable controller button.");
-            return request.Completion.TrySetResult(button is null ? [] : output is null ? [button.Value.ToString()] : [button.Value.ToString(), output.Value.ToString()]);
+            if (request.Completion.Task.IsCompleted) return false;
+            request.Pick!(new(button, output, desktop, disable));
+            return request.Completion.TrySetResult([]);
         }
     }
 
-    private static async Task<string[]> ChooseAsync(HostFilePickerRequest prompt,Func<bool> current,CancellationToken token)
+    private static async Task<string[]> ChooseAsync(HostFilePickerRequest prompt,Func<bool> current,CancellationToken token,
+        Action<ControllerButtonChoice>? pick = null)
     {
         Request request;
         lock(Gate)
         {
             RetireStale();
             if(pending is not null)throw new BrokerException("file_picker_busy","Another picker is already open.");
-            pending=request=new(prompt,current,new(TaskCreationOptions.RunContinuationsAsynchronously));
+            pending=request=new(prompt,current,new(TaskCreationOptions.RunContinuationsAsynchronously),pick);
         }
         try{return await request.Completion.Task.WaitAsync(TimeSpan.FromMinutes(2),token).ConfigureAwait(false);}
         catch(TimeoutException){return [];}

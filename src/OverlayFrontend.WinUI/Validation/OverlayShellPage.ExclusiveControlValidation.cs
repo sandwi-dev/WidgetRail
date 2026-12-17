@@ -158,7 +158,10 @@ internal sealed partial class OverlayShellPage
                 await UntilAsync(async () => (await store.LoadAsync()).Controllers.Backend == ControllerBackend.Viiper);
                 await Choose("emulation", "dual");
                 await UntilAsync(async () => (await store.LoadAsync()).Controllers.Emulation == EmulatedController.DualSense);
-                await Until(() => TextContains("Widget.controllers.viiper.status", "Ready"));
+                await Until(() => TextContains("Widget.controllers.viiper.status", "Ready") &&
+                    TextContains("Widget.controllers.emulation.row.description", "UAC prompts may not respond"));
+                await FocusReady("Widget.controllers.emulation");
+                await CaptureSettingsListAsync(surface!, path + ".dual.png");
                 await Invoke("Widget.controllers.exclusive-control");
                 await Settled(true, PlatformControllerControlState.Active, 8);
                 await Until(() => StatusContains("VIIPER") && StatusContains("DualSense"));
@@ -168,6 +171,7 @@ internal sealed partial class OverlayShellPage
                 await Choose("emulation", "xbox");
                 await UntilAsync(async () => (await store.LoadAsync()).Controllers.Emulation == EmulatedController.Xbox360);
                 await Task.Delay(1200);
+                Check(TextContains("Widget.controllers.emulation.row.description", "still active"), "warning stays while DualSense output is still active");
                 Check(backend.ExclusiveControlCalls == 9 && StatusContains("DualSense"), "changing emulation defers until next start");
                 await Invoke("Widget.controllers.exclusive-control");
                 await Settled(false, PlatformControllerControlState.Off, 9);
@@ -175,6 +179,7 @@ internal sealed partial class OverlayShellPage
                 await Invoke("Widget.controllers.exclusive-control");
                 await Settled(true, PlatformControllerControlState.Active, 10);
                 await Until(() => StatusContains("Xbox 360"));
+                await Until(() => TextContains("Widget.controllers.emulation.row.description", "even with a DualSense"));
                 Check(backend.RequestedOutput == PlatformControllerOutput.ViiperXbox360 &&
                     backend.PreferredKey == string.Concat(Enumerable.Repeat("AB", 32)), "deferred output and preferred controller reach the next start");
                 await Invoke("Widget.controllers.preferred");
@@ -197,6 +202,11 @@ internal sealed partial class OverlayShellPage
                     var center = EnsureNotificationCenter();
                     await center.Ready;
                     HideNotificationBanner();
+                    uint requestedSwitch = 0;
+                    cold.ControllerSwitchRequested += ticket => requestedSwitch = ticket;
+                    coldBackend.ReportControllerEvent(PlatformEventKind.ControllerSwitchRequested, 165);
+                    await Until(() => requestedSwitch != 0);
+                    Check(requestedSwitch == 165 && !cold.IsActive, "replacement request reaches the host with its original ticket");
                     var activeNotices = 0;
                     cold.ExclusiveControlActivated += () => { ++activeNotices; NotifyExclusiveControlActive(); };
                     cold.ExclusiveControlPaused += NotifyExclusiveControlPaused;

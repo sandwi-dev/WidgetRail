@@ -15,5 +15,7 @@ public sealed record BridgeFilePickerCompletion(string RequestId, IReadOnlyList<
 {
     public string? WindowMatch { get; init; }
     public WidgetRail.WidgetProtocol.ControllerButton? Button { get; init; }
+    public WidgetRail.WidgetProtocol.DesktopBinding? Desktop { get; init; }
+    public bool Disable { get; init; }
     public WidgetRail.WidgetProtocol.ControllerButton? Output { get; init; }
 }

@@ -172,3 +172,9 @@
   outline-width: var(--focus-width, 1.5px);
   outline-offset: var(--focus-offset, -1.5px);
 }
+
+.live-details { gap: 0; }
+.live-title { color: var(--text); font-size: 13px; font-weight: 600; max-lines: 1; }
+.live-detail { color: var(--text-muted); font-size: 12px; max-lines: 1; }
+.live-symbol { width: 24px; height: 24px; color: var(--text); }
+.live-progress { min-height: 2px; color: var(--accent); }

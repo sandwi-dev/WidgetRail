@@ -131,10 +131,48 @@ keep their size. The rail and live icons stay visible while the radial
 chooser handles input. Opening a widget from the chooser scrolls its icon
 or group into view while the widget keeps focus.
 
-While replay is recording, a dot marks the recording and a thin ring shows
-how much of the requested replay is ready. Spotify and YouTube Music can
-show the current cover, a small app icon and elapsed playback. When cover
-art is unavailable the app icon and playback badge remain.
+Choose **Commands → Dock → Icon width** on an individual widget.
+
+- **Automatic** is the default. The tile expands for live details when
+  room is available. Playback and replay have priority over performance
+  readings. Move the pointer off the dock to let its layout settle.
+- **Compact** keeps a square tile, including any live artwork.
+- **Wide** expands whenever live details are available, even if the dock
+  needs to scroll. A very narrow window can still require a compact tile.
+
+Text tiles fit the current labels up to the width requested by the widget.
+Small changes in text length leave extra space in place. The dock waits a
+second before shrinking a longer label to avoid moving icons during brief
+updates. Graphs and the replay indicator keep a stable width.
+
+Both Automatic and Wide return to square when the widget clears its live
+content. A pointer resting over the dock, an open menu or an active reorder
+can temporarily hold the existing width so the target stays put. Wide tiles
+magnify within their available spacing. The hit target stays fixed.
+
+Spotify and YouTube Music show the cover and two flowing curves. A wide
+tile adds the track title. YouTube Music varies the curves’ heights with
+bass and overall audio level when analysis is available. Spotify uses
+a repeating animation. Reduced motion keeps both curves still.
+Hover over a compact tile or a shortened title to see the title and artist.
+Screen readers retain playback and track details.
+
+Capture Library shows a recording indicator and
+a replay ring, with buffered seconds on the wide tile. Performance Monitor
+can show CPU and GPU history while sampling.
+
+Discord shows the voice channel, participant count and microphone state.
+Playnite keeps the running game and elapsed session time visible when you
+switch widgets. Monitoring ends when the last game closes or the connection
+is lost. Open Playnite to discover a game started while it was inactive. Now Playing shows the selected Windows media session with
+artwork and progress when available. Playnite and Now Playing clear their
+details when they stop observing the source. Controller Mapper can show
+the selected non-default profile and its application without the editor
+running. For an individual live icon, keep the widget outside a group.
+
+The dock uses available width
+before scrolling. If space is tight, the status area can drop the date
+and connectivity indicators. Each tile remains one selection target.
 
 Scroll the rail to
 browse. Drag an icon to move it, or tap Y or press F2 to start reordering.
@@ -146,8 +184,9 @@ regular icon visible even when the widget supplies live content. Choose
 **Live icons** in dock settings disables live content for all widgets
 and preserves individual choices. Host status badges remain visible.
 
-Activate a group to choose a member. Back returns to the group. With
-a group open, click another group to switch directly, click its own icon
+Press Up on a group to enter the widget already on screen. Use Enter, Space,
+controller A or a click to open the group and choose a member. Back returns
+to the group. With a group open, click another group to switch directly, click its own icon
 to close it, or click a widget to open it. The radial chooser still
 lists each widget separately and returns to the
 individual widget when you go Back. Groups show a mosaic and combined

@@ -38,7 +38,12 @@ not need to initialize every quality/audio combination before confirmation.
 - The host owns accepted one-off recordings through the file commit. Clip staging is disk-backed and supports up to 2 GiB. Temporary attachments requested by widgets such as Game Help keep their existing save/discard flow.
 - Browse a virtualized thumbnail grid with search, folder/application/type/date filters,
   favorites, sorting and date groups. Titles and favorites do not alter originals.
-  Selected captures can be updated together, copied to a chosen folder, hidden,
+- **Select captures** puts focus in the gallery. Press **A** to toggle a capture.
+  With at least one capture selected, press **LS** from any row or move **Up**
+  from the first row to reach **Selection actions**. Move Left or Right to choose
+  an action. Down returns to the capture you were on. **B** ends selection.
+  With no captures selected, **LS** still goes to Search.
+- Selected captures can be updated together, copied to a chosen folder, hidden,
   or deleted. **Hide…** preserves linked-folder originals; use **Type → Hidden**
   to restore them. Owned WidgetRail captures cannot currently be hidden and are
   explicitly kept if included in a mixed Hide selection. **Delete…** moves the

@@ -69,12 +69,14 @@ public sealed partial class ControllerMapperWidget
             ControllerButton? key = null;
             if (id != "physical.skip")
             {
-                if (!TryButton(id[9..], out var selected) || review.Slot.Inputs.Any(i => i.Source == selected)) return true;
+                if (!TryButton(id[9..], out var selected) ||
+                    ControllerLayout.IsTrigger(selected) && review.Slot.Inputs[state.InputIndex].Desktop is null ||
+                    review.Slot.Inputs.Any(i => i.Source == selected)) return true;
                 key = selected;
             }
             model.Set(state with { Import = review.Identify(state.InputIndex, key), Panel = Panel.Import, Message = null });
         }
-        else if (state.Panel == Panel.Import && id == "accept" && review.Slot.Inputs.Any(i => i.Source.HasValue))
+        else if (state.Panel == Panel.Import && id == "accept" && review.Slot.CanImport)
         {
             var data = state.Data!;
             var name = data.Profiles.Any(p => string.Equals(p.Name, review.Name, StringComparison.OrdinalIgnoreCase))
@@ -96,7 +98,7 @@ public sealed partial class ControllerMapperWidget
             for (var i = 0; i < review.Slots.Length; ++i)
             {
                 var slot = review.Slots[i];
-                rows.Add(UI.Button($"Slot {slot.Number}  ·  {slot.Inputs.Length} compatible inputs", "slot." + i, "slot." + i));
+                rows.Add(UI.Button($"Slot {slot.Number}  ·  {slot.Inputs.Length + slot.StickCount} compatible inputs", "slot." + i, "slot." + i));
             }
         }
         else if (state.Panel == Panel.Inputs)
@@ -104,26 +106,33 @@ public sealed partial class ControllerMapperWidget
             title = "Identify " + review.Slot.Inputs[state.InputIndex].Description;
             if (state.Message is { } message) rows.Add(UI.Text(message, "input.warning").Classes("mapper-danger"));
             rows.Add(UI.Button("Press a button", "import.identify", "import.identify"));
-            foreach (var key in ControllerLayout.Buttons.Where(b => !review.Slot.Inputs.Any(input => input.Source == b)))
+            var choices = review.Slot.Inputs[state.InputIndex].Desktop.HasValue ? ControllerLayout.Inputs : ControllerLayout.Buttons;
+            foreach (var key in choices.Where(b => !review.Slot.Inputs.Any(input => input.Source == b)))
                 rows.Add(UI.Button(Name(key, data), "physical." + key, "physical." + key));
             rows.Add(UI.Button("Skip this binding", "physical.skip", "physical.skip"));
         }
         else
         {
             title = review.Name;
-            rows.Add(UI.Text("Match PadForge inputs to your controller. Unmatched controls keep their original behavior.", "mapping.intro"));
+            rows.Add(UI.Text("Review detected controls and identify numbered inputs. Unmatched controls stay unchanged.", "mapping.intro"));
+            if (review.Slot.Left != StickAction.Controller)
+                rows.Add(UI.Text("Left stick  →  " + review.Slot.Left, "mapping.left"));
+            if (review.Slot.Right != StickAction.Controller)
+                rows.Add(UI.Text("Right stick  →  " + review.Slot.Right, "mapping.right"));
+            foreach (var warning in review.Slot.Warnings)
+                rows.Add(UI.Text(warning, "warning." + rows.Count).Classes("mapper-muted"));
+            if (review.Slot.CanImport)
+                rows.Add(UI.Button("Create draft", "accept", "import.accept").Classes("map-primary"));
+            else if (review.Slot.Inputs.Length == 0)
+                rows.Add(UI.Text("No compatible assignments.", "mapping.empty"));
             for (var i = 0; i < review.Slot.Inputs.Length; ++i)
             {
                 var item = review.Slot.Inputs[i];
-                rows.Add(UI.Button(item.Description + "  ·  " + (item.Source is null ? "Identify" : Name(item.Source, data)) +
-                    "  →  " + Name(item.Output, data), "input." + i, "input." + i));
+                var source = item.Source is null ? "Identify" : Name(item.Source, data);
+                if (!item.Description.StartsWith("Gamepad ", StringComparison.Ordinal) || item.Source is null)
+                    source = item.Description + "  ·  " + source;
+                rows.Add(UI.Button(source + "  →  " + (item.Desktop?.Label ?? Name(item.Output, data)), "input." + i, "input." + i));
             }
-            foreach (var warning in review.Slot.Warnings)
-                rows.Add(UI.Text(warning, "warning." + rows.Count).Classes("mapper-muted"));
-            if (review.Slot.Inputs.Any(item => item.Source.HasValue))
-                rows.Add(UI.Button("Create draft", "accept", "import.accept").Classes("map-primary"));
-            else if (review.Slot.Inputs.Length == 0)
-                rows.Add(UI.Text("No compatible button assignments.", "mapping.empty"));
         }
         var canGoBack = state.Panel == Panel.Inputs || state.Panel == Panel.Import && review.Slots.Length > 1;
         rows.Add(UI.Button(canGoBack ? "Back" : "Cancel", "dismiss", "import.cancel"));

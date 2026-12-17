@@ -377,6 +377,7 @@ class MusicService:
         self.stopping = threading.Event()
         self.prefetch = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.secret = secrets.token_urlsafe(32)
+        self.player_origin = None
         self.server = self.create_server()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -753,6 +754,13 @@ class MusicService:
         service = self
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_): pass
+            def allow_player(self):
+                # Only the trusted local RPC handshake can set this origin.
+                # Never mirror a request header or accept arbitrary web pages.
+                with service.lock:
+                    origin = service.player_origin
+                if origin and self.headers.get("Origin") == origin:
+                    self.send_header("Access-Control-Allow-Origin", origin)
             def do_GET(self):
                 import requests
                 parts = self.path.split("/")
@@ -781,7 +789,7 @@ class MusicService:
                             self.send_header("Content-Length", str(end - start + 1))
                             self.send_header("Accept-Ranges", "bytes")
                             self.send_header("Cache-Control", "no-store")
-                            self.send_header("Access-Control-Allow-Origin", "https://ytmusic.widgetrail.internal")
+                            self.allow_player()
                             self.end_headers()
                             self.wfile.write(data[start:end + 1])
                             return
@@ -806,7 +814,7 @@ class MusicService:
                                 for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
                                     if name in response.headers:
                                         self.send_header(name, response.headers[name])
-                                self.send_header("Access-Control-Allow-Origin", "https://ytmusic.widgetrail.internal")
+                                self.allow_player()
                                 self.send_header("Cache-Control", "no-store")
                                 self.end_headers()
                                 for chunk in response.iter_content(65536):
@@ -829,6 +837,14 @@ class MusicService:
         return server
 
     def handle(self, method, args):
+        if method == "player_origin":
+            origin = args.get("origin")
+            if not isinstance(origin, str) or not re.fullmatch(r"https://app-[0-9a-f]{32}\.widgetrail\.internal", origin):
+                return {"accepted": False}
+            with self.lock:
+                if self.player_origin is None:
+                    self.player_origin = origin
+                return {"accepted": self.player_origin == origin}
         if method == "prefetch":
             # One speculative track cannot occupy foreground request workers.
             with self.lock:

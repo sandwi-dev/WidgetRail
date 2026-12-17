@@ -35,6 +35,56 @@ internal sealed partial class PresentationSurfaceValidationPage
         presenter.MoveFocus(Microsoft.UI.Xaml.Input.FocusNavigationDirection.Right);
         await Until(() => motion.LastTravel.X > 0);
         Check(true, "a shared wallpaper outside the active navigation scope follows the actual directional focus move");
+        await Until(() => motion.Playback?.IsCompleted == true);
+        void Manage(bool dialog, bool added)
+        {
+            var row = new ViewNode { Id = "navigation", InputScopeId = "navigation", Kind = ViewNodeKind.Row,
+                Children = added ? (ViewNode[])[Button("a"),Button("b"),Button("c")] : (ViewNode[])[Button("a"),Button("b")] };
+            var home = new ViewNode { Id = "home", InputScopeId = "main", Kind = ViewNodeKind.Stack,
+                Children = (ViewNode[])[new() { Id = "background", Kind = ViewNodeKind.BackgroundSurface,
+                    UsesFocusedDescendantArtwork = true, Children = (ViewNode[])[row] }] };
+            var options = new ViewNode { Id = "choices", Kind = ViewNodeKind.Stack, InputScopeId = "choices",
+                Children = (ViewNode[])[new() { Id = "add", Kind = ViewNodeKind.Button, Text = added ? "Remove" : "Add", ActionId = "change" }] };
+            Present(new ViewSnapshot
+            {
+                WidgetInstanceId = "surface.instance", Sequence = ++sequence,
+                ActiveInputScopeId = dialog ? "choices" : "navigation", InitialFocusId = dialog ? "add" : "b",
+                Root = dialog ? new() { Id = "manage", Kind = ViewNodeKind.ModalLayer, Children = (ViewNode[])[home, options] } : home
+            }, styles: new Dictionary<string, WidgetRail.WidgetBridge.BridgeNodeRenderStyles>
+            {
+                ["background"] = new() { Base = state, Focused = state, Pressed = state }
+            });
+        }
+        Manage(false, false);
+        await Focus("b");
+        await Until(() => BackgroundSurface()!.ArtworkSource != null);
+        Manage(true, false);
+        await Task.Delay(300);
+        Manage(true, true);
+        var policy = AppearanceSettings.Default with { Motion = MotionPreference.System };
+        presenter.ApplyAppearance(policy, true);
+        var descriptor = presenter.CurrentBinding!.Frame.Descriptor;
+        var icon = new RailIcon(new() { Id = "playing", Kind = ViewNodeKind.Text, Text = "Play" }, "Playing")
+            { WideWidth = 172, WideRoot = new() { Id = "title", Kind = ViewNodeKind.Text, Text = "Game title" } };
+        var report = new WidgetRail.WidgetPresentationSession.WidgetPresentationActivity(
+            new(descriptor.Id, descriptor.InstanceId, descriptor.RuntimeGeneration, 1), new WidgetActivity { Icon = icon })
+            { Sequence = 1, IconStyles = new Dictionary<string, WidgetRail.WidgetBridge.BridgeNodeRenderStyles>() };
+        Check(WidgetViewPresenter.MeasureDockFragment(descriptor, report, policy) > 0, "Dock measurement missing");
+        Check(Motion.WidgetArtworkCrossfade.Duration(300) > TimeSpan.Zero, "Measuring a live icon disabled wallpaper transitions");
+        await Task.Delay(250);
+        Manage(false, true);
+        await Task.Delay(350);
+        await Focus("b");
+        await Until(() => BackgroundSurface()!.ArtworkSource != null);
+        motion = BackgroundSurface()!.ArtworkMotion;
+        var prior = motion.StartedCount;
+        presenter.MoveFocus(Microsoft.UI.Xaml.Input.FocusNavigationDirection.Right);
+        await Until(() => motion.StartedCount > prior, "wallpaper motion after adding a card in a modal");
+        Check(motion.LastTravel.X > 0, "dialog close lost directional travel");
+        presenter.ApplyAppearance(policy, false);
+        _ = WidgetViewPresenter.MeasureDockFragment(descriptor, report, policy with { Motion = MotionPreference.Full });
+        Check(Motion.WidgetArtworkCrossfade.Duration(300) == TimeSpan.Zero, "Inherited policy enabled motion against accessibility settings");
+        presenter.ApplyAppearance(policy, true);
     }
 
     private async Task ArtworkMotionAsync()

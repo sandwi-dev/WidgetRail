@@ -92,11 +92,24 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("Failed output consumed the next success");
                 checks.Add("Manual selection and failed map are silent, confirmed retry notifies");
                 await notices.Preferences.SetAsync("controller-mapper", Notifications.NotificationPresentation.Off, default);
-                await store.SaveAsync(saved.Revision, profile with { Automatic = false });
+                var manualOnly = await store.SaveAsync(saved.Revision, profile with { Automatic = false });
                 await RefreshProfilesAsync(page, false);
                 if (backend.GameplayMap.Length != 0 || count != 4)
                     throw new InvalidOperationException("Manual-only became active or disabled banner escaped");
                 checks.Add("Controller Mapper notification preference suppresses the reset banner");
+                stage = "desktop session";
+                var desktop = new ControllerProfile(Guid.NewGuid(), "Desktop", ControllerLayout.Desktop, Automatic: false);
+                var desktopDoc = await store.SaveAsync(manualOnly.Revision, desktop);
+                await RefreshProfilesAsync(page, false);
+                if (backend.GameplayMap.Length != 0) throw new InvalidOperationException("Desktop started on save");
+                manualLayout = new(null, null, desktopDoc.Revision, desktop.Id);
+                ReconcileMapping(page);
+                if (!backend.GameplayMap.SequenceEqual(desktop.Layout.Compile()))
+                    throw new InvalidOperationException("Missing extended desktop output");
+                manualLayout = null;
+                ReconcileMapping(page);
+                if (backend.GameplayMap.Length != 0) throw new InvalidOperationException("Desktop continued after Stop");
+                checks.Add("Desktop stayed manual, used the extended map on activation and reset on Stop");
                 SetMappingControl(false);
                 if (mappingHook != 0) throw new InvalidOperationException("Leaked foreground hook.");
                 checks.Add("Automatic off retired mapping, disabled input retired foreground observer");

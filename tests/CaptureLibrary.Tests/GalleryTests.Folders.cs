@@ -14,9 +14,26 @@ internal static partial class GalleryTests
             "L3 must issue native focus intent without replacing gallery query");
         Check(fixture.View().FocusGroupEntryRequest?.RequestId == request!.RequestId, "Rendering regenerated L3 focus intent");
         await fixture.Action("capture-library.selection.toggle");
+        Check(fixture.View().FocusGroupEntryRequest?.GroupId == "capture-library.entries" &&
+            fixture.Collection?.Focus?.Up is null, "Empty selection enters the gallery without a missing Up target");
         await fixture.Action("capture-library.focus-controls");
-        Check(fixture.Collection?.IndexedSelection is { } && fixture.View().FocusGroupEntryRequest!.RequestId > request.RequestId,
-            "L3 should remain available in selection mode with a fresh one-shot intent");
+        Check(fixture.View().FocusGroupEntryRequest is { GroupId: "capture-library.search-row" } empty && empty.RequestId > request.RequestId,
+            "L3 should still reach search before any captures are selected");
+        await fixture.Action("capture-library.selection.all");
+        await fixture.Until(() => fixture.Collection?.IndexedSelection?.Count == 3);
+        var actions = fixture.Node("capture-library.selection.actions");
+        Check(actions?.InitialChildFocusId == "capture-library.batch.share" && fixture.Collection?.Focus?.Up == actions.Id &&
+            actions.Children.All(button => button.Focus?.Down == "capture-library.entries"),
+            "Selection actions require a safe entry and a return path to the gallery");
+        await fixture.Action("capture-library.focus-controls");
+        Check(fixture.View().FocusGroupEntryRequest?.GroupId == actions!.Id &&
+            ViewSnapshotValidator.Validate(fixture.View()).Count == 0, "L3 should open batch actions while captures are selected");
+        await fixture.Action("capture-library.selection.clear");
+        Check(fixture.Collection?.Focus?.Up is null && fixture.View().FocusGroupEntryRequest is null &&
+            ViewSnapshotValidator.Validate(fixture.View()).Count == 0, "Clearing selection retained an absent action target");
+        await fixture.Action("capture-library.selection.toggle");
+        Check(fixture.View().FocusGroupEntryRequest?.GroupId == "capture-library.entries" &&
+            fixture.Collection?.IndexedSelection?.IsActive == false, "Done should restore gallery focus");
         await fixture.Action("capture-library.settings");
         await fixture.Until(() => fixture.Node("capture-library.settings.page") is not null && !fixture.Busy);
         Check(!fixture.Nodes.SelectMany(node => node.Shortcuts ?? []).Any(shortcut => shortcut.ActionId == "capture-library.focus-controls"),

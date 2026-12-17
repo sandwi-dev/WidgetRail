@@ -262,6 +262,7 @@ public:
 
 struct PhysicalControllerDiscoveryContext final {
     const ControllerKey* preferred{};
+    const ControllerSearchExclusion* exclude{};
     explicit PhysicalControllerDiscoveryContext(
         const std::uint64_t value, const SelectedControllerEnrollment* expected = nullptr) noexcept
         : enrollmentToken(value), requested(expected) {}
@@ -317,6 +318,7 @@ void CALLBACK OnPhysicalControllerDiscovery(
         }
     }
     const std::scoped_lock lock(state.mutex);
+    if (state.exclude && state.exclude->Matches(descriptor.enrollment)) return;
     if (state.preferred && *state.preferred != descriptor.enrollment.normalizedPnpPathDigest) return;
     if (state.requested && (candidateKind != SelectedControllerCandidateKind::Physical ||
         !SameStableControllerIdentity(*state.requested, descriptor.enrollment))) return;
@@ -337,7 +339,8 @@ DiscoverCurrentPhysicalController(
     ComPtr<IGameInputDevice>* const selectedDevice = nullptr,
     const SelectedControllerEnrollment* const requested = nullptr,
     const ControllerDeviceNodeIdentity* const ownedOutput = nullptr,
-    const ControllerKey* preferred = nullptr) noexcept {
+    const ControllerKey* preferred = nullptr,
+    const ControllerSearchExclusion* exclude = nullptr) noexcept {
     descriptor = {};
     if (selectedDevice) selectedDevice->Reset();
     if (enrollmentToken == 0)
@@ -345,6 +348,7 @@ DiscoverCurrentPhysicalController(
     PhysicalControllerDiscoveryContext context(enrollmentToken, requested);
     context.ownedOutput = ownedOutput;
     context.preferred = preferred;
+    context.exclude = exclude;
     GameInputCallbackToken callback{};
     const auto registered = gameInput.RegisterDeviceCallback(
         nullptr, GameInputKindGamepad, GameInputDeviceConnected,
@@ -609,13 +613,14 @@ SelectedControllerDiscoveryStatus DiscoverCurrentPhysicalController(
     const std::uint64_t enrollmentToken,
     SelectedControllerDescriptor& descriptor,
     const ControllerDeviceNodeIdentity* ownedOutput,
-    const SelectedControllerEnrollment* requested, const ControllerKey* preferred) noexcept {
+    const SelectedControllerEnrollment* requested, const ControllerKey* preferred,
+    const ControllerSearchExclusion* exclude) noexcept {
     descriptor = {};
     if (enrollmentToken == 0)
         return SelectedControllerDiscoveryStatus::UnknownIdentity;
     if (!requested || requested->deviceFamily == NativeDualSenseFamily) {
         DualSenseDevice native;
-        const auto status = DiscoverDualSenseController(enrollmentToken, native, requested, true, preferred);
+        const auto status = DiscoverDualSenseController(enrollmentToken, native, requested, true, preferred, exclude);
         if (status == SelectedControllerDiscoveryStatus::Ready) {
             descriptor = native.descriptor;
             return status;
@@ -625,7 +630,7 @@ SelectedControllerDiscoveryStatus DiscoverCurrentPhysicalController(
     widgetrail::platform::GameInputDeviceEnumeration gameInput;
     if (!gameInput.Get()) return SelectedControllerDiscoveryStatus::Unavailable;
     return DiscoverCurrentPhysicalController(
-        *gameInput.Get(), enrollmentToken, descriptor, nullptr, requested, ownedOutput, preferred);
+        *gameInput.Get(), enrollmentToken, descriptor, nullptr, requested, ownedOutput, preferred, exclude);
 }
 
 bool BuildNativeHidDescriptor(std::wstring_view path, std::uint64_t token,

@@ -36,13 +36,16 @@ public sealed partial class PlayniteLibraryWidget
     private void LoadPlaying()
     {
         ObserveDiscordShelf();
+        UpdateGameTile();
         var id = PlayingId(_model.Value);
         if (id is null || LifecycleState != WidgetLifecycleState.Interactive || _navigation.Value.Route != PlayniteLibraryRoute.Library) return;
         var route = _navigation.Value.RouteCancellationToken;
         var hidden = HiddenCards;
         if (hidden == PlayingCardKind.All) return;
         if (!hidden.HasFlag(PlayingCardKind.Achievements)) playingAwards.EnsureLoaded(AwardsQuery(id), route);
-        playingDetails.EnsureLoaded(id, route);
+        var read = playingDetails.EnsureLoaded(id, route);
+        if (read.IsAccepted && read.Admission is not (WidgetOperationAdmission.Completed or WidgetOperationAdmission.Joined))
+            _ = RefreshTileAfterDetailsAsync(read.Completion, id);
         if (!hidden.HasFlag(PlayingCardKind.News)) playingNews.EnsureLoaded(id, route);
         if (!hidden.HasFlag(PlayingCardKind.Capture))
             playingCaptures.EnsureLoaded(id, route);

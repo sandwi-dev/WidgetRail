@@ -70,6 +70,15 @@ internal static class ControllerProfileAuthority
                 BrokerJson.ParsePayload<ControllerButtonChoice>(await mapping) != new ControllerButtonChoice(ControllerButton.X, ControllerButton.A))
                 throw new Exception("Remap did not round trip.");
             await Request(mapper, "profiles.apply", new("apply"), "invalid_payload");
+            await Request(mapper, "profiles.apply", new("apply", TargetTicket:Guid.NewGuid(), DesktopSession:true), "invalid_payload");
+            await Request(mapper, "profiles.save", new("save", Name:"Invalid", Bindings:ControllerLayout.Default.Bindings,
+                Controls:ControllerLayout.Desktop.Controls), "invalid_payload");
+            var desktop = mapper.ExecuteAsync(new(1, 4, identity, capability, "profiles.identify",
+                BrokerJson.ToElement(new ControllerButtonPrompt(true, ControllerButton.X))));
+            var pending = FilePickerRequests.Pending!;
+            if (!FilePickerRequests.CompleteButton(pending.Id, ControllerButton.X, desktop:new(67, KeyModifiers.Control)) ||
+                BrokerJson.ParsePayload<ControllerButtonChoice>(await desktop)?.Desktop?.Label != "Ctrl + C")
+                throw new Exception("Desktop binding did not round trip.");
             await Request(mapper, "profiles.save", new("save", Name: "Test"), "invalid_payload");
             await Request(mapper, "profiles.delete", new("delete", ProfileId: Guid.NewGuid()));
             mapper.SetLifecycle(BrokerLifecycleState.Background);

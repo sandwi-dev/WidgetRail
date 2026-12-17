@@ -86,6 +86,7 @@ public sealed partial class MediaSessionsWidget : Widget
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
         _model = CreateModel(State.Initial);
+        _model.Changed += (_, _) => UpdateSessionTile();
         _transportCommand = CreateOptimisticCommand(
             "media.transport",
             _model,
@@ -328,7 +329,7 @@ public sealed partial class MediaSessionsWidget : Widget
     protected override ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
         _progressLoop = null;
-        return ValueTask.CompletedTask;
+        return ClearSessionTile();
     }
 
     protected override ValueTask OnDestroyingAsync(CancellationToken shutdownToken)

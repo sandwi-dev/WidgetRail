@@ -6,6 +6,8 @@
           Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true'">
     <Error Condition="!Exists('$(OverlayPlatformInteropPath)')"
            Text="Missing OverlayPlatformInterop.dll at '$(OverlayPlatformInteropPath)'. Run scripts/Build-OverlayPlatform.ps1 -Configuration Release, or set OverlayPlatformInteropPath to the freshly built DLL." />
+    <Error Condition="!Exists('$([System.IO.Path]::GetDirectoryName($(OverlayPlatformInteropPath)))\WidgetRail.ControllerRecovery.exe')"
+           Text="Missing WidgetRail.ControllerRecovery.exe beside OverlayPlatformInterop.dll. Run scripts/Build-OverlayPlatform.ps1 -Configuration Release." />
     <Error Condition="!Exists('$(WindowPreviewNativePath)')"
            Text="Missing WinUiWindowPreviewNative.dll at '$(WindowPreviewNativePath)'. Run scripts/Build-WinUiWindowPreview.ps1 -Configuration Release, or set WindowPreviewNativePath to the freshly built DLL." />
     <Error Condition="'$(WebCaptureNativeDirectory)' != '' and (!Exists('$(WebCaptureNativeDirectory)\WebRtcCaptureWorker.exe') or !Exists('$(WebCaptureNativeDirectory)\CaptureWorkerHost.dll') or !Exists('$(WebCaptureNativeDirectory)\WebRtcCapturePrototype.dll') or !Exists('$(WebCaptureNativeDirectory)\ReplayCaptureWorker.exe') or !Exists('$(WebCaptureNativeDirectory)\ReplayWorkerHost.dll'))"

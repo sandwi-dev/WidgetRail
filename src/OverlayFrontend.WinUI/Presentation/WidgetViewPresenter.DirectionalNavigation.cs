@@ -53,10 +53,17 @@ internal sealed partial class WidgetViewPresenter
     {
         CancelScrollReveal();
         var media = FocusedMediaPlayer;
-        // Down from the strip can leave the player using its authored neighbor.
-        // Controls and fullscreen keep their existing internal navigation.
-        var mediaExit = direction == FocusNavigationDirection.Down && media is { HasInlineThumbnailFocus: true } &&
-            FocusedBinding() is { } mediaOrigin && declarations[mediaOrigin.Identity.Id].Node.Focus?.Down is not null;
+        // Horizontal neighbors are exits only at the ends of the inline strip.
+        // Controls, fullscreen and galleries without authored exits keep native navigation.
+        var thumbnail = media?.FocusedInlineThumbnail;
+        var mediaExit = media is not null && thumbnail is not null && FocusedBinding() is { } mediaOrigin &&
+            declarations[mediaOrigin.Identity.Id].Node.Focus is { } exits && direction switch
+            {
+                FocusNavigationDirection.Down => exits.Down is not null,
+                FocusNavigationDirection.Left => exits.Left is not null && media.AtThumbnailEdge(thumbnail, direction),
+                FocusNavigationDirection.Right => exits.Right is not null && media.AtThumbnailEdge(thumbnail, direction),
+                _ => false,
+            };
         if (!mediaExit && media?.MoveFocus(direction, isRepeat) == true) return true;
         if (FocusedBinding() is not { } origin || !NavigationTarget(origin) ||
             presentation?.IsCurrent != true) return true; // No current geometry is not a root exit.
@@ -107,7 +114,10 @@ internal sealed partial class WidgetViewPresenter
                 if (wasScrolling) { exitedViewport = viewport; exitedScrollOwner = owner.Identity.Id; }
             }
 
-        var nativeOrigin = indexed?.FocusedNavigationElement ?? origin.Element;
+        // The player centre can be well above the strip. Rank Down from the
+        // focused thumbnail so buttons beside the image aren't mistaken for content below.
+        var nativeOrigin = indexed?.FocusedNavigationElement ??
+            (direction == FocusNavigationDirection.Down ? thumbnail : null) ?? origin.Element;
         if (NavigationBounds(nativeOrigin) is not { } originBounds) return true;
         if (exitedViewport is not null && NavigationBounds(exitedViewport) is { } exitedBounds)
             originBounds = ExitBounds(exitedBounds);

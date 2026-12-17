@@ -16,6 +16,7 @@ internal sealed class BrokerWidgetProcessCompanion :
     private readonly BrokerPipeServer _server;
     private readonly DeferredHostEffectCoordinator _hostEffects;
     private readonly bool _isolated;
+    private volatile bool presented;
     private readonly WebSessionRegistry.Owner? _webSessions;
 
     public BrokerWidgetProcessCompanion(
@@ -34,7 +35,8 @@ internal sealed class BrokerWidgetProcessCompanion :
         Func<WidgetActivity, CancellationToken, ValueTask<WidgetActivityReceipt>>? activity = null,
         string? webSessionWidgetId = null,
         WidgetSummaryExchange? summaries = null, bool publishesSummary = false,
-        Func<ControllerMappingCommand, CancellationToken, ValueTask<ControllerMappingSnapshot>>? controllerMapping = null)
+        Func<ControllerMappingCommand, CancellationToken, ValueTask<ControllerMappingSnapshot>>? controllerMapping = null,
+        Func<WidgetBackgroundWork, bool>? backgroundWork = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         var identity = new BrokerWidgetIdentity(packageId, publisherId, instanceId);
@@ -72,7 +74,8 @@ internal sealed class BrokerWidgetProcessCompanion :
                 contextualHostEffectSink: _hostEffects.Register,
                 actionExecutionAdmission: _hostEffects.Admit,
                 controllerMapping: controllerMapping, marketplace: marketplace, notifications: notifications, activity: activity,
-                webSessions: _webSessions is null ? null : _webSessions.ExecuteAsync, webSessionOwner: _webSessions, summaries: summaries);
+                webSessions: _webSessions is null ? null : _webSessions.ExecuteAsync, webSessionOwner: _webSessions, summaries: summaries,
+                backgroundWork: work => presented && backgroundWork?.Invoke(work) == true);
         }
         catch
         {
@@ -116,6 +119,7 @@ internal sealed class BrokerWidgetProcessCompanion :
             _ => throw new InvalidOperationException(
                 "Only stable host lifecycle states may reach the capability broker."),
         };
+        if (state is WidgetLifecycleState.Visible or WidgetLifecycleState.Interactive) presented = true;
         if (state == WidgetLifecycleState.Interactive)
         {
             _server.SetLifecycle(brokerState);

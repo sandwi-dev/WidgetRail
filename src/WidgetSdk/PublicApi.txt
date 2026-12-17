@@ -707,6 +707,9 @@ method WidgetRail.WidgetSdk.ManageWidgetWifiProfileRequest.ToString() -> string
 method WidgetRail.WidgetSdk.MediaPlayerElement.Equals(WidgetRail.WidgetSdk.WidgetElement? other) -> bool
 method WidgetRail.WidgetSdk.MediaPlayerElement.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.MediaPlayerElement.FocusDown(string id) -> WidgetRail.WidgetSdk.MediaPlayerElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.FocusLeft(string id) -> WidgetRail.WidgetSdk.MediaPlayerElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.FocusRight(string id) -> WidgetRail.WidgetSdk.MediaPlayerElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.FocusUp(string id) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.GetHashCode() -> int
 method WidgetRail.WidgetSdk.MediaPlayerElement.ToString() -> string
 method WidgetRail.WidgetSdk.MediaPlayerElement.WithPoster(WidgetRail.WidgetSdk.WidgetArtworkHandle artwork) -> WidgetRail.WidgetSdk.MediaPlayerElement
@@ -968,6 +971,7 @@ method WidgetRail.WidgetSdk.WidgetActionFailedEventArgs.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetActionFailedEventArgs.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetActivityService.ClearAsync(string source, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetActivityService.SetAsync(string source, WidgetRail.WidgetProtocol.WidgetActivity activity, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetActivityService.SetBackgroundWorkAsync(bool active, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetAppLaunchObservation.<Clone>$() -> WidgetRail.WidgetSdk.WidgetAppLaunchObservation
 method WidgetRail.WidgetSdk.WidgetAppLaunchObservation.Deconstruct(out WidgetRail.WidgetSdk.WidgetAppLaunchObservationState State, out bool SupportsRunning, out bool SupportsEnded) -> void
 method WidgetRail.WidgetSdk.WidgetAppLaunchObservation.Equals(object? obj) -> bool
@@ -1825,6 +1829,8 @@ method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.Equals(obj
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetRailService.ClearIconAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetRailService.SetAdaptiveIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, string accessibleName, int preferredWidth = 160, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetRailService.SetAdaptiveIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, string accessibleName, string? toolTip, int preferredWidth = 160, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetRailService.SetIconAsync(WidgetRail.WidgetSdk.WidgetElement content, string accessibleName, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.<Clone>$() -> WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.Deconstruct(out System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetRecentActivity> Activities) -> void
@@ -3569,6 +3575,7 @@ property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.Widget
 property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.WidgetProtocol.WebSessionCommand,WidgetRail.WidgetProtocol.WebSessionReply> WidgetRail.WidgetSdk.WidgetWebSessionMicrophoneCapabilities.Request { get; }
 property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.WidgetProtocol.WebSessionCommand,WidgetRail.WidgetProtocol.WebSessionReply> WidgetRail.WidgetSdk.WidgetWebSessionPermissionCapabilities.Request { get; }
 property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.WidgetProtocol.WidgetActivity,WidgetRail.WidgetProtocol.WidgetActivityReceipt> WidgetRail.WidgetSdk.WidgetActivityCapabilities.Report { get; }
+property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.WidgetProtocol.WidgetBackgroundWork,WidgetRail.WidgetProtocol.WidgetActivityReceipt> WidgetRail.WidgetSdk.WidgetActivityCapabilities.BackgroundWork { get; }
 property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.WidgetProtocol.WidgetFileChoiceRequest,WidgetRail.WidgetProtocol.WidgetFileSelection> WidgetRail.WidgetSdk.WidgetFileCapabilities.Choose { get; }
 property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.WidgetProtocol.WidgetFileFromCaptureRequest,WidgetRail.WidgetProtocol.WidgetFileReference> WidgetRail.WidgetSdk.WidgetFileCapabilities.FromCapture { get; }
 property static WidgetRail.WidgetSdk.WidgetCapabilityOperation<WidgetRail.WidgetProtocol.WidgetFileIdReference,WidgetRail.WidgetProtocol.WidgetFileReference> WidgetRail.WidgetSdk.WidgetFileCapabilities.Get { get; }

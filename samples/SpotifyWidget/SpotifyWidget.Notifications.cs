@@ -7,13 +7,13 @@ public sealed partial class SpotifyWidget
 {
     private readonly SpotifyNotificationPolicy notificationPolicy = new();
     private WidgetActivity? desiredActivity;
-    private (string? Url, long Start, long Duration) railTrack;
+    private (string? Url, string? Title, string? Artist) railTrack;
     private readonly WidgetNotificationPublisher trackNotifications;
 
     private void ObservePlaybackEffects()
     {
         if (LifecycleState == WidgetLifecycleState.Destroying || !HostServices.Capabilities.IsAvailable) return;
-        (string? Url, long Start, long Duration) cover;
+        (string? Url, string? Title, string? Artist) cover;
         WidgetActivity activity; bool activityChanged; (WidgetNotification Content, bool UpdateOnly)? notice;
         lock (_gate)
         {
@@ -22,9 +22,8 @@ public sealed partial class SpotifyWidget
             var playback = local ?? _playback;
             cover = (activity.LocalAudio || activity.RemotePlayback) && playback is { Item.ArtworkUrl: { Length: > 0 and <= 2048 } url }
                 && Uri.TryCreate(url, UriKind.Absolute, out var art) && art.Scheme == "https" && art.UserInfo.Length == 0
-                ? (url, Environment.TickCount64 - playback.ProgressMilliseconds, playback.DurationMilliseconds) : default;
-            activityChanged = desiredActivity != activity || railTrack.Url != cover.Url || railTrack.Duration != cover.Duration ||
-                cover.Url != null && Math.Abs((double)railTrack.Start - cover.Start) > 3000;
+                ? (url, playback.Item.Title, playback.Item.Subtitle) : default;
+            activityChanged = desiredActivity != activity || railTrack != cover;
             if (activityChanged) { desiredActivity = activity; railTrack = cover; }
             notice = local is not null || IsActive ? notificationPolicy.Observe(local ?? _playback) : null;
             if (notice is { } update)
@@ -40,9 +39,7 @@ public sealed partial class SpotifyWidget
                     var local = HostServices.Activity.SetAsync("local-player", new(LocalAudio: activity.LocalAudio), context.CancellationToken);
                     var remote = HostServices.Activity.SetAsync("remote-playback", new(RemotePlayback: activity.RemotePlayback), context.CancellationToken);
                     var visual = cover.Url is null ? HostServices.Rail.ClearIconAsync(context.CancellationToken) :
-                        HostServices.Rail.SetIconAsync(Shared.PlaybackRailIcon.Create(cover.Url,
-                            (Environment.TickCount64 - cover.Start) / 1000d, cover.Duration / 1000d), "Now playing",
-                            context.CancellationToken, advanceProgressInSeconds: cover.Duration > 0);
+                        Shared.PlaybackRailIcon.PublishAsync(HostServices.Rail, cover.Url, cover.Title, cover.Artist, context.CancellationToken);
                     var results = await Task.WhenAll(local.AsTask(), remote.AsTask(), visual.AsTask());
                     if (results.Any(result => !result.Accepted && !result.Superseded)) lock (_gate) { if (desiredActivity == activity) desiredActivity = null; }
                 }

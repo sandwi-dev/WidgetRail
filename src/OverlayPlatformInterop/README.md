@@ -44,8 +44,8 @@ probe stops before the isolation reader opens, which revalidates the identity
 after hiding. Unavailable, unknown, or virtual-output identities cannot receive
 hiding policy. It journals the exact local policy delta before applying it. A prior
 local journal is restored only when the current policy still proves that the
-delta is ours; foreign additions, inverse policy, corrupt local records, and
-the retired Guardian-era journal all fail closed.
+delta is ours. Foreign additions are preserved. Conflicting changes, inverse
+policy, corrupt records and the retired Guardian-era journal block recovery.
 
 If startup reports a pending local recovery, run
 the registered WinUI application with `--controller-isolation-recover-only`.
@@ -104,9 +104,19 @@ when the overlay is closed.
 
 Normal WinUI frontend shutdown stops callback admission and the routing thread,
 neutralizes and removes only its own virtual target, then restores only the journaled
-HidHide delta. Application crash survival and forwarding after frontend exit
-are intentionally not guarantees of this application-lifetime design; the next
-startup can attempt bounded local policy recovery.
+HidHide delta. A small native process, WidgetRail.ControllerRecovery.exe,
+waits on a synchronization-only handle to the actual owner and a cancellation
+event. It acknowledges a new journal generation before the owner hides a device.
+Failure to arm prevents the hide. If the helper exits early, the owner pauses
+Exclusive control and runs normal cleanup.
+
+On an unexpected process exit, the helper takes the same owner lock used by
+startup and restores only the matching journal generation. Replacing the
+controller retires the old helper after cleanup and arms a fresh helper for
+the next journal. No input forwarding or polling occurs in the helper.
+If both processes are terminated, the driver is busy, or a policy conflict
+prevents recovery, startup and Settings retain the existing recovery path.
+Startup can still read journals written before generation IDs were introduced.
 
 HidHide and ViGEmBus must already be installed. This mode never selects another
 controller automatically, changes unrelated policy entries, or grants widgets

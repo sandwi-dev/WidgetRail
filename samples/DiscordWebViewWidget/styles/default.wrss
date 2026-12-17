@@ -214,3 +214,12 @@
 .discord-message-composer { min-width:0px; min-height:44px; flex-grow:1; max-lines:1; text-overflow:ellipsis; }
 .discord-message-files { width:100%; min-width:0px; height:48px; min-height:0px; flex-grow:0; gap:8px; }
 .discord-message-file-items { min-width:0px; height:48px; min-height:0px; flex-grow:1; gap:8px; }
+
+.live-details { gap: 0; }
+.live-title { color: var(--text); font-size: 13px; font-weight: 600; max-lines: 1; }
+.live-detail { color: var(--text-muted); font-size: 12px; max-lines: 1; }
+.live-symbol { width: 24px; height: 24px; color: var(--text); }
+.live-progress { min-height: 2px; color: var(--accent); }
+
+.call-tile-mic { color: var(--text); min-height: 0; }
+.call-tile-count { font-size: 12px; font-weight: 600; text-align: center; max-lines: 1; }

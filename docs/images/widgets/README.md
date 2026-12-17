@@ -2,7 +2,13 @@
 
 [View the gallery](../../users/widget-gallery.md).
 
-These Windows screenshots were captured on **21 October 2026**. Session captures are 3840 × 2160 (16:9). The pinned Browser and Spotify images are user-supplied replacements at 3838 × 2157, used as provided. The Browser replacement was used without additional visual inspection as requested. Original PNG files are retained without image editing; per-image dimensions and provenance are recorded in the manifest.
+## Controller Mapper
+
+The two Controller Mapper images were captured on **16 December 2026** with the WinUI validation host in an isolated profile. The Desktop layout uses simulated controller status and a sample Browser target. The presenter uses the theme’s solid background for the capture. The images show the native widget alone. See the separate session in [capture-manifest.json](capture-manifest.json).
+
+## Original gallery
+
+The original Windows screenshots were captured on **21 October 2026**. Session captures are 3840 × 2160 (16:9). The pinned Browser and Spotify images are user-supplied replacements at 3838 × 2157, used as provided. The Browser replacement was used without additional visual inspection as requested. Original PNG files are retained without image editing; per-image dimensions and provenance are recorded in the manifest.
 
 The configuration below describes the agent capture session; it is not independently verified for the user-supplied replacements.
 

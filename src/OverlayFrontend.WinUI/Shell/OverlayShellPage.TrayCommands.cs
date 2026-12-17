@@ -48,7 +48,7 @@ internal sealed partial class OverlayShellPage
                 NavigateNotificationBell(args.Key == Windows.System.VirtualKey.Left ? FocusNavigationDirection.Left : FocusNavigationDirection.Right))
             { args.Handled = true; }
             else if (!reordering && trayMenu is null && args.Key == Windows.System.VirtualKey.Up && FocusedTrayWidget() is { } widget)
-            { args.Handled = true; if (!TryOpenFolder(widget)) _ = SelectAsync(widget.Id); }
+            { args.Handled = true; EnterTrayPreview(widget); }
             else if (args.Key == Windows.System.VirtualKey.Escape && trayMenu is null)
             { _ = BackFromTrayAsync(); args.Handled = true; }
         };
@@ -105,7 +105,11 @@ internal sealed partial class OverlayShellPage
         if (index < 0 || destination < 0 || destination >= items.Count) return;
         items.Move(index, destination);
         if (RadialOpen) { RememberRailOrder(); ProjectDock(); }
-        else CommitRailOrder();
+        else
+        {
+            CommitRailOrder();
+            if (railAvailable > 0) ConfigureRail(railAvailable);
+        }
         Tray.SelectedItem = RailRepresentative(widget.Id);
         RequestTrayFocus(widget);
     }
@@ -314,6 +318,8 @@ internal sealed partial class OverlayShellPage
                     Add("Move to group…", "Dock.Group", () => AssignFolderAsync(descriptor), group: arrangement);
                     var liveLabel = !dock.LiveIcons ? "Live icons are off in dock settings" :
                         dock.StaticIcons.Contains(descriptor.Id) ? "Turn on live icon for this widget" : "Turn off live icon for this widget";
+                    Add("Icon width · " + dock.IconWidth(descriptor.Id), "Dock.Width", () => ChooseIconWidthAsync(descriptor),
+                        group: arrangement, enabled: dock.LiveIcons && !dock.StaticIcons.Contains(descriptor.Id));
                     Add(liveLabel, "Dock.Live",
                         () => ChangeDockAsync(dock with { StaticIcons = ToggleDockItem(dock.StaticIcons, descriptor.Id) }, descriptor.Id),
                         group: arrangement, enabled: dock.LiveIcons);
@@ -329,6 +335,7 @@ internal sealed partial class OverlayShellPage
                 menu.Theme?.Dispose(); menu.Navigation?.Dispose();
                 if (!ReferenceEquals(trayMenu, menu)) return;
                 trayMenu = null;
+                QueueWidgetStatusRefresh();
                 if (ReferenceEquals(trayMenuRequest, request)) trayMenuRequest = null;
                 UpdateTrayHelp();
                 // Light dismiss already restores the anchor. Forcing keyboard
@@ -426,6 +433,14 @@ internal sealed partial class OverlayShellPage
         if (restoreFocus && TrayMenuCurrent(menu)) RequestTrayFocus(menu.Owner);
     }
 
+    private void EnterTrayPreview(BridgeWidgetDescriptor slot)
+    {
+        // Focusing a group leaves the displayed widget alone. Its rail
+        // representative can be a completely different widget.
+        var id = dock.FolderFor(slot.Id) is null ? slot.Id : activeWidget ?? requestedWidget;
+        if (id is not null) _ = SelectAsync(id);
+    }
+
     private bool NavigateTray(FocusNavigationDirection direction)
     {
         KeyboardDock();
@@ -440,7 +455,7 @@ internal sealed partial class OverlayShellPage
         if (!reordering)
         {
             if (direction == FocusNavigationDirection.Up && FocusedTrayWidget() is { } widget)
-            { if (!TryOpenFolder(widget)) _ = SelectAsync(widget.Id); return true; }
+            { EnterTrayPreview(widget); return true; }
             return false;
         }
         if (direction is FocusNavigationDirection.Left or FocusNavigationDirection.Right)

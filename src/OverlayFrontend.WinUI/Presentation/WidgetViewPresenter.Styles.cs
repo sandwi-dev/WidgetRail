@@ -90,6 +90,10 @@ internal sealed partial class WidgetViewPresenter
         adapter.TextContent = node.Kind is ViewNodeKind.Button or ViewNodeKind.Select or ViewNodeKind.TextEntry && binding.Element is ButtonBase button
             ? (button is WidgetDisclosureButton disclosure ? disclosure.DisplayContent : button.Content) switch { TextBlock label => label, Grid panel => panel.Children.OfType<TextBlock>().SingleOrDefault(), _ => null } : null;
         var nodeStyles = presentation?.RenderStyles.GetValueOrDefault(node.Id);
+        if (binding.Element is WidgetLineGraph graph)
+            graph.Apply(node.Graph!, nodeStyles?.Base.GetValueOrDefault("graph-curve")?.Text,
+                nodeStyles?.Base.GetValueOrDefault("graph-glow-opacity")?.Number ?? 0);
+        UpdateElementAnimation(binding, node, nodeStyles);
         if (node.Kind == ViewNodeKind.BackgroundSurface && binding.Element is WidgetPresentationSurface background)
         {
             adapter.BackgroundPaintLayer = background.ConfigureForegroundBackground(node.ForegroundBackgroundProcessKey,

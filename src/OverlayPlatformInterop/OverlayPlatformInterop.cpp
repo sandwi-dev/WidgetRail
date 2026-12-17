@@ -568,6 +568,13 @@ WidgetRailOverlayPlatformSetExclusiveControl(WidgetRailOverlayPlatformHandle* ha
 }
 
 std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformControllerSwitch(WidgetRailOverlayPlatformHandle* handle,
+    const std::uint32_t ticket, const std::uint32_t operation) noexcept {
+    if (!handle || handle->shutDown) return 0;
+    return handle->controllerIsolation.SwitchController(ticket, operation);
+}
+
+std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL
 WidgetRailOverlayPlatformSelectedControllerKey(const WidgetRailOverlayPlatformHandle* handle,
     std::uint8_t* key, std::uint32_t length) noexcept {
     if (!handle || handle->shutDown || !key || length != 32) return 0;
@@ -917,6 +924,11 @@ WidgetRailOverlayPlatformDrainEvent(
         *hasEvent = WRAIL_OVERLAY_PLATFORM_TRUE;
         return WidgetRailOverlayPlatformStatus::Ok;
     }
+    if (const auto ticket = handle->controllerIsolation.TakeSwitchRequest()) {
+        PublishEvent(*event, WidgetRailOverlayPlatformEventKind::ControllerSwitchRequested, nowMilliseconds, ticket);
+        *hasEvent = WRAIL_OVERLAY_PLATFORM_TRUE;
+        return WidgetRailOverlayPlatformStatus::Ok;
+    }
     if (handle->controllerIsolation.TakeActivation()) {
         PublishEvent(*event, WidgetRailOverlayPlatformEventKind::ExclusiveControlActivated, nowMilliseconds);
         *hasEvent = WRAIL_OVERLAY_PLATFORM_TRUE;
@@ -1084,8 +1096,14 @@ WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL WidgetRailOverlayPla
     if (status != WidgetRailOverlayPlatformStatus::Ok) return status;
     widgetrail::isolation::ControllerButtonMap map;
     if (count != 0) {
-        if (!outputs || count != map.outputs.size()) return WidgetRailOverlayPlatformStatus::InvalidArgument;
-        std::copy_n(outputs, count, map.outputs.begin());
+        if (!outputs || (count != map.outputs.size() && count != 34 && count != 36)) return WidgetRailOverlayPlatformStatus::InvalidArgument;
+        std::copy_n(outputs, map.outputs.size(), map.outputs.begin());
+        if (count >= 34) {
+            std::copy_n(outputs + 16, 16, map.desktop.begin());
+            map.left = outputs[32];
+            map.right = outputs[33];
+            if (count == 36) std::copy_n(outputs + 34, 2, map.desktop.begin() + 16);
+        }
         if (!map.valid()) return WidgetRailOverlayPlatformStatus::InvalidArgument;
     }
     return handle->controllerIsolation.SetGameplayMap(map)

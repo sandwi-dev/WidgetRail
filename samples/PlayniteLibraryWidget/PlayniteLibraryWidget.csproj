@@ -20,4 +20,5 @@
     <None Include="..\..\src\WidgetSdk\EmbeddedMediaAdapterRuntime.js" Link="media\adapter-runtime.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="..\..\eng\CommunityPackage.props" />
+  <ItemGroup><Compile Include="../../src/Shared/LiveRailTile.cs" Link="Shared/LiveRailTile.cs" /></ItemGroup>
 </Project>

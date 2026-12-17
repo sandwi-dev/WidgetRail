@@ -17,6 +17,7 @@ internal sealed partial class OverlayShellPage
     private PinnedSurface? intentPinnedTarget;
     private TaskCompletionSource? intentForegroundAcquired;
     private bool browserExternalPending;
+    internal Input.OverlayMouseSession? DialogMouseSession { get; set; }
     private HostChoiceDialog? hostChoiceDialog;
     private TaskCompletionSource? hostChoiceCompletion;
     private PinnedSurface? hostChoicePin;
@@ -263,9 +264,104 @@ internal sealed partial class OverlayShellPage
     }
 
     private Task<string?> ShowHostPreferenceAsync(string title, string message, IReadOnlyList<HostDialogChoice> choices,
-        CancellationToken token, PinnedSurface? pinnedOwner = null, string? currentChoiceId = null, string closeLabel = "Back") =>
-        ShowHostChoiceAsync(title, message, choices, token, pinnedOwner: pinnedOwner,
-            configure: dialog => dialog.ConfigurePreferenceList(currentChoiceId, closeLabel));
+        CancellationToken token, PinnedSurface? pinnedOwner = null, string? currentChoiceId = null, string closeLabel = "Back",
+        HostPreferencePages? pages = null, double listHeight = 320)
+    {
+        Task<string?> Open(Action<HostChoiceDialog> configure) =>
+            ShowHostChoiceAsync(title, message, choices, token, pinnedOwner: pinnedOwner, configure: configure);
+        if (pages is null) return Open(dialog => dialog.ConfigurePreferenceList(currentChoiceId, closeLabel));
+        return pages.ChooseAsync(title, message, choices, new(currentChoiceId, closeLabel, ListHeight: listHeight), Open,
+            view => !retired && visible && HostChoiceHasForeground && ReferenceEquals(hostChoiceDialog, view) &&
+                ReferenceEquals(hostChoicePin, pinnedOwner), token);
+    }
+
+    internal async Task ConfirmControllerSwitchAsync(bool sony, Func<ControllerSwitchOperation, uint> request)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(30);
+        try
+        {
+            // A hidden cold start may still be attaching its initial widget.
+            while (visible && !retired && (!foreground || XamlRoot is null || surface is null))
+                await Task.Delay(40, token);
+            if (request(ControllerSwitchOperation.Family) == 0) return;
+            await ShowHostChoiceAsync("Switch controller?",
+                sony ? "Use this DualSense for Exclusive control instead of the disconnected controller?"
+                     : "Use this gamepad for Exclusive control instead of the disconnected controller?",
+                (HostDialogChoice[])[new("switch", sony ? "Switch controller  (Cross)" : "Switch controller  (A)")],
+                token, directDecisionButtons: true, configure: dialog =>
+                {
+                    dialog.FocusFirstOptionOnOpen = true;
+                    dialog.CloseButtonText = sony ? "Cancel  (Circle)" : "Cancel  (B)";
+                    ControllerSwitchProgress? progress = null;
+                    void Update(ControllerSwitchProgress next)
+                    {
+                        if (progress == next) return;
+                        progress = next;
+                        switch (next)
+                        {
+                            case ControllerSwitchProgress.Active:
+                                timer.Stop();
+                                dialog.Hide();
+                                break;
+                            case ControllerSwitchProgress.Switching:
+                                dialog.ShowDecisionStatus("Switching controller…",
+                                    sony ? "Connecting your DualSense to Exclusive control." : "Connecting your gamepad to Exclusive control.", true);
+                                break;
+                            case ControllerSwitchProgress.AwaitingRelease:
+                                dialog.ShowDecisionStatus("Switching controller…",
+                                    "Release the buttons and triggers, then center both sticks.", true);
+                                break;
+                            default:
+                                timer.Stop();
+                                dialog.ShowDecisionStatus("Couldn’t switch controller",
+                                    "Check the connection and try the overlay shortcut again.", false);
+                                timeout.CancelAfter(TimeSpan.FromSeconds(6));
+                                break;
+                        }
+                    }
+                    dialog.KeepOpenOnChoice = _ =>
+                    {
+                        if (!progress.HasValue && !token.IsCancellationRequested && visible && foreground && !retired &&
+                            ReferenceEquals(hostChoiceDialog, dialog))
+                        {
+                            // The 20-second offer deadline no longer applies after confirmation.
+                            timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                            timer.Interval = TimeSpan.FromMilliseconds(60);
+                            Update(request(ControllerSwitchOperation.Accept) != 0
+                                ? ControllerSwitchProgress.Switching : ControllerSwitchProgress.Unavailable);
+                        }
+                        return true;
+                    };
+                    dialog.Opened += (_, _) =>
+                    {
+                        if (request(ControllerSwitchOperation.Open) == 0) { timeout.Cancel(); return; }
+                        timer.Start();
+                    };
+                    dialog.Closing += (_, _) => timer.Stop();
+                    timer.Tick += (_, _) =>
+                    {
+                        if (retired || !visible || !foreground || !ReferenceEquals(hostChoiceDialog, dialog))
+                        { timeout.Cancel(); return; }
+                        if (progress.HasValue)
+                        {
+                            Update((ControllerSwitchProgress)request(ControllerSwitchOperation.Progress));
+                            return;
+                        }
+                        switch (request(ControllerSwitchOperation.Poll))
+                        {
+                            case 0: timeout.Cancel(); break;
+                            case 2: dialog.CompleteChoice("switch"); break;
+                            case 3: timer.Stop(); dialog.Hide(); break;
+                        }
+                    };
+                });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { timer.Stop(); }
+    }
 
     private async Task<string?> ShowHostChoiceAsync(string title, string message, IReadOnlyList<HostDialogChoice> choices, CancellationToken token, string? primaryButtonText = null, bool directDecisionButtons = false, PinnedSurface? pinnedOwner = null,
         Action<HostChoiceDialog>? configure = null)
@@ -291,6 +387,12 @@ internal sealed partial class OverlayShellPage
         if (primaryButtonText is not null) dialog.PrimaryButtonText = primaryButtonText;
         dialog.SelectionContextChanged += PublishControllerGuide;
         hostChoiceDialog = dialog;
+        if (pinnedOwner is null)
+            dialog.Opened += (_, _) =>
+            {
+                if (visible && foreground && ReferenceEquals(hostChoiceDialog, dialog))
+                    DialogMouseSession?.RestoreForDialog();
+            };
 #if ENABLE_WIDGET_VALIDATION
         AttachValidationInputReplay(dialog);
 #endif
@@ -388,6 +490,20 @@ internal sealed partial class OverlayShellPage
         shellGestures.ReleaseDigitalButtons(frame);
         var admission = dialog.ControllerAdmission.Observe(frame, visible && HostChoiceHasForeground);
         if (admission == Input.DialogControllerAdmissionResult.Unavailable) dialog.ResetController();
+        // A deliberate controller gesture takes hover ownership back from
+        // a previously moved mouse. Idle frames and repeats cannot steal it.
+        if (admission == Input.DialogControllerAdmissionResult.Ready && hostChoicePin is null &&
+            (frame.PressedButtons != 0 || frame.StickNavigation.Phase == NavigationPhase.Pressed ||
+             frame.DpadNavigation.Phase == NavigationPhase.Pressed) &&
+            DialogMouseSession is { WaitingForMovement: false } mouse)
+        {
+            try { mouse.Begin(); }
+            catch (Exception error)
+            {
+                mouse.End();
+                Diagnostics.FrontendFailureLog.Current.Write("overlay-mouse", error);
+            }
+        }
         if (identifyButton is not null && (admission == Input.DialogControllerAdmissionResult.Ready || frame.Connected == 0) &&
             identifyButton(frame)) return true;
         if (admission != Input.DialogControllerAdmissionResult.Ready) return true;

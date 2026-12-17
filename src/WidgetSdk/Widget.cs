@@ -817,15 +817,16 @@ public abstract partial class Widget
     {
         StableIdentifier.Validate(artworkHandle, nameof(artworkHandle));
         var snapshot = Volatile.Read(ref _latestSnapshot);
-        if (snapshot is null || !DeclaresArtwork(snapshot, artworkHandle))
-            return null;
+        var rail = HostServices.Activity.ArtworkDeclaration(artworkHandle);
+        if (rail is null && (snapshot is null || !DeclaresArtwork(snapshot, artworkHandle))) return null;
         var result = allowFileSource
             ? await OnResolveArtworkSourceAsync(new(artworkHandle), cancellationToken).ConfigureAwait(false)
             : await OnResolveArtworkAsync(new(artworkHandle), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(snapshot, Volatile.Read(ref _latestSnapshot)) ||
-            !DeclaresArtwork(snapshot, artworkHandle))
-            return null;
+        if (rail is not null && ReferenceEquals(rail, HostServices.Activity.ArtworkDeclaration(artworkHandle)))
+            return result;
+        if (snapshot is null || !ReferenceEquals(snapshot, Volatile.Read(ref _latestSnapshot)) ||
+            !DeclaresArtwork(snapshot, artworkHandle)) return null;
         return result;
     }
 

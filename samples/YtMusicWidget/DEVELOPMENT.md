@@ -210,3 +210,9 @@ the exact selected loopback audio URL.
 The old companion code now lives in `tests/YtMusicCompanionFixture` because existing
 worker recovery tests exercise that deterministic sandboxed fixture. It is not
 compiled into or distributed with the standalone application.
+
+### Live icon audio handshake
+
+The packaged player returns its real `location.origin` in the existing ready RPC. Before the first load, MusicService passes that origin to the private loopback service over its process pipe. The service pins one valid package origin for its lifetime and returns a matching CORS header for both prefetched and upstream responses. The secret URL and exact host resource authorization still apply. If registration is unavailable, playback uses the original media path and the dock uses the WRSS loop.
+
+Never derive the origin from the manifest publisher label. Installed unsigned packages have a content-bound authority which changes on update. A fixed test origin masked this mismatch during initial validation. The native music test now uses a new origin each run. Verify that the waveform reacts to audio on the installed package as well as the synthetic audio fixture. Both curves travel while visible with motion enabled, including on fallback. The two independent height envelopes respond to the music. Check for two driven animation inputs, bass on channel 0 and overall RMS on channel 3.

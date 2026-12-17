@@ -36,6 +36,7 @@ internal sealed partial class OverlayShellPage
         check(true, location + ": controller navigation crosses sections without focusing headings");
         await Select(root, "windows");
         var windows = await Dialog("New windows");
+        check(ReferenceEquals(root, windows), location + ": popup placement reuses the website settings dialog");
         await Focused(windows, "widget");
         check(windows.CloseButtonText == "Back", location + ": new-window picker focuses the saved choice and offers Back");
         await CapturePopupDecisionAsync(windows, "website-new-windows-" + location);
@@ -71,11 +72,12 @@ internal sealed partial class OverlayShellPage
         async Task Select(HostChoiceDialog dialog, string id)
         {
             await WebAppUntil(() => Options(dialog) is { IsLoaded: true });
+            var page = dialog.PageForValidation;
             var list = Options(dialog);
             var item = list.Items.OfType<ListViewItem>().Single(value => (string?)value.Tag == id);
             list.ScrollIntoView(item); item.Focus(FocusState.Keyboard);
             await Press(ControllerButton.A);
-            await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, dialog));
+            await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, dialog) || page != dialog.PageForValidation);
         }
         static IEnumerable<DependencyObject> Descendants(DependencyObject? node)
         {

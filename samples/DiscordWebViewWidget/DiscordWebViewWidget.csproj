@@ -8,4 +8,5 @@
     <Compile Include="../Shared/DiscordActivityIntegration.cs" Link="Integrations/DiscordActivityIntegration.cs" />
     <ProjectReference Include="../../src/WidgetApplicationRuntime/WidgetApplicationRuntime.csproj" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../src/Shared/LiveRailTile.cs" Link="Shared/LiveRailTile.cs" /></ItemGroup>
 </Project>

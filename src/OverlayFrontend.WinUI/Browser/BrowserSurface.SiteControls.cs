@@ -31,6 +31,7 @@ internal sealed partial class BrowserSurface
         var token = (siteDecisions ??= CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)).Token;
         try
         {
+            await using var pages = new HostPreferencePages();
             string? returnChoice = null;
             while (CanCompleteSiteDecision && ReferenceEquals(core, current))
             {
@@ -53,16 +54,22 @@ internal sealed partial class BrowserSurface
                 if (downloads.Count != 0) choices.Add(new("downloads", "Downloads", Value: downloads.Count.ToString(System.Globalization.CultureInfo.CurrentCulture)));
                 var description = origin + (document.Options.ProfileKey == "default" ? "" : "\nProfile: " + document.Options.ProfileKey);
                 var selection = await choose(this, "Website settings", description, choices, token,
-                    preference: new(returnChoice, "Done"));
+                    preference: new(returnChoice, "Done", pages));
                 token.ThrowIfCancellationRequested();
                 if (selection is null || !CanCompleteSiteDecision || !ReferenceEquals(core, current)) return;
                 returnChoice = selection;
+                if (selection != "windows")
+                {
+                    // Downloads and permission decisions own separate input and confirmation policies.
+                    await pages.CloseAsync();
+                    if (!CanCompleteSiteDecision || !ReferenceEquals(core, current)) return;
+                }
                 if (selection == "downloads") { await ManageDownloadsAsync(token); continue; }
                 if (selection == "windows")
                 {
                     var selected = await choose(this, "New windows", "Choose where windows opened by this website appear.",
                         (HostDialogChoice[])[new("ask", "Ask each time"), new("pin", "Pinned surface"), new("widget", "Over current page")], token,
-                        preference: new(placement switch { BrowserPopupPlacement.Pinned => "pin", BrowserPopupPlacement.InWidget => "widget", _ => "ask" }));
+                        preference: new(placement switch { BrowserPopupPlacement.Pinned => "pin", BrowserPopupPlacement.InWidget => "widget", _ => "ask" }, Pages: pages));
                     token.ThrowIfCancellationRequested();
                     if (!CanCompleteSiteDecision || !ReferenceEquals(core, current)) return;
                     if (selected is "ask" or "widget" or "pin" && WritePopupPlacement is { } write)

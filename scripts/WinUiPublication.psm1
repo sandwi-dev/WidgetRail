@@ -91,7 +91,7 @@ foreach($binary in @('OverlayFrontend.WinUI.exe','OverlayFrontend.WinUI.dll')){
     $metadata=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $frontend $binary))
     if($metadata.FileVersion -cne $fileVersion -or !$metadata.ProductVersion.StartsWith($version,[StringComparison]::Ordinal)){throw "Frontend canonical version mismatch: $binary"}
 }
-foreach($native in @(@('OverlayPlatformInterop.dll',$platform),@('WinUiWindowPreviewNative.dll',$preview),@('WebRtcCaptureWorker.exe',$webCapture),@('CaptureWorkerHost.dll',$webCapture),@('WebRtcCapturePrototype.dll',$webCapture))){
+foreach($native in @(@('OverlayPlatformInterop.dll',$platform),@('WidgetRail.ControllerRecovery.exe',$platform),@('WinUiWindowPreviewNative.dll',$preview),@('WebRtcCaptureWorker.exe',$webCapture),@('CaptureWorkerHost.dll',$webCapture),@('WebRtcCapturePrototype.dll',$webCapture))){
     if((Get-FileHash -LiteralPath (Join-Path $frontend $native[0])).Hash -cne (Get-FileHash -LiteralPath (Join-Path $native[1] $native[0])).Hash){throw "Published native boundary differs: $($native[0])"}
 }
 $frontendRuntime=Get-Content -LiteralPath (Join-Path $frontend 'OverlayFrontend.WinUI.runtimeconfig.json') -Raw | ConvertFrom-Json

@@ -23,6 +23,7 @@ public sealed partial class MusicService : IMusicService
     private double _preferredVolume;
     private IMusicProcess? _backend;
     private IMusicProcess? _player;
+    private bool _analysisAvailable;
     private readonly Func<string, IEnumerable<string>, IMusicProcess> _startProcess;
     private bool _streamRetried;
     private bool _recoveryStopped;
@@ -301,7 +302,21 @@ public sealed partial class MusicService : IMusicService
                 try
                 {
                     // Explicit handshake avoids losing a ready event before the subscriber is attached.
-                    await player.CallAsync("ready", null, token).ConfigureAwait(false);
+                    var ready = await player.CallAsync("ready", null, token).ConfigureAwait(false);
+                    // Installed packages have a content-bound browser origin. Register
+                    // the actual page once before loading even a prefetched stream.
+                    _analysisAvailable = false;
+                    if (ready.ValueKind == JsonValueKind.Object && ready.TryGetProperty("origin", out var origin) &&
+                        origin.ValueKind == JsonValueKind.String && origin.GetString() is { Length: > 0 and <= 128 } value)
+                    {
+                        try
+                        {
+                            var reply = await _backend!.CallAsync("player_origin", new { origin = value }, token).ConfigureAwait(false);
+                            _analysisAvailable = reply.ValueKind == JsonValueKind.Object &&
+                                reply.TryGetProperty("accepted", out var accepted) && accepted.ValueKind == JsonValueKind.True;
+                        }
+                        catch (IOException) { /* Playback remains available without analysis. */ }
+                    }
                     _player = player;
                 }
                 catch
@@ -380,7 +395,7 @@ public sealed partial class MusicService : IMusicService
             failure = MusicFailure.PlayerLoadFailed;
             await _player!.CallAsync("load", new
             {
-                url = stream.GetProperty("url").GetString(), generation, trackId = current.Id,
+                url = stream.GetProperty("url").GetString(), generation, trackId = current.Id, analyze = _analysisAvailable,
                 title = current.Title, artist = current.Subtitle, artwork = current.Artwork, volume = State.Player.Volume,
             }, selectionToken).ConfigureAwait(false);
             var next = State;

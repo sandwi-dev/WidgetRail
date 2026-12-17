@@ -22,9 +22,14 @@ internal sealed partial class WidgetViewPresenter
     internal void SettleWidgetResize() => surfaceResize?.Cancel();
     internal void ApplyInheritedAppearance(AppearanceSettings value, bool animationsEnabled)
     {
-        if (appearance != value || systemAnimationsEnabled != animationsEnabled) ApplyAppearance(value, animationsEnabled);
+        if (appearance != value || systemAnimationsEnabled != animationsEnabled)
+            ApplyAppearanceCore(value, animationsEnabled, ownsPolicy: false);
     }
-    internal void ApplyAppearance(AppearanceSettings value, bool animationsEnabled)
+
+    internal void ApplyAppearance(AppearanceSettings value, bool animationsEnabled) =>
+        ApplyAppearanceCore(value, animationsEnabled, ownsPolicy: true);
+
+    private void ApplyAppearanceCore(AppearanceSettings value, bool animationsEnabled, bool ownsPolicy)
     {
         if (!DispatcherQueue.HasThreadAccess) throw new InvalidOperationException("Apply appearance on the widget dispatcher.");
         if (appearance != value || systemAnimationsEnabled != animationsEnabled)
@@ -38,6 +43,7 @@ internal sealed partial class WidgetViewPresenter
         }
         appearance = value ?? throw new ArgumentNullException(nameof(value));
         systemAnimationsEnabled = animationsEnabled;
+        RefreshElementAnimations();
         RefreshArtworkPlayback();
         foreach (var binding in bindings.Values)
             if (binding.Element is WidgetIndexedCollectionView collection) collection.SetRowAppearance(value, animationsEnabled);
@@ -47,11 +53,17 @@ internal sealed partial class WidgetViewPresenter
             else if (binding.Element is WidgetFocusRevealGrid reveal)
                 reveal.ReducedMotion = Motion.WidgetMotionOptions.From(value, animationsEnabled).Reduced;
         previewMotion?.ApplyAppearance(value, animationsEnabled);
-        WidgetPresentationSurface.SetMotionAppearance(value, animationsEnabled);
-        NativeComputedStyleAdapter.SetMotionPolicy(value, animationsEnabled);
+        // Indexed rows and passive dock fragments inherit local settings. A
+        // detached measurement intentionally disables animation for itself.
+        // Only an explicit shell update may change shared motion and contrast.
+        if (ownsPolicy)
+        {
+            WidgetPresentationSurface.SetMotionAppearance(value, animationsEnabled);
+            NativeComputedStyleAdapter.SetMotionPolicy(value, animationsEnabled);
+            NativeComputedStyleAdapter.SetAccessibilityPolicy(value);
+        }
         NativeTextScaleScope.Set(this, value.TextScale);
         foreach (var adapter in nativeStyles.Values) adapter.RefreshTextScale();
-        NativeComputedStyleAdapter.SetAccessibilityPolicy(value);
         if (!presentationOnly) FontSize = nativeBaseFontSize * (double.IsFinite(value.TextScale)
             ? Math.Clamp(value.TextScale, AppearanceSettings.MinimumTextScale, AppearanceSettings.MaximumTextScale) : 1);
         foreach (var binding in bindings.Values)

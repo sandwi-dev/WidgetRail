@@ -129,8 +129,12 @@ internal sealed partial class OverlayShellPage
         };
         panel.EntryShown += id => { if (kind == ShellUtility.Notifications && long.TryParse(id, out var notification)) browserOwner?.Notifications.MarkShown(notification); };
         panel.Activated += id => _ = ActivateUtilityItemAsync(panel, kind, id);
-        if (kind == ShellUtility.Notifications)
-            panel.RightClicked += id => _ = DismissUtilityItemAsync(panel, kind, id);
+        // Right-click edits the keyboard mode. Never map it to closing an app.
+        panel.RightClicked += id =>
+        {
+            if (kind == ShellUtility.Notifications || id == GameKeyboardId)
+                _ = DismissUtilityItemAsync(panel, kind, id);
+        };
         panel.Command += () =>
         {
             if (kind == ShellUtility.Notifications) { browserOwner?.Notifications.Clear(); HideNotificationBanner(); RefreshUtilityNotifications(); }
@@ -387,19 +391,32 @@ internal sealed partial class OverlayShellPage
         }
         if (kind == ShellUtility.Notifications)
         { if (long.TryParse(id, out var notification)) browserOwner?.Notifications.Dismiss(notification); return; }
-        panel.Busy = true;
-        panel.SetStatus("Requesting close…");
+        if (utilityCancellation is not { } session || panel.BeginWindowClose(id) is not { } row) return;
+        var token = session.Token;
         try
         {
+            PublishControllerGuide();
             await TaskWindows.CloseAsync(id, lifetime.Token);
-            if (ReferenceEquals(panel, utilityPanel)) { panel.SetStatus("Close requested. The app may ask you to save your work."); if (utilityCancellation is { } c) await RefreshUtilityTasksAsync(panel, c.Token); }
+            if (token.IsCancellationRequested || !ReferenceEquals(panel, utilityPanel)) return;
+            await RefreshUtilityTasksAsync(panel, token);
+            // A close request may just open a save prompt. Let the normal
+            // refresh remove the row, but never leave an ignored request busy.
+            if (!panel.IsCurrentTaskRow(id, row)) return;
+            await Task.Delay(2000, token);
+            if (!token.IsCancellationRequested && panel.IsCurrentTaskRow(id, row) && ReferenceEquals(panel, utilityPanel))
+                panel.SetStatus("Close requested. Check the app for a save prompt.");
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || lifetime.IsCancellationRequested) { }
         catch (Exception error)
         {
             Diagnostics.FrontendFailureLog.Current.Write("host-task-close", error);
-            if (ReferenceEquals(panel, utilityPanel)) panel.SetStatus("Couldn't close that window. Close it from the app itself.");
+            if (!token.IsCancellationRequested && ReferenceEquals(panel, utilityPanel) && panel.IsCurrentTaskRow(id, row))
+                panel.SetStatus("Couldn't close that window. Close it from the app itself.");
         }
-        finally { panel.Busy = false; }
+        finally
+        {
+            panel.EndWindowClose(id, row);
+            if (ReferenceEquals(panel, utilityPanel)) PublishControllerGuide();
+        }
     }
 }

@@ -21,7 +21,22 @@ public:
     void RetireInteraction() noexcept { active_ = false; Clear(); }
     [[nodiscard]] bool Push(const GamepadState& state, std::uint64_t ordinal) noexcept {
         if (!active_) return true;
-        if (count_ == events_.size() || ordinal == 0) return false;
+        if (ordinal == 0) return false;
+        // A DualSense reports even at rest. While WinUI is starting or busy,
+        // collapse a run of equivalent states to its latest sample. Never
+        // merge across a digital edge, trigger change or active stick motion.
+        if (count_) {
+            auto& tail = events_[(head_ + count_ - 1) % events_.size()];
+            if (tail.state == state ||
+                (tail.state.buttons == state.buttons &&
+                 tail.state.leftTrigger == state.leftTrigger &&
+                 tail.state.rightTrigger == state.rightTrigger &&
+                 Centered(tail.state) && Centered(state))) {
+                tail = {state, ordinal};
+                return true;
+            }
+        }
+        if (count_ == events_.size()) return false;
         events_[(head_ + count_) % events_.size()] = {state, ordinal}; ++count_;
         return true;
     }
@@ -32,6 +47,10 @@ public:
     }
     [[nodiscard]] std::size_t size() const noexcept { return count_; }
 private:
+    static bool Centered(GamepadState state) noexcept {
+        state.buttons = state.leftTrigger = state.rightTrigger = 0;
+        return ControllerIsolationNeutralEntry(state);
+    }
     struct Event final { GamepadState state{}; std::uint64_t ordinal{}; };
     std::array<Event, Capacity> events_{};
     std::size_t head_{}, count_{};

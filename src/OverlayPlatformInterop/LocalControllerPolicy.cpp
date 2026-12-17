@@ -11,8 +11,13 @@ constexpr std::size_t MaximumEntries = 512;
 constexpr std::string_view Magic = "WidgetRailControllerIsolationLocal=1\n";
 #if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
 [[nodiscard]] std::wstring LocalOwnerMutexName() {
+#if defined(WRAIL_WATCHDOG_TESTING)
+    // The disposable test processes share one lease, isolated from live input.
+    return L"Local\\WidgetRail.ControllerIsolation.Recovery.Tests";
+#else
     return L"Local\\WidgetRail.ControllerIsolation.LocalOwner.Tests." +
         std::to_wstring(GetCurrentProcessId());
+#endif
 }
 #endif
 class File final {
@@ -70,6 +75,7 @@ bool Parse(LocalPolicyRecord& record, std::wstring& diagnostic) {
     const auto& text = record.encoded;
     if (!text.starts_with(Magic)) return Fail(diagnostic, L"journal schema");
     record.policy = {};
+    record.generation.clear();
     auto& policy = record.policy;
     unsigned booleanFields{};
     std::size_t entries{};
@@ -81,6 +87,14 @@ bool Parse(LocalPolicyRecord& record, std::wstring& diagnostic) {
         const auto equal = line.find('=');
         if (equal == std::string_view::npos) return Fail(diagnostic, L"journal field");
         const auto key = line.substr(0, equal), value = line.substr(equal + 1);
+        if (key == "generation") {
+            GUID id{};
+            if (!record.generation.empty() || !Unhex(value, record.generation) ||
+                record.generation.size() != 38 || record.generation.front() != L'{' ||
+                FAILED(CLSIDFromString(record.generation.c_str(), &id)) || id == GUID_NULL)
+                return Fail(diagnostic, L"journal generation");
+            continue;
+        }
         unsigned bit{}; bool* flag{};
         if (key == "before-active") { bit = 1; flag = &policy.before.active; }
         if (key == "before-inverse") { bit = 2; flag = &policy.before.applicationListInverted; }
@@ -155,7 +169,12 @@ bool LoadLocalPolicy(const std::filesystem::path& path, LocalPolicyRecord& recor
 }
 bool SaveLocalPolicy(const std::filesystem::path& path, const HidHideJournal& policy,
     LocalPolicyRecord& record, std::wstring& diagnostic) {
-    record.encoded = std::string(Magic) + "before-active=" + (policy.before.active ? "1\n" : "0\n") +
+    GUID generation{};
+    wchar_t id[39]{};
+    if (FAILED(CoCreateGuid(&generation)) || !StringFromGUID2(generation, id, 39))
+        return Fail(diagnostic, L"journal generation");
+    record.encoded = std::string(Magic) + "generation=" + Hex(id) + "\n" +
+        "before-active=" + (policy.before.active ? "1\n" : "0\n") +
         "before-inverse=" + (policy.before.applicationListInverted ? "1\n" : "0\n") +
         "activated=" + (policy.activatedBySession ? "1\n" : "0\n");
     const auto add = [&](const char* prefix, const std::set<std::wstring>& entries) {

@@ -25,7 +25,7 @@ internal static class SpotifyResponsiveLayoutTests
         Equal("Small Hours", Find(snapshot.Root, "spotify.track-title").Text);
         Equal("Northern Lines", Find(snapshot.Root, "spotify.track-subtitle").Text);
         Equal("Now playing · Night Drive", Find(snapshot.Root, "spotify.context").Text);
-        Equal("Spotify", Find(snapshot.Root, "spotify.attribution").Text);
+        Equal(0, Count(snapshot.Root, "spotify.attribution"));
 
         var compactNavigation = FindClass(snapshot.Root,
             "wrail-navigation-shell__compact");
@@ -70,6 +70,7 @@ internal static class SpotifyResponsiveLayoutTests
         Equal(320d, compactPin.Surface.MinimumWidth);
         Equal(300d, compactPin.Surface.MinimumHeight);
         Equal(ViewNodeKind.Scroll, Find(compactPin.Root!, "spotify.player.pinned-compact.card").Kind);
+        Equal(0, Count(compactPin.Root!, "spotify.player.pinned-compact.attribution"));
         Equal(ViewNodeKind.Image, Find(compactPin.Root!, "spotify.player.pinned-compact.artwork").Kind);
         foreach (var playerTree in new[] { snapshot.Root, compactPin.Root! })
         {

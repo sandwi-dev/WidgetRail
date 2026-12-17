@@ -331,6 +331,85 @@ layout, borders, shadows or blur starts a WRSS animation. Focus decorations,
 section changes, modal motion and surface resizing have separate host owners.
 Reduced motion settles supported transitions immediately.
 
+### Element animation
+
+Apply a named recipe to the base style of a Grid, Stack, Row, Image, Spacer
+or periodic LineGraph.
+Keep the element in the layout and animate its paint. For example, use three
+bottom-aligned spacers in adjacent grid columns and vary their delay.
+
+```css
+@motion meter {
+    duration: 900ms;
+    easing: ease-in-out;
+    0% { scale-y: 0.18; }
+    50% { scale-y: 1; }
+    100% { scale-y: 0.18; }
+}
+.bar {
+    width: 3px;
+    height: 16px;
+    background: var(--accent);
+    transform-origin: bottom;
+    animation: meter infinite;
+}
+.later { animation-delay: 140ms; }
+```
+
+Use `animation: meter` for a single pass, `animation: meter infinite` to loop
+or `animation: none` for static paint. Delay is bounded to 0–2000 ms.
+Keyframes support `scale-x` and `scale-y` multipliers from 0.05 to 2 alongside
+uniform scale, rotation, opacity and offsets. Use percentage pairs or
+`left`, `right`, `top`, `bottom` or `center` for the pivot. Element playback
+uses the incoming channel. Reserve clipping and navigation-specific tracks
+for navigation. Unavailable recipes and reduced motion leave the element static.
+Visible presentation owns playback. Hidden, unloaded and cached views stop it.
+
+A hosted package can drive the same timeline from a normalized value with
+`animation-input: playback 0`. Here `playback` is the widget's own packaged
+session key and 0 selects the first of four channels. The host sends a WebView
+message containing `widgetRailMotion` with a lease token on first visible demand
+and null when the final subscriber leaves. Stop producing values on null.
+Send `{widgetRailMotion: token, values: [a, b, c, d]}` with the token first and
+four finite values from 0 to 1. A value of 0.5 samples the midpoint. Null values
+restore the authored loop. Keep frames under 256 characters and at or below
+30 per second. They are disposable visual updates, independent of the reliable
+worker message queue. Do not send audio samples or private metadata.
+
+### Smooth and repeating line graphs
+
+The existing `UI.LineGraph` control accepts three `graph-curve` values.
+
+- `linear` is the default. Straight segments join samples in a history.
+- `smooth` draws bounded cubic segments. The curve passes through each
+  sample with a horizontal tangent. Null values still separate segments.
+- `periodic` repeats a smooth curve inside a clipped plot. It hides the
+  axis labels, guides and latest marker. Place equal values at the two
+  horizontal bounds for a seamless loop. `graph-glow-opacity` adds a wider
+  translucent stroke to a periodic curve. It ranges from 0 (default) to 1.
+
+```css
+@motion flow {
+    duration: 1800ms;
+    easing: linear;
+    0% { shift-x: 0%; }
+    100% { shift-x: -100%; }
+}
+.trace {
+    graph-curve: periodic;
+    graph-glow-opacity: .16;
+    color: var(--accent);
+    animation: flow infinite;
+}
+```
+
+A full horizontal shift travels one period. The viewport stays fixed.
+To vary height independently, animate the enclosing grid with `scale-y`
+and a centered transform origin. This is the pattern used by the music
+widgets. The paths are independent of the audio stream.
+
+### Focus lighting
+
 Poster tiles and composed action surfaces support two focus lighting effects
 in their focused style. `focus-sheen: reflection` carries a broad, cool light
 from the upper-left to the lower-right, with enough spread to illuminate most

@@ -13,9 +13,15 @@ public sealed record MediaPlayerElement : WidgetElement
     public MediaPlayerDefinition Media { get; init; }
     public string AccessibleName { get; init; }
     public DirectionalScrollAnchor? ThumbnailAnchor { get; private init; }
-    private string? ThumbnailExitDown { get; init; }
+    private FocusNeighbors? ThumbnailExits { get; init; }
     /// <summary>Sets the Down destination when an inline gallery thumbnail has focus.</summary>
-    public MediaPlayerElement FocusDown(string id) => this with { ThumbnailExitDown = RequireId(id) };
+    public MediaPlayerElement FocusDown(string id) => this with { ThumbnailExits = (ThumbnailExits ?? new()) with { Down = RequireId(id) } };
+    /// <summary>Sets the Left destination at the first inline gallery thumbnail.</summary>
+    public MediaPlayerElement FocusLeft(string id) => this with { ThumbnailExits = (ThumbnailExits ?? new()) with { Left = RequireId(id) } };
+    /// <summary>Sets the Right destination at the last inline gallery thumbnail.</summary>
+    public MediaPlayerElement FocusRight(string id) => this with { ThumbnailExits = (ThumbnailExits ?? new()) with { Right = RequireId(id) } };
+    /// <summary>Sets the Up destination when the gallery has no internal control above the strip.</summary>
+    public MediaPlayerElement FocusUp(string id) => this with { ThumbnailExits = (ThumbnailExits ?? new()) with { Up = RequireId(id) } };
     public MediaPlayerElement WithThumbnailAnchor(FocusAnchorPoint itemPoint, int viewportPercent)
     {
         if (Media.Gallery is not { Count: > 0 } gallery || gallery[0].PublicThumbnail is null)
@@ -36,7 +42,7 @@ public sealed record MediaPlayerElement : WidgetElement
     }
     internal override ViewNode ToProtocolNode() => new()
     { Id = Id, Kind = ViewNodeKind.MediaPlayer, MediaPlayer = Media, AccessibilityLabel = AccessibleName, StyleClasses = StyleClasses,
-        DirectionalAnchor = ThumbnailAnchor, Focus = ThumbnailExitDown is { } target ? new(Down: target) : null,
+        DirectionalAnchor = ThumbnailAnchor, Focus = ThumbnailExits,
         ArtworkHandle = Poster?.Value,ImageSource=PosterSource, ImageIsPublicMedia = PosterSource is not null && Media.Source.IsPublicMedia,
         ImageFit = Poster is null && PosterSource is null ? null : WidgetProtocol.ImageFit.Contain };
 }

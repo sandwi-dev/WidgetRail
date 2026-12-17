@@ -9,6 +9,12 @@ internal sealed partial class OverlayShellPage
     internal Func<CancellationToken, Task<ControllerControlStatus>>? ControllerControlStatusRequested { get; set; }
     internal event Action<ControllerSettings>? ControllerControlPreferenceReceived;
     private Task? controllerControlPump;
+    internal event Action? MappingSelectionChanged;
+    private void ControllerMappingChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!retired && ReferenceEquals(sender, owner?.Session)) MappingSelectionChanged?.Invoke();
+    });
+
     internal Func<Task>? MappingRetryRequested { get; set; }
 
     internal void MappingUnavailable(bool foreground) =>

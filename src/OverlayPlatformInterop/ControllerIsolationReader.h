@@ -254,6 +254,18 @@ struct SelectedControllerDescriptor final {
         const SelectedControllerDescriptor&) noexcept = default;
 };
 
+// Apply before sorting physical candidates. Windows can keep a disconnected
+// HID interface in GameInput after the native liveness probe rejects it.
+struct ControllerSearchExclusion final {
+    ControllerKey key{};
+    const SelectedControllerEnrollment* previous{};
+    [[nodiscard]] bool Matches(const SelectedControllerEnrollment& device) const noexcept {
+        return device.normalizedPnpPathDigest == key ||
+            (previous && previous->containerId == device.containerId &&
+             previous->vendorId == device.vendorId && previous->productId == device.productId);
+    }
+};
+
 enum class SelectedControllerCandidateKind : std::uint8_t {
     Physical,
     KnownVirtualOutput,
@@ -329,7 +341,8 @@ DiscoverCurrentPhysicalController(
     std::uint64_t enrollmentToken,
     SelectedControllerDescriptor& descriptor,
     const ControllerDeviceNodeIdentity* ownedOutput = nullptr,
-    const SelectedControllerEnrollment* requested = nullptr, const ControllerKey* preferred = nullptr) noexcept;
+    const SelectedControllerEnrollment* requested = nullptr, const ControllerKey* preferred = nullptr,
+    const ControllerSearchExclusion* exclude = nullptr) noexcept;
 [[nodiscard]] bool ResolveUsbIpOwnedTarget(std::uint32_t port,
     ControllerDeviceNodeIdentity& identity) noexcept;
 [[nodiscard]] bool ResolveViGEmOwnedTarget(std::uint32_t targetIndex,

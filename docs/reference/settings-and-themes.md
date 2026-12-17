@@ -8,6 +8,14 @@ widgets, including Production's initial selection, are ordinary installed packag
 For everyday instructions, use [Customization](../users/customization.md).
 This page explains the relationships an author or platform contributor needs.
 
+## Opening Settings
+
+Appearance and Accessibility become editable as soon as the local preferences
+and theme list are available. Installed widgets, permissions and diagnostics
+can still be loading. Display-specific size controls wait for a display ID
+and check it again when saving. A late inventory result cannot roll back an
+edit made during startup.
+
 ## Widget management
 
 The Widgets section has **All**, **Built-in**, and **Widgets** filters over a

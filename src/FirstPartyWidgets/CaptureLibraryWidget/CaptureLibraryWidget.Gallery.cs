@@ -7,6 +7,8 @@ namespace WidgetRail.FirstPartyWidgets.CaptureLibrary;
 public sealed partial class CaptureLibraryWidget
 {
     private const string GalleryId = "capture-library.entries";
+    private const string SelectionActionsId = "capture-library.selection.actions";
+    private bool HasSelectionActions => gallery.Selection is { IsActive: true, Count: > 0 };
     private sealed record GalleryQuery(CaptureLibraryQuery Filter, string? Revision = null, int Density = 1, bool Details = false)
     {
         internal string? OrderingRevision { get; init; }
@@ -34,6 +36,8 @@ public sealed partial class CaptureLibraryWidget
 
     private FocusGroupEntryRequest? GalleryReturnFocus()
     {
+        if (galleryReturn?.GroupId == SelectionActionsId && !HasSelectionActions) return null;
+        if (galleryReturn?.GroupId == GalleryId && gallery.Descriptor.Count == 0) return null;
         if (galleryReturn is not null) return galleryReturn;
         // A return request is consumed once. Only use the navigator's immediate
         // target if it's still the capture we're leaving. After removal, wait
@@ -539,15 +543,18 @@ public sealed partial class CaptureLibraryWidget
             yield return UI.Text("Use Search to narrow the application list.", "capture-library.applications.more").Classes("capture-help");
         if (selection.IsActive && selection.Count > 0)
         {
-            yield return UI.HorizontalScroll("capture-library.selection.actions",
-                ShareSelectionButton(state),
-                AssociateSelectedButton(state),
-                UI.Button("Favorite", "capture-library.batch.favorite", "capture-library.batch.favorite").Disabled(selection.Count==0).Busy(state.Busy),
-                UI.Button("Save copies", "capture-library.batch.copy", "capture-library.batch.copy").Disabled(selection.Count==0).Busy(state.Busy),
+            // Enter this row as a group. Spatial ranking alone can land on Delete
+            // from the middle and right columns of the gallery.
+            yield return UI.HorizontalScroll(SelectionActionsId,
+                ShareSelectionButton(state).FocusDown(GalleryId),
+                AssociateSelectedButton(state).FocusDown(GalleryId),
+                UI.Button("Favorite", "capture-library.batch.favorite", "capture-library.batch.favorite").Busy(state.Busy).FocusDown(GalleryId),
+                UI.Button("Save copies", "capture-library.batch.copy", "capture-library.batch.copy").Busy(state.Busy).FocusDown(GalleryId),
                 UI.Button(filter.HiddenOnly ? "Unhide" : "Hide…", filter.HiddenOnly ? "capture-library.batch.unhide" : "capture-library.batch.hide",
-                    "capture-library.batch.hide").Busy(state.Busy),
+                    "capture-library.batch.hide").Busy(state.Busy).FocusDown(GalleryId),
                 UI.Button("Delete…", "capture-library.batch.recycle", "capture-library.batch.recycle")
-                    .Busy(state.Busy).Classes("capture-delete")).Classes("capture-selection-actions");
+                    .Busy(state.Busy).FocusDown(GalleryId).Classes("capture-delete"))
+                .RememberChildFocus("capture-library.batch.share").Classes("capture-selection-actions");
             if (selection.Count > MaximumSharedCaptures)
                 yield return UI.Text("Share up to 10 captures at a time.", "capture-library.share.limit").Classes("capture-help");
             if (selection.Count > 64)
@@ -562,6 +569,7 @@ public sealed partial class CaptureLibraryWidget
             var collection = query.ShowDetails ? UI.CollectionList(GalleryId, gallery, 110, "Saved captures") :
                 UI.CollectionGrid(GalleryId, gallery, query.Density switch {0=>230,2=>420,_=>300}, query.Density switch {0=>208,2=>344,_=>264}, "Saved captures", maximumColumns: query.Density==2?2:query.Density==0?4:3);
             if (query.Groups.Count > 0) collection = collection.Grouped(query.Groups.Select(group => new IndexedCollectionGroup("month."+group.Key, GroupLabel(group.Key),group.Count)).ToArray());
+            if (selection.IsActive && selection.Count > 0) collection = collection.FocusUp(SelectionActionsId);
             var content = collection.Classes("capture-gallery");
             yield return query.ClipPreviews && !selection.IsActive
                 ? (UI.FocusPresentationSurface(content, UI.Text("", "capture-library.gallery.preview.empty"), "capture-library.gallery.preview") with
@@ -658,7 +666,10 @@ public sealed partial class CaptureLibraryWidget
             switch(action.ActionId)
             {
                 case "capture-library.selection.toggle":
-                    if(gallery.Selection!.IsActive)gallery.EndSelection();else gallery.BeginSelection();
+                    if (gallery.Selection!.IsActive) gallery.EndSelection();
+                    else gallery.BeginSelection();
+                    if (gallery.Descriptor.Count > 0)
+                        galleryReturn = CreateFocusRequest().EnterCollection(gallery, GalleryId);
                     return true;
                 case "capture-library.selection.all" when gallery.Selection?.IsActive == true: gallery.SelectAll();return true;
                 case "capture-library.selection.first" when gallery.Selection?.IsActive == true: gallery.SelectFirst(IndexedCollectionSelection.MaximumItems);return true;

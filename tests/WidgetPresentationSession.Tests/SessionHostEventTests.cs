@@ -11,6 +11,27 @@ namespace WidgetRail.WidgetPresentationSession.Tests;
 public sealed class SessionHostEventTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
+    [TestMethod]
+    public async Task MapperWriteInvalidatesHostSelectionWithoutSendingProfileData()
+    {
+        await using var server = new ScriptedBridgeServer();
+        var serverTask = server.RunAuthenticatedAsync(async channel =>
+        {
+            var request = await ReadAsync(channel);
+            await EventAsync(channel, BridgeMessageTypes.ControllerMappingChanged, new { });
+            await CatalogReplyAsync(channel, request.RequestId, Descriptor(), 1);
+            await StopAsync(channel);
+        });
+        await using (var session = await WidgetPresentationSession.ConnectAsync(server.PipeName))
+        {
+            var changes = 0;
+            session.ControllerMappingChanged += (_, _) => ++changes;
+            await session.ListWidgetsAsync();
+            Assert.AreEqual(1, changes);
+        }
+        await serverTask.WaitAsync(Deadline);
+    }
+
     private static BridgeWidgetDescriptor Descriptor(string runtime = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") => new()
     {
         Id = "event-widget", Name = "Events", InstanceId = "instance.1",
@@ -19,13 +40,60 @@ public sealed class SessionHostEventTests
     };
 
     [TestMethod]
+    public async Task RailArtworkDoesNotNeedAMainViewAndRetiresOnClear()
+    {
+        await using var server = new ScriptedBridgeServer();
+        var descriptor = Descriptor();
+        var icon = new RailIcon(new ViewNode { Id = "local", Kind = ViewNodeKind.Image, ImageFit = ImageFit.Contain,
+            ArtworkHandle = "picture", AccessibilityLabel = "Art" }, "Playing");
+        var empty = new Dictionary<string, BridgeComputedStyleValue>();
+        var styles = new[] { "rail.host", "rail.slot", "local" }.ToDictionary(id => id,
+            _ => new BridgeNodeRenderStyles { Base = empty, Focused = empty, Pressed = empty });
+        var run = new BridgeWorkerRun(1, 1);
+        var serverTask = server.RunAuthenticatedAsync(async channel =>
+        {
+            await CatalogAsync(channel, descriptor, 1);
+            var barrier = await ReadAsync(channel);
+            await EventAsync(channel, BridgeMessageTypes.WidgetActivity, new BridgeWidgetActivity(descriptor.Id,
+                descriptor.InstanceId, descriptor.RuntimeGeneration, 4, 250, new() { Icon = icon }, run)
+                { IconStyles = new(1, styles) });
+            await CatalogReplyAsync(channel, barrier.RequestId, descriptor, 1);
+            var request = await ReadAsync(channel);
+            Assert.AreEqual(BridgeMessageTypes.ResolveArtwork, request.Type);
+            var demand = BridgeJson.FromElement<BridgeArtworkRequest>(request.Payload);
+            Assert.AreEqual(4L, demand.RailSequence);
+            Assert.AreEqual("picture", demand.ArtworkHandle);
+            await ReplyAsync(channel, request.RequestId, BridgeMessageTypes.Acknowledged, new { });
+            await EventAsync(channel, BridgeMessageTypes.WidgetActivity, new BridgeWidgetActivity(descriptor.Id,
+                descriptor.InstanceId, descriptor.RuntimeGeneration, 5, 260, new(), run));
+            await StopAsync(channel);
+        });
+        await using (var session = await WidgetPresentationSession.ConnectAsync(server.PipeName))
+        {
+            var received = new ConcurrentQueue<WidgetPresentationActivity>();
+            session.ActivityReceived += (_, args) => received.Enqueue(args.Activity);
+            await session.ListWidgetsAsync();
+            await session.ListWidgetsAsync();
+            var report = received.First();
+            for (var i = 0; i < 2; ++i)
+            {
+                var failure = await Assert.ThrowsAsync<WidgetPresentationSessionException>(
+                    () => session.ResolveRailArtworkAsync(report).WaitAsync(Deadline));
+                Assert.AreEqual("stale_artwork_authority", failure.Code);
+            }
+        }
+        await serverTask.WaitAsync(Deadline);
+    }
+
+    [TestMethod]
     public async Task IdleRetirementClearsOnlyItsRunAndCannotReviveFromLatePublication()
     {
         await using var server = new ScriptedBridgeServer();
         var descriptor = Descriptor();
-        var icon = new RailIcon(new ViewNode { Id = "reading", Kind = ViewNodeKind.Text, Text = "72%" }, "GPU");
+        var icon = new RailIcon(new ViewNode { Id = "reading", Kind = ViewNodeKind.Text, Text = "72%" }, "GPU")
+            { ToolTip = "GPU reading", WideWidth = 152, WideRoot = new() { Id = "gpu.wide", Kind = ViewNodeKind.Text, Text = "GPU 72%" } };
         var empty = new Dictionary<string, BridgeComputedStyleValue>();
-        var styles = new[] { "rail.host", "rail.slot", "reading" }.ToDictionary(id => id,
+        var styles = new[] { "rail.host", "rail.slot", "rail.variants", "reading", "gpu.wide" }.ToDictionary(id => id,
             _ => new BridgeNodeRenderStyles { Base = empty, Focused = empty, Pressed = empty });
         object Activity(long sequence, int run) => new
         {
@@ -49,6 +117,9 @@ public sealed class SessionHostEventTests
             await session.ListWidgetsAsync(); await session.ListWidgetsAsync();
             CollectionAssert.AreEqual(new[] { true, false, true }, received.Select(item => item.Activity.LocalAudio).ToArray());
             CollectionAssert.AreEqual(new[] { "72%", null, "72%" }, received.Select(item => item.Activity.Icon?.Root.Text).ToArray());
+            Assert.AreEqual("GPU reading", received.Last().Activity.Icon?.ToolTip);
+            Assert.AreEqual("GPU 72%", received.Last().Activity.Icon?.WideRoot?.Text);
+            Assert.IsTrue(received.Last().IconStyles?.ContainsKey("gpu.wide") == true);
             Assert.IsTrue(received.Last().IconStyles?.ContainsKey("reading") == true && received.Last().Sequence == 3);
             Assert.IsNull(received.ElementAt(1).IconStyles);
             Assert.IsTrue(session.IsHostEffectAuthorityCurrent(received.Last().Authority));

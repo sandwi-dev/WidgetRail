@@ -37,7 +37,7 @@ internal static partial class Program
         if (Shell.FrontendArguments.Value(arguments, "--validate-webapp-popups") is not null) { fixture = true; return; }
         if (Shell.FrontendArguments.Value(arguments, "--validate-webapp-background") is not null) { fixture = true; return; }
         string[] early = ["--validate-controller", "--replay-controller", "--validate-window-preview",
-            "--validate-shell-status", "--validate-production-shell", "--validate-gamepad-boundary",
+            "--validate-shell-status", "--validate-web-sessions", "--validate-production-shell", "--validate-gamepad-boundary",
             "--validate-embedded-media", "--validate-package-icons", "--validate-shell-sizing",
             "--validate-shell-appearance", "--validate-shell-chrome", "--validate-pinned-window",
             "--validate-slider", "--validate-context-menu"];

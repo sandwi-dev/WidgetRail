@@ -25,6 +25,56 @@ internal static class ActivityServiceTests
         Require(iconClient.Values.Last().Icon is { ProgressTimestamp: >= 0, Root.Children.Count: 2 }, "Playback lost monotonic clock");
         await services.Rail.SetIconAsync(art, "Paused");
         Require(iconClient.Values.Last().Icon is { ProgressTimestamp: null }, "Paused icon retained clock");
+        await services.Rail.SetIconAsync(UI.PublicImage("https://example.org/next.png", "cover", "Cover"), "Next");
+        Require(iconClient.Values.Last().Icon?.Root.ImageIsPublicMedia == true, "Public artwork opt-in was lost");
+        const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q7wAAAABJRU5ErkJggg==";
+        await services.Rail.SetIconAsync(UI.InlinePngImage(png, "local", "Local"), "Local cover");
+        Require(iconClient.Values.Last().Icon?.ImageNode()?.ImageSource == "data:image/png;base64," + png, "Inline PNG lost");
+        await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Latest sample", "wide"), "GPU", 152);
+        Require(iconClient.Values.Last().Icon is { Root.Id: "tile", WideRoot.Text: "Latest sample", WideWidth: 152 }, "Wide fragment lost");
+        await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Latest sample", "wide"), "GPU", 172);
+        Require(iconClient.Values.Last().Icon?.WideWidth == 172, "Updated width lost");
+        var previous = iconClient.Values.Count;
+        foreach (var hint in new[] { "GPU details", "GPU details", "Updated details" })
+            await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Latest sample", "wide"), "GPU", hint, 172);
+        Require(iconClient.Values.Count == previous + 2 && iconClient.Values.Last().Icon is
+            { AccessibleName: "GPU", ToolTip: "Updated details" }, "Independent tooltip update lost or repeated");
+        foreach (var invalid in new[] { " ", "bad\nlabel", new string('a', RailIcon.MaximumDescriptionLength + 1) })
+        {
+            try { await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Label", "wide"), "GPU", invalid);
+                throw new Exception("Invalid tooltip accepted"); }
+            catch (ArgumentException) { }
+        }
+        foreach (var bad in new WidgetElement[] { UI.Button("Play", "play", "play"), UI.Text("Duplicate", "reading"),
+            UI.InlinePngImage(png, "more", "Second image") })
+        {
+            try { await services.Rail.SetAdaptiveIconAsync(Sample(), bad, "Invalid"); throw new Exception("Unsafe wide content accepted"); }
+            catch (ArgumentException) { }
+        }
+        try
+        {
+            WidgetElement GridOf(int count, string prefix) => UI.Stack(prefix,
+                Enumerable.Range(0, count).Select(i => UI.Spacer(prefix + i)).ToArray());
+            await services.Rail.SetAdaptiveIconAsync(GridOf(7, "small"), GridOf(6, "large"), "Oversized");
+            throw new Exception("Combined icon node limit missing");
+        }
+        catch (ArgumentException) { }
+        var probe = WidgetTestHost.Attach(new ArtworkProbe(), services);
+        var handle = new WidgetArtworkHandle("cover.handle");
+        await services.Rail.SetIconAsync(UI.Artwork(handle, "art", "Art"), "Widget artwork");
+        Require(await probe.ResolveArtworkSourceAsync(handle.Value, true, default) is WidgetEncodedArtwork, "Missing background-only handle");
+        await services.Rail.ClearIconAsync();
+        Require(await probe.ResolveArtworkSourceAsync(handle.Value, true, default) == null, "Cleared handle still resolved");
+        await services.Rail.SetIconAsync(UI.Icon(WidgetIcon.PackageSvg("symbol", WidgetPackageIconColorMode.OriginalColor,
+            WidgetGlyph.Music), "brand", "Brand"), "Brand");
+        Require(iconClient.Values.Last().Icon?.Root.PackageIcon?.AssetId == "symbol", "Lost package icon");
+        var squares = new Client { RejectWide = true };
+        squares.Release.SetResult();
+        var compact = new WidgetHostServices(squares);
+        await compact.Rail.SetAdaptiveIconAsync(art, UI.Text("Title", "wide"), "Playing", "Track");
+        await compact.Rail.SetAdaptiveIconAsync(art, UI.Text("Next", "wide"), new string('a', 94) + "🎵 Next", "Next track");
+        Require(squares.Values.Count(a => a.Icon?.WideRoot != null) == 1 &&
+            squares.Values.Last().Icon is { WideRoot: null, WideWidth: 0, ToolTip: null, AccessibleName.Length: 95 }, "Compact-only host lost artwork");
         var old = new Client { RejectIcons = true };
         old.Release.SetResult();
         var legacy = new WidgetHostServices(old);
@@ -82,17 +132,25 @@ internal static class ActivityServiceTests
         Require(client.Values[^1].RemotePlayback, "Cancelled operation before submission changes no state");
     }
     private static void Require(bool value, string message) { if (!value) throw new Exception(message); }
+    private sealed class ArtworkProbe : Widget
+    {
+        public override WidgetView Render() => new(UI.Text("Test", "test"));
+        public override ValueTask<WidgetEncodedArtwork?> OnResolveArtworkAsync(WidgetArtworkHandle handle, CancellationToken token = default) =>
+            ValueTask.FromResult<WidgetEncodedArtwork?>(new WidgetEncodedArtwork(WidgetArtworkContentType.Png,
+                Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jq1sAAAAASUVORK5CYII=")));
+    }
     private sealed class Client : IWidgetCapabilityClient
     {
         public bool IsAvailable => true;
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool RejectIcons;
+        internal bool RejectIcons, RejectWide;
         internal readonly List<WidgetActivity> Values = [];
         public async ValueTask<TResponse> InvokeAsync<TRequest, TResponse>(WidgetCapabilityOperation<TRequest, TResponse> operation, TRequest request, CancellationToken cancellationToken = default)
         {
             Require(operation.CapabilityId == WidgetActivityCapabilities.Service, "Incorrect capability");
             Values.Add((WidgetActivity)(object)request!);
+            if (RejectWide && Values[^1].Icon?.WideRoot != null) throw new WidgetCapabilityException("invalid_payload", "Unknown wide property");
             if (RejectIcons && Values[^1].Icon != null) throw new WidgetCapabilityException("invalid_payload", "Unknown property");
             if (Values.Count == 1) { Started.TrySetResult(); await Release.Task.WaitAsync(cancellationToken); }
             return (TResponse)(object)new WidgetActivityReceipt(true);

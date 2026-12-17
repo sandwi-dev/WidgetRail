@@ -323,6 +323,8 @@ internal sealed partial class OverlayShellPage
 
     private async Task EditFavoriteSlotsAsync()
     {
+        await using var pages = new HostPreferencePages();
+        string? focus = null;
         while (!retired && visible && foreground)
         {
             var controllers = (await new PlatformSettingsStore(new(options.SettingsRoot)).LoadAsync(lifetime.Token)).Controllers;
@@ -333,27 +335,35 @@ internal sealed partial class OverlayShellPage
                 return new HostDialogChoice(direction.ToString(), direction.ToString(),
                     Value: action + (binding.Enabled ? " · " + binding.DisplayName : ""));
             }).ToList();
-            var selected = await ShowHostChoiceAsync("Tray quick actions", "", rows, lifetime.Token,
-                configure: dialog => dialog.ConfigurePreferenceList());
+            var selected = await ShowHostPreferenceAsync("Tray quick actions", "", rows, lifetime.Token,
+                currentChoiceId: focus, pages: pages);
+            focus = selected;
             if (!Enum.TryParse<TrayDirection>(selected, out var direction)) return;
             var kind = KeyboardSlot(direction);
             var shortcut = controllers.GetShortcut(kind);
-            var choice = await FavoriteChoiceAsync(direction + " quick action", (HostDialogChoice[])[
+            var choice = await FavoriteChoiceAsync(pages, direction + " quick action", (HostDialogChoice[])[
                 new HostDialogChoice("assign", "Assigned action", Value: ResolveFavorite(direction)?.Label ?? "Unassigned"),
                 new HostDialogChoice("shortcut", "Global keyboard shortcut", Value: shortcut.Enabled ? shortcut.DisplayName : "Off") ]);
-            if (choice == "shortcut") await EditKeyboardShortcutAsync(kind, direction + " quick action shortcut");
-            else if (choice == "assign") await AssignFavoriteAsync(direction);
+            if (choice == "shortcut")
+            {
+                await pages.CloseAsync();
+                await EditKeyboardShortcutAsync(kind, direction + " quick action shortcut");
+            }
+            else if (choice == "assign") await AssignFavoriteAsync(pages, direction);
         }
     }
 
-    private Task<string?> FavoriteChoiceAsync(string title, IReadOnlyList<HostDialogChoice> choices, string? current = null) =>
-        ShowHostChoiceAsync(title, "", choices, lifetime.Token, configure: dialog =>
-        {
-            dialog.ConfigurePreferenceList(current);
-            dialog.SetListHeight(Math.Clamp(XamlRoot.Size.Height - 240, 144, 440));
-        });
+    private Task<string?> FavoriteChoiceAsync(HostPreferencePages pages, string title, IReadOnlyList<HostDialogChoice> choices, string? current = null) =>
+        ShowHostPreferenceAsync(title, "", choices, lifetime.Token, currentChoiceId: current, pages: pages,
+            listHeight: Math.Clamp(XamlRoot.Size.Height - 240, 144, 440));
 
     private async Task<bool> AssignFavoriteAsync(TrayDirection direction)
+    {
+        await using var pages = new HostPreferencePages();
+        return await AssignFavoriteAsync(pages, direction);
+    }
+
+    private async Task<bool> AssignFavoriteAsync(HostPreferencePages pages, TrayDirection direction)
     {
         var current = preferences.TrayActions.Get(direction);
         var choices = favoriteProviders.Values.SelectMany(provider => provider.AvailableTrayActions.Select(def =>
@@ -367,11 +377,12 @@ internal sealed partial class OverlayShellPage
         {
             if (current is null)
             {
+                await pages.CloseAsync();
                 await ShowHostChoiceAsync("Assign " + direction, "Install a widget that offers quick actions to assign this direction.",
                     Array.Empty<HostDialogChoice>(), lifetime.Token);
                 return false;
             }
-            if (await FavoriteChoiceAsync("Assign " + direction, (HostDialogChoice[])[new("clear", "Clear assignment")]) != "clear" ||
+            if (await FavoriteChoiceAsync(pages, "Assign " + direction, (HostDialogChoice[])[new("clear", "Clear assignment")]) != "clear" ||
                 preferences.TrayActions != slots) return false;
             preferences = preferences with { TrayActions = slots.Assign(direction, null) };
             RefreshRadialChooser();
@@ -402,7 +413,7 @@ internal sealed partial class OverlayShellPage
             if (current is not null)
                 rows.Add(new("clear", "Clear assignment"));
             var selected = focusIndex >= start && focusIndex < end ? focusIndex.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
-            var result = await FavoriteChoiceAsync("Assign " + direction, rows, selected);
+            var result = await FavoriteChoiceAsync(pages, "Assign " + direction, rows, selected);
             if (result == "previous")
             {
                 page--;
@@ -431,7 +442,7 @@ internal sealed partial class OverlayShellPage
                     {
                         var operations = existing.Select(slot => new HostDialogChoice(slot.ToString(), $"Move from {slot}")).ToList();
                         operations.Add(new("copy", $"Also assign to {direction}"));
-                        var operation = await FavoriteChoiceAsync(choice.Definition.Label, operations);
+                        var operation = await FavoriteChoiceAsync(pages, choice.Definition.Label, operations);
                         if (operation is null)
                             continue;
                         if (Enum.TryParse<TrayDirection>(operation, out var source))
@@ -441,7 +452,7 @@ internal sealed partial class OverlayShellPage
                 if (choice.Definition.FallbackId is { } fallback)
                 {
                     var alternate = choices.First(c => c.Binding.Provider == binding.Provider && c.Binding.Action == fallback);
-                    var mode = await FavoriteChoiceAsync("When " + choice.Definition.Label.ToLowerInvariant() + " is unavailable",
+                    var mode = await FavoriteChoiceAsync(pages, "When " + choice.Definition.Label.ToLowerInvariant() + " is unavailable",
                         (HostDialogChoice[])[new("fallback", alternate.Definition.Label), new("none", "Keep unavailable")]);
                     if (mode is null)
                         continue;

@@ -15,8 +15,78 @@ internal sealed partial class OverlayShellPage
     private (SurfaceExtent Viewport, double InterfaceScale, double TextScale, OverlayPosition Position, bool Fullscreen)? sizingContext;
     private RailGeometry railGeometry;
     private ScrollViewer? trayScroll;
+    private ProductionShellGeometry.DockLayout? dockLayout;
+    private double railAvailable;
     private Style? railItemStyle;
-    private int renderedGap;
+
+    private bool dockContrast;
+    private ProductionShellGeometry.SlotRequest SlotFor(WidgetRail.WidgetBridge.BridgeWidgetDescriptor item)
+    {
+        var mode = dock.IconWidth(item.Id);
+        if (mode == "Compact" || !dock.LiveIcons || dock.StaticIcons.Contains(item.Id) ||
+            dock.FolderFor(item.Id) != null || item.IsStopped || dockContrast)
+            return new(item.Id, 0, false, false);
+        var replay = ReplayFill(item.Id).HasValue;
+        var report = reportedActivities.GetValueOrDefault(item.Id);
+        var activity = report?.Activity;
+        // Wide gives live content priority over fitting every tile. An idle
+        // widget has no details to reserve space for, even in Wide mode.
+        var forced = mode == "Wide";
+        var detail = hostDockDetails.GetValueOrDefault(item.Id);
+        var preferred = detail.Title != null ? 164 : activity?.Icon?.WideWidth ?? 0;
+        var width = replay ? 128 : preferred > 0 ? DockContentWidth(item, report, detail, preferred) : 0;
+        if (forced && width == 0 && activity?.Icon != null) width = 152;
+        return new(item.Id, width, forced, replay || activity?.LocalAudio == true ||
+            activity?.RemotePlayback == true || activity?.Icon?.ImageNode() != null);
+    }
+
+    private bool HoldDockTargets => draggingTile || reordering || RadialOpen || pressedTile != null ||
+        lensPointer != null || trayMenu != null;
+    private RailPreferences? measuredDock;
+    private void RefreshSlotLayout()
+    {
+        if (railAvailable <= 0 || !visible || retainingExitPresentation || HoldDockTargets) return;
+        var slots = dockLayout?.Requests;
+        if (slots != null && slots.Length == RailItems.Count)
+        {
+            int i = 0;
+            while (i < slots.Length && slots[i] == SlotFor(RailItems[i])) ++i;
+            if (i == slots.Length) return;
+        }
+        ConfigureRail(railAvailable);
+    }
+
+    private double SlotWidth(WidgetRail.WidgetBridge.BridgeWidgetDescriptor? item)
+    {
+        if (dockLayout != null && item != null)
+        {
+            var index = RailItems.IndexOf(item);
+            if (index >= 0 && index < dockLayout.Count && dockLayout.Requests[index].Id == item.Id)
+                return dockLayout.Width(index);
+            for (var n = 0; n < dockLayout.Count; ++n)
+                if (dockLayout.Requests[n].Id == item.Id) return dockLayout.Width(n);
+        }
+        return railGeometry.TileSize > 0 ? railGeometry.TileSize : 64;
+    }
+
+    private void SizeTrayContent(WidgetCatalogItemContent content)
+    {
+        var slot = SlotWidth(content.Descriptor);
+        content.IconSize = RailIconSize;
+        content.TileSize = railGeometry.TileSize > 0 ? railGeometry.TileSize : 64;
+        content.SetSlotWidth(slot);
+    }
+
+    // Replacing the item style recycles the subtree, losing live content and
+    // its width. Use the same metrics for existing and newly realized rows.
+    private void SizeDockContainer(ListViewItem row, double width)
+    {
+        var half = (dockLayout?.Gap ?? dock.Gap) / 2;
+        var height = railGeometry.TileSize > 0 ? railGeometry.TileSize : 64;
+        if (row.Margin.Left != half || row.Margin.Top != 4) row.Margin = new Thickness(half, 4, half, 4);
+        if (row.Height != height) row.Height = height;
+        if (row.Width != width) row.Width = width;
+    }
     private double RailIconSize => railGeometry.TileSize > 0
         ? ProductionShellGeometry.DockIconSize(railGeometry.TileSize, dock.Size) : 40;
 
@@ -71,18 +141,32 @@ internal sealed partial class OverlayShellPage
         PinManagementCommands.Measure(new(double.PositiveInfinity, ProductionShellGeometry.RailHeight));
         reservedPinCommandWidth = PinManagementCommands.DesiredSize.Width is > 0 and var commandsWidth ? commandsWidth + 8 : 0;
         var padding = Math.Min(16, Math.Max(0, (width - reservedPinCommandWidth - 164) / 2));
-        RailRegion.Padding = new(padding, 0, padding, 0);
-        var next = ProductionShellGeometry.Rail(Math.Max(1, width - reservedPinCommandWidth - 2 * padding),
-            Tray.Items.Count, false, dock.Gap, .72);
-        if (railItemStyle is null || next.TileSize != railGeometry.TileSize || renderedGap != dock.Gap)
+        // The acrylic fills the outer grid. Inset the controls, including the last
+        // utility button, inside it rather than padding the acrylic itself.
+        DockContents.Margin = new(padding, 0, padding, 0);
+        var sameWidth = railAvailable == width;
+        railAvailable = width;
+        var prior = dockLayout;
+        var priorSettings = measuredDock;
+        // WinUI rounds each ListViewItem margin to a physical pixel. At
+        // 225% an unrounded seven-DIP margin drifts by 7 DIP after 31 slots.
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        var halfGap = Math.Round(dock.Gap * scale / 2, MidpointRounding.AwayFromZero) / scale;
+        // A widget resize or background update can re-enter ConfigureRail while
+        // the pointer is resting on the dock. Keep targets stable until exit.
+        var requests = prior != null && HoldDockTargets && ReferenceEquals(measuredDock, dock) &&
+            RailItems.Select(item => item.Id).SequenceEqual(prior.Requests.Select(slot => slot.Id))
+            ? prior.Requests : RailItems.Select(SlotFor).ToArray();
+        measuredDock = dock;
+        dockLayout = ProductionShellGeometry.ArrangeDock(width - reservedPinCommandWidth - 2 * padding,
+            requests, halfGap * 2);
+        var next = dockLayout.Geometry;
+        if (railItemStyle is null)
         {
-            renderedGap = dock.Gap;
             railItemStyle = new(typeof(ListViewItem));
-            railItemStyle.Setters.Add(new Setter(WidthProperty, next.TileSize));
-            railItemStyle.Setters.Add(new Setter(HeightProperty, next.TileSize));
+
             railItemStyle.Setters.Add(new Setter(MinWidthProperty, 0d));
             railItemStyle.Setters.Add(new Setter(MinHeightProperty, 0d));
-            railItemStyle.Setters.Add(new Setter(MarginProperty, new Thickness(dock.Gap / 2d, 4, dock.Gap / 2d, 4)));
             railItemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
             railItemStyle.Setters.Add(new Setter(Control.UseSystemFocusVisualsProperty, false));
             railItemStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Center));
@@ -90,7 +174,9 @@ internal sealed partial class OverlayShellPage
             Tray.ItemContainerStyle = railItemStyle;
         }
         railGeometry = next;
-        UpdateIcons(Tray);
+        foreach (var tile in statusTiles.ToArray()) SizeTrayContent(tile);
+        for (int i = 0; i < dockLayout.Count; i++)
+            if (Tray.ContainerFromIndex(i) is ListViewItem row) SizeDockContainer(row, dockLayout.Width(i));
         QueueWidgetStatusRefresh();
         Tray.Width = next.ViewportWidth;
         GuideRegion.Width = Math.Min(width, Math.Max(880, next.GuideWidth));
@@ -101,8 +187,10 @@ internal sealed partial class OverlayShellPage
         // badge, clock digit or connectivity indicator changes.
         var commandWidth = Math.Max(0, reservedPinCommandWidth - 8);
         var statusGroupWidth = next.StatusWidth + commandWidth + (next.StatusWidth > 0 && commandWidth > 0 ? 8 : 0);
-        LeadingStatusColumn.Width = new(statusLeft ? statusGroupWidth : 0);
-        TrailingStatusColumn.Width = new(!statusLeft ? statusGroupWidth : 0);
+        var separation = next.StatusWidth > 0 ? 14 : commandWidth > 0 ? 4 : 0;
+        LeadingStatusColumn.Width = new(statusLeft ? statusGroupWidth + separation : 0);
+        TrailingStatusColumn.Width = new(!statusLeft ? statusGroupWidth + separation : 0);
+        RailStatusGroup.Margin = statusLeft ? new(0, 0, separation, 0) : new(separation, 0, 0, 0);
         Grid.SetColumn(RailStatusGroup, statusLeft ? 0 : 2);
         DockSystemDivider.HorizontalAlignment = statusLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         DockSystemDivider.Translation = new(statusLeft ? 7 : -7, 0, 0);
@@ -110,13 +198,18 @@ internal sealed partial class OverlayShellPage
         RailStatusHost.Width = next.StatusWidth;
         RailStatusHost.Visibility = next.StatusWidth > 0 ? Visibility.Visible : Visibility.Collapsed;
         RailStatusGroup.ColumnSpacing = next.StatusWidth > 0 && commandWidth > 0 ? 8 : 0;
-        RailRegion.ColumnSpacing = next.StatusWidth > 0 ? 14 : commandWidth > 0 ? 4 : 0;
+
         PaintDock();
+        UpdateDockMotion(prior, priorSettings, dockLayout, sameWidth, padding, commandWidth);
         UpdateRailOverflow();
-        void UpdateIcons(DependencyObject root)
+        UpdateDockRange();
+        if (prior != null && (!prior.Edges.SequenceEqual(dockLayout.Edges) || prior.Geometry != next ||
+            priorSettings?.CenterSelection != dock.CenterSelection))
         {
-            if (root is WidgetCatalogItemContent content) { content.IconSize = RailIconSize; content.TileSize = railGeometry.TileSize; return; }
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i) UpdateIcons(VisualTreeHelper.GetChild(root, i));
+            wheelDestination = null;
+            if (visible && !RadialOpen && lensPointer == null && !draggingTile && !reordering &&
+                (FocusedTrayWidget() ?? Tray.SelectedItem as WidgetRail.WidgetBridge.BridgeWidgetDescriptor) is { } current)
+                RevealDockSlot(current);
         }
     }
 
@@ -126,7 +219,14 @@ internal sealed partial class OverlayShellPage
         trayScroll = FindScroll(Tray);
         if (trayScroll is not null)
         {
-            trayScroll.ViewChanged += (_, _) => { UpdateRailOverflow(); UpdateDockLens(); UpdateDockRange(); };
+            trayScroll.ViewChanged += (sender, args) =>
+            {
+                UpdateRailOverflow();
+                UpdateDockLens();
+                UpdateDockRange();
+                if (!args.IsIntermediate && sender is ScrollViewer scroll) FinishDockReveal(scroll);
+            };
+            trayScroll.DirectManipulationStarted += (_, _) => dockReveal = null;
             trayScroll.SizeChanged += (_, _) => UpdateDockRange();
             UpdateDockRange();
             if (trayScroll.Content is UIElement content)
@@ -159,7 +259,9 @@ internal sealed partial class OverlayShellPage
     {
         if (retired || !visible || RadialOpen || catalogItems.Count == 0) return;
         var index = Math.Max(0, Tray.SelectedIndex);
-        var next = Math.Clamp(index + direction * Math.Max(1, railGeometry.VisibleCount), 0, RailItems.Count - 1);
+        if (dockLayout is not { Count: > 0 } layout || index >= layout.Count) return;
+        var page = layout.At(layout.Mid(index) + direction * railGeometry.ViewportWidth);
+        var next = Math.Clamp(page == index ? index + direction : page, 0, RailItems.Count - 1);
         SetInteractive(false);
         RequestTrayFocus(RailItems[next]);
     }

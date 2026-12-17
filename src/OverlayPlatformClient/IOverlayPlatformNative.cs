@@ -15,6 +15,7 @@ public interface IOverlayPlatformNative
     uint RequiresLegacyGuidePolling(nint handle);
     uint ControllerPrerequisites();
     uint ControllerControlState(nint handle);
+    uint ControllerSwitch(nint handle, uint ticket, ControllerSwitchOperation operation) => 0;
     PlatformStatus SetExclusiveControl(nint handle, uint enabled);
     PlatformStatus SetExclusiveControlOutput(nint handle, PlatformControllerOutput output, ReadOnlySpan<byte> preferred);
     PlatformStatus SetGameplayMap(nint handle, ReadOnlySpan<ushort> outputs);

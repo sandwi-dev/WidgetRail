@@ -9,16 +9,28 @@ Some games can keep foreground focus when the overlay first opens, allowing
 input to reach the game too. Windows foreground restrictions and application
 privileges can affect this. Compatibility with every game is not established.
 
-Optional **Exclusive control** is off by default. It needs separate HidHide and
-ViGEmBus components and can cause duplicate input in Windows Settings or the
-Windows app switcher. Changes may only affect another application after you
-close and reopen that application.
+Optional **Exclusive control** is off by default. It requires HidHide and a
+supported virtual controller backend (VIIPER or ViGEmBus). Changes may only
+affect another application after you close and reopen it. If Windows Settings
+or the app switcher receives duplicate presses, turn Exclusive control off.
 
-While Exclusive control is on, reconnect the same controller using the same
-connection. WidgetRail keeps its virtual controller neutral and waits for the
-original device. To change controllers or switch from Bluetooth to USB, turn
-Exclusive control off, connect the desired controller and turn it back on.
-To keep the same device across restarts, enable **Use only this controller**
+For Windows menus and User Account Control (UAC) prompts, choose **Xbox 360**
+output even if your physical controller is a DualSense. Reserve **DualSense**
+output for games that require it. It needs VIIPER and may leave Windows
+utilities unresponsive to the controller.
+
+Close the overlay before starting an action that needs elevation. While the
+overlay is open, Exclusive control keeps the virtual controller neutral even
+when a UAC prompt takes focus. If a prompt is already open and the controller
+doesn't respond, use the keyboard or mouse.
+
+If your controller disconnects, WidgetRail keeps its virtual controller neutral.
+Reconnect the same controller to resume, or use the overlay shortcut on a
+replacement and confirm **Switch controller**. This switches the current
+session only. If no prompt appears, use your keyboard shortcut to open
+Settings, turn Exclusive control off, connect the desired controller and
+turn Exclusive control back on.
+To keep the same device across restarts, enable **Preferred controller at startup**
 while it is active. WidgetRail remembers the Windows device path as a digest.
 A different USB port or switching to Bluetooth can create a different Windows
 device. Clear the preference and turn Exclusive control off and back on to
@@ -30,6 +42,13 @@ Windows can assign a new gamepad interface when a controller reconnects. If
 WidgetRail cannot verify that the same controller is still isolated, it pauses
 Exclusive control. Retry from **Settings → Controllers → Exclusive control**.
 If you see **Restore controller access**, use that action first.
+
+Quitting WidgetRail normally restores the controller. Closing just the overlay
+keeps Exclusive control running. If WidgetRail crashes, a separate recovery
+helper tries to restore the controller immediately. If Windows also stops
+the helper or recovery cannot finish, restart WidgetRail and use **Restore
+controller access** if shown. To leave the physical controller visible,
+turn off Exclusive control.
 
 If controller behavior becomes confusing, turn Exclusive control off and reopen
 the affected app. It is not required for ordinary WidgetRail navigation.

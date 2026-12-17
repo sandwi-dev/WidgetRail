@@ -23,9 +23,16 @@ internal sealed partial class WidgetLineGraph : UserControl
     private readonly Microsoft.UI.Xaml.Shapes.Ellipse latest = new() { Width = 5, Height = 5,
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     private LineGraphDefinition? graph;
+    private readonly bool compact;
+    private string? curve;
+    private Canvas? period;
+    private PlotPath? glow;
+    private double glowOpacity;
+    internal FrameworkElement? MotionLayer => empty.Visibility == Visibility.Collapsed ? period : null;
 
     internal WidgetLineGraph(bool compact = false)
     {
+        this.compact = compact;
         IsTabStop = false; IsHitTestVisible = false; Height = 150; MinHeight = 80;
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         root.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
@@ -45,9 +52,53 @@ internal sealed partial class WidgetLineGraph : UserControl
         Loaded += (_, _) => { ApplyBrush(); Draw(); };
     }
 
-    internal void Apply(LineGraphDefinition definition)
+    internal void Apply(LineGraphDefinition definition, string? interpolation = null, double halo = 0)
     {
+        // Status refreshes can reissue an identical plot with a new points list.
+        if (curve == interpolation && glowOpacity == halo && graph is { } prior &&
+            (prior == definition || (prior with { Points = definition.Points }) == definition &&
+                prior.Points.SequenceEqual(definition.Points))) return;
+        curve = interpolation;
+        glowOpacity = Math.Clamp(halo, 0, 1);
         graph = definition;
+        var repeating = curve == "periodic";
+        if (repeating != (period != null))
+        {
+            if (repeating)
+            {
+                // Canvas keeps the repeated geometry out of intrinsic sizing.
+                plot.Children.Remove(line);
+                period = new Canvas();
+                plot.Children.Insert(1, period);
+                period.Children.Add(line);
+            }
+            else
+            {
+                period!.Children.Clear();
+                plot.Children.Remove(period);
+                period = null;
+                glow = null;
+                plot.Clip = null;
+                Canvas.SetLeft(line, 0);
+                plot.Children.Insert(1, line);
+            }
+            upper.Visibility = lower.Visibility = grid.Visibility = compact || repeating ? Visibility.Collapsed : Visibility.Visible;
+            root.RowSpacing = compact || repeating ? 0 : 4;
+        }
+        if (period != null && glowOpacity > 0)
+        {
+            if (glow == null)
+            {
+                glow = new PlotPath { StrokeThickness = line.StrokeThickness + 3, Stroke = Foreground };
+                period.Children.Insert(0, glow);
+            }
+            glow.Opacity = glowOpacity;
+        }
+        else if (glow != null)
+        {
+            period!.Children.Remove(glow);
+            glow = null;
+        }
         var maximum = definition.EffectiveMaximum;
         upper.Text = Label(maximum, definition.Unit);
         lower.Text = Label(definition.Minimum, definition.Unit);
@@ -61,6 +112,7 @@ internal sealed partial class WidgetLineGraph : UserControl
 
     private void ApplyBrush()
     {
+        if (glow != null) glow.Stroke = Foreground;
         line.Stroke = Foreground; grid.Stroke = Foreground; latest.Fill = Foreground;
         upper.Foreground = Foreground; lower.Foreground = Foreground; empty.Foreground = Foreground;
     }
@@ -68,22 +120,23 @@ internal sealed partial class WidgetLineGraph : UserControl
     private void Draw()
     {
         if (graph is null || plot.ActualWidth <= 0 || plot.ActualHeight <= 0) return;
-        var width = Math.Max(1, plot.ActualWidth - 6); var height = Math.Max(1, plot.ActualHeight - 6);
-        var geometry = new PathGeometry();
-        PathFigure? segment = null;
-        Point? last = null;
-        var maximum = graph.EffectiveMaximum;
-        foreach (var sample in graph.Points)
+        var repeating = period != null;
+        var width = repeating ? plot.ActualWidth : Math.Max(1, plot.ActualWidth - 6);
+        var height = Math.Max(1, plot.ActualHeight - 6);
+        line.Data = Trace(graph, width, height, repeating, out var last);
+        latest.Visibility = !repeating && last.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        if (repeating)
         {
-            if (sample.Value is not { } value) { segment = null; last = null; continue; }
-            var point = new Point(3 + width * (sample.X - graph.XMinimum) / (graph.XMaximum - graph.XMinimum),
-                3 + height * (1 - (value - graph.Minimum) / (maximum - graph.Minimum)));
-            if (segment is null) { segment = new() { StartPoint = point, IsFilled = false }; geometry.Figures.Add(segment); }
-            else segment.Segments.Add(new LineSegment { Point = point });
-            last = point;
+            plot.Clip = new RectangleGeometry { Rect = new(0, 0, width, plot.ActualHeight) };
+            Canvas.SetLeft(line, -width);
+            if (glow != null)
+            {
+                // Each WinUI Path requires its own Geometry instance.
+                glow.Data = Trace(graph, width, height, true, out _);
+                Canvas.SetLeft(glow, -width);
+            }
+            return;
         }
-        line.Data = geometry;
-        latest.Visibility = last.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (last is { } end) latest.Margin = new(end.X - 2.5, end.Y - 2.5, 0, 0);
         var guides = new PathGeometry();
         foreach (var fraction in new[] { 0d, .5, 1 })
@@ -93,6 +146,38 @@ internal sealed partial class WidgetLineGraph : UserControl
             guides.Figures.Add(figure);
         }
         grid.Data = guides;
+    }
+
+    private PathGeometry Trace(LineGraphDefinition graph, double width, double height, bool repeating, out Point? last)
+    {
+        var geometry = new PathGeometry();
+        PathFigure? segment = null;
+        last = null;
+        var maximum = graph.EffectiveMaximum;
+        // A copy on either side supports both shift directions up to one
+        // viewport. Composition moves the layer without rebuilding paths.
+        for (int copy = 0; copy < (repeating ? 3 : 1); ++copy)
+        {
+            segment = null;
+            foreach (var sample in graph.Points)
+            {
+                if (sample.Value is not { } value) { segment = null; last = null; continue; }
+                var x = (sample.X - graph.XMinimum) / (graph.XMaximum - graph.XMinimum);
+                var point = new Point((repeating ? 0 : 3) + width * (copy + x),
+                    3 + height * (1 - (value - graph.Minimum) / (maximum - graph.Minimum)));
+                if (segment is null) { segment = new() { StartPoint = point, IsFilled = false }; geometry.Figures.Add(segment); }
+                else if (curve is "smooth" or "periodic" && last is { } start)
+                {
+                    // Horizontal tangents stay inside both sample bounds.
+                    var mid = (start.X + point.X) * .5;
+                    segment.Segments.Add(new BezierSegment
+                        { Point1 = new(mid, start.Y), Point2 = new(mid, point.Y), Point3 = point });
+                }
+                else segment.Segments.Add(new LineSegment { Point = point });
+                last = point;
+            }
+        }
+        return geometry;
     }
 
     private static string Label(double value, string unit) => value.ToString("0.#", CultureInfo.CurrentCulture) +

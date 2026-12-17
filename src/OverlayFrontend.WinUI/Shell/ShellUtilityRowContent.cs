@@ -32,10 +32,30 @@ internal sealed partial class ShellUtilityRowContent : Grid
     }
     internal void SetAction(string? text)
     {
-        DismissLabel = text; label.Text = text ?? "";
+        DismissLabel = text; if (!Closing) label.Text = text ?? "";
         hint.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
     }
-    internal void SetFocused(bool focused) => hint.Opacity = focused ? 1 : 0;
+    private ProgressRing? progress;
+    internal bool Closing => progress is not null;
+    internal void SetClosing(bool closing)
+    {
+        if (Closing == closing) return;
+        if (closing)
+        {
+            progress = new ProgressRing { Width = 18, Height = 18, IsActive = true, IsHitTestVisible = false };
+            AutomationProperties.SetAccessibilityView(progress, AccessibilityView.Raw);
+            hint.Children.Insert(0, progress);
+        }
+        else
+        {
+            progress!.IsActive = false;
+            hint.Children.Remove(progress);
+            progress = null;
+        }
+        glyph.Visibility = closing ? Visibility.Collapsed : Visibility.Visible;
+        label.Text = closing ? "Closing…" : DismissLabel ?? "";
+    }
+    internal void SetFocused(bool focused) => hint.Opacity = focused || Closing ? 1 : 0;
     internal void UpdatePrompt() => WidgetGlyphs.Apply(glyph, new() { Id = "utility.dismiss", Kind = ViewNodeKind.ControllerGlyph,
         ControllerPrompt = ControllerPrompt.X }, WidgetControllerPrompts.PlayStation);
     internal void Apply(ShellChromePalette palette, double scale)

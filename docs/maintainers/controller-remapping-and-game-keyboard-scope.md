@@ -19,7 +19,7 @@
 **Profiles.** Persist **Activate automatically** on each editable profile, **On by default**. Show the toggle beside its app association with the explanation “Use this layout when this app is in front.” Keep the immutable pass-through Default separate. Backend, output type and selected controller never change with a layout. The host must continue to resolve saved profiles when the editor unloads.
 
 - **On** — saving a linked layout or enabling the toggle schedules activation for the matching app. If it is already the verified return target, apply at the first safe return to gameplay after release, without a second Apply step. Otherwise wait for that app to gain focus. In the editor show **Applies on return** only when the target has been confirmed.
-- **Off** — saving, focus changes, reconnects and restart must never auto-select that layout. Offer **Apply for this session** for the verified app. Switching away to a different application expires that manual choice. Opening WidgetRail over the same app preserves the session. Turning off automatic activation retires the automatic selection at a safe boundary. Respect the saved toggle when editing, updating and reopening the profile.
+- **Off** — saving, focus changes, reconnects and restart must never auto-select that layout. Offer **Activate for current app** for a verified app and **Activate across all apps** for saved layouts. Switching apps expires only the current-app choice. Opening WidgetRail over the same app preserves the session. Turning off automatic activation retires the automatic selection at a safe boundary. Respect the saved toggle when editing, updating and reopening the profile.
 - **No association** — keep the toggle preference but never guess a target. Offer **Use for this app** for a verified window. If another automatic profile already owns this app, show the conflict and let the player explicitly replace that association or keep the new layout manual. Do not silently steal an app or overwrite the fallback. Save the rule and layout together. Recheck both revisions and the actual foreground at application time.
 
 **Later.** Add independent radial dead zones, axis inversion, trigger thresholds, stick swaps and one held modifier layer. Consider controller-to-keyboard actions only after the keyboard delivery tests. Defer macros, turbo, arbitrary scripts, virtual mouse, arbitrary device imports and multi-controller merging. Offer extra buttons only for devices whose readers expose them independently. Firmware that mirrors a face button cannot be distinguished from that button.
@@ -227,7 +227,7 @@ The player resumed with per-app typing memory explicitly opt-in. Use the existin
 
 | Consumer | Status and scope |
 | --- | --- |
-| Controller Mapper | Reuse the existing Identify gesture with a bounded source and destination in one trusted dialog. Keep the list for manual selection and disabling. Selecting a row skips the first step. Defer keyboard and mouse outputs and macros. |
+| Controller Mapper | Reuse the existing Identify gesture with a bounded source and destination in one trusted dialog. Keep the list for manual selection and disabling. Selecting a row skips the first step. Desktop output is covered below. Macros remain out of scope. |
 | PlatformBroker, WidgetBridge, WidgetPresentationSession, WinUI file and button chooser | Extend the existing request for the sealed mapper. Accept only editable buttons and reject extra outputs for ordinary identification. File and window requests keep their original roles. No raw input subscription. |
 | Diagram and focus rendering | Source showed the widget requested one complete SVG per focus fragment. Keep the two controller bodies in ordinary grid content and draw the focus ring in a separate WRSS grid above it. No shared fallback renderer change. Verify the retained source while moving focus. |
 | Task Switcher, Game keyboard, Settings | Reuse row commands, host prompt and current displayed Settings command validation. Choices are local to the verified app and profile. No typing preference added to the main settings schema. |
@@ -237,7 +237,7 @@ The player resumed with per-app typing memory explicitly opt-in. Use the existin
 
 Implemented in the experimental branch. The host owns the two releases and validates the prompt. The mapper retains profile validation, conflict, swap, disable and save semantics. A row with no attached controller can go straight to the manual choices. Losing a controller during listening still cancels. Buttons outside the mapper retain their bindings. The static body and WRSS ring are separate layers so navigation no longer issues a new package image request for every position.
 
-The opt-in mode store is bounded to 256 verified application keys. Use the Task Switcher gear or X to change or forget one choice, or Settings → Controllers to reset all. Draft mode is available even without Exclusive control, so its reset command must be available too. A temporary draft fallback leaves a saved direct preference intact.
+The opt-in mode store is bounded to 256 verified application keys. Right-click Game keyboard or focus it and press X to change or forget one choice. Use Settings → Controllers to reset all. Draft mode is available even without Exclusive control, so its reset command must be available too. A temporary draft fallback leaves a saved direct preference intact.
 
 The isolated native controller fixture in `artifacts/exclusive-qa/press-reset-3` passed with simulated frames. It exercised five floating keyboard sessions, B, foreground loss, disconnect, chooser persistence, fallback, changing and forgetting, draft cancellation, the real reset confirmation, and 48 Settings page transitions. The mapper retained the same body through 24 focus moves and 192 rendered frames, ignored a held opener and a chord, then accepted B and right stick through the broker. It also exercised manual selection, swap, focus return and X reset. The separate host-utilities fixture exercised the Task Switcher X command, pointer entries and radial return. Controller Mapper passed 268 checks. No physical pad or real game input was used for these tests.
 
@@ -272,3 +272,59 @@ Source review found that `MainWindow.ControllerMapping.cs` sent gameplay layouts
 | Other first-party widgets, samples, templates and SDK examples | No other host foreground layout owner or mapper subscription. No SDK or protocol changes. |
 
 In `artifacts/exclusive-qa/layout-notices-1/app-mapping` two isolated Windows foreground probes shared a window title. Native banner checks passed with a simulated controller backend, including repeated handoff, returning to defaults, new instance, manual selection, rejected mapping, successful retry and disabled notifications. The foreground app kept focus. No physical controller changes were made.
+
+### Desktop assignments and Settings readiness · December 16
+
+| Consumer | Ownership, evidence and decision |
+| --- | --- |
+| Settings | Reproduced a cold delay in SettingsWidget.ReloadAsync. Installed package verification, permissions and diagnostics all blocked Appearance. The widget now publishes saved local preferences and themes first. It releases the operation gate during activation inventory only, gates dependent pages and merges late results without replacing edited settings. Display-specific edits still revalidate the target. An injected wait guards early edits and a native cold run checks actionable controls and focus. |
+| Controller Mapper | The host picker in OverlayShellPage.FilePicker.cs used a separate list after pressing View. Reuse HostChoiceDialog preference pages for the source, controller, keyboard, mouse and disable choices. Keep swaps, profile review and PadForge import policy in the widget. Native verification caught release admission resetting between source and output. Rearm only with the actual neutral release frame. |
+| Platform broker, bridge, profile store | The private controllers.profiles.v1 grant remains limited to the trusted bundled mapper. Validate typed desktop assignments and stored layouts. Applications still require a shell ticket. Explicit all-apps activation is separate, bound to the profile revision and never persisted. One linked application per layout. Return to automatic clears manual selection. |
+| WinUI and both virtual controller backends | ControllerButtonMap is shared before output. A 16-word controller map remains valid. Desktop layouts append 16 key/modifier words and two stick modes. The exclusive owner routes after shortcut recognition, clears mapped axes and buttons, integrates motion with bounded time on the existing thread and releases held clicks on neutralization, map replacement and teardown. Synthetic input sink tests avoid OS input. |
+| Other widgets, SDK examples, samples and templates | No other profile consumer found. File and window pickers share completion transport but reject remap fields. No permission expansion, macro execution, arbitrary text, general keyboard capture or new widget lifecycle. PadForge stays limited to reviewed direct button mappings. |
+
+Cold Appearance on an isolated copy of the installed package catalog with the same validation frontend took 5,866 ms before and 286 ms after in a single paired run. This demonstrates a blocking path, without establishing the cause of every second of the reported 18-second incident. Physical gamepad ergonomics, Windows input acceptance by elevated windows and performance in individual games remain unverified.
+
+### Controller navigation in the assignment dialog
+
+The focused output list in OverlayShellPage.ControllerBinding.cs was accepting every controller frame as a possible binding. Row edits now use native list navigation immediately. Only explicit recording listens for the next press. View/Create still switches to browsing while recording. The validation path now delivers D-pad, stick and face-button frames for both mouse and keyboard choices instead of directly completing the choice.
+
+| Consumer | Decision |
+| --- | --- |
+| Main-window HostChoiceDialog users | Reuse the existing OverlayMouseSession. On opening, restore an already active guard over a new popup. On fresh controller presses and navigation, resume suppression until real mouse motion. An isolated run verified the stationary cursor remained hidden. The original reported cursor appearance was not reproduced. |
+| Pin dialogs, native file browser, widget modals and browser input | Separate owners. No change to their cursor or activation policy. No new widget API. |
+| Controller Mapper, foreground resolver, broker | A saved link governs automatic matching. Explicit manual activation for one app requires the exact current ticket. All-apps activation is session-only and works with linked and unlinked layouts. Validation can supply a live application's verified window identity in an isolated profile and round-trip the saved layout through the editor. |
+
+### Controller actions, trigger assignments and PadForge desktop import
+
+| Consumer | Scope and verification |
+| --- | --- |
+| Controller Mapper | ControllerMapperWidget.View.cs used a footer outside the vertical scroll route. Explicit Left links and a remembered list group reuse the existing SDK and host. Right returns to the same visible mapping. Native controller simulation covered the first, middle and last rows. The profile dialog separates existing layouts from new ones. Buttons inherit their theme’s border and focus style. |
+| PadForge importer | Widget-only translation reviewed against [PadForge mapping targets](https://github.com/hifihedgehog/PadForge/blob/719458dc640574a3e51f94707f9f7bdbdb88d5d7/PadForge.Engine/Data/MappingTranslation.cs) and [starter profiles](https://github.com/hifihedgehog/PadForge/blob/719458dc640574a3e51f94707f9f7bdbdb88d5d7/PadForge.App/Services/StarterProfileCatalog.cs). Translate complete named stick pairs, named digital controls, mouse buttons, supported direct VK rows and same-source shortcuts. Keep manual identification for numbered controls. Importing desktop actions creates an unlinked manual draft. Preserve archive limits, skip unsupported combinations and never execute bundled assets or macros. Tested with synthetic exported-profile shapes. |
+| Private mapper protocol, broker, widget bridge and editor | Add LT/RT as desktop-only sources. The 12 digital controller outputs and their swap policy are unchanged. ControllerMapper remains the only authorized consumer. No raw controller grant to samples, other widgets or templates. Other file and window pickers remain separate. |
+| Native exclusive controller owner and managed client | Both virtual output adapters share ControllerButtonMap. Existing 16- and 34-word maps remain valid. A 36-word map adds LT and RT desktop bindings. Actuate at 30 and release at 24. Suppress the mapped axis only while forwarding this map. Synthetic tests cover jitter, key repeat suppression, unassigned analog output and drag cleanup. No changes to overlay shortcuts, trigger navigation or the physical readers. |
+
+Deferred limitations include held keyboard keys and modifiers, independently tuned axes, shifted layers, device-specific extras and application rules from exports. No PadForge export writer or general macro engine.
+
+### Inline stick controls
+
+The header now owns Refresh, Undo and the current profile action. Left from a row enters that action and Right or Down returns to the remembered row. A divided Stick movement section follows the trigger rows in the same directionally anchored list. Reuse SDK Select controls with external labels, per-stick highlight presentations and host-managed focus instead of a separate modal or a second full-height page for two selectors. The profile schema, runtime mappings and app associations are unchanged.
+
+### Profile options and active layout
+
+In `ControllerMapperWidget.View.cs`, Done previously used the dismiss action. The editor in `ControllerMapperWidget.cs` then treated changes to the name, association or activation policy as layout changes requiring review. The mapper now uses the existing revision-checked save with the saved bindings and desktop controls for option-only writes. Rebase pending remaps and preserve Undo. Cancel restores the original options for saved profiles. Changes to a new layout that has no saved controls still go through review before writing. A no-op Done does not advance the revision. Real changes still end manual overrides through the existing revision policy.
+
+The active row uses the bridge snapshot, separately from the editor selection. Use the existing WRSS focus transition for Review changes and existing modal header actions for Done, Save and Cancel. The same OptionsChanged check drives saving and the Done/Save label. A WRSS pulse on the Save wrapper stops on revert, during submission and with reduced motion. No new SDK or runtime host behavior. The isolated native profile-options test used simulated controller status and a linked test profile, changed activation with a stick remap pending, inspected the saved document and then undid the remap. The ordinary navigation check with Exclusive control off also passed.
+
+## Manual activation review
+
+The editor previously conflated editing a profile, linking it and selecting it for use. Keep activation separate from the draft and use the existing modal and focus navigation. No new SDK command is required.
+
+| Consumer | Scope |
+| --- | --- |
+| ControllerMapperWidget | Only shipping caller. Activate the saved version from Profiles or the clean editor. Return to automatic without editing the link or discarding a draft. |
+| BridgeControllerMapping and MainWindow.ControllerMapping | Reuse the internal DesktopSession field for all-apps selection across both kinds of layouts. ManualForTarget distinguishes a current-app override, including Default, from an automatic match. Retain exact ticket and revision checks. |
+| Broker and profile store | Existing trusted mapper and explicit action checks still apply. No new grant, persisted selection or profile schema. |
+| Other first-party widgets, samples, templates and SDK examples | No other mapping callers. Settings owns the Exclusive control output choice. |
+
+The controller tests cover Xbox and PlayStation labels, both scopes, Default and stale target rejection. The WinUI fixture uses a temporary profile and simulated controller navigation. It checks saved activation separately from the edited layout and inspects the returned bridge selection.

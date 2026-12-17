@@ -331,14 +331,15 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         await ResolveArtworkSourceAsync(artworkHandle, false, cancellationToken).ConfigureAwait(false) as WidgetEncodedArtwork;
 
     internal async Task<WidgetArtworkSource?> ResolveArtworkSourceAsync(
-        string artworkHandle, bool allowFileSource, CancellationToken cancellationToken = default)
+        string artworkHandle, bool allowFileSource, CancellationToken cancellationToken = default, int? expectedStartOrdinal = null)
     {
-        allowFileSource &= Volatile.Read(ref _materializedSnapshot)?.ProtocolVersion >= ProtocolConstants.FileArtworkVersion;
+        allowFileSource &= expectedStartOrdinal.HasValue ||
+            Volatile.Read(ref _materializedSnapshot)?.ProtocolVersion >= ProtocolConstants.FileArtworkVersion;
         StableIdentifier.Validate(artworkHandle, nameof(artworkHandle));
-        var response = await RequestAsync(
-            MessageTypes.ResolveArtwork,
-            new ResolveArtworkPayload(artworkHandle, allowFileSource),
-            cancellationToken).ConfigureAwait(false);
+        var request = new ResolveArtworkPayload(artworkHandle, allowFileSource);
+        var response = expectedStartOrdinal is { } ordinal
+            ? await RequestConnectedAsync(DemandInputWorker(ordinal), MessageTypes.ResolveArtwork, request, cancellationToken).ConfigureAwait(false)
+            : await RequestAsync(MessageTypes.ResolveArtwork, request, cancellationToken).ConfigureAwait(false);
         if (response.Type != MessageTypes.Artwork)
             throw new WidgetProtocolViolationException(
                 $"Expected artwork, received '{response.Type}'.");

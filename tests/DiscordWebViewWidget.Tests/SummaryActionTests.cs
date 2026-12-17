@@ -13,8 +13,14 @@ internal static class SummaryActionTests
         var session = new FakeSession();
         var messages = new ConcurrentQueue<DiscordActivitySummary>();
         var pins = new ConcurrentQueue<string>();
+        var icons = new ConcurrentQueue<WidgetActivity>();
         bool allow = true;
         var services = new WidgetTestHostServicesBuilder()
+            .WithHandler(WidgetActivityCapabilities.Report, (activity, _) =>
+            {
+                icons.Enqueue(activity);
+                return ValueTask.FromResult(new WidgetActivityReceipt(true));
+            })
             .WithHandler(WidgetSummaryCapabilities.Publish, (request, _) =>
             {
                 if (request.Value?.Deserialize<DiscordActivitySummary>() is { } summary) messages.Enqueue(summary);
@@ -37,6 +43,16 @@ internal static class SummaryActionTests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
             while (messages.IsEmpty) await Task.Delay(10, deadline.Token);
             var call = messages.Last();
+            while (icons.IsEmpty) await Task.Delay(10, deadline.Token);
+            check(icons.Last().Icon is { WideWidth: 182 } tile && tile.IsValid() &&
+                tile.WideRoot!.Children.Any(n => n.Text == session.State.ChannelName) &&
+                tile.WideRoot.Children.Any(n => n.Text?.Contains("in call") == true),
+                "Call tile publishes channel and participant count");
+            session.State = session.State with { Muted = true, Deafened = true };
+            await widget.OnActionAsync(new("refresh","test"));
+            await widget.WaitForStateReadAsync();
+            while (icons.Last().Icon?.AccessibleName.Contains("Deafened") != true) await Task.Delay(10, deadline.Token);
+            check(icons.Last().Icon!.Root.Children.Any(n => n.PackageIcon?.AssetId == "discord.muted"), "Deafened tile uses muted glyph");
             var stream = Request(call.People.Single(person => person.Action == DiscordSummaryAction.WatchAndPin));
             check(call.Mode == "call" && call.People[0].Streaming && call.People[0].Detail == "Speaking",
                 "Playnite summary leads with the streamer and preserves their voice state");
@@ -52,6 +68,8 @@ internal static class SummaryActionTests
             await widget.WaitForStateReadAsync();
             check(await widget.OnIntentAsync(stream) == WidgetIntentResult.Rejected && pins.Count == 1, "Ended stream cannot be pinned from an old Playnite panel");
             while (messages.Last().Mode != "friends") await Task.Delay(10, deadline.Token);
+            while (icons.Last().Icon != null) await Task.Delay(10, deadline.Token);
+            check(icons.Last() == new WidgetActivity(), "Leaving voice retires the dock tile");
             var join = Request(messages.Last().People.Single());
             var friends = session.State.Activities;
             session.State = session.State with { Activities = [] };

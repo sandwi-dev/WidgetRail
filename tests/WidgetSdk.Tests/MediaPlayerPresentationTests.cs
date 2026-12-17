@@ -107,6 +107,14 @@ internal static class MediaPlayerPresentationTests
         Check(carousel.ProtocolVersion == ProtocolConstants.InlineCarouselVersion && ViewSnapshotValidator.Validate(carousel).Count == 0);
         Check(ViewSnapshotValidator.Validate(carousel with { ProtocolVersion = ProtocolConstants.InlineCarouselVersion - 1 }).Count > 0);
         Check(SnapshotJson.Deserialize(SnapshotJson.Serialize(carousel)).Root.MediaPlayer == carousel.Root.MediaPlayer);
+        Check(carousel.Root.Focus is null);
+        var exits = new WidgetView(UI.Stack("page",
+            UI.MediaGallery(illustrated, "gallery", inlineCarousel: true).FocusRight("next").FocusDown("below").FocusLeft("previous").FocusUp("above"),
+            UI.Button("Above", "above", "above"),
+            UI.Button("Next", "next", "next"), UI.Button("Previous", "previous", "previous"), UI.Button("Below", "below", "below")))
+            .CreateSnapshot("media.gallery", 1);
+        Check(ViewSnapshotValidator.Validate(exits).Count == 0 &&
+            SnapshotJson.Deserialize(SnapshotJson.Serialize(exits)).Root.Children[0].Focus is { Left: "previous", Right: "next", Down: "below", Up: "above" });
         Check(!(definition with { InlineCarousel = true }).IsWellFormed());
         Check(!(illustrated[0] with { PublicPreviewImage = "file:///C:/private.png" }).IsWellFormed());
         Check(definition.SelectGalleryItem("clip") == new MediaPlayerDefinition(items[1].Source, items[1].Options!) &&

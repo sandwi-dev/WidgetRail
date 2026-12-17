@@ -209,7 +209,7 @@ internal sealed partial class BrowserSurface
             try
             {
                 var json = args.WebMessageAsJson;
-                if (TraceHostedReply(json)) return;
+                if (ConsumeMotionFrame(json) || TraceHostedReply(json)) return;
                 var bytes = Encoding.UTF8.GetBytes(json);
                 if (bytes.Length > WebSessionContract.MaximumMessageBytes ||
                     !hostedMessages.Writer.TryWrite(Convert.ToBase64String(bytes)))
@@ -265,6 +265,7 @@ internal sealed partial class BrowserSurface
 
     private void FailHostedSession(string reason)
     {
+        RetireMotion();
         RetireDocumentLeases();
         var error = new InvalidOperationException(reason);
         hostedNavigation.TrySetException(error);

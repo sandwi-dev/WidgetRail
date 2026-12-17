@@ -686,7 +686,6 @@ internal static class SpotifyPresentation
         var subtitleId = legacy ? "spotify.track-subtitle" : $"{prefix}.subtitle";
         var contextId = legacy ? "spotify.context" : $"{prefix}.context";
         var controlsId = legacy ? "spotify.primary-controls" : $"{prefix}.controls";
-        var attributionId = legacy ? "spotify.attribution" : $"{prefix}.attribution";
         var previousId = $"{prefix}.previous";
         var toggleId = $"{prefix}.play-toggle";
         var nextId = $"{prefix}.next";
@@ -817,11 +816,7 @@ internal static class SpotifyPresentation
                     .Classes("spotify-primary-controls",
                         compact ? "spotify-compact-primary-controls" :
                             "spotify-wide-primary-controls"),
-                ..volume,
-                UI.Text(playback.Attribution, attributionId, "Powered by Spotify")
-                    .Classes("spotify-attribution",
-                        compact ? "spotify-compact-attribution" :
-                            "spotify-wide-attribution")])
+                ..volume])
             .Classes("spotify-player-transport");
         if (pane) transport = transport.AddClasses("spotify-player-pane-transport");
         if (docked)

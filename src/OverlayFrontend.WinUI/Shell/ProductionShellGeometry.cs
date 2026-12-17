@@ -42,11 +42,140 @@ internal static class ProductionShellGeometry
             (float)Math.Min(-MarkSpace, y + diagonal + 6 - half));
     }
 
+    // Spend at most half the inter-tile gap on each edge, with breathing
+    // room for the focus stroke. The 56-DIP plate also clears the mark.
+    internal static double WideZoom(double width, double gap, double weight) =>
+        Math.Max(0, Math.Min(weight * .2, Math.Min(.07, (gap - 3) / Math.Max(1, width))));
+
     internal static double Lens(double distance, double icon, double pitch, int percent)
     {
         if (!double.IsFinite(distance) || icon <= 0 || pitch <= 0 || percent <= 0 || Math.Abs(distance) >= 2) return 0;
         var peak = Math.Min(Math.Min(percent / 100d, 60 / icon - 1), (pitch - icon - 2) / (icon * .75));
         return Math.Max(0, peak) * (.5 + .5 * Math.Cos(distance * Math.PI / 2));
+    }
+
+    // Measure in logical pixels. A little spare room absorbs glyph rounding and
+    // groups similar lengths into stable widths. Never exceed the author's cap.
+    internal static int FitDockWidth(double natural, int ceiling)
+    {
+        if (!double.IsFinite(natural) || natural <= 0) return ceiling;
+        return (int)Math.Clamp(Math.Ceiling((natural + 3) / 8) * 8, 128, ceiling);
+    }
+
+    internal sealed class StableDockWidth
+    {
+        internal int Width { get; private set; }
+        internal long ShrinkAt { get; private set; }
+        private int pending;
+
+        internal int Update(int requested, long now, bool reset)
+        {
+            if (reset || requested >= Width) Width = requested;
+            if (Width - requested < 16) ShrinkAt = 0;
+            else if (ShrinkAt == 0 || pending != requested)
+            {
+                pending = requested;
+                ShrinkAt = now + 1000;
+            }
+            else if (now >= ShrinkAt)
+            {
+                Width = requested;
+                ShrinkAt = 0;
+            }
+            return Width;
+        }
+    }
+
+    internal readonly record struct SlotRequest(string Id, int Width, bool Fixed, bool Priority);
+    internal sealed record DockLayout(RailGeometry Geometry, SlotRequest[] Requests, double[] Edges, double Gap)
+    {
+        internal int Count => Edges.Length - 1;
+        internal double Width(int i) => Math.Round(Edges[i + 1] - Edges[i] - Gap, 6);
+        internal double Mid(int i) => (Edges[i] + Edges[i + 1]) / 2;
+        internal int At(double offset)
+        {
+            int i = Array.BinarySearch(Edges, offset);
+            return Math.Clamp(i >= 0 ? i : ~i - 1, 0, Math.Max(0, Count - 1));
+        }
+        internal double Reveal(int index, double current, bool center)
+        {
+            var viewport = Geometry.ViewportWidth;
+            var left = Edges[index];
+            var target = center ? Mid(index) - viewport / 2 :
+                Math.Clamp(current, Math.Min(left, Edges[index + 1] - viewport), left);
+            return Math.Clamp(target, 0, Math.Max(0, Edges[^1] - viewport));
+        }
+        internal double Wheel(double offset, double notches)
+        {
+            if (Count == 0) return 0;
+            var i = At(offset);
+            var step = Math.Clamp(i + (offset - Edges[i]) / (Edges[i + 1] - Edges[i]) + notches, 0, Count);
+            var j = (int)step;
+            return step >= Count ? Edges[^1] : Edges[j] + (step - j) * (Edges[j + 1] - Edges[j]);
+        }
+    }
+
+    // width already excludes shell insets and the pin/quick-action controls.
+    // Manual widths can scroll. Automatic expansions only consume spare room.
+    internal static DockLayout ArrangeDock(double available, SlotRequest[] slots, double gap)
+    {
+        var width = Math.Max(1, double.IsFinite(available) ? available : 1);
+        var count = slots.Length;
+        var widths = new double[count];
+        var edges = new double[count + 1];
+        // Keep the bell and switcher accessible. Never leave a single wide
+        // target wider than the scrollable viewport, even on a narrow window.
+        var reserved = width >= 132 + 84 + 64 + gap ? 132 : 0;
+        var limit = width - reserved;
+        var total = 0d;
+        for (var i = 0; i < count; i++)
+        {
+            widths[i] = slots[i].Fixed && slots[i].Width > 64 && slots[i].Width + gap <= limit ? slots[i].Width : 64;
+            total += widths[i] + gap;
+        }
+        var tile = 64d;
+        if (total > limit)
+        {
+            var narrow = widths.Count(w => w == 64);
+            var shrink = narrow == 0 ? double.PositiveInfinity : (total - limit) / narrow;
+            if (shrink <= 20)
+            {
+                tile -= shrink;
+                for (int i = 0; i < count; ++i) if (widths[i] == 64) widths[i] = tile;
+                total = limit;
+            }
+        }
+        var overflow = total > limit && limit >= 132;
+        var viewport = Math.Max(1, limit - (overflow ? 84 : 0));
+        if (overflow || total > limit)
+        {
+            tile = Math.Clamp(viewport - gap, 1, 64);
+            for (int i = 0; i < count; ++i)
+                if (widths[i] + gap > viewport) widths[i] = tile;
+        }
+        else
+        {
+            var statusReserve = width - total >= 316 ? 316 : width - total >= 236 ? 236 : reserved;
+            // Replay and playback take precedence over ambient graphs.
+            for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < count; i++)
+            {
+                var candidate = slots[i];
+                if (candidate.Fixed || candidate.Width <= 64 || candidate.Priority != (pass == 0)) continue;
+                var extra = candidate.Width - widths[i];
+                if (total + extra > width - statusReserve) continue;
+                widths[i] = candidate.Width;
+                total += extra;
+            }
+        }
+        for (int i = 0; i < count; ++i) edges[i + 1] = edges[i] + widths[i] + gap;
+        overflow = overflow && edges[^1] > viewport;
+        viewport = Math.Min(edges[^1], overflow ? viewport : limit);
+        var used = viewport + (overflow ? 84 : 0);
+        var spare = width - used - 28;
+        var status = spare >= 288 ? 288 : spare >= 208 ? 208 : spare >= 104 ? 104 : 0;
+        var guide = Math.Min(width, Math.Max(880, used + (status == 0 ? 0 : status + 28)));
+        return new(new(tile, edges.Count(x => x <= viewport) - 1, viewport, status, guide, overflow), slots, edges, gap);
     }
 
     internal const double GuideHeight = 58;
@@ -62,25 +191,5 @@ internal static class ProductionShellGeometry
         var guideGap = Math.Min(GuideRailGap, height - rail - guide);
         var contentGap = Math.Min(ContentGuideGap, height - rail - guide - guideGap);
         return new(Math.Max(0, height - rail - guide - guideGap - contentGap), contentGap, guide, guideGap, rail);
-    }
-    internal static RailGeometry Rail(double availableWidth, int count, bool centered = true, int gap = 14, double fraction = .6)
-    {
-        var width = double.IsFinite(availableWidth) ? Math.Max(1, availableWidth) : 1;
-        count = Math.Max(0, count);
-        var capacity = Math.Min(width, Math.Max(width * fraction, 192));
-        var allTile = count > 0 ? (capacity - count * gap) / count : 64;
-        var tile = allTile >= 44 ? Math.Min(64, allTile) : 64;
-        var overflow = count * (tile + gap) > capacity && capacity >= 132;
-        var inner = Math.Max(1, capacity - (overflow ? 84 : 0));
-        var visible = Math.Min(count, Math.Max(1, (int)Math.Floor(inner / (tile + gap))));
-        if (inner < tile + gap) tile = Math.Max(1, inner - gap);
-        var viewport = Math.Min(inner, visible * (tile + gap));
-        var spare = width - viewport - (overflow ? 84 : 0);
-        var statusSpace = Math.Max(0, spare - 28) / (centered ? 2 : 1);
-        // Two 48-DIP utility buttons plus their gap remain together. Only the
-        // clock/connectivity content disappears at compact widths.
-        var status = statusSpace >= 288 ? 288d : statusSpace >= 208 ? 208d : statusSpace >= 104 ? 104d : 0;
-        var railEnvelope = viewport + (overflow ? 84 : 0) + (status > 0 ? status * (centered ? 2 : 1) + 28 : 0);
-        return new(tile, visible, viewport, status, Math.Min(width, Math.Max(880, railEnvelope)), overflow);
     }
 }

@@ -558,7 +558,20 @@ public sealed partial class PlayniteLibraryWidget : Widget
             ActionFeedback = null,
             ActiveBrowseReload = null,
         });
-        return ValueTask.CompletedTask;
+        if (CurrentBackgroundSession() is { } session)
+        {
+            var watch = Operations.RunLatest("playnite-library.background-session",
+                context => FollowBackgroundGameAsync(session, context), WidgetOperationLifetime.State);
+            if (watch.IsAccepted) return ValueTask.CompletedTask;
+        }
+        return Widgets.LiveRailTile.UpdateAsync(HostServices);
+
+        (string Instance, string Connection, long Sequence)? CurrentBackgroundSession()
+        {
+            lock (_gate)
+                return LifecycleState == WidgetLifecycleState.Background && !_model.Value.Setup.Busy &&
+                    PlayingId(_model.Value) != null && HostServices.Capabilities.IsAvailable ? playingAuthority : null;
+        }
     }
 
     protected override ValueTask OnDestroyingAsync(CancellationToken shutdownToken)

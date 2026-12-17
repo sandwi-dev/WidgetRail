@@ -13,4 +13,5 @@
     <None Include="styles\default.wrss" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup><Compile Include="../../Shared/WidgetPermissionAction.cs" Link="WidgetPermissionAction.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../Shared/LiveRailTile.cs" Link="Shared/LiveRailTile.cs" /></ItemGroup>
 </Project>

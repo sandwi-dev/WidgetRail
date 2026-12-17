@@ -153,6 +153,7 @@ public sealed partial class PlayniteLibraryWidget
                 ActiveBrowseReload = null, BrowseInitialFocusId = null, FilterDraft = null,
                 LaunchingSavedId = null, ContentEntryScopeId = null, PendingRestoredSavedId = null,
             });
+            UpdateGameTile();
         }
     }
     private void FinishSetupError(string message) => _model.Update(state => state with { Setup = state.Setup with { Busy = false, Progress = null, Message = message } });

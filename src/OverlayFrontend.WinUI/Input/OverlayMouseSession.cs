@@ -55,6 +55,17 @@ internal sealed partial class OverlayMouseSession : IDisposable
         timer.Start();
     }
 
+    // WinUI may put a new popup above the guard or restore its arrow when
+    // focus moves. Keep the original movement threshold and ownership.
+    internal void RestoreForDialog()
+    {
+        if (!WaitingForMovement) return;
+        CheckMovement(timer, EventArgs.Empty);
+        if (!WaitingForMovement) return;
+        if (!PlaceGuard()) { End(); return; }
+        SetCursor(0);
+    }
+
     private bool PlaceGuard() => SetWindowPos(guard, -1 /* TOPMOST */, bounds.Left, bounds.Top,
         bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, ShowWithoutActivation) != 0;
 

@@ -111,6 +111,16 @@ public sealed class BindingTests
         (outputs[7], outputs[13]) = (outputs[13], outputs[7]);
         Assert.IsTrue(session.SetGameplayMap(outputs));
         CollectionAssert.AreEqual(outputs, native.GameplayMap);
+        var extended = new ushort[34];
+        extended[32] = 1;
+        extended[33] = 2;
+        Assert.IsTrue(session.SetGameplayMap(extended));
+        CollectionAssert.AreEqual(extended, native.GameplayMap);
+        Assert.Throws<ArgumentException>(() => session.SetGameplayMap(new ushort[33]));
+        Assert.Throws<ArgumentException>(() => session.SetGameplayMap(new ushort[35]));
+        var triggers = extended.Concat(new ushort[] { 2, 1 }).ToArray();
+        Assert.IsTrue(session.SetGameplayMap(triggers));
+        CollectionAssert.AreEqual(triggers, native.GameplayMap);
         Assert.IsTrue(session.SetGameplayMap(default));
         Assert.AreEqual(0, native.GameplayMap!.Length);
         native.MapStatus = PlatformStatus.ControllerIsolationUnavailable;

@@ -162,8 +162,9 @@ internal sealed partial class OverlayShellPage
         async Task Press(ControllerButton button)
         {
             var before = hostChoiceDialog;
+            var version = before?.PageForValidation;
             Receive(new ControllerFrame { Connected = 1 }); await RouteButtonAsync(button, ControllerEventPhase.Pressed); await RouteButtonAsync(button, ControllerEventPhase.Released);
-            if (button == ControllerButton.B && before is not null) await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, before));
+            if (button == ControllerButton.B && before is not null) await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, before) || version != before.PageForValidation);
         }
         async Task<HostChoiceDialog> Dialog(string title)
         { await WebAppUntil(() => hostChoiceDialog is { IsOpenForValidation: true } d && (string?)d.Title == title); return hostChoiceDialog!; }
@@ -181,6 +182,7 @@ internal sealed partial class OverlayShellPage
                 target = item;
             }
             else { target = FindControl<Button>(dialog, "Host.Choice.Primary")!; target.Focus(FocusState.Keyboard); }
+            var version = dialog.PageForValidation;
             if (Environment.GetCommandLineArgs().Contains("--extensions-pointer-input"))
             {
                 await Task.Delay(400); // Finish the native popup entrance before physical input.
@@ -190,10 +192,10 @@ internal sealed partial class OverlayShellPage
                     sequence = ++pointerSequence,
                     target = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(target),
                 }));
-                await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, dialog));
-                check(dialog.SelectedId == id, "Mouse selects the exact extension dialog option: " + id);
+                await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, dialog) || version != dialog.PageForValidation);
+                check((dialog.PageChoiceForValidation ?? dialog.SelectedId) == id, "Mouse selects the exact extension dialog option: " + id);
             }
-            else { await Press(ControllerButton.A); await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, dialog)); }
+            else { await Press(ControllerButton.A); await WebAppUntil(() => !ReferenceEquals(hostChoiceDialog, dialog) || version != dialog.PageForValidation); }
         }
     }
 }

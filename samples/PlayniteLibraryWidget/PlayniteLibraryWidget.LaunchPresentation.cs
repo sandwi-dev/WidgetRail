@@ -68,7 +68,12 @@ public sealed partial class PlayniteLibraryWidget
                 (names is null || names.All(pair => prior.RunningNames?.GetValueOrDefault(pair.Key) == pair.Value)) &&
                 (ids is null ? prior.RunningGames is null : prior.RunningGames?.SetEquals(ids) == true) &&
                 (since?.Count ?? 0) == (prior.RunningSince?.Count ?? 0) &&
-                (since is null || since.All(pair => prior.RunningSince?.GetValueOrDefault(pair.Key) == pair.Value))) return;
+                (since is null || since.All(pair => prior.RunningSince?.GetValueOrDefault(pair.Key) == pair.Value)))
+            {
+                // The regular event heartbeat also advances session minutes.
+                if (ids is { Count: > 0 }) UpdateGameTile();
+                return;
+            }
             var games = ids?.ToHashSet(StringComparer.Ordinal);
             _model.Update(state => state with { RunningGames = games, RunningSince = since, RunningNames = names, RunningProcesses = processes,
                 PlayingEntry = games is { Count: 0 } ? null : state.PlayingEntry,

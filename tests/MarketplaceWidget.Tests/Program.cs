@@ -270,13 +270,30 @@ static async Task BundledInventory()
     var items = JsonSerializer.Deserialize<MarketplaceItem[]>(await File.ReadAllTextAsync(path),
         new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     fixture.Snapshot = new(0, items);
+    var mapper = items.Single(item => item.Id == "widgetrail.firstparty.controller-mapper");
+    Check(MarketplaceValidation.SnapshotError(fixture.Snapshot) is null &&
+        mapper.Screenshots.Distinct().Count() >= 2 && mapper.Details?.Any(detail => detail.Label == "Desktop preset") == true &&
+        mapper.SetupRequirements?.Any(line => line.Contains("Exclusive control")) == true, "Controller Mapper listing incomplete");
     await fixture.Start();
     await Until(() => Node(fixture, "marketplace.shelf.featured") is not null);
     var view = fixture.View();
+    var essentials = Walk(Node(fixture, "marketplace.shelf.essentials")!).Where(node => node.Id.EndsWith(".name")).Select(n => n.Text).ToList();
+    Check(essentials.Contains("Controller Mapper") && essentials.Contains("Browser"), "Bundled Essentials incomplete");
     Check(Walk(view.Root).Count(node => node.Kind == ViewNodeKind.ActionSurface) == items.Length,
         "Opening must present the full bundled inventory.");
     Check(ViewSnapshotValidator.Validate(view).Count == 0 && WinUiPresentationContract.Validate(view).Count == 0,
         "The bundled inventory must pass the presentation contracts.");
+
+    var mapperCard = Walk(Node(fixture, "marketplace.shelf.essentials")!).Single(node =>
+        node.Kind == ViewNodeKind.ActionSurface && node.AccessibilityLabel?.StartsWith(mapper.Name + ".") == true);
+    await fixture.Act(mapperCard.ActionId!);
+    var listing = fixture.View();
+    var shots = Node(fixture, "marketplace.gallery")?.MediaPlayer?.Gallery;
+    Check(shots is not null && shots.Select(item => item.PublicThumbnail).SequenceEqual(mapper.Screenshots) &&
+        Node(fixture, "marketplace.requirements") is not null &&
+        mapper.Details!.All(field => Walk(listing.Root).Any(n => n.Text == field.Value)) &&
+        ViewSnapshotValidator.Validate(listing).Count == 0 && WinUiPresentationContract.Validate(listing).Count == 0,
+        "Controller Mapper detail must show screenshots, requirements and all profile and control details");
 }
 
 static async Task CuratedShelves()
@@ -284,13 +301,14 @@ static async Task CuratedShelves()
     await using var fixture = new Fixture();
     var packages = new[] { "future.widget", "widgetrail.firstparty.performance-monitor", "widgetrail.samples.youtube-video",
         "widgetrail.samples.discord-controls", "widgetrail.firstparty.capture-library", "widgetrail.firstparty.audio-mixer",
-        "widgetrail.samples.playnite-library", "widgetrail.samples.spotify", "widgetrail.samples.ytmusic" };
+        "widgetrail.samples.playnite-library", "widgetrail.samples.spotify", "widgetrail.samples.ytmusic",
+        "widgetrail.samples.browser", "widgetrail.firstparty.controller-mapper" };
     fixture.Snapshot = fixture.Snapshot with { Items = packages.Select(id => new MarketplaceItem(id, id, "Find me", [])).ToArray() };
     await fixture.Start();
     string[] Names(string shelf) => Walk(Node(fixture, "marketplace.shelf." + shelf)!).Where(n =>
         n.Kind == ViewNodeKind.Text && n.Id.EndsWith(".name", StringComparison.Ordinal)).Select(n => n.Text!).ToArray();
     Check(Names("featured").SequenceEqual(new[] { packages[3], packages[4], packages[6], packages[8], packages[7], packages[2] }) &&
-        Names("essentials").SequenceEqual(new[] { packages[5], packages[1] }) && Names("more").SequenceEqual(new[] { packages[0] }),
+        Names("essentials").SequenceEqual(new[] { packages[5], packages[1], packages[10], packages[9] }) && Names("more").SequenceEqual(new[] { packages[0] }),
         "Shelf order or membership changed");
     var view = fixture.View();
     Check(ViewSnapshotValidator.Validate(view).Count == 0 && WinUiPresentationContract.Validate(view).Count == 0, "Curated cards failed admission");
@@ -317,6 +335,8 @@ static async Task ThemeNavigation()
     var card = Walk(f.View().Root).Last(n => n.Kind == ViewNodeKind.ActionSurface);
     await f.Act(card.ActionId!);
     await f.Act("theme.scene.2");
+    Check(Node(f, "theme.scene.2")?.Focus?.Right == "theme.try" && Node(f, "theme.try")?.Focus?.Left == "theme.scene.2",
+        "Local scene tabs should connect to the action column");
     Check(Node(f, "theme.detail.art")?.AccessibilityLabel == "Tidepool, Notification", "Scene selection lost its theme");
     Check(WinUiPresentationContract.Validate(f.View()).Count == 0, "Theme gallery violates WinUI contract");
     await f.Act("theme.back");
@@ -324,6 +344,8 @@ static async Task ThemeNavigation()
     var external = Walk(f.View().Root).First(n => n.Kind == ViewNodeKind.ActionSurface);
     await f.Act(external.ActionId!);
     var onlineGallery = Node(f, "theme.gallery")?.MediaPlayer;
+    Check(Node(f, "theme.gallery")?.Focus is { Right: "theme.try", Up: "theme.back" } && Node(f, "theme.try")?.Focus?.Left == "theme.gallery",
+        "The online gallery must exit right and return left");
     Check(onlineGallery is { InlineCarousel: true, Gallery.Count: 3 } &&
         onlineGallery.Gallery.All(item => ThemeCataloguePublication.PreviewFileDigest(new Uri(item.PublicThumbnail!)) is not null) &&
         ViewSnapshotValidator.Validate(f.View()).Count == 0, "Remote scenes lost their verified carousel or focus target");

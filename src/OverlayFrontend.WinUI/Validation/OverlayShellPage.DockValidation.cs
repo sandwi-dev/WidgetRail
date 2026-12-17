@@ -43,7 +43,7 @@ internal sealed partial class OverlayShellPage
     // cursor. Include a reversal on every pass and observe the rendered cadence.
     private async Task ValidateLensAsync(string path)
     {
-        var pitch = railGeometry.TileSize + dock.Gap;
+        var pitch = railGeometry.TileSize + dockLayout!.Gap;
         var rendered = new List<double>(160);
         var handlers = new List<double>(160);
         var clock = Stopwatch.StartNew();
@@ -95,6 +95,71 @@ internal sealed partial class OverlayShellPage
         double P95(List<double> samples) => samples.Order().ElementAt(113);
         var checks = new[] { $"960 synthetic moves on {statusTiles.Count} loaded items, UI handlers {handlers.Sum():F1} ms, P95 per burst {P95(handlers):F3} ms, allocations {allocated}, P95 UI interval {P95(rendered):F2} ms" };
         File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks, rendered, handlers, allocated }));
+    }
+
+    // Opt in because this test sends real keyboard events to the focused test shell.
+    private async Task ValidateGroupNavigationAsync(string path)
+    {
+        var original = dock;
+        var checks = new List<string>();
+        async Task Wait(Func<bool> ready, string step)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!ready())
+            {
+                if (clock.Elapsed.TotalSeconds > 5)
+                    throw new TimeoutException($"{step} active={activeWidget} focus={FocusedTrayWidget()?.Id} menu={trayMenu?.Folder} interactive={interactive}");
+                await Task.Delay(20);
+            }
+        }
+        async Task Press(ControllerButton button)
+        {
+            await RouteButtonAsync(button, ControllerEventPhase.Pressed);
+            await RouteButtonAsync(button, ControllerEventPhase.Released);
+        }
+        try
+        {
+            await SelectAsync("settings", false);
+            var grouped = original.Assign("controller-mapper", "Controls").Assign("power", "Controls");
+            await ChangeDockAsync(grouped, "controller-mapper");
+            bool GroupFocused() => !interactive && !switching && trayMenu is null &&
+                FocusedTrayWidget()?.Id == "controller-mapper";
+            await Wait(GroupFocused, "focus group");
+            foreach (var key in new[] { Windows.System.VirtualKey.Enter, Windows.System.VirtualKey.Space })
+            {
+                Validation.NativeContextProbeInput.PressKey(key);
+                await Wait(() => trayMenu is { GroupPicker: true, Folder: "Controls" } menu && menu.Items[0].IsLoaded, key.ToString());
+                await Task.Delay(180);
+                await Press(ControllerButton.B);
+                await Wait(GroupFocused, "Back to group");
+                checks.Add($"{key} opens group and Back restores group focus");
+            }
+            Validation.NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Up);
+            await Wait(() => trayMenu is null && MainFocusEnabled && !switching && activeWidget == "settings" &&
+                FocusedTrayWidget() is null, "keyboard Up to visible widget outside the group");
+            checks.Add("Keyboard Up enters the visible widget without selecting the first group member");
+
+            await SelectAsync("power", false);
+            await Wait(GroupFocused, "group projects second member");
+            var frame = ControllerFrame.Create();
+            frame.Connected = 1;
+            frame.DpadNavigation = new() { Direction = NavigationDirection.Up, Phase = NavigationPhase.Pressed };
+            Receive(frame);
+            await Wait(() => trayMenu is null && MainFocusEnabled && !switching && activeWidget == "power" &&
+                FocusedTrayWidget() is null, "controller Up enters second member");
+            checks.Add("D-pad Up preserves the active non-leading group member");
+            await SelectAsync("power", false);
+            await Wait(GroupFocused, "return to group");
+            await Press(ControllerButton.A);
+            await Wait(() => trayMenu is { GroupPicker: true } menu && menu.Items[0].IsLoaded, "A opens group");
+            checks.Add("Controller A still opens the group");
+        }
+        finally
+        {
+            CloseTrayMenu(false);
+            await ChangeDockAsync(original);
+        }
+        File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks }));
     }
 
     // Opt in separately because this probe uses real foreground pointer events.
@@ -171,6 +236,11 @@ internal sealed partial class OverlayShellPage
             prior = now;
         }
         await Task.Delay(650);
+        if (Environment.GetCommandLineArgs().Contains("--group-navigation"))
+        {
+            await ValidateGroupNavigationAsync(path);
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--group-pointer"))
         {
             await ValidateGroupPointerAsync(path);
@@ -402,6 +472,17 @@ internal sealed partial class OverlayShellPage
                 return trayMenu!.Items.Single(item => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(item)
                     == "Overlay.TrayCommand.Dock.Live");
             }
+            await ShowTrayMenuAsync(settings);
+            var widthCommand = trayMenu!.Items.Single(i => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(i)
+                == "Overlay.TrayCommand.Dock.Width");
+            widthCommand.Command.Execute(null);
+            await Until(() => hostChoiceDialog is { IsOpenForValidation: true, FocusedChoiceId: "Automatic" }, "width picker");
+            hostChoiceDialog!.CompleteChoice("Wide");
+            await Until(() => dock.IconWidth(settings.Id) == "Wide" && !HostChoiceActive && CurrentTile()?.ActualWidth > 64 &&
+                FocusedTrayWidget() == settings, "width selection and focus");
+            await ChangeDockAsync(original, settings.Id);
+            await Until(() => CurrentProgress() != null && CurrentTile()?.ActualWidth <= 64, "reset width");
+            checks.Add("Per-widget width picker preserves focus and live playback");
             var disable = await LiveIconCommand();
             if (!disable.IsEnabled || disable.Text != "Turn off live icon for this widget")
                 throw new InvalidOperationException("Wrong live icon opt-out command");
@@ -585,7 +666,12 @@ internal sealed partial class OverlayShellPage
                 scroll.ChangeView(scroll.ScrollableWidth, null, null, true);
                 await Until(() => scroll.HorizontalOffset > 100, "offscreen before radial activation");
                 var offsets = new List<double> { scroll.HorizontalOffset };
-                void TrackScroll(object? sender, ScrollViewerViewChangedEventArgs e) => offsets.Add(scroll.HorizontalOffset);
+                var scrolling = false;
+                void TrackScroll(object? sender, ScrollViewerViewChangedEventArgs e)
+                {
+                    scrolling = e.IsIntermediate;
+                    offsets.Add(scroll.HorizontalOffset);
+                }
                 void CheckReveal(string mode)
                 {
                     var lo = Math.Min(offsets[0], scroll.HorizontalOffset);
@@ -620,7 +706,7 @@ internal sealed partial class OverlayShellPage
                 ConfigureRail(950);
                 // Finish the fixture's resize and collection anchor adjustment
                 // before positioning the group outside the viewport.
-                var slotWidth = railGeometry.TileSize + dock.Gap;
+                var slotWidth = railGeometry.TileSize + dockLayout!.Gap;
                 await Until(() => Math.Abs(scroll.ViewportWidth - railGeometry.ViewportWidth) < 1 &&
                     Math.Abs(scroll.ExtentWidth / slotWidth - longRail.Count) < .5,
                     "group layout after resize");
@@ -634,17 +720,53 @@ internal sealed partial class OverlayShellPage
                     radialView!.Activated!(mapper);
                     await Until(() => interactive && !RadialOpen && activeWidget == mapper.Id && !switching &&
                         scroll.HorizontalOffset > 100 && MainFocusEnabled, "grouped wheel navigation");
-                    await Task.Delay(500);
+                    // The compositor can already show the centered tile while
+                    // HorizontalOffset still holds an intermediate event.
+                    await Until(() => !scrolling && dockReveal == null && offsets.Count > 1, "grouped reveal settled");
                 }
                 finally { scroll.ViewChanged -= TrackScroll; }
                 CheckReveal("Centered");
-                var center = (longRail.IndexOf(settings) + .5) * (railGeometry.TileSize + dock.Gap);
+                var center = dockLayout!.Mid(longRail.IndexOf(settings));
+                var actual = (ListViewItem)Tray.ContainerFromItem(settings);
+                if (Math.Abs(actual.TransformToVisual(Tray).TransformPoint(default).X + actual.ActualWidth / 2 - scroll.ViewportWidth / 2) > 3)
+                    throw new InvalidOperationException("Centered selection is not visually centered");
                 if (Math.Abs(scroll.HorizontalOffset + scroll.ViewportWidth / 2 - center) > 3 ||
                     !Equals(Tray.SelectedItem, settings) || FocusedTrayWidget() != null)
                     throw new InvalidOperationException($"Wrong grouped reveal. Expected {center}, got {scroll.HorizontalOffset + scroll.ViewportWidth / 2}");
                 checks.Add("Radial activation centers the group slot and enters its selected child");
+                foreach (var key in new[] { "filler8", "filler12", settings.Id, "filler31" })
+                    hostDockDetails[key] = ("Live detail", "Running");
+                dock = original.WithIconWidth("filler8", "Wide").WithIconWidth("filler12", "Wide")
+                    .WithIconWidth(settings.Id, "Wide").WithIconWidth("filler31", "Wide") with { CenterSelection = true };
+                ConfigureRail(950);
+                await Task.Delay(400);
+                foreach (var idx in new[] { 0, 31, 12, 38, 8, 19 })
+                {
+                    var entry = longRail[idx];
+                    offsets.Clear();
+                    scroll.ViewChanged += TrackScroll;
+                    try
+                    {
+                        RevealDockSlot(entry);
+                        // Realizing variable-width items can emit an additional
+                        // non-intermediate event for an extent adjustment.
+                        await Until(() => offsets.Count > 0 && !scrolling && dockReveal == null, $"mixed reveal settled {idx}");
+                        await Task.Delay(100);
+                    }
+                    finally { scroll.ViewChanged -= TrackScroll; }
+                    var element = Tray.ContainerFromItem(entry) as ListViewItem ?? throw new InvalidOperationException($"Missing slot {idx}");
+                    var x = element.TransformToVisual(Tray).TransformPoint(default).X;
+                    if (x < -1 || x + element.ActualWidth > scroll.ViewportWidth + 1 ||
+                        Math.Abs(element.ActualWidth - dockLayout!.Width(idx)) > 1 ||
+                        (idx is > 4 and < 35 && Math.Abs(x + element.ActualWidth / 2 - scroll.ViewportWidth / 2) > 3))
+                        throw new InvalidOperationException($"Mixed reveal {idx}: x {x}, width {element.ActualWidth}, viewport {scroll.ViewportWidth}, offset {scroll.HorizontalOffset}, extent {scroll.ExtentWidth}");
+                }
+                checks.Add("Realized mixed widths center after repeated long, reversing scrolls");
             }
-            finally { dock = original; Tray.ItemsSource = originalSource; ConfigureRail(shellViewport.Width - 48 / Appearance.InterfaceScale); }
+            finally
+            {
+                foreach (var key in new[] { "filler8", "filler12", settings.Id, "filler31" }) hostDockDetails.Remove(key);
+                dock = original; Tray.ItemsSource = originalSource; ConfigureRail(shellViewport.Width - 48 / Appearance.InterfaceScale); }
         }
         File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks, switches, frames, memory, delta,
             cpuMs, allocatedBytes, elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds }));

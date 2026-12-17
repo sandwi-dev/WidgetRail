@@ -45,16 +45,20 @@ internal sealed partial class OverlayShellPage
         try
         {
             await manager.InitializeAsync(lifetime.Token);
+            await using var pages = new HostPreferencePages();
+            string? currentExtension = null;
             while (!retired && visible && source.CanCompleteSiteDecision)
             {
                 var catalog = await manager.Store.ReadAsync(lifetime.Token);
                 var choices = catalog.Library.OrderBy(e => e.Manifest.Name, StringComparer.CurrentCultureIgnoreCase)
                     .Select(e => new HostDialogChoice(e.Slot, e.Manifest.Name + " · " + (e.EnabledFor(source.ProfileName) ? "On" : "Off"))).ToList();
                 choices.Add(new("zip", "Install from ZIP…")); choices.Add(new("folder", "Install from folder…"));
-                var selected = await ShowHostPreferenceAsync("Extensions", "Choose an extension for this profile. Shared defaults are available in Settings → Extensions.", choices, lifetime.Token, pinnedOwner: pin);
+                var selected = await ShowHostPreferenceAsync("Extensions", "Choose an extension for this profile. Shared defaults are available in Settings → Extensions.", choices, lifetime.Token, pinnedOwner: pin, currentChoiceId: currentExtension, pages: pages);
                 if (selected is null) return;
+                currentExtension = selected;
                 if (selected is "zip" or "folder")
                 {
+                    await pages.CloseAsync();
                     await ImportExtensionAsync(selected == "folder", null, pin);
                     continue;
                 }
@@ -68,17 +72,19 @@ internal sealed partial class OverlayShellPage
                     if (entry.EnabledFor(source.ProfileName) && entry.Manifest.OptionsPage is not null) local.Add(new("options", "Extension options"));
                     local.Add(new("zip", "Update everywhere from ZIP…")); local.Add(new("folder", "Update everywhere from folder…"));
                     local.Add(new("remove", "Remove everywhere…"));
-                    var action = await ShowHostPreferenceAsync(entry.Manifest.Name, "Version " + entry.Manifest.Version, local, lifetime.Token, pinnedOwner: pin);
+                    var action = await ShowHostPreferenceAsync(entry.Manifest.Name, "Version " + entry.Manifest.Version, local, lifetime.Token, pinnedOwner: pin, pages: pages);
                     if (action is null) break;
                     if (action == "policy")
                     {
                         var policy = await ShowHostPreferenceAsync("This profile", entry.Manifest.Name,
                             (HostDialogChoice[])[new("default", "Default · " + (entry.EnabledByDefault ? "On" : "Off")), new("on", "On"), new("off", "Off")], lifetime.Token,
-                            pinnedOwner: pin, currentChoiceId: choice.ToString().ToLowerInvariant());
+                            pinnedOwner: pin, currentChoiceId: choice.ToString().ToLowerInvariant(), pages: pages);
                         if (policy is not null) await manager.SetPolicyAsync(entry.Slot, null, source.ProfileName,
                             policy == "on" ? ExtensionOverride.On : policy == "off" ? ExtensionOverride.Off : ExtensionOverride.Default, lifetime.Token);
+                        continue;
                     }
-                    else if (action == "options")
+                    await pages.CloseAsync();
+                    if (action == "options")
                     {
                         if (fromTray)
                         {

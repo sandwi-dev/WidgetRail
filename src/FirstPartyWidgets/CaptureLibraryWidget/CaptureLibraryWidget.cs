@@ -86,6 +86,7 @@ public sealed partial class CaptureLibraryWidget : Widget
         {
             lock (galleryGate) galleryReturn = state.Copying
                 ? CreateFocusRequest().FocusElement("capture-library.copy.progress", "capture-library.copy.cancel")
+                : HasSelectionActions ? CreateFocusRequest().EnterGroup(SelectionActionsId)
                 : CreateFocusRequest().FocusElement("capture-library.search-row", "capture-library.search");
             Invalidate();
             return ValueTask.CompletedTask;
@@ -248,7 +249,8 @@ public sealed partial class CaptureLibraryWidget : Widget
             root = ReplayShortcuts(root, state);
         }
         if (state.Preview is null && !state.Detail && (!state.Busy || state.Copying) && !showSources && !showContexts && !showBatchFailures && pendingBatch is not { Started: false })
-            root = root.Shortcut(ControllerButton.LeftStick, "capture-library.focus-controls", label: "Library controls");
+            root = root.Shortcut(ControllerButton.LeftStick, "capture-library.focus-controls",
+                label: state.Copying ? "Copy progress" : HasSelectionActions ? "Selection actions" : "Library controls");
         var view = new WidgetView(root.TransitionPage("capture-library.pages", state.Preview is not null || state.Detail ? "preview" : "home", state.Navigation), initial)
         {
             Surface = Surface(WidgetSurfaceAppearance.DesktopAcrylic),

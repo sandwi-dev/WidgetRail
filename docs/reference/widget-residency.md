@@ -20,8 +20,8 @@ selected, unless a pinned surface still needs it Visible or Interactive.
 Background denies ordinary manifest-declared broker capabilities.
 The bounded host-granted `HostServices.PrivateState` service is the explicit
 persistence exception; it does not authorize provider polling, UI refresh, or
-lifecycle promotion. Widgets cannot promote their own lifecycle or override
-host residency over IPC.
+lifecycle promotion. Widgets cannot promote their own lifecycle. The host
+decides whether to defer idle unload for an existing background task.
 
 ## Manifest schema
 
@@ -40,6 +40,34 @@ Omitting `residencyPolicy` means keep-alive.
 | `keep-alive` | Resident after first launch | Background callback/tokens; explicitly authored widget-lifetime work may continue | No inferred eviction |
 | `suspend-when-hidden` | Resident | Background callback/tokens; visible/state work must stop | Suppresses hidden snapshots, invalidations, input, and broker access |
 | `unload-after-idle` | Resident until the explicit idle bound, then destroyed | Background first; `Destroying` if the bound expires | Caches last validated snapshot, bounded teardown, lazy recreation on visibility |
+
+### Temporary background work
+
+An unload-after-idle widget that has already been visible can ask the host to
+defer idle unload during a specific ongoing task. Call
+`await HostServices.Activity.SetBackgroundWorkAsync(true, token)` when
+background work starts. Check the returned receipt’s `Accepted` flag.
+A declined request should leave the widget able to resume normally on its
+next activation. A cold tray command cannot keep its worker alive this way.
+
+Each accepted request renews one worker-wide hold for 90 seconds. Use
+existing signs of progress, such as a successful event read, to renew before
+expiry. Coordinate overlapping operations at widget scope. Release with
+`SetBackgroundWorkAsync(false, cleanupToken)` in a finally block using
+a short, independent cleanup token. The SDK orders requests by revision.
+A delayed request from an older run cannot affect a replacement.
+
+The normal idle duration starts when the hold ends or expires, or when the
+worker enters Background, whichever comes later. This does not start a
+worker, grant broker permissions, enable rendering, change its lifecycle,
+or bypass explicit stops, replacement or the process budget. The host uses
+the existing idle deadline task. No polling task is created per renewal.
+A live icon on its own never keeps a worker resident.
+
+For example, Playnite continues an already-running game’s event cursor
+in a state-scoped operation. The ordinary active listener drains before
+background monitoring begins and takes over again on return. No game at
+deactivation means no hold and no game discovery in the background.
 
 The idle duration measures time in Background, not time since the last input.
 Unexpected failures of the bridge's idle-unload task record a widget lifetime

@@ -16,7 +16,11 @@ internal sealed partial class HostedWebSessionValidationPage
         var runtimeScript = Resource("Runtime.js");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
-        var serving = ServeWaveAsync(listener, stop.Token);
+        // The origin of an unsigned installed package changes with its contents.
+        // A fixed fixture origin previously masked a broken player/relay handshake.
+        var documentOrigin = $"https://app-{Guid.NewGuid():N}.widgetrail.internal";
+        var originReady = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serving = ServeWaveAsync(listener, originReady.Task, stop.Token);
         var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/fixture.wav";
         try
         {
@@ -26,13 +30,46 @@ internal sealed partial class HostedWebSessionValidationPage
             {
                 await youtube.StartHostedSessionAsync(lifetime.Token);
                 await Message(youtube, m => m.TryGetProperty("event", out var e) && e.GetString() == "ready");
+                var hello = Send(youtube, "ready", new {});
+                var ready = await Message(youtube, m => m.TryGetProperty("id", out var id) && id.GetString() == hello);
+                var actual = ready.GetProperty("payload").GetProperty("origin").GetString();
+                Check(actual == documentOrigin, "Music RPC supplies the actual installed-page origin");
+                originReady.SetResult(actual!);
                 youtube.AuthorizeHostedResource(url);
-                Send(youtube, "load", new { generation=1,trackId="fixture",title="Synthetic silence",artist="Fixture",volume=.1,url });
+                Send(youtube, "load", new { generation=1,trackId="fixture",title="Synthetic tones",artist="Fixture",volume=.1,url });
                 await Message(youtube, m => m.TryGetProperty("state", out var state) && state.GetProperty("playing").GetBoolean() && state.GetProperty("duration").GetDouble()>0);
                 Check(true, "The actual YouTube Music page plays an exactly authorized loopback stream while hidden");
+                Check(await youtube.EvaluateFixtureAsync("meter===null && demand===null && !audio.paused")=="true",
+                    "No analysis before visual demand");
+                var lows = new List<double>();
+                var mids = new List<double>();
+                var light = new List<double>();
+                var lightLease = youtube.SubscribeMotion(3, value => { if (value.HasValue) light.Add(value.Value); });
+                var firstBar = youtube.SubscribeMotion(0, value => { if (value.HasValue) lows.Add(value.Value); });
+                var secondBar = youtube.SubscribeMotion(1, value => { if (value.HasValue) mids.Add(value.Value); });
+                await Task.Delay(2100, lifetime.Token);
+                var detail = await youtube.EvaluateFixtureAsync("JSON.stringify([!!demand,!!meter,meter?.context?.state,audio?.crossOrigin,audio.currentTime])");
+                Check(lows.Count >= 6 && lows.Count == mids.Count &&
+                    lows.Zip(mids).Any(v=>v.First > v.Second+.03) && lows.Zip(mids).Any(v=>v.Second > v.First+.03),
+                    $"Real waveform follows alternating bass and mid tones, {lows.Count} samples, peaks {lows.DefaultIfEmpty().Max():F3}/{mids.DefaultIfEmpty().Max():F3} {detail}");
+                Check(light.Count == lows.Count && light.Max() - light.Min() > .04 && light.Max() < .5 && lows.Max() < .5,
+                    "Wave height follows the signal and retains headroom");
+                lightLease!.Dispose();
+                firstBar!.Dispose();
+                var lowCount = lows.Count;
+                await Task.Delay(300, lifetime.Token);
+                Check(lows.Count == lowCount && mids.Count > lowCount, "Remaining listener owns analysis");
+                secondBar!.Dispose();
+                var stopped = mids.Count;
+                await Task.Delay(260, lifetime.Token);
+                Check(mids.Count == stopped && await youtube.EvaluateFixtureAsync("meter===null && demand===null && !audio.paused")=="true",
+                    "Releasing last listener closes the analysis graph and leaves playback running");
+                using var resumed = youtube.SubscribeMotion(2, _ => {});
+                await Task.Delay(320, lifetime.Token);
+                Check(await youtube.EvaluateFixtureAsync("!!meter && !audio.paused")=="true", "Demand resumes without reloading the song");
                 Send(youtube, "pause", new {});
                 await Message(youtube, m => m.TryGetProperty("state", out var state) && !state.GetProperty("playing").GetBoolean());
-                Check(true, "The actual YouTube Music page reports pause through the shared messaging runtime");
+                Check(await youtube.EvaluateFixtureAsync("meter===null")=="true", "Pause releases the analysis graph");
             }
             finally { parking.Children.Remove(youtube); }
         }
@@ -76,7 +113,7 @@ internal sealed partial class HostedWebSessionValidationPage
             if (fake is not null) resources.Add(Asset("web/fake-sdk.js","text/javascript",fake));
             var source = WebSessionSource.Package("web/player.html", resources.Select(r=>new EmbeddedMediaResource{Path=r.Path,ContentType=r.ContentType}).ToArray()) with {AllowAutoplay=true};
             var definition = new WebSessionDefinition("music", "Synthetic music adapter", source);
-            var surface = new BrowserSurface(name, new(name,1,"https://music-fixture.widgetrail.internal/web/player.html","Synthetic music adapter") {Options=definition.Browser, InteractionMode=BrowserInteractionMode.ActivateToInteract}, runtime.GetAsync);
+            var surface = new BrowserSurface(name, new(name,1,documentOrigin + "/web/player.html","Synthetic music adapter") {Options=definition.Browser, InteractionMode=BrowserInteractionMode.ActivateToInteract}, runtime.GetAsync);
             surface.ConfigureHostedSession(definition, resources);return surface;
         }
         string Send(BrowserSurface surface, string method, object payload)
@@ -105,7 +142,7 @@ internal sealed partial class HostedWebSessionValidationPage
     {
         var bytes=Encoding.UTF8.GetBytes(text);return new(path,type,Convert.ToHexString(SHA256.HashData(bytes)),Convert.ToBase64String(bytes));
     }
-    private static async Task ServeWaveAsync(TcpListener listener,CancellationToken token)
+    private static async Task ServeWaveAsync(TcpListener listener, Task<string> origin, CancellationToken token)
     {
         var data = new byte[44+160000];
         using(var writer=new BinaryWriter(new MemoryStream(data)))
@@ -113,6 +150,12 @@ internal sealed partial class HostedWebSessionValidationPage
             writer.Write(Encoding.ASCII.GetBytes("RIFF"));writer.Write(data.Length-8);writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
             writer.Write(16);writer.Write((short)1);writer.Write((short)1);writer.Write(8000);writer.Write(16000);
             writer.Write((short)2);writer.Write((short)16);writer.Write(Encoding.ASCII.GetBytes("data"));writer.Write(data.Length-44);
+            for (int i=0; i<80000; i++)
+            {
+                var frequency = i / 4000 % 2 == 0 ? 120 : 1100;
+                var amplitude = i / 2000 % 2 == 0 ? 1500 : 4500;
+                writer.Write((short)(amplitude * Math.Sin(2 * Math.PI * frequency * i / 8000)));
+            }
         }
         try
         {
@@ -125,7 +168,7 @@ internal sealed partial class HostedWebSessionValidationPage
                     var read=await stream.ReadAsync(header.AsMemory(count),token);if(read==0)break;count+=read;
                     if(Encoding.ASCII.GetString(header,0,count).Contains("\r\n\r\n",StringComparison.Ordinal))break;
                 }
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n"),token);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nAccess-Control-Allow-Origin: {await origin.WaitAsync(token)}\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n"),token);
                 await stream.WriteAsync(data,token);
             }
         }

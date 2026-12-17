@@ -31,6 +31,8 @@ public sealed record BridgeNodeRenderStyles
     public WidgetRail.WidgetStyling.WrssMotionRecipe? OutgoingMotion { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WrssMotionRecipe? FocusSelectionMotion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WrssMotionRecipe? Animation { get; init; }
     public required IReadOnlyDictionary<string, BridgeComputedStyleValue> Base { get; init; }
     public required IReadOnlyDictionary<string, BridgeComputedStyleValue> Focused { get; init; }
     public required IReadOnlyDictionary<string, BridgeComputedStyleValue> Pressed { get; init; }

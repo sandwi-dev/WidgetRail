@@ -28,6 +28,7 @@ enum class WidgetRailOverlayPlatformEventKind : std::uint32_t {
     FocusChanged = 4,
     ExclusiveControlActivated = 5,
     ExclusiveControlPaused = 6,
+    ControllerSwitchRequested = 7,
 };
 
 enum class WidgetRailOverlayPlatformGuideSource : std::uint32_t {
@@ -200,10 +201,19 @@ WidgetRailOverlayPlatformSetExclusiveControlOutput(WidgetRailOverlayPlatformHand
     std::uint32_t output, const std::uint8_t* preferredKey = nullptr, std::uint32_t length = 0) noexcept;
 
 // 16 physical bit positions, each holding one output bit or disabled.
+// Extended count 34 appends 16 desktop bindings and left/right stick routes.
+// Count 36 also appends LT and RT desktop bindings.
 // Reserved controls must be identity. A null, zero-length map resets to default.
 WRAIL_OVERLAY_PLATFORM_API WidgetRailOverlayPlatformStatus WRAIL_OVERLAY_PLATFORM_CALL
 WidgetRailOverlayPlatformSetGameplayMap(WidgetRailOverlayPlatformHandle* handle,
     const std::uint16_t* outputs, std::uint32_t count) noexcept;
+
+// Host-only replacement prompt. Commands: family, open, poll, accept, cancel, progress.
+// Progress returns 1 while switching, 2 when ready, 3 while waiting for release.
+// Zero indicates an invalid, failed or expired request. No device identifier crosses this boundary.
+WRAIL_OVERLAY_PLATFORM_API std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL
+WidgetRailOverlayPlatformControllerSwitch(WidgetRailOverlayPlatformHandle* handle,
+    std::uint32_t ticket, std::uint32_t operation) noexcept;
 
 // 32-byte path digest of an active reader only. Never returns a device path.
 WRAIL_OVERLAY_PLATFORM_API std::uint32_t WRAIL_OVERLAY_PLATFORM_CALL

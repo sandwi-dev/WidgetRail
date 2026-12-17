@@ -42,7 +42,7 @@ internal sealed partial class OverlayShellPage
     {
         var paths = Array.Empty<string>();
         string? windowMatch = null;
-        ControllerButton? button = null, output = null;
+        ControllerButtonChoice? assignment = null;
         var session = owner!.Session;
         var selection = selectionVersion;
         var sourcePin = PinnedInputActive && pinned?.WidgetId == request.WidgetId ? pinned : null;
@@ -64,102 +64,8 @@ internal sealed partial class OverlayShellPage
             if (request.IsButtonChoice)
             {
                 if (sourcePin is not null || request.WidgetId != "controller-mapper") return;
-                var prompt = request.ButtonPrompt ?? new();
-                ControllerButton? source = prompt.Source, candidate = null;
-                ControllerButtonChoice? result = null;
-                var sony = WidgetControllerPrompts.PlayStation;
-                var cancel = sony ? "Options" : "Menu";
-                var manual = sony ? "Create" : "View";
-                var chord = false;
-                var sawController = false;
-                try
-                {
-                    await ShowHostChoiceAsync(prompt.Remap ? "Remap button" : "Identify button", "", [], token,
-                        configure: dialog =>
-                        {
-                            var instruction = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 19 };
-                            var help = new TextBlock { TextWrapping = TextWrapping.Wrap };
-                            dialog.CloseButtonText = "Cancel";
-                            dialog.AddDetails(instruction);
-                            dialog.AddDetails(help);
-                            void UpdateStep()
-                            {
-                                var destination = prompt.Remap && source.HasValue;
-                                instruction.Text = !prompt.Remap ? "Press and release a button." :
-                                    source is { } from
-                                        ? WidgetGlyphs.AccessibleName(ControllerGuideModel.Prompt(from), sony) + "  →  Press the button the game should receive."
-                                        : "Press the button you want to change.";
-                                help.Text = destination ? $"{manual}   Choose from list or disable     ·     {cancel}   Cancel"
-                                    : $"{cancel}   Cancel";
-                                dialog.PrimaryButtonText = destination ? "Choose from list" : "";
-                            }
-                            void ChooseManually()
-                            {
-                                if (!prompt.Remap || source is null || result is not null) return;
-                                result = new(source);
-                                dialog.Hide();
-                            }
-                            dialog.PrimaryButtonClick += (_, args) => { args.Cancel = true; ChooseManually(); };
-                            UpdateStep();
-                            identifyButton = frame =>
-                            {
-                                if (!ReferenceEquals(dialog, hostChoiceDialog)) return false;
-                                if (!sawController && frame.Connected == 0 && prompt.Remap && prompt.Source.HasValue &&
-                                    CurrentOwner() && foreground)
-                                {
-                                    ChooseManually();
-                                    return true;
-                                }
-                                sawController |= frame.Connected != 0;
-                                if (!CurrentOwner() || !foreground || frame.Connected == 0)
-                                {
-                                    result = null;
-                                    dialog.Hide();
-                                    return true;
-                                }
-                                shellGestures.CaptureFrame(frame);
-                                if (result is not null) return true;
-                                if ((frame.PressedButtons & 0x10) != 0) { dialog.Hide(); return true; }
-                                if ((frame.PressedButtons & 0x20) != 0)
-                                {
-                                    if (prompt.Remap && source.HasValue && frame.State.Buttons == 0x20) ChooseManually();
-                                    else dialog.Hide();
-                                    return true;
-                                }
-                                if (System.Numerics.BitOperations.PopCount((uint)frame.State.Buttons) > 1 ||
-                                    candidate.HasValue && frame.PressedButtons != 0) chord = true;
-                                if (chord)
-                                {
-                                    candidate = null;
-                                    if (frame.State.Buttons == 0) chord = false;
-                                    return true;
-                                }
-                                if (candidate is null && frame.PressedButtons == frame.State.Buttons && frame.PressedButtons != 0)
-                                {
-                                    foreach (var key in ControllerLayout.Buttons)
-                                        if (ControllerLayoutCompiler.Mask(key) == frame.PressedButtons) candidate = key;
-                                }
-                                if (candidate is { } pressed && frame.State.Buttons == 0)
-                                {
-                                    candidate = null;
-                                    if (prompt.Remap && !source.HasValue)
-                                    {
-                                        source = pressed;
-                                        UpdateStep();
-                                    }
-                                    else
-                                    {
-                                        result = prompt.Remap ? new(source, pressed) : new(pressed);
-                                        dialog.Hide();
-                                    }
-                                }
-                                return true;
-                            };
-                        });
-                }
-                finally { identifyButton = null; }
-                if (await Current() && foreground && !token.IsCancellationRequested && result is not null)
-                    (button, output) = (result.Button, result.Output);
+                var result = await PickControllerBindingAsync(request.ButtonPrompt ?? new(), CurrentOwner, token);
+                if (await Current() && foreground && !token.IsCancellationRequested) assignment = result;
                 return;
             }
             if (request.IsWindowChoice)
@@ -191,9 +97,12 @@ internal sealed partial class OverlayShellPage
             if (monitor is not null) await monitor;
             try
             {
-                if (!retired && request.IsButtonChoice) await session.CompleteButtonPickerAsync(request.RequestId,
-                    CurrentOwner() && foreground ? button : null, lifetime.Token,
-                    CurrentOwner() && foreground ? output : null);
+                if (!retired && request.IsButtonChoice)
+                {
+                    if (!CurrentOwner() || !foreground) assignment = null;
+                    await session.CompleteButtonPickerAsync(request.RequestId, assignment?.Button, lifetime.Token,
+                        assignment?.Output, assignment?.Desktop, assignment?.Disable == true);
+                }
                 else if (!retired && request.IsWindowChoice) await session.CompleteWindowPickerAsync(request.RequestId, windowMatch, lifetime.Token);
                 else if (!retired) await session.CompleteFilePickerAsync(request.RequestId, paths, lifetime.Token);
             }

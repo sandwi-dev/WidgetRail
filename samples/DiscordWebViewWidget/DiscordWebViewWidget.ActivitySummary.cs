@@ -82,6 +82,7 @@ public sealed partial class DiscordWebViewWidget
     {
         lock (summaryGate)
         {
+            PublishCallTile(data);
             if (data is null) { summaryTokens.Clear(); summaryOwner = default; }
             if (Environment.TickCount64 < retrySummaryAfter) return;
             var summary = data is null ? new DiscordActivitySummary(summaryVisit, "unavailable", "Discord unavailable", 0, false, []) { ConnectionFailed = true }

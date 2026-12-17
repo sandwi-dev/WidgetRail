@@ -538,6 +538,7 @@ internal sealed partial class BrowserSurface : Grid, IAsyncDisposable
     private Task? browserActivityDisposal;
     public async ValueTask DisposeAsync()
     {
+        RetireMotion();
         documentLeasesStopping = true;
         RetireDocumentLeases();
         Exception? captureFailure = null;

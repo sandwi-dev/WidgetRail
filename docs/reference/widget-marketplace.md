@@ -8,8 +8,8 @@ WidgetRail themes. Widget availability depends on published packages.
 
 ## Browse, review, install
 
-Browse opens with Featured, followed by Essentials for in-game controls and
-Performance Monitor. More widgets contains the rest of the catalogue. Search
+Browse opens with Featured, followed by Essentials for in-game controls,
+Performance Monitor, Controller Mapper and Browser. More widgets contains the rest of the catalogue. Search
 matches widgets across all three groups.
 
 The catalog describes setup requirements and shows available and installed
@@ -100,7 +100,9 @@ Open **Themes** to see the featured theme and new releases. Search by theme,
 creator, inspiration, or game tag. For example, **GTA 6** finds Afterglow FM.
 The bundled store thumbnails show an Audio Mixer sample
 with the same levels in each theme. A listing shows the selected theme on the radial tray,
-a poster rail and a notification. **Try theme** opens a controller-ready sample
+a poster rail and a notification. Move Right from the last thumbnail to **Try theme**.
+Left from an action returns to the selected preview. Up from the preview strip
+goes to **Back to themes**. **Try theme** opens a controller-ready sample
 with a comparison to your current theme. Back returns to the listing.
 Next and Previous bring the first card on the new page into view and focus it.
 

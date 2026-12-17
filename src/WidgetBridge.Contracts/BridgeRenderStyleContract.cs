@@ -26,15 +26,19 @@ internal static class BridgeRenderStyleContract
                 GroupHeader = style.GroupHeader is null ? null : Freeze(style.GroupHeader),
                 PreviewFrame = style.PreviewFrame is null ? null : Freeze(style.PreviewFrame),
                 PreviewFooter = style.PreviewFooter is null ? null : Freeze(style.PreviewFooter),
+                Animation = FreezeMotion(style.Animation),
                 FocusSelectionMotion = FreezeMotion(style.FocusSelectionMotion),
                 IncomingMotion = FreezeMotion(style.IncomingMotion), OutgoingMotion = FreezeMotion(style.OutgoingMotion) });
         }
         return new ReadOnlyDictionary<string, BridgeNodeRenderStyles>(frozen);
 
+        static int Channels(WidgetRail.WidgetStyling.WrssMotionPose pose) =>
+            11 + (pose.ScaleX != null ? 1 : 0) + (pose.ScaleY != null ? 1 : 0);
+
         WidgetRail.WidgetStyling.WrssMotionRecipe? FreezeMotion(WidgetRail.WidgetStyling.WrssMotionRecipe? motion)
         {
             if (motion == null) return null;
-            if (!motion.IsValid() || (total += motion.Frames.Count * (motion.Frames[0].Outgoing == null ? 12 : 23)) > BridgeRenderStyleLimits.MaximumTotalProperties)
+            if (!motion.IsValid() || (total += motion.Frames.Sum(frame => 1 + Channels(frame.Incoming) + (frame.Outgoing == null ? 0 : Channels(frame.Outgoing)))) > BridgeRenderStyleLimits.MaximumTotalProperties)
                 throw new BridgeProtocolException("Computed motion exceeds its bounds.");
             return motion with { Frames = Array.AsReadOnly(motion.Frames.ToArray()) };
         }

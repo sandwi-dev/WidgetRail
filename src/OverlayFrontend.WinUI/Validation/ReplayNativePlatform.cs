@@ -49,11 +49,12 @@ internal sealed class ReplayNativePlatform : IOverlayPlatformNative
         handle = 1;
         return PlatformStatus.Ok;
     }
-    internal unsafe void ReportControllerEvent(PlatformEventKind kind)
+    internal unsafe void ReportControllerEvent(PlatformEventKind kind, uint ticket = 0)
     {
         if (callbacks.EventAvailable == 0) throw new InvalidOperationException("No live event receiver.");
         var value = PlatformEvent.Create();
         value.Kind = kind;
+        value.Value = ticket;
         lifecycle.Enqueue(value);
         ((delegate* unmanaged[Stdcall]<nint, void>)callbacks.EventAvailable)(callbacks.CallbackContext);
     }

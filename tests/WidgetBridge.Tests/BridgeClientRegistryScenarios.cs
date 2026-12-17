@@ -218,6 +218,29 @@ internal static partial class BridgeClientRegistryScenarios
             CancellationToken.None, CancellationToken.None));
     }
 
+    internal static async Task RailArtworkFollowsWorker()
+    {
+        const string handle = "cover.local";
+        var configured = Widget("rail-test", worker: 'a', catalog: 'a');
+        var expected = new WidgetEncodedArtwork(WidgetArtworkContentType.Png, BackgroundSurfaceBridgeFixtureWidget.ArtworkBytes);
+        await using var fixture = new RegistryFixture(Catalog(configured), configure: (_, c) => c.ArtworkResolver = _ => expected);
+        var descriptor = configured.PublicDescriptor();
+        Task<BridgeClientPublication<BridgeResolvedArtwork>> Read(long sequence) =>
+            fixture.Registry.ResolveArtworkAsync(configured.Id, handle, descriptor.RuntimeGeneration,
+                descriptor.PresentationGeneration, default, default, railSequence: sequence);
+        await RegistryAssert.ThrowsAsync<BridgeStaleArtworkAuthorityException>(async () => { using var ignored = await Read(1); });
+        RegistryAssert.Equal(0, fixture.Clients.Count);
+        await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Visible);
+        await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Background);
+        using (var first = fixture.Registry.TryAdmitWidgetBackgroundPublication(configured.Id, configured.WorkerFingerprint,
+            activitySequence: 1, artworkHandle: handle)) RegistryAssert.True(first != null);
+        using (var image = await Read(1)) RegistryAssert.True(ReferenceEquals(expected, image.Value.Artwork));
+        using (var clear = fixture.Registry.TryAdmitWidgetBackgroundPublication(configured.Id, configured.WorkerFingerprint,
+            activitySequence: 2)) RegistryAssert.True(clear != null);
+        await RegistryAssert.ThrowsAsync<BridgeStaleArtworkAuthorityException>(async () => { using var ignored = await Read(1); });
+        RegistryAssert.Equal(1, fixture.Clients.Single().ArtworkRequests.Count);
+    }
+
     internal static async Task ArtworkWaitsForCurrentWorkerSnapshotAfterIdleUnload()
     {
         const string handle = "artwork.stable-cover";
@@ -1456,6 +1479,55 @@ internal static partial class BridgeClientRegistryScenarios
             await fixture.Clients[0].Unloaded.WaitAsync(TimeSpan.FromSeconds(2));
             RegistryAssert.Equal(0, fixture.Registry.RunningWorkerCount);
         }
+    }
+
+    internal static async Task TemporaryIdleLease()
+    {
+        long now = 0;
+        var lease = new WorkerIdleLease(() => now);
+        var obsolete = lease.OpenRun();
+        RegistryAssert.True(obsolete(new(1, true)));
+        var hold = lease.OpenRun();
+        RegistryAssert.True(!obsolete(new(2, true)), "A retired companion renewed a new run");
+        var delay = new ManualRegistryDelay();
+        var configured = Widget("temporary", worker: 'c', catalog: 'c', residency: new WidgetResidencyPolicy
+        {
+            Mode = WidgetResidencyPolicies.UnloadAfterIdle, IdleSeconds = 300
+        });
+        await using var fixture = new RegistryFixture(Catalog(configured), delay: delay.InvokeAsync);
+        await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Visible);
+        _ = await fixture.GetSnapshotAsync(configured.Id);
+        var client = fixture.Clients[0];
+        client.IdleLease = lease;
+        await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Background);
+        var first = await delay.NextAsync();
+        for (int revision = 1; revision <= 12; revision++)
+        {
+            now += 25_000;
+            RegistryAssert.True(hold(new(revision, true)));
+        }
+        first.Release();
+        var second = await delay.NextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        RegistryAssert.True(!client.Unloaded.IsCompleted, "Still-working widget unloaded");
+        now += 10_000;
+        RegistryAssert.True(hold(new(13, false)));
+        RegistryAssert.True(!hold(new(12, true)), "Late renewal replaced release");
+        now = 600_000;
+        second.Release();
+        var tail = await delay.NextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        RegistryAssert.True(!client.Unloaded.IsCompleted);
+        now = 610_000;
+        tail.Release();
+        await client.Unloaded.WaitAsync(TimeSpan.FromSeconds(3));
+        RegistryAssert.True(!hold(new(14, true)), "Retired hold reactivated");
+
+        var renewal = lease.OpenRun();
+        var idle = TimeSpan.FromSeconds(5);
+        RegistryAssert.True(renewal(new(1, true)));
+        now += 94_000;
+        RegistryAssert.Equal(TimeSpan.FromSeconds(1), lease.BeginUnloadOrDelay(idle));
+        now += 1000;
+        RegistryAssert.Equal(TimeSpan.Zero, lease.BeginUnloadOrDelay(idle));
     }
 
     internal static async Task IdleUnloadCancellationAndReplacementAreOwned()
@@ -2841,6 +2913,7 @@ internal sealed class RegistryTestClient(
 
     internal string WidgetId { get; } = widgetId;
     internal int ClientGeneration { get; } = clientGeneration;
+    public WorkerIdleLease? IdleLease { get; set; }
     internal bool BlockSnapshots { get; set; }
     internal bool BlockDispose { get; set; }
     internal Exception? DisposeFailure { get; set; }

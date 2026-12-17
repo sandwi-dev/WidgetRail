@@ -19,6 +19,31 @@
     "bridgeSha256": "b56676c42c2fcc9e86107f8e73f8ac8d77b12f3f26f068552800c85f2c44cd5a",
     "note": "Local development installation with independently updated widgets, not a pristine release bundle. Host build stamp and exact binary hashes identify the captured candidate. Performance Monitor includes source correction 6826b283."
   },
+  "additionalSessions": [
+    {
+      "captured": "2026-12-16",
+      "captureType": "WinUI RenderTargetBitmap of the widget presenter, solid theme background",
+      "input": "Simulated navigation with a sample Browser target and Desktop preset in an isolated validation profile",
+      "id": "widgetrail.firstparty.controller-mapper",
+      "version": "0.1.0",
+      "images": [
+        {
+          "file": "controller-mapper.png",
+          "width": 2655,
+          "height": 1553,
+          "bytes": 360272,
+          "sha256": "8014a4eefa9ff2a97551530257f144737392561175de5841196a39c29a1c859f"
+        },
+        {
+          "file": "controller-mapper-sticks.png",
+          "width": 2655,
+          "height": 1553,
+          "bytes": 346322,
+          "sha256": "35c4c62cceef904595ef9b2da81d2475d313db2e8b082e4bcda7cb19a594408b"
+        }
+      ]
+    }
+  ],
   "widgets": [
     {
       "id": "widgetrail.firstparty.audio-mixer",

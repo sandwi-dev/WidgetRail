@@ -20,7 +20,7 @@ public static class BridgeProtocol
 }
 
 public sealed record BridgeMappingTarget(Guid? Ticket, string? Key, string? Name, Guid? AppliedProfile, bool DetectionFailed, bool PlayStation = false);
-public sealed record BridgeMappingSelection(Guid? Ticket, Guid? ProfileId, Guid Revision);
+public sealed record BridgeMappingSelection(Guid? Ticket, Guid? ProfileId, Guid Revision, Guid? DesktopSession = null);
 
 internal static class BridgeMessageTypes
 {
@@ -136,6 +136,7 @@ internal static class BridgeMessageTypes
     public const string ControllerInputResult = "controller-input-result";
     public const string Acknowledged = "acknowledged";
     public const string Invalidation = "widget-invalidated";
+    public const string ControllerMappingChanged = "controller-mapping-changed";
     public const string WidgetActivityRetired = "widget-activity-retired";
     public const string WidgetActivity = "widget-activity";
     public const string WidgetNotification = "widget-notification";
@@ -185,7 +186,8 @@ internal sealed record BridgeArtworkRequest(
     string? RuntimeGeneration = null,
     string? PresentationGeneration = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DemandId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowFileSource = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowFileSource = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? RailSequence = null);
 internal sealed record BridgePackageIconRequest(
     string WidgetId,
     string RuntimeGeneration,

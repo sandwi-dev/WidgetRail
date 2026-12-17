@@ -462,6 +462,7 @@ int main(int argc, char** argv) {
     Check(GetProcAddress(importedModule, "WidgetRailOverlayPlatformControllerPrerequisites") != nullptr &&
           GetProcAddress(importedModule, "WidgetRailOverlayPlatformControllerControlState") != nullptr &&
           GetProcAddress(importedModule, "WidgetRailOverlayPlatformSetControllerSuspended") != nullptr &&
+          GetProcAddress(importedModule, "WidgetRailOverlayPlatformControllerSwitch") != nullptr &&
           GetProcAddress(importedModule, "WidgetRailOverlayPlatformSelectedControllerKey") != nullptr &&
           GetProcAddress(importedModule, "WidgetRailOverlayPlatformSetExclusiveControlOutput") != nullptr &&
           GetProcAddress(importedModule, "WidgetRailOverlayPlatformSetExclusiveControl") != nullptr,

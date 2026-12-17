@@ -23,6 +23,25 @@ public sealed partial class MainWindow
     private bool chooserHidePending;
     private long chooserHideVersion;
 
+    private async Task OfferControllerSwitchAsync(OverlayShellPage page, uint ticket)
+    {
+        if (cleanupStarted || input is not { } pump) return;
+        uint Request(ControllerSwitchOperation action) => pump.ControllerSwitch(ticket, action);
+        var family = Request(ControllerSwitchOperation.Family);
+        if (family == 0) return;
+        try
+        {
+            if (!overlayRequestedVisible || !pump.IsForeground) ShowOverlay();
+            if (!overlayRequestedVisible) return;
+            await page.ConfirmControllerSwitchAsync(family == 2, Request);
+        }
+        catch (Exception error)
+        {
+            Diagnostics.FrontendFailureLog.Current.Write("controller-switch", error);
+        }
+        finally { Request(ControllerSwitchOperation.Cancel); }
+    }
+
     private void ToggleOverlay()
     {
         if (chooserHidePending) { ShowOverlay(); return; }

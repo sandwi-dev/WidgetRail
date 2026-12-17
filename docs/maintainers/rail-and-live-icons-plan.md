@@ -188,3 +188,125 @@ The 21:39 recording shows the Controls picker disappearing around 5.3 seconds, t
 | Tray commands, radial menu, widget content, permissions and other flyouts | No pass-through. Existing controller Back and keyboard routes own explicit returns. No protocol or widget changes. |
 
 In the isolated native pointer run `group-pointer-1`, pass-through alone reopened the same group on release. The final `group-pointer-4` passed all ten checks using foreground mouse input, including a held press with the guide unready, same-tile dismissal, direct group changes, capture loss and entry to Performance Monitor. `group-pointer-dock-final` passed 18 switches, simulated controller Back, grouping, Spotify and YouTube Music radial selection, scrolling and focus handoff under Redline. Shell passed 427 tests. Documentation checked 231 files. Both builds passed. The candidate is staged without changing the active default profile.
+
+## Preference pages and Task Switcher follow-up
+
+| Consumer | Finding and owner |
+| --- | --- |
+| Dock, tray quick actions, notification categories, website settings and extension policies | In `OverlayShellPage.Intents.cs`, every preference selection ended ShowAsync, tore down its backdrop and restored the original widget. The next page opened a new dialog. Use one explicit, caller-owned `HostPreferencePages` sequence. `HostChoiceDialog.Preferences.cs` uses the existing keep-open choice handler, keyed row updates, section expansion, focus and controller release boundary. It retains the native popup and replaces page contents in place. The page version guards queued item-click work. |
+| Confirmation, installation, shortcut capture, download management, new-window consent, and file pickers | Separate native ownership and safe focus policies remain. End the preference dialog before transferring input. Standalone choices and target pickers keep their existing lifecycle. Main and pinned browser roots stay distinct. |
+| Task Switcher and Game keyboard | `OverlayShellPage.Utilities.cs` used panel status for close feedback, so list refresh could overwrite it. Bind progress to the exact window row and suppress duplicate requests for that row. The ordinary two-second list refresh still removes closed windows. Stop waiting when the panel retires and leave the application in control of save prompts. Reuse existing right-tap and X routes for changing the keyboard mode. Ordinary window right-click does not close anything. |
+| Notifications list, Settings widget, samples, other first-party widgets and SDK examples/templates | Notifications retain their separate dismissal action. Settings help reflects the new keyboard gesture. No widget provides the host flyout or handles a native task-window close. There is no SDK, widget protocol or theme migration. |
+
+Verification used isolated profiles with native WinUI controls and simulated controller input. `Test-WinUiControllerTools.ps1 -PreferencePages` passed 25 checks using the staged candidate. It verified a single final dialog close across repeated Dock toggles, nested choices, mouse, Escape and controller Back, shortcuts and disclosure focus, and a disposable delayed-close window. The task row continued to show progress after a refresh and disappeared after the test process exited. Separate runs passed 53 utility checks, 14 shell and notification checks, 18 website checks including pin ownership, and 30 browser extension checks including confirmation and return. Production and validation builds passed, along with 102 Settings tests, 427 shell tests and the documentation check. Real third-party save prompts and physical controller input were not exercised.
+
+### Live artwork and exit presentation
+
+| Consumers | Finding, owner and verification |
+| --- | --- |
+| YouTube Music and Spotify | PlaybackRailIcon uses the SDK public-image declaration. StandaloneMusicWidget.Activity.cs previously cleared during buffering. Publish the verified next cover without audio or advancing progress until playback starts. Spotify's local background transport test checks that a track change has no additional playback read. |
+| All WinUI rail tiles | OverlayShellPage.WidgetStatus.cs required a retained main presenter for every cover and treated logical hide as physical hide. The host now borrows matching pixels first, requests one thumbnail per visible tile via NativeArtworkDecoder and freezes outbound rendering through the existing retained-exit lifecycle. Recheck the latest state on completion. Unload, retirement, hide and preference changes cancel demand. Test remote, inline, failure, replacement, retirement and reopen using isolated native fixtures. |
+| SDK, worker, broker, bridge, session | Reuse image nodes and bounded PNG validation, the ordinary worker artwork resolver, file admission, package icon resolution, public media transport and existing artwork completion correlation. A rail-only handle needs its own worker and activity sequence. It cannot wake a worker, supply a new path, authorize a page or survive clearance. Full-trust HTTPS loading is authorized by the bridge. Tests cover old-worker rejection, idle unload, untrusted URLs, late completions and clearing a local declaration. |
+| Performance Monitor, Capture Library, other installed widgets, templates and SDK examples | The existing graph and host-managed replay ring remain independent of images. Other consumers of ordinary artwork, including Playnite, use unchanged main-page declarations. No widget needs to keep its page open or supply dock-specific file permissions. Other widgets can opt in with their existing image forms. |
+
+### Adaptive width and end insets
+
+| Consumer | Evidence, ownership and decision |
+| --- | --- |
+| WinUI dock, radial reveal, controller and pointer navigation | Source inspection in `OverlayShellPage.Dock.cs` showed fixed pitch driving hit distances, visibility, reveal and scrolling. Use one measured edge list from `ProductionShellGeometry.ArrangeDock`. Keep native list recycling. The first native mixed-width reversal reproduced a seven-DIP center error at 225% scaling. Round each margin at the display scale before accumulating positions. |
+| Pin controls, Quick actions, notifications, Task Switcher | The reported edge contact came from `OverlayShellPage.xaml` padding the acrylic along with the last control. The inner grid owns insets and only one status separator. Verify left and right placement. |
+| SDK and protocol | `RailIcon` previously allowed one layout. `SetAdaptiveIconAsync` adds a bounded passive alternate with one shared artwork declaration. The existing bridge resolves both sets of styles in one snapshot. Older compact-only messages remain unchanged. Reuse the existing picker, activity pump, artwork authority and preferred-width settings store. |
+| Spotify and standalone YouTube Music | Both publish via `samples/Shared/PlaybackRailIcon.cs`. Use metadata already present in playback state. Include title and subtitle changes in deduplication even for shared album covers. No polling added. |
+| Performance Monitor | `PerformanceMonitorWidget.PublishRailAsync` uses existing readings and sample history. Split the graph budget across compact GPU and wide CPU/GPU. Keep clear-on-deactivation. |
+| Capture Library | `OverlayShellPage.ReplayCoordinator.cs` already owns the session identity and buffered duration. The host renders both presentations even if the widget is closed. |
+| Other shipping widgets, groups, SDK samples and templates | Additional publishers are listed below. Wide now releases idle space. Group mosaics and the radial picker stay compact. Existing notification, audio and failure signals remain host-owned. |
+
+Isolated native checks used the Mono Ink theme at 225% Windows scaling. The artwork fixture exercised the 16-DIP left and right utility inset, a stationary pointer, width changes without repeat artwork reads, playback progress, replay readiness, hiding and reopening. Both the bundled group and locally packaged music group passed the command picker, 18 switches, controller handoff, wheel reversal, reorder, radial reveal and mixed-width centering. Measurements used actual ListViewItem bounds on reversing jumps in the long list. Music and replay activity in the visual checks were simulated. Live provider playback, physical controllers and other monitors were not exercised.
+
+### Active-only width and additional publishers
+
+| Consumer | Finding and owner |
+| --- | --- |
+| Shared host, Spotify, YouTube Music | The paused Spotify screenshot showed the idle width fallback in `OverlayShellPage.ProductionLayout.cs`. Reserve width only with a live report or verified host detail. `WidgetCatalogItemContent.SetLens` previously lifted wide tiles without scaling. Bound the scale by the gap and available height, preserving hit targets and the separate selection mark. |
+| Discord controls | `DiscordWebViewWidget.ActivitySummary.cs` already receives call transitions. Share that input without extra provider reads. `DiscordWebViewWidget.MessageIncoming.cs` could treat a previous signed-out value retained during refresh as a fresh sign-out. The cold-share test reproduced premature retirement. Use the committed state and retain all identity checks. |
+| Playnite Library | `PlayniteLibraryWidget.CurrentlyPlaying.cs` owns game selection and the details query. Use those plus the existing event heartbeat. Clear on game exit, disconnect or suspension. Rejected a second mutable presentation cache after the model ownership test failed. SDK activity delivery already deduplicates. |
+| Now Playing | `MediaSessionsWidget.Rail.cs` observes existing model changes. Resolve the selected session's sanitized PNG through a content-keyed handle to avoid embedding it in a 32 KiB report. Release the previous handle on selection change, pause, subscription loss and suspension. |
+| Controller Mapper | The frontend has the return target and the profile store. The editor may be stopped. Reuse that host state and signal a revision reread after a successful trusted mapping write. No additional polling. `WidgetBridgeServer.ExecuteControllerMappingAsync` emits only an empty invalidation. `MainWindow.ControllerMapping.cs` resolves the current selection using the existing ticket, revision and desktop checks. |
+| Capture Library, Performance Monitor, other widgets and samples | Replay readiness and sampling continue to control lifetime. Shared sizing and magnification apply to existing reports. No additional publishers in templates, SDK examples or other shipping widgets. Folder slots stay compact and keep host badges. |
+
+### Live labels and dock customization
+
+The native artwork test reproduced a 64 DIP tile in a 172 DIP slot and a repeat cover read when spacing changed to 24. Reassigning `Tray.ItemContainerStyle` in `OverlayShellPage.ProductionLayout.cs` recycled the content. Keep one style and apply size and margin to existing and incoming containers. `OverlayShellPage.DockMotion.cs` uses the existing compositor batch for geometry changes. Hover magnification and scroll offset remain independent. Retain no outgoing provider data on collapse.
+
+| Consumer | Ownership and checks |
+| --- | --- |
+| Spotify and YouTube Music | Migrated the common `PlaybackRailIcon.cs` publisher to supply separate spoken and visual track information. Removed only Spotify’s redundant volume footer. YouTube Music already ends at its volume row. |
+| Discord, Playnite and Media Sessions | Their existing `LiveRailTile` reports already supply a concise description. The host uses it as visual detail and detects overflow on both lines. |
+| Performance Monitor, Controller Mapper and Capture Library | Existing GPU and CPU labels, host profile captions and replay readiness use shared sizing and tooltip decisions. No additional provider requests. |
+| Other widgets, groups, SDK examples and templates | All dock items use container metrics. No separate adaptive labels to migrate. Static status, folders and radial shortcuts retain their own names. |
+| SDK, broker and presentation session | Optional bounded tooltip alongside the accessibility name. Keep the existing overload, change detection and compact fallback. Tests cover independent updates, validation, transport and retirement. |
+| WinUI | `OverlayShellPage.WidgetStatus.cs` previously used the spoken status for hover. The dock now reacts to native text trimming independently of automation names. Native fixtures exercise short and clipped tracks, stationary pointer, multiple widths, settings changes and reduced motion. |
+
+### Content-aware dock widths
+
+Previously `OverlayShellPage.ProductionLayout.cs` used the requested width directly, reserving 182 DIPs for every call, game and media summary. The shared host now measures the passive wide fragment with its existing WinUI presenter before deciding which automatic tiles fit. The requested width remains the ceiling. Layout, typography and authored minimum widths come from WRSS. No new SDK, broker or provider contract is needed.
+
+| Consumer | Applicability and validation |
+| --- | --- |
+| Discord, Playnite, Media Sessions | Shared two-line publisher. Account for the symbol column or the cover. A simulated Lobby call measured 144 of 182 DIPs at 225% scaling. Hold targets under a pointer, then grow on exit. |
+| Spotify and YouTube Music | Both use PlaybackRailIcon. Fit the title and let periodic curves fill the same width. Generic playback fixtures still verify clock behavior. Native checks cover a 144 DIP sample, long labels reaching 172, trimming, five progress-only reports and return to the smaller width. |
+| Controller Mapper | Measure the host's caption using the same heading and detail styling. Clear sizing state on return to default. |
+| Performance Monitor and Capture Library | Keep the graph at its requested width and replay at 128. Percentages and buffered duration must never alter the slot. |
+| Other publishers, templates and SDK examples | Apply fitting to text layouts through the same host path. Keep non-text layouts, compact-only fallback, groups and radial icons unchanged. No additional opt-in. |
+
+Use 8 DIP increments and a 3 DIP rounding allowance. Ignore shrinkage under 16 DIPs and require one second at a smaller target. A single one-shot timer rechecks current demand. Content retirement removes cached sizing state. Cache no extra reports, visual trees, resource handles or images. Badge clearance is internal and does not reserve more rail space. No background polling.
+
+An overflow run exposed native anchoring in the 40-item fixture. After a request for offset zero, realizing wide containers shifted the final offset to 64 DIPs and left part of the first tile clipped. `OverlayShellPage.Dock.cs` rechecks the realized target on the final scroll event, bounded to the original item/index, alignment and at most two adjustments. Pointer presses, direct manipulation, wheel changes and hiding relinquish the request. This applies to radial activation, keyboard and controller reveals and layout updates. The independent collections inside widgets do not use this rail path. Validation waits for native scroll completion before checking the actual visual bounds and selected identity.
+
+### Visible element motion and packaged animation input
+
+The generic WRSS extension resolves named element animations in the bridge and reuses native presentation wrappers, compositor timelines and NativeMotionVisibility. A live report never needs per-frame publication. The original 10-node bound still applies to each individual layout. A combined limit of 14 allows two seven-node alternatives. Only one mounts. Existing byte, depth, graph, interaction and artwork limits remain.
+
+| Consumer | Decision and checks |
+| --- | --- |
+| Spotify | The shared PlaybackRailIcon publishes two periodic LineGraphs in both sizes. Each curve travels on an independent timeline. Each parent grid controls amplitude. Spotify loops all four motions without inspecting audio. |
+| YouTube Music | The same curves travel continuously. The packaged player drives one height with bass and the other with overall RMS. Float spectral values avoid the byte analyser’s upper limit. Each channel uses a moving reference and soft saturation so loud passages retain headroom. The local stream accepts only the precise package origin. The optional analysis branch uses a captured stream with no output connection. No microphone, system mix or raw audio messages. Buffering and pause remove demand. The ordinary loop remains the fallback. |
+| Performance Monitor, Discord connection details and SDK Gallery | Retain linear paths, missing samples, latest point, accessible values and normal plot width. None of these histories is periodic. Tested their widget suites and native graph updates. |
+| Other widgets, SDK examples, templates and pinned content | Existing styles do not opt in. No changes needed. Existing navigation, selection, focus decoration, artwork, capture rings and graph updates keep their owners. Visible pinned presentation has its own lifetime. |
+| Generic host and bridge | Bind the style to the existing noninteractive paint wrapper. Dispose on cache insertion and retirement. Stop on visibility loss, reduced motion or suspension. Local animation messages use a per-demand token and four bounded channels, bypassing the worker queue. Discard stale frames. |
+
+Checked the native hosted player with generated tones alternating in frequency and amplitude, demand/release, resume and pause. To exercise the shipped layout, set WRAIL_MUSIC_ICON_OUTPUT to a JSON path when running YtMusicStandalone.Tests or SpotifyWidget.Tests. Pass that file to the --study-live-artwork validation with --music-motion-fixture=<path>. The check waits for the initial compact-to-wide change before testing repeat publication of the same layout. Native tray fixtures cover repeated publication, hide, reopen, reduced motion and clear. A synthetic Spotify provider avoids account mutations. Desktop recordings with the display powered down establish independent movement only, not normal display cadence.
+
+### Repeating graph curves
+
+Source inspection showed that WidgetLineGraph.Draw used linear segments and a latest-point marker. The existing WRSS timeline in WidgetViewPresenter.Animation.cs can transform a layer but cannot turn straight segments into curves. Use graph-curve on the existing SDK element. No new protocol node or music-specific control. A periodic plot paints one cycle on each side of the center copy and clips to one viewport. Composition moves only the inner canvas. WidgetRail's existing motion policy and visibility own suspension. Only text with a periodic plot opts into fitted graph width in OverlayShellPage.DockSizing.cs.
+
+An isolated WinUI run reproduced a crash sharing one PathGeometry between the stroke and its halo. Keep separate geometry instances, rebuilt on data, style or size changes and reused across playback samples. Native graph validation covers mode changes, gaps, geometry ownership and retained updates. The first recorded dock run also missed the unrelated 55 ms reversal window. Subsequent runs with both exported fixtures passed that check. Display-off captures showed distinct phases but cannot verify normal display frame pacing.
+
+The music presenters no longer publish elapsed progress or refresh a tile on a seek. The title remains on wide tiles. The detail tooltip and spoken label retain the artist. No additional clock, raw audio transport or polling is needed.
+
+### Game session residency and dock measurement
+
+PlayniteLibraryWidget.cs used to clear its live tile on every deactivation. The foreground integration listener is active-scoped and also stops then. A retained tile without a reader could show a game that has ended. PlayniteLibraryWidget.Rail.cs now follows the existing session cursor with a background state lifetime, using the same long-poll endpoint and cached artwork. It rechecks the Playnite instance and connection before each publication. It never loads library pages, new game details, achievements or news for a background tile.
+
+WorkerIdleLease.cs in the bridge owns one ordered hold per authenticated process run. The existing idle task rechecks the remaining interval under the operation gate. The background work request cannot promote lifecycle, change a manifest policy or acquire any input authority. Decline renewals once unloading starts. A lost worker cannot retain a replacement. The underlying worker count budget and explicit stop still win.
+
+| Consumer | Decision and verification |
+| --- | --- |
+| Playnite Library | Uses the temporary hold for a known game. Test exit, loss, replacement, return without overlap, refusal and five-minute idle boundaries. |
+| Spotify, YouTube Music, Game Help and Discord | Already keep-alive. No additional retention required. |
+| Capture Library, browser and web-session users | The replay worker and browser sessions already have separate host ownership. Keep those authorities independent. |
+| Performance Monitor, other idle or suspended widgets, templates and SDK examples | No new ongoing task identified. Preserve existing idle behavior. A cold tray invocation never extends its short deadline. |
+| Dock, indexed rows and nested surfaces | WidgetViewPresenter.Dock.cs measures with animations off. ApplyInheritedAppearance previously propagated that local value to the shared artwork and control motion policy. Reproduced the loss of fades on Playnite after Manage cards and separately in a native measurement test. WidgetViewPresenter.Motion.cs now restricts shared policy updates to explicit appearance changes. Verify enabling and disabling motion, modal changes, focus movement, and live tile resizing. |
+
+## Group focus and activation
+
+OverlayShellPage.TrayCommands.cs previously routed both keyboard and controller Up through TryOpenFolder. Group focus leaves the displayed widget unchanged, and the rail representative may identify a different widget. The host now uses EnterTrayPreview for both directions of input into the widget. Group activation remains separate.
+
+| Consumer | Behavior and validation |
+| --- | --- |
+| Grouped rail slots | Keyboard Up enters the displayed widget outside the group. Simulated D-pad Up preserves a non-leading member. Native Enter, Space and controller A open the picker. Back returns focus to the group. |
+| Individual slots, radial picker, menu navigation and reorder | Existing routes retained. Native dock validation covers regular switches, grouped radial identity and reorder. |
+| Notifications, task switcher, widget SDK, first-party widgets, samples and templates | Separate utility navigation or no rail ownership. No widget-specific handling or protocol change. |
+
+The isolated WinUI controller tools fixture uses --study-dock with --group-navigation for keyboard and controller checks, and --dock-options for shared regressions.

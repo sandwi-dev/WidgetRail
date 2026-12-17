@@ -7,7 +7,14 @@ permissions. Recent Apps and the separate Task Switcher widget are retired.
 ## Controls
 
 Focus the Task Switcher icon to show its compact window list. **Up** enters the
-list; **A** switches to the selected window, and **X** requests a normal close.
+list. **A** switches to the selected window. **X** requests a normal close.
+A spinner and **Closing…** appear on that window’s row. Other rows remain
+available. The window stays listed until Windows reports that it has gone.
+If it stays open, check the app for a save prompt. WidgetRail never forces
+the app to quit.
+
+Right-click **Game keyboard** or focus it and press **X** to choose a typing
+mode. Left-click or **A** uses the saved choice when available.
 The first entry, **Windows Task View**, instead opens Windows' own app switcher
 using Win+Tab after releasing the selecting gesture and hiding the overlay. It
 has no close action. The existing window list remains available underneath.

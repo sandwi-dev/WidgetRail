@@ -112,7 +112,7 @@ $libraryArguments = @(
 $sources = @(
     'OverlayPlatformInterop.cpp', 'ControllerIsolationCore.cpp', 'ControllerIsolationReader.cpp',
     'ControllerIsolationRoutingSession.cpp', 'GameInputSelectedControllerReader.cpp',
-    'DualSenseHidReader.cpp', 'ControllerIsolationHostSession.cpp', 'LocalControllerPolicy.cpp',
+    'DualSenseHidReader.cpp', 'ControllerIsolationHostSession.cpp', 'LocalControllerPolicy.cpp', 'ControllerWatchdog.cpp',
     'HidHideConfigurationAdapter.cpp', 'ViGEmOutputAdapter.cpp', 'OverlayPlatformPolicy.cpp',
     'OverlayPlatformPlacement.cpp', 'OverlayPlatformTargeting.cpp', 'OverlayProcessInterop.cpp',
     'GuideInputCompatibility.cpp', 'OverlayProcessOwner.cpp', 'ControllerOpenShortcut.cpp', 'NativeBrowserDialogAutomation.cpp', 'ControllerCursorWindow.cpp'
@@ -174,6 +174,16 @@ try {
     $env:PATH = "$sdkBin;$compilerDirectory;$originalPath"
     & $compiler @arguments
     if ($LASTEXITCODE -ne 0) { throw "OverlayPlatformInterop build failed with exit code $LASTEXITCODE." }
+    # Link the recovery helper to the exact journal parser and policy code in this build.
+    $recoveryObjects = @('ControllerWatchdog','LocalControllerPolicy','ControllerIsolationCore','HidHideConfigurationAdapter') |
+        ForEach-Object { Join-Path $objectDirectory "$_.obj" }
+    $recoveryArguments = @('/nologo','/MT','/std:c++20','/utf-8','/EHsc','/W4','/permissive-',
+        '/DUNICODE','/D_UNICODE','/DWIN32_LEAN_AND_MEAN','/DNOMINMAX') +
+        $optimization + $includeArguments + @((Join-Path $platformDirectory 'ControllerWatchdogMain.cpp'),
+            "/Fo:$objectDirectory\ControllerWatchdogMain.obj", "/Fe:$OutputDirectory\WidgetRail.ControllerRecovery.exe") +
+        $recoveryObjects + @('/link','/SUBSYSTEM:CONSOLE') + $libraryArguments + @('shell32.lib','ole32.lib','advapi32.lib')
+    & $compiler @recoveryArguments
+    if ($LASTEXITCODE) { throw "Controller recovery helper build failed ($LASTEXITCODE)." }
     $exports = & $dumpbin /nologo /exports (Join-Path $OutputDirectory 'OverlayPlatformInterop.dll')
     if ($LASTEXITCODE -ne 0) { throw 'Export inspection failed.' }
     $exports | Set-Content -LiteralPath (Join-Path $logDirectory 'exports.txt') -Encoding utf8
@@ -220,7 +230,8 @@ try {
         Invoke-PlatformContractTest 'ViGEmOutputAdapterTests' @('ViGEmOutputAdapter.cpp','ControllerIsolationReader.cpp')
         Invoke-PlatformContractTest 'X360FeedbackReaderTests'
         Invoke-PlatformContractTest 'HidHideConfigurationAdapterTests' @('HidHideConfigurationAdapter.cpp')
-        Invoke-PlatformContractTest 'LocalControllerOwnerTests' @('ControllerIsolationHostSession.cpp','LocalControllerPolicy.cpp','ControllerIsolationCore.cpp','ControllerIsolationReader.cpp','ControllerIsolationRoutingSession.cpp','ViGEmOutputAdapter.cpp','HidHideConfigurationAdapter.cpp') -Definitions @('/DWRAIL_LOCAL_CONTROLLER_TESTING','/DWRAIL_GAMEINPUT_ISOLATION_READER','/DWRAIL_CONTROLLER_ISOLATION_READER_TESTING') -Libraries @('shell32.lib','ole32.lib','advapi32.lib')
+        Invoke-PlatformContractTest 'ControllerWatchdogTests' @('ControllerWatchdog.cpp','LocalControllerPolicy.cpp','ControllerIsolationCore.cpp','HidHideConfigurationAdapter.cpp') -Definitions @('/DWRAIL_LOCAL_CONTROLLER_TESTING','/DWRAIL_WATCHDOG_TESTING') -Libraries @('shell32.lib','ole32.lib','advapi32.lib')
+        Invoke-PlatformContractTest 'LocalControllerOwnerTests' @('ControllerIsolationHostSession.cpp','ControllerWatchdog.cpp','LocalControllerPolicy.cpp','ControllerIsolationCore.cpp','ControllerIsolationReader.cpp','ControllerIsolationRoutingSession.cpp','ViGEmOutputAdapter.cpp','HidHideConfigurationAdapter.cpp') -Definitions @('/DWRAIL_LOCAL_CONTROLLER_TESTING','/DWRAIL_GAMEINPUT_ISOLATION_READER','/DWRAIL_CONTROLLER_ISOLATION_READER_TESTING') -Libraries @('shell32.lib','ole32.lib','advapi32.lib')
         Invoke-PlatformContractTest 'OverlayPlatformInteropTests' @('OverlayPlatformPolicy.cpp') -Definitions @('/DWRAIL_OVERLAY_PLATFORM_IMPORTS') -Libraries @((Join-Path $OutputDirectory 'OverlayPlatformInterop.lib'),'user32.lib')
     }
     if ($TestHardwareInput) {

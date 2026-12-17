@@ -695,7 +695,20 @@ class ServiceTests(unittest.TestCase):
         with patch.object(music, "make_downloader", return_value=FakeDownloader({})), patch("requests.get", return_value=response) as upstream:
             self.service.safe_prefetch(args)
             url = self.service.resolve(args)["url"]
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-"}), timeout=3) as served:
+            expected = "https://app-" + "a" * 32 + ".widgetrail.internal"
+            other = "https://app-" + "b" * 32 + ".widgetrail.internal"
+            def fetch(origin):
+                return urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-", "Origin": origin}), timeout=3)
+            with fetch(expected) as served:
+                self.assertIsNone(served.headers.get("Access-Control-Allow-Origin"))
+            for bad in ["*", "null", "https://example.com", expected + "/x", expected + ".example.com", None]:
+                self.assertFalse(self.service.handle("player_origin", {"origin": bad})["accepted"])
+            self.assertTrue(self.service.handle("player_origin", {"origin": expected})["accepted"])
+            self.assertFalse(self.service.handle("player_origin", {"origin": other})["accepted"])
+            with fetch(other) as served:
+                self.assertIsNone(served.headers.get("Access-Control-Allow-Origin"))
+            with fetch(expected) as served:
+                self.assertEqual(expected, served.headers["Access-Control-Allow-Origin"])
                 self.assertEqual("bytes 0-4/5", served.headers["Content-Range"])
                 self.assertEqual(b"audio", served.read())
             self.assertEqual(1, upstream.call_count)
@@ -741,8 +754,11 @@ class ServiceTests(unittest.TestCase):
             self.service = music.MusicService(self.directory.name)
             local = self.service.resolve({"videoId": "AAAAAAAAAAA"})["url"]
             with patch("requests.get", side_effect=[Response(403), Response(206)]) as upstream:
-                request = urllib.request.Request(local, headers={"Range": "bytes=0-4"})
+                origin = "https://app-" + "d" * 32 + ".widgetrail.internal"
+                self.assertTrue(self.service.handle("player_origin", {"origin": origin})["accepted"])
+                request = urllib.request.Request(local, headers={"Range": "bytes=0-4", "Origin": origin})
                 with urllib.request.urlopen(request, timeout=5) as response:
+                    self.assertEqual(origin, response.headers["Access-Control-Allow-Origin"])
                     self.assertEqual(206, response.status)
                     self.assertEqual(b"audio", response.read())
                 self.assertEqual(2, upstream.call_count)

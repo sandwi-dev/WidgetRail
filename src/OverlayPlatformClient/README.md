@@ -16,6 +16,16 @@ the current state instead of destroying ordinary input or automatically retrying
 Unexpected ABI failures throw `PlatformException`. All three operations share
 the ordinary session lifetime lock and reject calls after disposal.
 
+While waiting for a disconnected controller, a replacement shortcut raises
+`ControllerSwitchRequested`. Its value is a short-lived ticket. Only the host
+can query its family, open the confirmation, poll for a decision and accept
+or cancel that ticket via `ControllerSwitch`. Acceptance queues work.
+Use the same ticket with `ControllerSwitchOperation.Progress` until
+the selected reader is active, waiting for neutral input or unavailable.
+A zero response retires an unconfirmed prompt or fails a pending switch. A replacement is never a source of regular widget input before
+activation. The native owner verifies the device again before changing
+HidHide policy. No controller identity is persisted by this operation.
+
 Create one `OverlayPlatformSession` owned by the application. Supply a dispatcher
 whose `TryEnqueue` queues work and returns immediately; it must never invoke the
 delegate inline or wait for it. Event notifications indicate native work is

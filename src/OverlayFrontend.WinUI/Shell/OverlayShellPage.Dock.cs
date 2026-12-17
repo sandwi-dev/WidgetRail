@@ -20,6 +20,7 @@ internal sealed partial class OverlayShellPage
         lensPointer = null;
         dockMouse = false;
         UpdateDockLens();
+        QueueWidgetStatusRefresh();
     }
     private Windows.Foundation.Point? lastDockPoint;
     private string? pressedTile;
@@ -33,9 +34,9 @@ internal sealed partial class OverlayShellPage
     private void UpdateDockRange()
     {
         if (trayScroll is not { ViewportWidth: > 0 } scroll) return;
-        var pitch = Math.Max(1, railGeometry.TileSize + dock.Gap);
-        var first = (int)Math.Floor(scroll.HorizontalOffset / pitch);
-        var last = (int)Math.Ceiling((scroll.HorizontalOffset + scroll.ViewportWidth) / pitch);
+        if (dockLayout is not { Count: > 0 } layout) { dockStart = dockEnd = 0; return; }
+        var first = layout.At(scroll.HorizontalOffset);
+        var last = layout.At(scroll.HorizontalOffset + scroll.ViewportWidth - .01) + 1;
         if (first == dockStart && last == dockEnd) return;
         (dockStart, dockEnd) = (first, last);
         if (dock.LiveIcons && (reportedActivities.Count != 0 || dockRecorder != null)) QueueWidgetStatusRefresh();
@@ -84,7 +85,10 @@ internal sealed partial class OverlayShellPage
         var pitch = railGeometry.TileSize + dock.Gap;
         var items = RailItems;
         var center = focused is null ? -1 : items.IndexOf(focused);
-        var position = lensPointer is { } x ? (x + (trayScroll?.HorizontalOffset ?? 0)) / pitch - .5 : center;
+        var pointer = (lensPointer ?? 0) + (trayScroll?.HorizontalOffset ?? 0);
+        var layout = dockLayout;
+        var position = lensPointer.HasValue ? pointer :
+            center >= 0 && layout != null && center < layout.Count ? layout.Mid(center) : -1;
         // Position already interpolates between slots. A transition on each
         // mouse sample would trail the pointer. Keep discrete focus changes animated.
         var duration = !enabled || lensPointer.HasValue ? TimeSpan.Zero : DockMotion.Duration(165);
@@ -92,7 +96,8 @@ internal sealed partial class OverlayShellPage
         foreach (var tile in statusTiles)
         {
             var index = tile.Descriptor is { } item ? items.IndexOf(item) : -1;
-            var d = index - position;
+            var d = index >= 0 && layout != null && index < layout.Count ?
+                (layout.Mid(index) - position) / pitch : 0;
             var weight = !enabled || index < 0 || center < 0 && lensPointer is null ? 0 :
                 ProductionShellGeometry.Lens(d, size, pitch, dock.Magnification);
             tile.SetLens(weight, Math.Clamp(d, -1, 1) * weight * 14, duration,
@@ -101,32 +106,64 @@ internal sealed partial class OverlayShellPage
         }
     }
 
+    // ItemsStackPanel can adjust the offset as previously unmeasured wide
+    // items are realized. Only a programmatic reveal owns this correction.
+    private sealed record DockReveal(BridgeWidgetDescriptor Item, int Index, bool Center, int Attempts);
+    private DockReveal? dockReveal;
+
+    private void FinishDockReveal(ScrollViewer scroll)
+    {
+        if (dockReveal is not { } request) return;
+        dockReveal = null;
+        if (retired || !visible || HoldDockTargets || dock.CenterSelection != request.Center ||
+            dockLayout is not { } layout || request.Index >= layout.Count ||
+            RailItems.IndexOf(request.Item) != request.Index ||
+            layout.Requests[request.Index].Id != request.Item.Id) return;
+
+        var target = layout.Reveal(request.Index, scroll.HorizontalOffset, request.Center);
+        if (Tray.ContainerFromItem(request.Item) is ListViewItem { IsLoaded: true, ActualWidth: > 0 } row)
+        {
+            // The extent of a virtualized list is an estimate. Use the realized
+            // bounds for the final placement, including the half-gap at the ends.
+            var left = row.TransformToVisual(Tray).TransformPoint(default).X;
+            var delta = request.Center ? left + (row.ActualWidth - scroll.ViewportWidth) / 2 :
+                Math.Min(0, left - layout.Gap / 2) + Math.Max(0, left + row.ActualWidth + layout.Gap / 2 - scroll.ViewportWidth);
+            target = Math.Clamp(scroll.HorizontalOffset + delta, 0, scroll.ScrollableWidth);
+        }
+        if (Math.Abs(target - scroll.HorizontalOffset) < 2) return;
+        if (request.Attempts == 0) dockReveal = request with { Attempts = 1 };
+        if (!scroll.ChangeView(target, null, null, DockMotion.Reduced || request.Attempts > 0))
+            dockReveal = null;
+    }
+
     // Scroll the visible representative without taking keyboard focus away
     // from an entered widget. Never use the flat radial index for a group.
     private void RevealDockSlot(BridgeWidgetDescriptor widget)
     {
+        dockReveal = null;
         wheelDestination = null;
         if (trayScroll is { } scroll && railGeometry.ViewportWidth > 0 && RailItems.IndexOf(widget) is >= 0 and var index)
         {
             // Widget commit has assigned Tray.Width but the ScrollViewer may
             // still report the previous viewport until the next arrange.
-            var pitch = railGeometry.TileSize + dock.Gap;
-            var width = railGeometry.ViewportWidth;
-            var left = index * pitch;
-            // Both preferences use native scrolling. Without centering, move
-            // only far enough to bring the entire slot into view.
-            var target = dock.CenterSelection
-                ? left + (pitch - width) / 2
-                : Math.Clamp(scroll.HorizontalOffset, Math.Min(left, left + pitch - width), left);
-            var destination = Math.Clamp(target, 0, Math.Max(0, RailItems.Count * pitch - width));
+            if (dockLayout is not { } layout || index >= layout.Count) return;
+            var destination = layout.Reveal(index, scroll.HorizontalOffset, dock.CenterSelection);
             if (Math.Abs(scroll.HorizontalOffset - destination) > .5)
-                scroll.ChangeView(destination, null, null, DockMotion.Reduced);
+            {
+                dockReveal = new(widget, index, dock.CenterSelection, 0);
+                if (!scroll.ChangeView(destination, null, null, DockMotion.Reduced)) dockReveal = null;
+            }
         }
         else Tray.ScrollIntoView(widget);
     }
 
     private void InitializeDock()
     {
+        Tray.ContainerContentChanging += (_, args) =>
+        {
+            if (!args.InRecycleQueue && args.Item is BridgeWidgetDescriptor descriptor && args.ItemContainer is ListViewItem row)
+                SizeDockContainer(row, SlotWidth(descriptor));
+        };
         Tray.PreviewKeyDown += (_, _) => KeyboardDock();
         Tray.AddHandler(PointerMovedEvent, new PointerEventHandler((_, args) =>
         {
@@ -139,9 +176,10 @@ internal sealed partial class OverlayShellPage
             lensPointer = point.X;
             UpdateDockLens();
         }), true);
-        Tray.PointerExited += (_, _) => { lensPointer = null; lastDockPoint = null; UpdateDockLens(); };
+        Tray.PointerExited += (_, _) => { lensPointer = null; lastDockPoint = null; UpdateDockLens(); QueueWidgetStatusRefresh(); };
         Tray.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
         {
+            dockReveal = null;
             if (args.GetCurrentPoint(Tray).Properties.IsLeftButtonPressed)
             {
                 dockMouse = true;
@@ -158,6 +196,7 @@ internal sealed partial class OverlayShellPage
             var restoreGuide = SwitchingDockGroups && trayMenu is null;
             pressedTile = dismissedGroupTile = null;
             UpdateDockLens();
+            QueueWidgetStatusRefresh();
             if (restoreGuide) UpdateTrayHelp();
         }
         void Release(object sender, PointerRoutedEventArgs args)
@@ -199,6 +238,7 @@ internal sealed partial class OverlayShellPage
             lensPointer = null;
             UpdateDockLens();
             FinishDockDrag(apply);
+            QueueWidgetStatusRefresh();
         };
     }
 
@@ -235,6 +275,7 @@ internal sealed partial class OverlayShellPage
     {
         if (delta == 0 || retired || !visible || RadialOpen || draggingTile ||
             trayScroll is not { ScrollableWidth: > .5 } scroll) return false;
+        dockReveal = null;
         var now = Environment.TickCount64;
         var change = horizontal ? delta : -delta;
         var sign = Math.Sign(change);
@@ -244,7 +285,7 @@ internal sealed partial class OverlayShellPage
             wheelDestination.Value : scroll.HorizontalOffset;
         wheelSign = sign;
         wheelTime = now;
-        var destination = Math.Clamp(from + change / 120d * (railGeometry.TileSize + dock.Gap), 0, scroll.ScrollableWidth);
+        var destination = Math.Clamp(dockLayout?.Wheel(from, change / 120d) ?? from, 0, scroll.ScrollableWidth);
         wheelDestination = destination;
         return scroll.ChangeView(destination, null, null, DockMotion.Reduced || Math.Abs(delta) < 120);
     }

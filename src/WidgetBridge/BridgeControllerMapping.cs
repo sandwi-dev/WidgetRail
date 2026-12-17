@@ -24,7 +24,7 @@ internal sealed class BridgeControllerMapping(ControllerProfileStore store, Brid
             throw new BridgeProtocolException("Invalid controller target.");
         lock (gate)
         {
-            if (target.Ticket != next.Ticket || target.Key != next.Key)
+            if (!selection.DesktopSession.HasValue && (target.Ticket != next.Ticket || target.Key != next.Key))
                 selection = new(null, null, Guid.Empty);
             target = next;
             return selection;
@@ -48,7 +48,7 @@ internal sealed class BridgeControllerMapping(ControllerProfileStore store, Brid
                     var linked = request.ClearAssociation ? null : existing?.Application;
                     if (request.TargetTicket.HasValue) linked = CurrentApplication(request);
                     var item = new ControllerProfile(existing?.Id ?? Guid.NewGuid(), request.Name!,
-                        new ControllerLayout(request.Bindings!.ToImmutableDictionary()), linked, request.Automatic);
+                        new ControllerLayout(request.Bindings!.ToImmutableDictionary(), request.Controls), linked, request.Automatic);
                     document = await store.SaveAsync(request.Revision, item, request.ReplaceAutomatic, token).ConfigureAwait(false);
                     break;
                 case "delete":
@@ -57,7 +57,18 @@ internal sealed class BridgeControllerMapping(ControllerProfileStore store, Brid
                 case "apply":
                     if (controllers.Status.State != ControllerControlState.Active)
                         throw new BrokerException("controller_unavailable", "Connect a controller and enable Exclusive control.");
-                    SelectManual(request, document.Revision);
+                    if (request.DesktopSession)
+                    {
+                        // Explicit session scope is independent of the saved
+                        // automatic app link. Empty ends either kind of override.
+                        lock (gate) selection = new(null, null, document.Revision,
+                            request.ProfileId == Guid.Empty ? null : request.ProfileId);
+                    }
+                    else
+                    {
+                        // SelectManual rechecks the exact app ticket under the gate.
+                        SelectManual(request, document.Revision);
+                    }
                     break;
                 default: throw new BrokerException("invalid_payload", "Unsupported profile command.");
             }
@@ -81,11 +92,13 @@ internal sealed class BridgeControllerMapping(ControllerProfileStore store, Brid
         var items = document.Items.Select(profile => new ControllerMappingItem(
             profile.Id, profile.Name, profile.Layout.Bindings, profile.Automatic,
             profile.Application?.Name, profile.Application is { } app &&
-                string.Equals(app.Key, current.Key, StringComparison.OrdinalIgnoreCase))).ToArray();
+                string.Equals(app.Key, current.Key, StringComparison.OrdinalIgnoreCase), profile.Layout.Controls.Active ? profile.Layout.Controls : null)).ToArray();
+        var desktop = active && applied.Revision == document.Revision ? applied.DesktopSession : null;
         var manual = applied.Revision == document.Revision ? applied.ProfileId : null;
         return new(document.Revision, items, active, current.Ticket, current.Name,
-            active ? manual ?? document.AutomaticFor(current.Key)?.Id : null, current.DetectionFailed, current.PlayStation,
-            status.State == ControllerControlState.WaitingForController, active && status.UsingDualSense);
+            active ? desktop ?? manual ?? document.AutomaticFor(current.Key)?.Id : null, current.DetectionFailed, current.PlayStation,
+            status.State == ControllerControlState.WaitingForController, active && status.UsingDualSense, desktop)
+            { ManualForTarget = active && manual.HasValue && applied.Ticket.HasValue && applied.Ticket == current.Ticket };
     }
 
     private ControllerApplication CurrentApplication(ControllerMappingCommand request)

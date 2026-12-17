@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$BridgeInstallation,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [switch]$SettingsSoak
+    [switch]$SettingsSoak,
+    [switch]$PreferencePages
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -31,7 +32,8 @@ function Wait-ControllerTestFile([string]$File,[int]$Seconds) {
     }
 }
 
-foreach ($test in 'app-mapping','controller-tools') {
+$tests = if ($PreferencePages) { 'controller-tools' } else { 'app-mapping','controller-tools' }
+foreach ($test in $tests) {
     $dir = (New-Item -ItemType Directory -Path "$output/$test").FullName
     $result = "$dir/result.json"
     $null = New-Item -ItemType Directory -Path "$dir/profile","$dir/catalog"
@@ -43,7 +45,12 @@ foreach ($test in 'app-mapping','controller-tools') {
     if ($test -eq 'app-mapping') { $arguments += '--test-game-handoff' }
     else {
         $arguments += '--validation-platform-activation'
-        if ($SettingsSoak) { $arguments += '--settings-navigation-soak' }
+        if ($PreferencePages) {
+            # The validation shell launches and closes its own delayed window.
+            Copy-Item -LiteralPath $bin -Destination "$dir/apps" -Recurse
+            $arguments += '--study-preferences','--close-feedback-probe'
+        }
+        elseif ($SettingsSoak) { $arguments += '--settings-navigation-soak' }
     }
     $probes = [Collections.Generic.List[Diagnostics.Process]]::new()
     $shell = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $arguments -WindowStyle Hidden -PassThru

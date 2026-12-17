@@ -44,14 +44,15 @@
                 <TextBlock x:Name="PinAdjustmentHelp" Visibility="Collapsed" VerticalAlignment="Center" TextWrapping="Wrap"
                            AutomationProperties.AutomationId="Overlay.PinAdjustment.Help" />
             </Grid>
-            <Grid x:Name="RailRegion" Grid.Row="4" VerticalAlignment="Center" ColumnSpacing="14">
+            <Grid x:Name="RailRegion" Grid.Row="4" VerticalAlignment="Center">
+                <local:DesktopAcrylicSurface x:Name="DockSurface"
+                    IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                <Grid x:Name="DockContents">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="LeadingStatusColumn" Width="0" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition x:Name="TrailingStatusColumn" Width="0" />
                 </Grid.ColumnDefinitions>
-                <local:DesktopAcrylicSurface x:Name="DockSurface" Grid.ColumnSpan="3"
-                    IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
                 <Grid x:Name="RailStatusGroup" ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <Border x:Name="DockSystemDivider" Grid.ColumnSpan="2" Width="1" Height="30"
@@ -108,6 +109,7 @@
                     <Button x:Name="TrayNext" Grid.Column="2" Content="&#xE76C;" FontFamily="Segoe Fluent Icons" Width="36" Height="44" Padding="0"
                             IsTabStop="False" Visibility="Collapsed" Click="TrayNextClicked"
                             AutomationProperties.AutomationId="Overlay.TrayNext" AutomationProperties.Name="Next widgets" />
+                </Grid>
                 </Grid>
             </Grid>
         </Grid>

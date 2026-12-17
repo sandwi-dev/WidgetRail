@@ -13,6 +13,8 @@ public static partial class WrssPropertyCatalog
         Opacity,
         Scale,
         Angle,
+        Animation,
+        AnimationInput,
         Duration,
         FontWeight,
         FontStyle,
@@ -24,6 +26,7 @@ public static partial class WrssPropertyCatalog
         Overflow,
         TextAlign,
         Ratio,
+        GraphCurve,
         ObjectFit,
         ImageFallback,
         ObjectPosition,
@@ -101,6 +104,9 @@ public static partial class WrssPropertyCatalog
             // +/-4096 DIP clamp after viewport/parent conversion.
             ["translate-x"] = new(PropertyType.Length, -4096, 4096, true),
             ["translate-y"] = new(PropertyType.Length, -4096, 4096, true),
+            ["animation"] = new(PropertyType.Animation),
+            ["animation-delay"] = new(PropertyType.Duration, 0, 2000),
+            ["animation-input"] = new(PropertyType.AnimationInput),
             ["rotation"] = new(PropertyType.Angle, -360, 360, true),
             ["transform-origin"] = new(PropertyType.PercentPair, 0, 100),
             ["gap"] = new(PropertyType.Spacing, 0, 256),
@@ -110,6 +116,8 @@ public static partial class WrssPropertyCatalog
             ["scale"] = new(PropertyType.Scale, 0.5, 2),
             ["transition-duration"] = new(PropertyType.Duration, 0, 2000),
             ["aspect-ratio"] = new(PropertyType.Ratio, 0.2, 5),
+            ["graph-curve"] = new(PropertyType.GraphCurve),
+            ["graph-glow-opacity"] = new(PropertyType.Opacity, 0, 1),
             ["object-fit"] = new(PropertyType.ObjectFit),
             ["image-fallback"] = new(PropertyType.ImageFallback),
             ["object-position"] = new(PropertyType.ObjectPosition),
@@ -183,6 +191,18 @@ public static partial class WrssPropertyCatalog
 
         switch (definition.Type)
         {
+            case PropertyType.Animation:
+            case PropertyType.AnimationInput:
+                var tokens = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (value == "none" || tokens.Length is 1 or 2 && tokens[0] != "none" && WrssMotionRecipe.ValidName(tokens[0]) &&
+                    (definition.Type == PropertyType.Animation ? tokens.Length == 1 || tokens[1] == "infinite" :
+                        tokens.Length == 2 && tokens[1] is "0" or "1" or "2" or "3"))
+                {
+                    computed = new(WrssValueKind.Keyword, string.Join(' ', tokens));
+                    return true;
+                }
+                error = "Expected a motion name with optional infinite, or a session name and channel 0–3 for animation-input.";
+                return false;
             case PropertyType.Color:
                 if (!TryColor(value, out var normalizedColor, out error))
                 {
@@ -259,6 +279,8 @@ public static partial class WrssPropertyCatalog
                 return TryKeyword(value, ["start", "center", "end"], out computed, out error);
             case PropertyType.Ratio:
                 return TryRatio(value, definition, out computed, out clamped, out error);
+            case PropertyType.GraphCurve:
+                return TryKeyword(value, ["linear", "smooth", "periodic"], out computed, out error);
             case PropertyType.ObjectFit:
                 return TryKeyword(value, ["cover", "contain", "fill", "none"], out computed, out error);
             case PropertyType.ImageFallback:
@@ -316,6 +338,11 @@ public static partial class WrssPropertyCatalog
                 return TryKeyword(value, ["none", "pan-zoom"], out computed, out error);
             case PropertyType.Percent:
             case PropertyType.PercentPair:
+                if (property == "transform-origin") value = value switch
+                {
+                    "bottom" => "50% 100%", "top" => "50% 0%", "left" => "0% 50%", "right" => "100% 50%",
+                    "center" => "50% 50%", _ => value
+                };
                 var parts = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length != (definition.Type == PropertyType.Percent ? 1 : 2) ||
                     parts.Any(part => !part.EndsWith('%') || !TryInvariantDouble(part[..^1], out _)))

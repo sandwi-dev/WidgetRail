@@ -30,6 +30,15 @@ internal static class BridgeIndexedStyleScenarios
             Check(BridgeJson.ToElement(value).GetRawText() == BridgeJson.ToElement(expected[id]).GetRawText(), "Range and snapshot style cascade differ.");
         var frozen = BridgeRenderStyleContract.ValidateAndFreeze(actual, BridgeRenderStyleContract.RangeNodeIds(range), true);
         Check(frozen.Count == 3, "Range style map failed shared validation.");
+        var animated = WrssThemeCompiler.Compile([WrssParser.Parse(
+            "@motion pulse { duration: 800ms; 0% { scale-y: .2; } 100% { scale-y: 1; } } .bars { animation: pulse infinite; animation-delay: 70ms; transform-origin: bottom; animation-input: playback 1; }").Document]);
+        var icon = new RailIcon(new ViewNode { Id = "bar", Kind = ViewNodeKind.Spacer, StyleClasses = ["bars"] }, "Playing");
+        var map = BridgeRenderStyleResolver.Resolve(icon.ToSnapshot(), animated.Theme);
+        var checkedStyles = BridgeRenderStyleContract.ValidateAndFreeze(map, map.Keys.ToHashSet(), true);
+        var bar = BridgeJson.FromElement<BridgeNodeRenderStyles>(BridgeJson.ToElement(checkedStyles["bar"]));
+        Check(bar.Animation?.Frames[0].Incoming.ScaleY == .2 && bar.Base["animation-delay"].Number == 70 &&
+            bar.Base["transform-origin"].Text == "50% 100%" && bar.Base["animation-input"].Text == "playback 1",
+            "Passive rail motion lost its timeline, pivot, input or delay.");
         return Task.CompletedTask;
     }
     private static void Check(bool value, string message) { if (!value) throw new InvalidOperationException(message); }

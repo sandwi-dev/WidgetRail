@@ -65,12 +65,14 @@ enum class ControllerIsolationRoutingResult : std::uint8_t {
 // neutral and barrier behavior remains owned by ControllerIsolationCore.
 class ControllerIsolationRoutingSession final {
 public:
+    using DrainClock = std::uint64_t (*)() noexcept;
     ControllerIsolationRoutingSession(
         SelectedControllerSource& source,
         ControllerIsolationOutput& output,
         ControllerIsolationGuideSink& guideSink,
         RoutingBudgets budgets = {},
-        ControllerIsolationHostInputSink* hostInputSink = nullptr) noexcept;
+        ControllerIsolationHostInputSink* hostInputSink = nullptr,
+        DrainClock drainClock = nullptr) noexcept;
     ~ControllerIsolationRoutingSession();
 
     [[nodiscard]] ControllerIsolationReaderIngress& readerIngress() noexcept {
@@ -104,6 +106,8 @@ public:
         return state_;
     }
     [[nodiscard]] RoutingFault fault() const noexcept { return core_.fault(); }
+    [[nodiscard]] const wchar_t* failureStage() const noexcept { return failureStage_ ? failureStage_ : L"none"; }
+    [[nodiscard]] ControllerReaderFault readerFault() const noexcept { return readerFault_; }
     [[nodiscard]] GamepadState currentState() const noexcept {
         return lastSourceState_.value_or(GamepadState{});
     }
@@ -141,7 +145,7 @@ private:
         std::uint64_t nowMilliseconds) noexcept;
     [[nodiscard]] bool ProcessIngressEvent(
         const ControllerReaderEvent& event) noexcept;
-    [[nodiscard]] bool DrainCore(std::uint64_t nowMilliseconds) noexcept;
+    [[nodiscard]] bool DrainCore(std::uint64_t& nowMilliseconds) noexcept;
     [[nodiscard]] bool DrainFeedback() noexcept;
     [[nodiscard]] ControllerIsolationRoutingResult BeginTransition(
         PendingTransitionKind kind,
@@ -153,12 +157,15 @@ private:
         const RoutingAuthority& authority) const noexcept;
     [[nodiscard]] SelectedDeviceIdentity CoreDeviceIdentity(
         const SelectedControllerEnrollment& enrollment) const;
-    void Fail() noexcept;
+    void Fail(const wchar_t* stage) noexcept;
+    const wchar_t* failureStage_{};
+    ControllerReaderFault readerFault_{};
 
     SelectedControllerSource& source_;
     ControllerIsolationOutput& output_;
     ControllerIsolationGuideSink& guideSink_;
     ControllerIsolationHostInputSink* hostInputSink_{};
+    DrainClock drainClock_{};
     ControllerIsolationReaderIngress ingress_;
     RoutingBudgets budgets_;
     ControllerIsolationCore core_;

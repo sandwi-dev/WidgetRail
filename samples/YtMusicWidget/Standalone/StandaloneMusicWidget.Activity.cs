@@ -4,32 +4,33 @@ namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 public sealed partial class StandaloneMusicWidget
 {
     private WidgetActivity? desiredActivity;
-    private (string? Url, double Start, double Duration) railTrack;
+    private (string? Url, string? Title, string? Artist) railTrack;
     private void ObservePlaybackActivity()
     {
         var state = _service.State;
         var player = state.Player;
         var activity = new WidgetActivity(LocalAudio: player.Playing && !player.Buffering && player.Volume > 0 && player.Error is null);
-        string? url = activity.LocalAudio && state.Current is { Artwork: { Length: > 0 and <= 2048 } art } song &&
+        // The new selection is known before the stream is ready. Resolve its
+        // cover without reporting audio or animating during buffering.
+        var showCover = activity.LocalAudio || player.Buffering && player.Error is null && player.Volume > 0;
+        string? url = showCover && state.Current is { Artwork: { Length: > 0 and <= 2048 } art } song &&
             song.Id == player.TrackId && Uri.TryCreate(art, UriKind.Absolute, out var uri) &&
             uri.Scheme == "https" && uri.UserInfo.Length == 0 ? art : null;
-        var start = Environment.TickCount64 / 1000d - player.Position;
+        var cover = url == null ? default : (url, state.Current?.Title, state.Current?.Subtitle);
         lock (_gate)
         {
-            if (desiredActivity == activity && railTrack.Url == url && (url is null ||
-                railTrack.Duration == player.Duration && Math.Abs(railTrack.Start - start) < 3)) return;
+            if (desiredActivity == activity && railTrack == cover) return;
             desiredActivity = activity;
-            railTrack = (url, start, player.Duration);
+            railTrack = cover;
         }
         Operations.RunLatest("music.activity", async context =>
         {
             try
             {
                 var report = HostServices.Activity.SetAsync("player", activity, context.CancellationToken);
-                var timed = player.Duration is > 0 and < 86400 && double.IsFinite(start);
                 var visual = url == null ? HostServices.Rail.ClearIconAsync(context.CancellationToken) :
-                    HostServices.Rail.SetIconAsync(Shared.PlaybackRailIcon.Create(url, player.Position, timed ? player.Duration : 0),
-                        "Now playing", context.CancellationToken, advanceProgressInSeconds: timed);
+                    Shared.PlaybackRailIcon.PublishAsync(HostServices.Rail, url, state.Current?.Title, state.Current?.Subtitle,
+                        context.CancellationToken, player.Buffering);
                 var results = await Task.WhenAll(report.AsTask(), visual.AsTask());
                 if (results.Any(result => !result.Accepted && !result.Superseded)) lock (_gate) { if (desiredActivity == activity) desiredActivity = null; }
             }

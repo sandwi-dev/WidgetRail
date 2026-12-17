@@ -23,6 +23,8 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     private readonly Grid stage = new();
     private readonly Grid lens = new();
     private readonly Grid art = new();
+    private readonly Grid? revealViewport;
+    private readonly Grid face;
     private readonly Border plate = new() { HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center, Opacity = 0 };
     private WidgetFocusDecoration? outline;
@@ -106,7 +108,8 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     private TimeSpan lensDuration;
     private double peakPaintScale = 1;
     private TimeSpan markerDuration;
-    internal void SetDockQuality(double peak, WidgetMotionOptions motion)
+    private double slotGap;
+    internal void SetDockQuality(double peak, WidgetMotionOptions motion, double gap)
     {
         var duration = motion.Duration(165);
         if (dockMotion != motion)
@@ -121,7 +124,8 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
         }
         // The dock scales its own visual, outside a widget's WRSS motion.
         // Prepare both glyph paint and SVG pixels once for the full travel.
-        var scale = peak <= 0 ? 1 : 1 + peak;
+        slotGap = gap;
+        var scale = 1 + (IsWide ? ProductionShellGeometry.WideZoom(slotWidth, gap, peak) : peak);
         if (peakPaintScale == scale) return;
         peakPaintScale = scale;
         lens.RasterizationScale = scale;
@@ -156,6 +160,11 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     internal void SetLens(double weight, double shift, TimeSpan duration, bool pressed, bool focus = false)
     {
         var pose = ProductionShellGeometry.ArrangeIcon(tileSize, iconSize, weight, shift, pressed, focus);
+        if (IsWide)
+        {
+            var zoom = ProductionShellGeometry.WideZoom(slotWidth, slotGap, weight);
+            pose = new(pressed ? .97f : (float)(1 + zoom), 0, (float)(-1 - zoom * 12), -1, 0, -6, -1, -6);
+        }
         if (framed != focus)
         {
             framed = focus;
@@ -184,13 +193,21 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
         // remote-device, recording, failure and notification indicators.
         if (decoration?.DockArtwork != null && lastReport?.Activity.LocalAudio == true && value.Audio)
             value = value with { Audio = false };
-        badges.Update(value, palette, tileSize < 50, integratedRecording: replayRing != null);
+        if (IsWide && replayRing != null) value = value with { Recording = false };
+        badges.Update(value, palette, tileSize < 50, integratedRecording: replayRing != null && !IsWide);
+        var inset = IsWide ? badges.TrailingInset() : 0;
+        if (clip != null) clip.MaxWidth = wideFragment && inset > 9
+            ? Math.Max(1, slotWidth - clip.Margin.Left - inset) : double.PositiveInfinity;
+        if (caption != null) caption.MaxWidth = inset > 6
+            ? Math.Max(1, slotWidth - caption.Margin.Left - inset) : double.PositiveInfinity;
     }
     private double tileSize = 64;
     private void SizeBadges()
     {
-        badges.Width = badges.Height = tileSize;
-        plate.Width = plate.Height = Math.Max(1, Math.Min(tileSize - 8, iconSize + 2 * ProductionShellGeometry.FocusPadding));
+        badges.Width = IsWide ? slotWidth : tileSize;
+        badges.Height = tileSize;
+        plate.Height = IsWide ? Math.Min(56, tileSize - 4) : Math.Max(1, Math.Min(tileSize - 8, iconSize + 2 * ProductionShellGeometry.FocusPadding));
+        plate.Width = IsWide ? slotWidth : plate.Height;
     }
     private readonly Border selectedMark = new() { Height = 4, CornerRadius = new(2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0 };
     private SelectorItem? selectionOwner;
@@ -206,9 +223,8 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
         {
             var extent = Math.Max(1, value);
             tileSize = extent; SizeBadges();
-            lens.CenterPoint = new((float)extent / 2, (float)extent / 2, 0);
-            Width = Height = extent;
-            panel.HorizontalAlignment = HorizontalAlignment.Center;
+            Height = extent;
+            SetSlotWidth(slotWidth > 64 ? slotWidth : extent);
             panel.VerticalAlignment = VerticalAlignment.Center;
             selectedMark.Width = Math.Max(1, Math.Min(18, extent * .28));
             selectedMark.Height = Math.Min(3, extent * .09);
@@ -227,18 +243,24 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     }
 
     internal WidgetCatalogItemContent(
-        Func<BridgeWidgetDescriptor, string, CancellationToken, Task<WidgetPresentationPackageIcon>> resolve)
+        Func<BridgeWidgetDescriptor, string, CancellationToken, Task<WidgetPresentationPackageIcon>> resolve, bool dockSlot = false)
     {
         this.resolve = resolve;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         IsTabStop = false; IsHitTestVisible = false;
-        HorizontalContentAlignment = HorizontalAlignment.Stretch;
         AutomationProperties.SetAccessibilityView(this, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         panel.Children.Add(label);
         art.Children.Add(panel);
-        lens.Children.Add(plate);
-        lens.Children.Add(art);
+        face = lens;
+        if (dockSlot)
+        {
+            face = new();
+            revealViewport = new() { Children = { face } };
+            lens.Children.Add(revealViewport);
+        }
+        face.Children.Add(plate);
+        face.Children.Add(art);
         stage.Children.Add(divider);
         stage.Children.Add(lens);
         stage.Children.Add(badges);
@@ -257,7 +279,7 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     internal void SetItem(BridgeWidgetDescriptor? descriptor)
     {
         if (disposed) return;
-        if (!ReferenceEquals(item, descriptor)) { ClearLiveIcon(); SetReplayRing(null); }
+        if (!ReferenceEquals(item, descriptor)) { ReleaseCover(); ClearLiveIcon(); SetReplayRing(null); }
         if (item?.Id != descriptor?.Id) SetLens(0, 0, TimeSpan.Zero, false);
         item = descriptor;
         label.Text = descriptor?.Name ?? string.Empty;
@@ -280,6 +302,7 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
 
     private void ReleaseIcon()
     {
+        ReleaseCover();
         ClearLiveIcon();
         SetReplayRing(null);
         ClearFolder();

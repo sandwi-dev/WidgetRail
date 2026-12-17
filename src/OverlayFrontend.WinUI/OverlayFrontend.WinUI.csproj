@@ -105,6 +105,8 @@
     <Content Include="$(OverlayPlatformInteropPath)"
              Condition="Exists('$(OverlayPlatformInteropPath)')"
              Link="OverlayPlatformInterop.dll" CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="IfDifferent" />
+    <Content Include="$([System.IO.Path]::GetDirectoryName('$(OverlayPlatformInteropPath)'))\WidgetRail.ControllerRecovery.exe"
+             Link="WidgetRail.ControllerRecovery.exe" CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="IfDifferent" />
     <!-- The opt-in platform build checks the matching local helper hash.
          Never publish this experimental dependency. -->
     <Content Include="$([System.IO.Path]::GetDirectoryName('$(OverlayPlatformInteropPath)'))\WidgetRail.Viiper.exe"

@@ -5,7 +5,13 @@ namespace WidgetRail.WidgetStyling;
 public sealed record WrssMotionPose(double Travel, double OffsetX, double OffsetY, double Scale, double Rotation, double Opacity,
     double ShiftX, double ShiftY, double ClipLeading, double ClipTrailing, double ClipBottom)
 {
-    internal bool IsValid() => Travel is >= 0 and <= 1 && OffsetX is >= -4096 and <= 4096 && OffsetY is >= -4096 and <= 4096 &&
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? ScaleX { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? ScaleY { get; init; }
+
+    internal bool IsValid() => (ScaleX ?? 1) is >= .05 and <= 2 && (ScaleY ?? 1) is >= .05 and <= 2 &&
+        Travel is >= 0 and <= 1 && OffsetX is >= -4096 and <= 4096 && OffsetY is >= -4096 and <= 4096 &&
         Scale is >= .5 and <= 2 && Rotation is >= -360 and <= 360 && Opacity is >= 0 and <= 1 &&
         ShiftX is >= -100 and <= 100 && ShiftY is >= -100 and <= 100 && ClipLeading is >= 0 and <= 100 &&
         ClipTrailing is >= 0 and <= 100 && ClipBottom is >= 0 and <= 100 && ClipLeading + ClipTrailing <= 100;
@@ -90,7 +96,7 @@ public static partial class WrssParser
                 var channel = exit ? property[0][5..] : property[0];
                 var unit = channel switch
                 {
-                    "travel" or "scale" or "opacity" => "",
+                    "travel" or "scale" or "scale-x" or "scale-y" or "opacity" => "",
                     "offset-x" or "offset-y" => "px",
                     "rotation" => "deg",
                     "shift-x" or "shift-y" or "clip-leading" or "clip-trailing" or "clip-bottom" => "%",
@@ -106,7 +112,9 @@ public static partial class WrssParser
                 track.GetValueOrDefault("offset-x"), track.GetValueOrDefault("offset-y"), track.GetValueOrDefault("scale", 1),
                 track.GetValueOrDefault("rotation"), track.GetValueOrDefault("opacity", 1), track.GetValueOrDefault("shift-x"),
                 track.GetValueOrDefault("shift-y"), track.GetValueOrDefault("clip-leading"), track.GetValueOrDefault("clip-trailing"),
-                track.GetValueOrDefault("clip-bottom"));
+                track.GetValueOrDefault("clip-bottom"))
+                { ScaleX = track.TryGetValue("scale-x", out var sx) ? sx : null,
+                  ScaleY = track.TryGetValue("scale-y", out var sy) ? sy : null };
             pos = close + 1;
         }
         var recipe = new WrssMotionRecipe(recipeName, duration ?? -1, easing ?? "ease-out", frames.AsReadOnly()) { FixedDirection = fixedDirection == true, PageDuration = pageDuration };

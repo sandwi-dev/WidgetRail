@@ -10,6 +10,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class WidgetCatalogItemContent
 {
+    internal Browser.BrowserOwner? AnimationBrowser { get; set; }
     private WidgetPresentationActivity? lastReport;
     private WidgetViewPresenter? decoration;
     private Border? clip;
@@ -31,7 +32,8 @@ internal sealed partial class WidgetCatalogItemContent
             return;
         }
         var value = Math.Clamp(ready.Value, 0, 1);
-        if (ringPaint == (value, iconSize, railPalette)) return;
+        var diameter = IsWide ? 32 : iconSize;
+        if (ringPaint == (value, diameter, railPalette) && replayRing?.Children.Count == (IsWide ? 3 : 2)) return;
         const double stroke = 2;
         if (replayRing is null || ringPaint?.Palette != railPalette)
         {
@@ -48,22 +50,28 @@ internal sealed partial class WidgetCatalogItemContent
             }};
             art.Children.Insert(0, replayRing);
         }
-        replayRing.Width = replayRing.Height = iconSize;
-        var length = Math.PI * (iconSize - stroke) / stroke;
+        if (IsWide && replayRing.Children.Count == 2)
+            replayRing.Children.Add(new Ellipse { Width = 15, Height = 15, Fill = ShellChromePalette.Brush(railPalette.Recording) });
+        if (!IsWide && replayRing.Children.Count == 3) replayRing.Children.RemoveAt(2);
+        replayRing.Width = replayRing.Height = diameter;
+        var length = Math.PI * (diameter - stroke) / stroke;
         replayArc!.Visibility = value > 0 ? Visibility.Visible : Visibility.Collapsed;
         replayArc.StrokeDashArray = value >= 1 ? new DoubleCollection() : new DoubleCollection { length * value, length };
-        ringPaint = (value, iconSize, railPalette);
+        ringPaint = (value, diameter, railPalette);
         SetBrand(false);
     }
 
     private void SetBrand(bool overArtwork)
     {
         var size = (float)iconSize;
+        var side = IsWide && (wideImage || !wideFragment);
+        panel.HorizontalAlignment = side ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        panel.Margin = side ? new(9, 0, 0, 0) : new(0);
         var scale = overArtwork ? .34f : replayRing is null ? 1f : .69f;
         panel.CenterPoint = new(size / 2, size / 2, 0);
         panel.Translation = overArtwork ? new(-.27f * size, .19f * size, 0) : default;
         panel.Scale = new(scale, scale, 1);
-        panel.Visibility = mosaic != null || (decoration != null && !overArtwork) ? Visibility.Collapsed : Visibility.Visible;
+        panel.Visibility = mosaic != null || (IsWide && replayRing != null) || (decoration != null && !overArtwork && !wideImage) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void StopClock()
@@ -98,26 +106,37 @@ internal sealed partial class WidgetCatalogItemContent
                 // Exactly the passive fragment presenter used for inline focus
                 // content. Never attach session, browser, input or action routing.
                 decoration = new(presentationOnly: true) { IsDockFragment = true, IsHitTestVisible = false };
+                var descriptor = item;
+                decoration.ResolvePackageIconAsync = (asset, token) => resolve(descriptor, asset.AssetId, token);
+                decoration.DockTextChanged = DockTextChanged;
                 decoration.SetAutomaticFocusEnabled(false);
                 decoration.SetPresentationInputEnabled(false);
                 clip = new Border { Child = decoration, CornerRadius = new(9), IsHitTestVisible = false };
                 art.Children.Insert(0, clip);
             }
-            clip!.Height = clip.Width = iconSize;
-            clip.CornerRadius = new(Math.Min(iconSize / 3, Math.Max(6, (railPalette?.DockRadius ?? 12) - 3)));
+            decoration.AnimationBrowser = AnimationBrowser;
+            decoration.SuspendElementMotion(false);
+            var wide = IsWide && content.WideRoot != null;
+            var changed = wideFragment != wide;
+            wideFragment = wide;
+            wideImage = wide && content.ImageNode() != null;
+            var inset = DockDetailInset(wideImage, iconSize);
+            clip!.Height = wide ? 42 : iconSize;
+            clip.Width = wide ? slotWidth - inset - 9 : iconSize;
+            clip.HorizontalAlignment = wide ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+            clip.Margin = wide ? new(inset, 0, 0, 0) : new(0);
+            clip.CornerRadius = wide ? new(0) : new(Math.Min(iconSize / 3, Math.Max(6, (railPalette?.DockRadius ?? 12) - 3)));
+            ShowWideImage(wideImage ? artwork : null);
             decoration.ApplyInheritedAppearance(appearance, animations);
-            if (ReferenceEquals(report, lastReport) && ReferenceEquals(artwork, decoration.DockArtwork))
+            if (!changed && ReferenceEquals(report, lastReport) && ReferenceEquals(artwork, decoration.DockArtwork))
             {
                 SetBrand(artwork != null);
+                if (clock is { IsRunning: false } && content.ProgressTimestamp is long resume &&
+                    decoration.AdvanceDockProgress(resume)) clock.Start();
                 return true;
             }
-            var scope = content.ToSnapshot();
-            var authority = new WidgetPresentationAuthority(item.Id, item.RuntimeGeneration, item.PresentationGeneration,
-                report.Authority.SessionGeneration, item.InstanceId, report.Sequence, scope.ActiveInputScopeId)
-                { WorkerRun = report.WorkerRun };
-            var parent = new WidgetPresentationFrame(authority, item, scope, report.IconStyles);
             decoration.DockArtwork = artwork;
-            decoration.ApplyFragment(parent, content.Root, scope.ActiveInputScopeId);
+            decoration.ApplyDockFragment(item, report, wide ? content.WideRoot! : content.Root);
             SetBrand(artwork != null);
             lastReport = report;
             if (content.ProgressTimestamp is long start && decoration.AdvanceDockProgress(start))
@@ -146,10 +165,13 @@ internal sealed partial class WidgetCatalogItemContent
     {
         if (decoration is null) return;
         StopClock();
+        wideFragment = wideImage = false;
+        ShowWideImage(null);
         lastReport = null;
         art.Children.Remove(clip!);
         clip!.Child = null;
         clip = null;
+        decoration.DockTextChanged = null;
         decoration.DockArtwork = null;
         _ = decoration.DisposeAsync();
         decoration = null;

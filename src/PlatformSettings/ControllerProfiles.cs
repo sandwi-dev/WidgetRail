@@ -21,10 +21,26 @@ public static class ControllerLayoutCompiler
     // Compile once on selection. Reserved View/Menu/system bits remain pass-through.
     public static ushort[] Compile(this ControllerLayout layout)
     {
-        var result = new ushort[16];
-        for (var bit = 0; bit < result.Length; bit++) result[bit] = (ushort)(1 << bit);
+        var triggers = layout.Controls.Buttons.Keys.Any(ControllerLayout.IsTrigger);
+        var result = new ushort[triggers ? 36 : layout.Controls.Active ? 34 : 16];
+        for (var bit = 0; bit < 16; bit++) result[bit] = (ushort)(1 << bit);
         foreach (var (source, output) in layout.Bindings)
             result[Bit(source)] = output is { } target ? (ushort)(1 << Bit(target)) : (ushort)0;
+        if (layout.Controls.Active)
+        {
+            // Extended map = 16 controller masks, 16 VK/modifier pairs and two stick routes.
+            foreach (var (source, binding) in layout.Controls.Buttons)
+            {
+                var index = source switch
+                {
+                    ControllerButton.LeftTrigger => 34, ControllerButton.RightTrigger => 35,
+                    _ => 16 + Bit(source)
+                };
+                result[index] = (ushort)(binding.Key | ((int)binding.Modifiers << 8));
+            }
+            result[32] = (ushort)layout.Controls.Left;
+            result[33] = (ushort)layout.Controls.Right;
+        }
         return result;
     }
 }

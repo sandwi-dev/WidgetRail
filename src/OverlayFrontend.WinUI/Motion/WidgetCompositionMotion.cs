@@ -163,7 +163,17 @@ internal sealed class WidgetCompositionTarget : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (thread != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Motion layers require their UI dispatcher.");
     }
-    private void PlayKeyframes(WidgetMotionRecipe recipe, IReadOnlyList<WidgetMotionStep> steps)
+    // Ambient motion has no completion batch. Visibility owns cancellation.
+    internal void StartElement(WidgetMotionRecipe recipe, bool repeat)
+    {
+        Check();
+        Validate(recipe with { Delay = TimeSpan.Zero });
+        Set(recipe.From);
+        PlayKeyframes(recipe, recipe.Steps!, repeat, skipConstant: true);
+    }
+
+    private void PlayKeyframes(WidgetMotionRecipe recipe, IReadOnlyList<WidgetMotionStep> steps,
+        bool repeat = false, bool skipConstant = false)
     {
         using CompositionEasingFunction curve = recipe.Easing == WidgetMotionEasing.Linear ? Compositor.CreateLinearEasingFunction() :
             Compositor.CreateCubicBezierEasingFunction(new(1f/3, recipe.Easing == WidgetMotionEasing.EaseOut ? 1 : 0),
@@ -186,7 +196,9 @@ internal sealed class WidgetCompositionTarget : IDisposable
         }
         void Scalar(CompositionObject owner, string property, Func<WidgetMotionPose, float> value)
         {
+            if (skipConstant && steps.All(step => value(step.Pose) == value(steps[0].Pose))) return;
             using var animation = Compositor.CreateScalarKeyFrameAnimation();
+            if (repeat) animation.IterationBehavior = AnimationIterationBehavior.Forever;
             animation.Duration = recipe.Duration;
             animation.DelayTime = recipe.Delay;
             animation.InsertExpressionKeyFrame(0, "this.StartingValue");
@@ -195,7 +207,9 @@ internal sealed class WidgetCompositionTarget : IDisposable
         }
         void Vector(CompositionObject owner, string property, Func<WidgetMotionPose, Vector3> value)
         {
+            if (skipConstant && steps.All(step => value(step.Pose) == value(steps[0].Pose))) return;
             using var animation = Compositor.CreateVector3KeyFrameAnimation();
+            if (repeat) animation.IterationBehavior = AnimationIterationBehavior.Forever;
             animation.Duration = recipe.Duration;
             animation.DelayTime = recipe.Delay;
             animation.InsertExpressionKeyFrame(0, "this.StartingValue");
@@ -231,6 +245,7 @@ internal sealed class WidgetCompositionTarget : IDisposable
 /// <summary>One native batch per semantic group. No managed frame loop, polling or repainting.</summary>
 internal sealed class WidgetCompositionMotion : IDisposable
 {
+    internal const int MaximumTargets = 66;
     private sealed class Run(WidgetMotionPlayback[] playbacks, CompositionScopedBatch batch)
     {
         internal readonly WidgetMotionPlayback[] Playbacks = playbacks;
@@ -253,7 +268,7 @@ internal sealed class WidgetCompositionMotion : IDisposable
         Check();
         if (token.IsCancellationRequested) return Task.FromResult(WidgetMotionOutcome.Canceled);
         var values = playbacks.ToArray();
-        if (values.Length is < 1 or > 66 || values.Select(value => value.Target).Distinct().Count() != values.Length ||
+        if (values.Length is < 1 or > MaximumTargets || values.Select(value => value.Target).Distinct().Count() != values.Length ||
             values.Any(value => value.Target.IsDisposed || value.Target.Compositor != compositor)) throw new ArgumentException("A motion group needs unique live targets in one compositor.", nameof(playbacks));
         foreach (var value in values) WidgetCompositionTarget.Validate(value.Recipe);
         var continued = active?.Playbacks.Select(value => value.Target).ToHashSet() ?? [];

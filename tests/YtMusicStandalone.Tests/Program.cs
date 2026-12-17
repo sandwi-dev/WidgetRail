@@ -94,6 +94,51 @@ if (args is ["--export-layout", var directory])
 
 var tests = new List<(string, Func<Task>)>
 {
+    ("Background track changes publish buffering covers without reporting audio", async () =>
+    {
+        var activity = new System.Collections.Concurrent.ConcurrentQueue<WidgetActivity>();
+        var service = new FakeService();
+        var widget = WidgetTestHost.Attach(new StandaloneMusicWidget(service), new WidgetTestHostServicesBuilder()
+            .WithHandler(WidgetActivityCapabilities.Report, (value, _) =>
+            {
+                activity.Enqueue(value);
+                return ValueTask.FromResult(new WidgetActivityReceipt(true));
+            }).Build());
+        await WidgetTestHost.InitializeAsync(widget);
+        try
+        {
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+            service.SetPlayback(true);
+            await Until(() => activity.Any(a => a.LocalAudio && a.Icon?.ImageNode()?.ImageIsPublicMedia == true &&
+                a.Icon.IsValid() && a.Icon.ProgressTimestamp == null &&
+                a.Icon.Root.Children.SelectMany(n => n.Children).Count(n => n.Graph != null) == 2 &&
+                a.Icon.WideRoot?.Children.SelectMany(n => n.Children).Count(n => n.Graph != null) == 2 &&
+                a.Icon.AccessibleName == "A song title by Artist name" && a.Icon.ToolTip == "A song title — Artist name"));
+            var snapshot = activity.First(a => a.LocalAudio && a.Icon != null).Icon!.ToSnapshot();
+            var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(AppContext.BaseDirectory, "standalone.wrss");
+            var styles = WidgetRail.WidgetBridge.BridgeRenderStyleResolver.Resolve(snapshot, theme);
+            foreach (var variant in new[] { "track", "cover" })
+                Check(styles[variant + ".bass.curve"].Animation?.Name == "wave-roll" &&
+                    styles[variant + ".lead.curve"].Animation?.Name == "wave-return" &&
+                    styles[variant + ".bass.curve"].Base["graph-curve"].Text == "periodic" &&
+                    styles[variant + ".lead.curve"].Base["graph-curve"].Text == "periodic" &&
+                    styles[variant + ".bass"].Base["animation-input"].Text == "playback 0" &&
+                    styles[variant + ".lead"].Base["animation-input"].Text == "playback 3",
+                    "Both music layouts need continuous travel and audio-driven height");
+            if (Environment.GetEnvironmentVariable("WRAIL_MUSIC_ICON_OUTPUT") is { Length: > 0 } output)
+                WidgetRail.Tests.RendererFixtureExporter.Write(output, snapshot, theme);
+            service.Buffer();
+            await Until(() => activity.Any(a => !a.LocalAudio && a.Icon is { ProgressTimestamp: null } icon &&
+                icon.WideRoot?.Children.All(n => n.Kind == ViewNodeKind.Text) == true &&
+                icon.AccessibleName == "Buffering. Next by Artist" && icon.ToolTip == "Next — Artist" &&
+                icon.WideWidth == 172 && icon.WideRoot?.Children.Any(n => n.Text == "Buffering…") == true &&
+                icon.ImageNode()?.ImageSource == "https://example.org/next.png"));
+            service.SetPlayback(false);
+            await Until(() => activity.LastOrDefault() == new WidgetActivity());
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }),
     ("Navigation icons identify their destinations and repeat-one is distinct", async () =>
     {
         var (widget, service) = await Start();
@@ -1143,6 +1188,12 @@ sealed class FakeService : IMusicService
     public void ReplaceQueue(IReadOnlyList<MusicItem> queue) { State = State with { Queue = queue, Index = 0 }; Changed?.Invoke(); }
     public void SelectCurrent(int index) { State = State with { Index = index }; Changed?.Invoke(); }
     public void SetRepeat(string repeat) { State = State with { Repeat = repeat }; Changed?.Invoke(); }
+    public void Buffer()
+    {
+        State = new(true, [new("next", "song", "Next", "Artist", "https://example.org/next.png")],
+            0, false, "off", new("next", Buffering: true));
+        Changed?.Invoke();
+    }
     public void SetPlayback(bool playing, string trackId = "test")
     {
         State = playing ? new(true, [new(trackId, "song", "A song title", "Artist name", "https://example.invalid/fixture.png")], 0, false, "off", new(trackId, true, Position: 15, Duration: 196))

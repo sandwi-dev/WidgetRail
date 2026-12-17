@@ -14,7 +14,8 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 internal sealed record HostChoiceSection(string Id, string Label);
 internal sealed record HostDialogChoice(string Id, string Label, long ContentRevision = 0, string? Group = null, string? Value = null,
     HostChoiceSection? Section = null);
-internal sealed record HostChoicePreference(string? CurrentChoiceId = null, string CloseLabel = "Back");
+internal sealed record HostChoicePreference(string? CurrentChoiceId = null, string CloseLabel = "Back",
+    HostPreferencePages? Pages = null, double ListHeight = 320);
 
 /// <summary>A small host-owned decision surface with the same release/neutral boundary as install dialogs.</summary>
 internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
@@ -25,8 +26,10 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
     private CollectionViewSource? groupedChoices;
     private readonly Grid content = new() { RowSpacing = 8, MaxWidth = 480 };
     private readonly StackPanel details = new() { Spacing = 8 };
+    private Brush? descriptionBrush;
     internal void ApplyDescriptionBrush(Brush brush)
     {
+        descriptionBrush = brush;
         foreach (var item in details.Children)
             if (item is TextBlock text) text.Foreground = brush;
             else if (item is ScrollViewer { Content: TextBlock message }) message.Foreground = brush;
@@ -93,6 +96,8 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
     }
 #if ENABLE_WIDGET_VALIDATION
     internal bool IsOpenForValidation => opened;
+    internal int PageForValidation => pageVersion;
+    internal string? PageChoiceForValidation { get; private set; }
     internal IReadOnlyList<string> ChoiceIdsForValidation => entries.Select(entry=>entry.Id).ToArray();
 #endif
     private Func<HostDialogChoice, UIElement>? choiceContent;
@@ -165,6 +170,33 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
     internal event Action<string>? ChoiceShown;
     internal bool SupportsDismissChoice => DismissChoiceRequested is not null;
     private readonly ScrollViewer? messageViewport;
+    private ProgressBar? decisionProgress;
+
+    // Direct decisions can keep their existing dialog while the host finishes
+    // an accepted operation. Dismissing this status does not cancel the work.
+    internal void ShowDecisionStatus(string title, string message, bool busy)
+    {
+        if (messageViewport?.Content is not TextBlock text) throw new InvalidOperationException("Expected a decision message.");
+        Title = title;
+        text.Text = message;
+        if (decisionProgress is null)
+        {
+            decisionProgress = new ProgressBar { IsTabStop = false };
+            AutomationProperties.SetAutomationId(decisionProgress, "Host.Choice.Progress");
+            details.Children.Add(decisionProgress);
+            Closed += (_, _) => decisionProgress.IsIndeterminate = false;
+            IsPrimaryButtonEnabled = false;
+            PrimaryButtonText = "";
+            FocusFirstOptionOnOpen = false;
+            FocusCloseAction();
+        }
+        AutomationProperties.SetName(decisionProgress, title);
+        decisionProgress.IsIndeterminate = busy;
+        decisionProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        CloseButtonText = busy ? "Hide" : "Close";
+        SelectionContextChanged?.Invoke();
+    }
+
     private readonly RightStickScroll messageScroll = new();
     private bool choiceScrollPending;
     internal bool SupportsScroll => selectionPopup is null && (messageViewport?.ScrollableHeight > 0.5 || content.Children.Contains(choices));
@@ -224,14 +256,7 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
         }
         else if (entries.Count > 0)
         {
-            for (var index = 0; index < entries.Count; index++)
-            {
-                var item = sectionChildren.ContainsKey(entries[index].Id) ? CreateSectionHeader(entries[index]) : CreateChoice(entries[index]);
-                if (item is not ChoiceSectionItem)
-                    AutomationProperties.SetAutomationId(item, "Host.Choice.Option." + index);
-                choiceItems.Add(item);
-            }
-            RefreshChoiceGroups();
+            PopulateList();
             // A one-item list is still a list. Only an explicit decision uses footer actions.
             content.Children.Add(choices);
         }
@@ -240,12 +265,13 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
             // WinUI can report the owned item's content (for example its Grid),
             // rather than the explicitly supplied ListViewItem container.
             var item = Presentation.DialogChoiceNavigation.ClickedItem(choices, args.ClickedItem);
-            if (item?.Tag is string id)
+            var version = pageVersion;
+            if (!pageAnswered && item?.Tag is string id)
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     // Finish the native ItemClick before tearing down its popup
                     // and allowing a follow-up dialog to take focus.
-                    if (opened && !closing) Choose(this.entries.FindIndex(entry => entry.Id == id));
+                    if (opened && !closing && pageVersion == version) Choose(this.entries.FindIndex(entry => entry.Id == id));
                 });
         };
         choices.SelectionChanged += (_, _) => SelectionContextChanged?.Invoke();
@@ -265,13 +291,12 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
             QueueVisibleChoices();
         };
         choices.LayoutUpdated += ChoicesLayoutUpdated;
-        if (sectionChildren.Count > 0)
-            choices.PreviewKeyDown += (_, args) =>
-            {
-                if (Input.GamepadKeyBoundary.Owns(this, args)) return;
-                if (args.Key is Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right)
-                    args.Handled = MoveSection(args.Key == Windows.System.VirtualKey.Right);
-            };
+        choices.PreviewKeyDown += (_, args) =>
+        {
+            if (sectionChildren.Count == 0 || Input.GamepadKeyBoundary.Owns(this, args)) return;
+            if (args.Key is Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right)
+                args.Handled = MoveSection(args.Key == Windows.System.VirtualKey.Right);
+        };
         Closing += (_, _) => { closing = true; CloseSelection(); };
         Closed += (_, _) =>
         {
@@ -341,6 +366,18 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
         item.PointerExited += (_, _) => { if(hoveredChoiceId==entry.Id)ClearChoiceHover(); };
         return item;
     }
+    private void PopulateList()
+    {
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var item = sectionChildren.ContainsKey(entries[index].Id) ? CreateSectionHeader(entries[index]) : CreateChoice(entries[index]);
+            if (item is not ChoiceSectionItem)
+                AutomationProperties.SetAutomationId(item, "Host.Choice.Option." + index);
+            choiceItems.Add(item);
+        }
+        RefreshChoiceGroups();
+    }
+
     private void RefreshChoiceGroups()
     {
         if (!entries.Any(entry => entry.Group is not null))
@@ -533,7 +570,7 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
 
     private void Choose(int index, bool physicalController = false)
     {
-        if (index < 0 || index >= entries.Count) return;
+        if (pageAnswered || index < 0 || index >= entries.Count) return;
         if (sectionChildren.ContainsKey(entries[index].Id))
         {
             ExpandSection(entries[index].Id, expandedSection != entries[index].Id);
@@ -634,7 +671,11 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
         initialFocusRequired = false;
         if (HandleSelection(button)) return;
         if (interactiveContent?.Handle(button, phase) == true) return;
-        if (button == ControllerButton.B) { ControllerAdmission.Reset(); Hide(); }
+        if (button == ControllerButton.B)
+        {
+            if (answerPage is not null) AnswerPage(null);
+            else { ControllerAdmission.Reset(); Hide(); }
+        }
         else if (button == ControllerButton.X && SupportsDismissChoice && FocusedChoice() is { Tag: string id })
             DismissChoiceRequested?.Invoke(id);
         else if (button == ControllerButton.A)

@@ -353,7 +353,7 @@ public static class PlatformCapabilities
             [WidgetPinningV1] = new(WidgetPinningV1, 1, BrokerCapabilityKind.Control, Set("pin.open", "pin.close", "pin.manage"), Set(),
                 AccessPolicy: BrokerCapabilityAccessPolicy.HostGranted),
             [WidgetActivityV1] = new(WidgetActivityV1, 1, BrokerCapabilityKind.Control,
-                Set("activity.report"), Set(), AllowsDashboardGesture: false,
+                Set("activity.report", "activity.background-work"), Set(), AllowsDashboardGesture: false,
                 AccessPolicy: BrokerCapabilityAccessPolicy.HostGranted, AllowsBackground: true),
             [WidgetSummaryReadV1] = new(WidgetSummaryReadV1, 1, BrokerCapabilityKind.Read,
                 Set("summary.read"), Set("summary.changed")),

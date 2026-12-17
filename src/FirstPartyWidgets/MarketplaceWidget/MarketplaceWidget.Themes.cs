@@ -108,7 +108,8 @@ public sealed partial class MarketplaceWidget
         {
             initial = "theme.scene." + state.ThemeImage;
             header.Clear();
-            header.Add(UI.Row("theme.detail.heading", UI.Button("Back to themes", "theme.back", "theme.back"),
+            header.Add(UI.Row("theme.detail.heading", UI.Button("Back to themes", "theme.back", "theme.back")
+                    .FocusDown(selected.PreviewHashes is null ? initial : "theme.gallery"),
                 UI.Text(selected.Name, "theme.name").Classes("theme-title")).Classes("marketplace-commands"));
             WidgetElement gallery;
             if (selected.PreviewHashes is not null)
@@ -119,7 +120,8 @@ public sealed partial class MarketplaceWidget
                     return new MediaPlayerGalleryItem("scene-" + index, scene.Name, MediaPlayerSource.PublicImage(url)) { PublicThumbnail = url };
                 }).ToArray();
                 gallery = UI.MediaGallery(media, "theme.gallery", inlineCarousel: true, selected.Name + " previews")
-                    .WithThumbnailAnchor(FocusAnchorPoint.Center, 50).Classes("catalogue-carousel");
+                    .WithThumbnailAnchor(FocusAnchorPoint.Center, 50)
+                    .FocusUp("theme.back").FocusRight("theme.try").Classes("theme-carousel");
                 initial = "theme.gallery";
             }
             else
@@ -127,31 +129,36 @@ public sealed partial class MarketplaceWidget
                 var scene = Scenes[state.ThemeImage];
                 var art = ThemeArt(selected, scene.File, "theme.detail.art", selected.Name + ", " + scene.Name, "theme-gallery-art");
                 var scenes = UI.SegmentedTabs("theme.scenes", initial, Scenes.Select((s, i) =>
-                    new SegmentedTab("theme.scene." + i, s.Name, "theme.scene." + i)).ToArray());
+                    new SegmentedTab("theme.scene." + i, s.Name, "theme.scene." + i)
+                    {
+                        Focus = new(Up: "theme.back", Right: i == Scenes.Length - 1 ? "theme.try" : null),
+                    }).ToArray());
                 gallery = UI.Stack("theme.gallery", art, scenes).Classes("theme-gallery");
             }
             var status = themeStatus.GetSnapshot(Selection(selected));
             var op = state.Snapshot.Operation;
             var busy = state.Busy || op?.State is "running" or "review";
+            ButtonElement ThemeButton(string label, string action, string id) =>
+                UI.Button(label, action, id).FocusLeft(initial);
             var actions = new List<WidgetElement>
             {
-                UI.Button("Try theme", ThemeCataloguePublication.PreviewActionPrefix + ThemeCataloguePublication.PreviewKeyFor(selected), "theme.try")
+                ThemeButton("Try theme", ThemeCataloguePublication.PreviewActionPrefix + ThemeCataloguePublication.PreviewKeyFor(selected), "theme.try")
                     .Classes("primary-button"),
             };
             if (status.Value is { Installed: false, AtCapacity: false })
             {
-                actions.Add(UI.Button("Install", "theme.install", "theme.install").Busy(busy));
-                actions.Add(UI.Button("Install and apply", "theme.install-apply", "theme.install-apply").Busy(busy));
+                actions.Add(ThemeButton("Install", "theme.install", "theme.install").Busy(busy));
+                actions.Add(ThemeButton("Install and apply", "theme.install-apply", "theme.install-apply").Busy(busy));
             }
             else if (status.Value is { Installed: true, Applied: false })
-                actions.Add(UI.Button("Apply theme", "theme.apply", "theme.apply").Busy(busy));
+                actions.Add(ThemeButton("Apply theme", "theme.apply", "theme.apply").Busy(busy));
             else if (status.Value?.Applied == true)
                 actions.Add(UI.Text("Current theme", "theme.current").Classes("page-help"));
             else if (status.Value?.AtCapacity == true)
-                actions.Add(UI.Button("Manage installed themes", "theme.manage", "theme.manage")
+                actions.Add(ThemeButton("Manage installed themes", "theme.manage", "theme.manage")
                     .OpenIntent(WidgetIntentContracts.Appearance, JsonSerializer.SerializeToElement(new {}), WidgetIntentPresentation.OpenWidget));
             if (op is { State: "running" } && op.PackageId == selected.Id)
-                actions.Add(UI.Button("Cancel", "theme.cancel", "theme.cancel").Busy(state.Busy));
+                actions.Add(ThemeButton("Cancel", "theme.cancel", "theme.cancel").Busy(state.Busy));
             var overview = new List<WidgetElement>
             {
                 UI.Text(selected.Description, "theme.description").Classes("diagnostic-line"),
@@ -166,7 +173,7 @@ public sealed partial class MarketplaceWidget
             overview.Add(UI.Stack("theme.commands", actions.ToArray()).Classes("marketplace-commands"));
             var message = state.Error ?? status.Error?.Message ?? (op?.PackageId == selected.Id ? op.Message : null);
             if (message is not null) overview.Add(UI.Text(message, "theme.operation").Classes("page-help"));
-            content.Add(UI.Grid("theme.detail.layout", [GridTrack.Auto()], [GridTrack.Star(2.1), GridTrack.Star()],
+            content.Add(UI.Grid("theme.detail.layout", [GridTrack.Auto()], [GridTrack.Star(2.25), GridTrack.Star()],
                 gallery,
                 UI.Stack("theme.overview", overview.ToArray()).InGrid(column: 1).Classes("theme-overview"))
                 .Spacing(0, 16));

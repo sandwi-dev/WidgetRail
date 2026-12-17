@@ -66,6 +66,9 @@ public sealed class OverlayPlatformSession : IDisposable
     public bool SetExclusiveControl(bool enabled) =>
         SetExclusiveControl(enabled ? PlatformControllerOutput.ViGEmXbox360 : PlatformControllerOutput.Off);
 
+    public uint ControllerSwitch(uint ticket, ControllerSwitchOperation operation) =>
+        Invoke(h => native.ControllerSwitch(h, ticket, operation));
+
     public string? SelectedControllerKey => Invoke<string?>(h =>
     {
         Span<byte> key = stackalloc byte[32];
@@ -88,7 +91,7 @@ public sealed class OverlayPlatformSession : IDisposable
 
     public bool SetGameplayMap(ReadOnlyMemory<ushort> outputs) => Invoke(h =>
     {
-        if (outputs.Length is not (0 or 16)) throw new ArgumentException("Expected 16 controller outputs or an empty reset.", nameof(outputs));
+        if (outputs.Length is not (0 or 16 or 34 or 36)) throw new ArgumentException("Expected a controller map, extended desktop map or an empty reset.", nameof(outputs));
         var status = native.SetGameplayMap(h, outputs.Span);
         if (status == PlatformStatus.ControllerIsolationUnavailable) return false;
         Check(status, "SetGameplayMap");

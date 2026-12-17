@@ -220,7 +220,8 @@ internal sealed record PendingArtwork(
     TaskCompletionSource<WidgetPresentationArtwork> Completion,
     WidgetPinnedSelection? PinnedSelection = null,
     WidgetPinnedProjection? PinnedProjection = null,
-    bool AllowFileSource = false);
+    bool AllowFileSource = false,
+    bool Rail = false);
 
 internal sealed record BridgeRequestFailure(string Code, string Message);
 

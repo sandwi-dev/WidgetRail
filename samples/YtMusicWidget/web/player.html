@@ -4,6 +4,80 @@
 'use strict';
 let audio = null, generation = 0, trackId = '', volume = .5, failed = false;
 const send = message => chrome.webview.postMessage(message);
+// A visible host animation leases four normalized values. Never route playback
+// through Web Audio: failure or teardown of the side stream cannot mute the song.
+let demand = null, meter = null;
+function stopMeter() {
+  const m = meter;
+  if (!m) return;
+  meter = null;
+  clearInterval(m.timer);
+  m.stream?.getTracks().forEach(track => track.stop());
+  m.context?.close().catch(()=>{});
+}
+async function updateMeter() {
+  const a = audio;
+  if (!demand || !a || !a.crossOrigin || failed || a.paused || a.ended ||
+      a.volume === 0 || a.readyState < 3) { stopMeter(); return; }
+  if (meter?.audio === a) return;
+  stopMeter();
+  const m = meter = {audio:a};
+  try {
+    m.stream = a.captureStream();
+    if (!m.stream.getAudioTracks().length) throw Error();
+    const ctx = m.context = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = .15;
+    m.source = ctx.createMediaStreamSource(m.stream);
+    m.source.connect(analyser);
+    await ctx.resume();
+    if (meter !== m) return;
+    const data = new Float32Array(analyser.frequencyBinCount);
+    const wave = new Float32Array(analyser.fftSize);
+    const bin = hz => Math.max(1,Math.min(data.length,Math.round(hz * analyser.fftSize / ctx.sampleRate)));
+    const edges = [bin(35),bin(250),bin(2200),bin(14000)];
+    const levels = [0,0,0,0];
+    const reference = [0,0,0,0];
+    function sample() {
+      if (meter !== m || !demand) return;
+      // Byte magnitudes clip at the analyser's default -30 dB ceiling.
+      analyser.getFloatFrequencyData(data);
+      analyser.getFloatTimeDomainData(wave);
+      let power = 0;
+      for (let i=0;i<wave.length;i++) power += wave[i]*wave[i];
+      const rms = Math.sqrt(power/wave.length);
+      for (let j=0;j<4;j++) {
+        let amplitude = rms;
+        if (j<3) {
+          let peak = -Infinity;
+          for(let i=edges[j];i<edges[j+1];i++) peak = Math.max(peak,data[i]);
+          amplitude = 10**(peak/20);
+        }
+        // Follow the recent level (~0.8s), leaving headroom for beats on
+        // loud tracks and a floor so quiet passages still fade to rest.
+        const floor = j===3 ? .008 : .001;
+        const ratio = amplitude / Math.max(floor,reference[j]);
+        const v = ratio / (1 + ratio);
+        reference[j] += (amplitude-reference[j]) * .05;
+        levels[j] += (v-levels[j]) * (v>levels[j] ? .8 : .35);
+      }
+      // Each envelope reaches maximum height halfway through its WRSS timeline.
+      send({widgetRailMotion:demand,values:levels.map(v=>Math.round(v*500)/1000)});
+    }
+    sample();
+    m.timer = setInterval(sample,40);
+  } catch {
+    if (meter === m) { stopMeter(); send({widgetRailMotion:demand,values:null}); demand = null; }
+  }
+}
+chrome.webview.addEventListener('message', ({data}) => {
+  if (!data || !Object.hasOwn(data,'widgetRailMotion')) return;
+  const token = data.widgetRailMotion;
+  demand = typeof token === 'string' && /^[a-f0-9]{32}$/.test(token) ? token : null;
+  updateMeter();
+});
+window.addEventListener('pagehide',()=>{ demand=null; stopMeter(); });
 function failure(a, reason) {
   if (a !== audio || failed) return;
   failed = true;
@@ -20,24 +94,28 @@ function play(a) {
   });
 }
 function state(error = null) {
+  updateMeter();
   const a = audio;
   send({event:'state',generation,state:{trackId,playing:!!a && !failed && !a.paused && !a.ended && a.readyState >= 3,
     buffering:!!a && !failed && !a.paused && a.readyState < 3,position:Number.isFinite(a?.currentTime)?a.currentTime:0,
     duration:Number.isFinite(a?.duration)?a.duration:0,volume,error}});
   if (navigator.mediaSession) navigator.mediaSession.playbackState = a && !a.paused ? 'playing' : 'paused';
 }
-function load(p) {
+function load(p, analyze = p.analyze !== false) {
   if (p.generation < generation) return;
+  stopMeter();
   const previous = audio; audio = null;
   if (previous) { previous.pause(); previous.removeAttribute('src'); previous.load(); }
   generation = p.generation; trackId = p.trackId; volume = p.volume; failed = false;
   const a = audio = new Audio();
+  if (analyze) a.crossOrigin = 'anonymous';
   a.volume = volume; a.preload = 'auto'; a.src = p.url;
   for (const name of ['playing','pause','waiting','durationchange','seeked','timeupdate'])
     a.addEventListener(name,()=>{ if(a === audio) state(); });
   a.addEventListener('ended',()=>{ if(a === audio) {state(); send({event:'ended',generation});} });
   a.addEventListener('error',()=>{
-    if (a.error?.code === 1) return;
+    if (a !== audio || a.error?.code === 1) return;
+    if (analyze && !a.currentTime && (a.error?.code === 2 || a.error?.code === 4)) { load({...p,volume},false); return; }
     failure(a, a.error?.code === 2 ? 'network' : a.error?.code === 3 ? 'decode' : 'unsupported');
   });
   if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({title:p.title,artist:p.artist,album:'YouTube Music · WidgetRail'});
@@ -48,7 +126,7 @@ function load(p) {
 for (const method of ['ready','load','toggle','play','pause','stop','seek','volume']) {
   WidgetRailWebSession.handle(method, p => {
     p = p || {};
-    if (method === 'ready') return {};
+    if (method === 'ready') return {origin:location.origin};
     if (p.expectedGeneration !== undefined && (generation !== p.expectedGeneration || !audio || failed ||
         (method === 'play' ? !audio.paused : method !== 'pause' || audio.paused))) return {applied:false};
     switch(method) {

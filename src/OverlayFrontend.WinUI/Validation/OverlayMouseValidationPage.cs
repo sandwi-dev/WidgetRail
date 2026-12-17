@@ -184,7 +184,7 @@ internal sealed partial class OverlayMouseValidationPage : Page
         inputs[1] = new() { Data = new() { Flags = 4 } };
         if (SendInput(2, inputs, sizeof(NativeInput)) != 2) throw new InvalidOperationException("Cannot click probe mouse");
     }
-    private static unsafe string NativeHit()
+    internal static unsafe string NativeHit()
     {
         GetCursorPos(out var point);
         var window = WindowFromPoint(point);
@@ -192,7 +192,7 @@ internal sealed partial class OverlayMouseValidationPage : Page
         var length = GetClassNameW(window, name, 256);
         return $"hwnd={window} class={new string(name, 0, length)}";
     }
-    private static bool CursorVisible()
+    internal static bool CursorVisible()
     {
         var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
         if (GetCursorInfo(ref info) == 0) throw new InvalidOperationException("Cannot read cursor visibility");

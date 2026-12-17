@@ -31,20 +31,92 @@ Text fields can use the built-in controller keyboard.
 
 Open **Controller Mapper → Remap button**. Press and release the button you
 want to change, then press and release the one the game should receive.
-Selecting an existing row skips the first press. Choose **Choose from list**
-with the mouse or press View (Create on PlayStation) to browse or disable
-the output. Menu or Options cancels. Press one button at a time.
+Selecting an existing row opens **Controller**, **Mouse**, **Keyboard** and
+**Disable button**. Navigate immediately with the D-pad or stick. A selects
+and B goes back. Choose **Controller → Record a button press** to listen
+for a replacement instead. While recording, View (Create on PlayStation)
+switches to browsing and Menu (Options) cancels. Press one button at a time.
+
+From any mapping row press Left to reach the main action in the header.
+Right or Down from the main action returns to your row. The action hint
+and edit status appear above the list. The profile menu separates **Saved profiles** from
+**Create or import**. **Editing** identifies the layout you are changing.
+**Active profile** shows the layout used outside WidgetRail. **Current app**
+shows the application you were using when you opened the overlay. If Desktop
+is linked to ChatGPT with automatic activation off, Default stays active
+until you activate Desktop from **Profiles**. An all-apps override stays
+active when you switch apps.
+When Exclusive control is off or waiting for a controller, the mapper shows
+that status instead.
+
+In **Options**, changing a saved profile’s name, linked app or automatic activation
+turns **Done** into **Save**. The button pulses while edits are pending unless
+motion is reduced. **Cancel** or Back discards those edits. Pending
+button and stick changes stay in **Review changes** with Undo available.
+If the app already uses another automatic profile, confirm the replacement
+before saving. Changing saved profiles ends manual session overrides.
 
 **Swap** exchanges the two assignments. **Use both** gives
 both buttons the same output and can leave an action without a button.
 
 The first edit creates a copy of Default. Use **Options** to name the layout
 and link it to the app you were using before opening WidgetRail. **Activate
-automatically** starts on for each new profile. An unlinked layout never
-activates automatically. For a manual layout, choose **Apply for this session**
-while the intended app is the verified destination. Changing foreground apps
-ends that manual selection. If the app cannot be identified, select it in
-Task Switcher, then reopen the mapper and refresh.
+automatically** starts on for new controller layouts and off for desktop layouts. An unlinked layout never
+activates automatically.
+
+In **Settings → Controllers → Exclusive control**, turn on **Preferred
+controller at startup** to remember the active device. WidgetRail will
+wait for it at startup. With this setting off, WidgetRail selects an
+available controller when Exclusive control starts.
+
+## Switch to another controller
+
+With Exclusive control on, disconnect the old controller and connect the
+new one. Wait a few seconds, then use your usual overlay shortcut on it.
+Press **Guide / PS** or, for the two-button shortcut, **View + Menu**
+(**Create + Options** on DualSense).
+
+Choose **Switch controller** with A or Cross. B or Circle cancels before
+confirmation. Ignoring the prompt for 20 seconds or reconnecting the
+original controller before confirming keeps the original selection.
+
+**Switching controller…** stays visible until the new controller is ready.
+Release any held buttons and triggers and center both sticks. **Hide**
+dismisses the progress display while the switch continues. A switch does
+not overwrite a saved startup preference.
+
+Only one replacement is monitored at a time. If several gamepads are
+connected and the prompt does not respond, leave just the replacement
+connected. A running game that already saw the replacement controller
+might need a restart if it responds twice.
+
+## Choose the virtual controller
+
+In **Settings → Controllers → Exclusive control**, choose **Xbox 360 (recommended)**
+under **Emulated controller** for Windows menus and UAC prompts. This works
+with a physical DualSense too. Use **DualSense (advanced)** only for games
+that need it. This output requires VIIPER and may not work in Windows menus.
+If Exclusive control is already on, turn it off and back on to apply the
+new output. Close the overlay before opening a UAC prompt.
+
+## Switch profiles manually
+
+From **Profiles**, choose **Activate** beside a saved profile. You can also
+choose **Activate** in the editor after saving. The profile name opens it for
+editing. Activating a saved layout preserves any unsaved edits.
+
+- **Activate for current app** shows the app you will return to. The override
+  ends when you change apps. If the app cannot be identified, select it in
+  Task Switcher and reopen the mapper.
+- **Activate across all apps** follows you between apps. This includes any
+  mouse and keyboard assignments in the profile.
+- **Return to automatic** clears either override and reapplies the saved
+  rules for the current app. It is also available on the active profile row.
+
+Both choices work for controller and desktop layouts, regardless of the
+saved app link or automatic activation setting. Restarting WidgetRail or
+changing a saved profile clears the manual choice. The built-in Default
+layout can temporarily restore original controls for the current app.
 
 When WidgetRail automatically switches layouts, a brief Controller Mapper
 banner shows the layout and application names. Switching to an app without a
@@ -57,21 +129,65 @@ and **Save layout**. You can edit with Exclusive control off. Applying a
 layout requires Exclusive control. If the mapper shows **Exclusive control
 is off**, choose **Set up Exclusive control** to go directly to its switch
 in Settings. Review the driver status and turn it on there. If it already
-says **Waiting for controller**, reconnect your controller. The mapper
+says **Waiting for controller**, reconnect it or use the overlay shortcut
+on the replacement controller. The mapper
 can stay closed while WidgetRail runs.
 
-Overlay controls, the opening shortcut,
-stick movement and trigger values keep their original meanings.
+Overlay controls and opening shortcuts stay unchanged. LT and RT (L2 and R2)
+normally send analog values to the game. Assign a mouse click or key to
+replace that trigger outside the overlay. Choose **Restore analog trigger**
+to go back. A held mouse click supports dragging. Keys fire once per pull.
+
+## Use a controller on the desktop
+
+Open the profile list and choose **New desktop profile**. Choose
+**Review changes → Save layout** to confirm the new assignments. Saving
+alone leaves this preset off.
+With Exclusive control active, choose **Activate** and select the current
+app or all apps. The layout takes effect when you close the overlay.
+
+For an app-specific profile, open **Options** while the desired app is the
+return destination and select **Use for** that app. Leave **Activate
+automatically** off for manual control. You can activate the layout
+temporarily for a different app without editing the link.
+Turn on **Activate automatically**
+if you want the layout to return with the app. Use a linked copy per app.
+
+| Control | Desktop preset |
+| --- | --- |
+| Left stick | Move the pointer |
+| Right stick | Scroll vertically or horizontally |
+| A / B | Left click / right click. Hold to drag. |
+| X / Y | Enter / Escape |
+| D-pad | Arrow keys |
+| Left / right bumper | Alt + Left / Alt + Right |
+| Left / right stick click | Middle click / Space |
+
+Below the triggers, use **Stick movement** to choose Controller, Mouse
+pointer or Scroll for each stick independently of its click.
+For a shortcut, choose **Keyboard**, toggle Ctrl, Shift or Alt as needed,
+then choose a key. Each press sends one keystroke. These controls work
+outside the overlay. Some elevated apps may ignore desktop input.
+
+## Import controller profiles
 
 To import a PadForge layout, open the profile list and choose **Import
 PadForge**. Select one slot from a current .pfprofile export and match its
-numbered inputs to your own pad. Check the skipped assignments and review
-the new draft. Back returns to the controller list if the export has
-multiple slots. Only direct base-layer buttons and shared digital outputs
-carry over. Inactive slots, shifted actions, macros, analog tuning and
-multi-device combinations are skipped. Unmatched controls keep their
-usual behavior. An empty output doesn’t identify a physical button, so
-disable any unwanted buttons in the draft. Link the app yourself before
+numbered inputs to your own pad. Named gamepad buttons are matched for you.
+Back returns to the slot list if the export has multiple slots.
+
+Direct base-layer mappings can import controller buttons, left, right and
+middle clicks, single supported keys and shortcuts where one input sends a
+key with Ctrl, Shift or Alt. Complete named X/Y stick pairs can control
+the pointer or scrolling. WidgetRail uses its own speed and dead zones.
+Triggers can send clicks and keystrokes. Keyboard output is one stroke
+per press, so held modifiers and continuous movement keys behave differently.
+
+Check the warnings before creating the draft. Inactive slots, shifted actions,
+macros, mixed devices, touchpads, unsupported keys, incomplete axes, standalone
+modifiers and ambiguous combinations are skipped. Unmatched controls keep
+their usual behavior. An empty output doesn’t identify a physical button, so
+disable any unwanted buttons in the draft. Link an app yourself before
 using automatic activation. The original file stays unchanged.
 
 ## Type into a game
@@ -84,7 +200,7 @@ draft for that same window within two minutes. A partial insertion is never
 automatically repeated.
 
 Check **Remember for** to reuse your choice for that application. To change
-it, select the gear on the Game keyboard row or press X. Clear the checkbox
+it, right-click Game keyboard or focus it and press X. Clear the checkbox
 and select a mode to forget the choice. Cancel leaves it unchanged.
 **Settings → Controllers → Game keyboard → Reset saved modes** clears all
 saved choices after confirmation. WidgetRail saves a verified app identifier
@@ -137,8 +253,10 @@ moves between the icons and rail.
 **Hold Y** on the rail or radial chooser to enter Notifications when there
 are pending entries, or Task Switcher otherwise. To go directly to **Task
 Switcher**, choose it in the tray menu. **A** switches to a selected window and hides
-the overlay; **X** asks the application to close that window normally. Task
-Switcher is built into the host and has no live thumbnails or widget permissions.
+the overlay. **X** asks the app to close that window. Its row shows
+**Closing…** while the request is pending. Check the app for a save prompt
+if the window stays open. Task Switcher is built into the host and has
+no live thumbnails or widget permissions.
 [Switching details and Windows limitations](../reference/task-switcher.md).
 
 ## Audio Mixer

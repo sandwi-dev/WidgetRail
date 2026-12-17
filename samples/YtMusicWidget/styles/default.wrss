@@ -102,4 +102,40 @@
   100% { opacity: 1; exit-opacity: 0; }
 }
 
-.playback-rail-progress { min-height: 2px; color: #ffffff; background: rgba(0, 0, 0, .72); corner-radius: 1px; }
+.rail-info { gap: 0; }
+.rail-title { text-overflow: ellipsis; color: var(--text); font-weight: 600; font-size: 13px; max-lines: 1; }
+.rail-status { color: var(--text-muted); font-size: 12px; max-lines: 1; }
+.rail-wave-shade { background: rgba(0, 0, 0, .72); }
+
+@motion wave-roll {
+    duration: 1940ms;
+    easing: linear;
+    0% { shift-x: 0%; }
+    100% { shift-x: -100%; }
+}
+@motion wave-return {
+    duration: 1570ms;
+    easing: linear;
+    0% { shift-x: -100%; }
+    100% { shift-x: 0%; }
+}
+@motion wave-bass {
+    duration: 1480ms;
+    easing: ease-in-out;
+    0% { scale-y: .24; opacity: .44; }
+    50% { scale-y: 1; opacity: 1; }
+    100% { scale-y: .24; opacity: .44; }
+}
+@motion wave-lead {
+    duration: 1060ms;
+    easing: ease-in-out;
+    0% { scale-y: .32; opacity: .68; }
+    50% { scale-y: 1; opacity: 1; }
+    100% { scale-y: .32; opacity: .68; }
+}
+.rail-envelope { gap: 0; transform-origin: center; }
+.rail-envelope-bass { animation: wave-bass infinite; animation-input: playback 0; }
+.rail-envelope-lead { animation: wave-lead infinite; animation-input: playback 3; }
+.rail-curve { graph-curve: periodic; min-height: 0; }
+.rail-curve-bass { color: #ff4774; graph-glow-opacity: .22; animation: wave-roll infinite; }
+.rail-curve-lead { color: #ffb3a4; graph-glow-opacity: .13; animation: wave-return infinite; }

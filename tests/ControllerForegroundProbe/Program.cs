@@ -14,6 +14,24 @@ internal static partial class Program
         using var shell = Process.GetProcessById(pid);
         if (shell.ProcessName != "OverlayFrontend.WinUI" ||
             GetWindowThreadProcessId((nint)handle, out var owner) == 0 || owner != pid) return 3;
+        if (args[2] == "close-feedback")
+        {
+            using var window = new DelayedWindow { Text = "WidgetRail close feedback test", Width = 320, Height = 120 };
+            using var closeTimer = new System.Windows.Forms.Timer { Interval = 40 };
+            var end = Environment.TickCount64 + 20000;
+            var closing = false;
+            window.FormClosing += (_, e) =>
+            {
+                if (shell.HasExited || Environment.TickCount64 >= end) return;
+                e.Cancel = true;
+                if (!closing) end = Environment.TickCount64 + 650;
+                closing = true;
+            };
+            closeTimer.Tick += (_, _) => { if (shell.HasExited || Environment.TickCount64 >= end) window.Close(); };
+            closeTimer.Start();
+            Application.Run(window);
+            return closing ? 0 : 1;
+        }
         using var form = new Form { Text = "WidgetRail keyboard test", Width = 640, Height = 190 };
         var field = new TextBox { Multiline = true, Dock = DockStyle.Fill };
         form.Controls.Add(field);
@@ -40,6 +58,11 @@ internal static partial class Program
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial nint GetForegroundWindow();
+
+    private sealed class DelayedWindow : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+    }
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int SetForegroundWindow(nint hwnd);

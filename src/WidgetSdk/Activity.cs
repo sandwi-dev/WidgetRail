@@ -4,6 +4,7 @@ namespace WidgetRail.WidgetSdk;
 public static class WidgetActivityCapabilities
 {
     public const string Service = "widget.activity.v1";
+    public static WidgetCapabilityOperation<WidgetBackgroundWork, WidgetActivityReceipt> BackgroundWork { get; } = new(Service, "activity.background-work");
     public static WidgetCapabilityOperation<WidgetActivity, WidgetActivityReceipt> Report { get; } = new(Service, "activity.report");
 }
 
@@ -21,6 +22,11 @@ public sealed class WidgetActivityService
     private WidgetActivity? accepted;
     private RailIcon? icon;
     private byte[]? iconContent;
+    private object? artworkDeclaration;
+    internal object? ArtworkDeclaration(string handle)
+    {
+        lock (gate) return icon?.ImageNode()?.ArtworkHandle == handle ? artworkDeclaration : null;
+    }
 
     internal ValueTask<WidgetActivityReceipt> SetIconAsync(RailIcon? value, CancellationToken token)
     {
@@ -30,15 +36,44 @@ public sealed class WidgetActivityService
         {
             if (!value.IsValid()) throw new ArgumentException("Use a bounded, non-interactive rail icon.", nameof(value));
             content = SnapshotJson.Serialize(value.ToSnapshot());
-            if (content.Length > RailIcon.MaximumBytes) throw new ArgumentException("Rail icon too large.", nameof(value));
-            value = value with { Root = SnapshotJson.Deserialize(content).Root.DefaultFocusPresentation! };
+            // The snapshot bounds the nodes and envelope, but does not include either label.
+            // Only count escaped bytes when the worst case could cross the wire limit.
+            if (content.Length + 6 * (value.AccessibleName.Length + (value.ToolTip?.Length ?? 0)) > RailIcon.MaximumBytes)
+            {
+                static int Bytes(string? label) => label == null ? 0 : System.Text.Json.JsonEncodedText.Encode(
+                    label, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping).EncodedUtf8Bytes.Length;
+                if (content.Length + Bytes(value.AccessibleName) + Bytes(value.ToolTip) > RailIcon.MaximumBytes)
+                    throw new ArgumentException("Rail icon too large.", nameof(value));
+            }
+            var frozen = SnapshotJson.Deserialize(content).Root.DefaultFocusPresentation!;
+            value = value.WideRoot == null ? value with { Root = frozen } :
+                value with { Root = frozen.Children[0], WideRoot = frozen.Children[1] };
         }
         return ChangeAsync("rail", null, token, true, value, content);
     }
-    private bool pumping, legacyHost;
+    private bool pumping, legacyHost, compactOnly;
     private long nextSend;
     internal WidgetActivityService(IWidgetCapabilityClient client) => this.client = client;
     private readonly Dictionary<string, WidgetActivity> sources = new(StringComparer.Ordinal);
+    private long workRevision;
+
+    /// <summary>Renew this worker's single 90-second idle hold while useful work continues,
+    /// or release it when finished. No lifecycle or capability promotion. Unsupported
+    /// hosts and policies can decline. Coordinate concurrent work at widget scope.</summary>
+    public async ValueTask<WidgetActivityReceipt> SetBackgroundWorkAsync(bool active, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var request = new WidgetBackgroundWork(Interlocked.Increment(ref workRevision), active);
+        try
+        {
+            return await client.InvokeAsync(WidgetActivityCapabilities.BackgroundWork, request, cancellationToken)
+                .ConfigureAwait(false) ?? new(false);
+        }
+        catch (Exception ex) when (ex is WidgetCapabilityException or WidgetCapabilityUnavailableException or NotSupportedException)
+        {
+            return new(false);
+        }
+    }
     /// <summary>Replace one component's contribution. Up to 16 stable source IDs per widget.</summary>
     public ValueTask<WidgetActivityReceipt> SetAsync(string source, WidgetActivity activity, CancellationToken cancellationToken = default)
     {
@@ -60,9 +95,13 @@ public sealed class WidgetActivityService
         {
             if (publishIcon)
             {
-                if (icon?.AccessibleName != nextIcon?.AccessibleName || icon?.ProgressTimestamp != nextIcon?.ProgressTimestamp ||
+                if (icon?.ToolTip != nextIcon?.ToolTip || icon?.WideWidth != nextIcon?.WideWidth || icon?.AccessibleName != nextIcon?.AccessibleName || icon?.ProgressTimestamp != nextIcon?.ProgressTimestamp ||
                     !content.AsSpan().SequenceEqual(iconContent))
+                {
+                    if (icon?.ImageNode()?.ArtworkHandle != nextIcon?.ImageNode()?.ArtworkHandle)
+                        artworkDeclaration = nextIcon?.ImageNode()?.ArtworkHandle is null ? null : new object();
                     (icon, iconContent) = (nextIcon, content);
+                }
             }
             else if (value is null || value == new WidgetActivity()) sources.Remove(source);
             else
@@ -111,7 +150,29 @@ public sealed class WidgetActivityService
                     await client.InvokeAsync(WidgetActivityCapabilities.Report, value, deadline.Token).ConfigureAwait(false)
                         ?? throw new WidgetCapabilityException("malformed_response", "Activity response is invalid.");
                 WidgetActivityReceipt receipt;
-                try { receipt = await Report(legacyHost ? current.Value with { Icon = null } : current.Value).ConfigureAwait(false); }
+                WidgetActivity Compact()
+                {
+                    var report = current.Value.Icon!;
+                    var label = report.AccessibleName;
+                    // Compact-only hosts accept at most 96 UTF-16 units and no visual hint.
+                    if (label.Length > 96) label = label[..(char.IsHighSurrogate(label[94]) ? 94 : 95)] + "…";
+                    return current.Value with { Icon = report with
+                        { AccessibleName = label, WideRoot = null, WideWidth = 0, ToolTip = null } };
+                }
+                try
+                {
+                    try
+                    {
+                        receipt = await Report(legacyHost ? current.Value with { Icon = null } :
+                            compactOnly && current.Value.Icon != null ? Compact() : current.Value).ConfigureAwait(false);
+                    }
+                    catch (WidgetCapabilityException ex) when (!legacyHost && !compactOnly &&
+                        ex.ErrorCode == "invalid_payload" && current.Value.Icon?.WideRoot != null)
+                    {
+                        receipt = await Report(Compact()).ConfigureAwait(false);
+                        compactOnly = receipt.Accepted;
+                    }
+                }
                 catch (WidgetCapabilityException ex) when (!legacyHost && ex.ErrorCode == "invalid_payload" && current.Value.Icon != null)
                 {
                     // Pre-icon hosts reject any optional property. Preserve their existing

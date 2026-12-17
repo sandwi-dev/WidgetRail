@@ -317,3 +317,94 @@ Elapsed times use the same process monotonic steady clock, reported to 0.1 µs. 
 | 100 ms | 40 | 40 | 40 | 40 | 40 |
 
 **Decision.** The callbacks can miss rapidly alternating states that two other APIs expose. Counts alone cannot prove driver loss, deduce button handling or establish behavior with an actual physical controller. Keep VIIPER opt-in, retain ordinary ViGEm defaults and leave the validated release gate closed. No blind retransmission, delay, system-wide timer policy or reader replacement. Next check a physical input baseline and real game response with user coordination. A pulse comparison using physical buttons would need a controlled game or observer before any input is sent. DualSense output, motor feedback and physical reconnect remain separate gates.
+
+## Windows utilities and virtual output
+
+Live comparison with Exclusive control on and Xbox output confirmed D-pad navigation in a UAC prompt with the overlay closed. The same prompt stopped responding to the D-pad with the overlay open. The overlay lost focus but stayed visible. OverlayPlatformInterop.cpp closes isolation's overlay state on hide and ControllerIsolationCore.cpp deliberately neutralizes virtual output while the overlay owns input.
+
+The user also verified Windows controls with a physical DualSense and Xbox 360 output. DualSense output did not work in their Windows utilities. Settings recommends Xbox 360 and warns for selected or still-active DualSense output. Changing the output remains deferred until Exclusive control restarts.
+
+Keep isolation intact on focus loss. Close the overlay before requesting elevation when controller navigation is needed. A future host change could hide the overlay before known elevation requests. External prompts remain outside that path. This remains the baseline outside the opt-in prototype.
+
+### Desktop handoff prototype
+
+Validation build only. Launch with WIDGETRAIL_TEST_DESKTOP_HANDOFF=1 and Xbox output. ControllerIsolationHostSession checks [UOI_IO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getuserobjectinformationw) on its own desktop at most every 40 ms while controlling a visible overlay. Reuse the existing input loop and release barrier. A focus change alone does nothing. Never inspect or activate the other desktop. No new thread, permissions, SDK or persistent preference.
+
+| Consumer | Behavior |
+| --- | --- |
+| Selected Xbox and DualSense readers, Xbox output | On a confirmed desktop switch, retire overlay edges and require release before forwarding physical controls on the same virtual device. Block mapped output and shortcuts. On return, neutralize and clear held input before resuming. |
+| WinUI platform pump and Controller Mapper | Existing focus and mapping APIs. No widget routing or activation changes. |
+| Other widgets, samples, templates and SDK examples | No direct ownership. Only the native controller owner may make this decision. |
+| Normal control, DualSense output and builds without opt-in | No handoff. |
+
+The simulated owner tests cover both readers, retained device identity, remap bypass, held input across both edges, rapid reversal, overlay close while away and no desktop queries during ordinary play. The signal indicates a desktop change, not the identity of the new desktop. A lock screen or other desktop can trigger the same path. Other applications could still observe a virtual gamepad. Keep this experimental pending lock and unlock, background-game input and broader hardware testing.
+
+**Live result on December 16, 2026.** With the overlay open, a physical DualSense and VIIPER Xbox 360 output, the user confirmed D-pad selection in the whoami elevation prompt and normal navigation back in WidgetRail after cancellation. The log at 06:08:08 UTC December 17 shows approximately 47 ms from observed focus loss to output ready, then 74 ms from return detection to restored overlay input. These are single-run log intervals. The overlay remained visible. The local owner fixture passed 319 checks, including 36 new handoff checks.
+
+One earlier candidate launch paused Exclusive control during startup with routing fault 0 before any desktop change. A restart succeeded. A separate earlier build recorded stale reading fault 7. Do not assume a common cause. See the follow-up below for the failure diagnostics and busy startup reproduction. Leave controller release safeguards in place.
+
+### Startup and desktop handoff follow-up
+
+**Reproduction.** The delayed first consumer in LocalControllerOwnerTests.cpp stopped the original owner on report 257 with fault 0. Every idle HID report previously occupied another slot. An exhausted UI queue caused PublishInput to reject the report, which retired the reader outside the core and left no core fault. That reproduces the startup symptom. Historical logs cannot identify the precise cause of either recorded failure.
+
+**Ownership and regression coverage**
+
+| Consumer | Change and limits |
+| --- | --- |
+| Native ControllerIsolationInputEventQueue, both physical readers | Replace the last pending sample only for identical states or centered stick movement with unchanged buttons and trigger values. Preserve active stick motion, press/release pairs and trigger changes. Keep the 256-entry limit and retire safely on true overflow. |
+| ControllerIsolationRoutingSession and native owner | Identify the failing stage and ingress fault before cleanup. Sample the host clock after collecting reports for the age check. A callback can arrive after the old clock read but before the barrier and appear to be from the future. This is a possible cause of fault 7. Retain the age bound and rejection of future reports. |
+| WinUI overlay, mapper, dialogs, keyboard, pins and widget navigation | The same host frame contract still delivers history and a final current sample. No new widget or SDK coordination. No changes to gameplay report delivery or profile assignments. |
+| Samples, templates and SDK examples | No direct consumers of the isolation queue. Normal control bypasses it. |
+
+**Live lock test.** LockApp took focus and the host closed the overlay. The controller reader disconnected during the locked session. The user confirmed navigation after reopening following unlock. Controller typing at the sign-in screen did not work. Do not rely on the game keyboard for sign-in.
+
+**Background input limitation.** A separate ordinary XInput client observed 10 D-pad edges during a secure desktop prompt while the physical DualSense used Xbox 360 output, and zero on the normal desktop during the short observation window. This proves that clients polling in the background can receive these presses. This test did not measure a specific game's behavior. The desktop check cannot target just one recipient. Background XInput during a prompt is an accepted limitation. Keep ordinary overlay containment intact.
+
+**Verification.** After the fix, a delayed first UI poll retained the short button tap and trigger edges across 640 reports with stick drift. Real edge overflow still failed closed and identified the UI queue. Native checks passed including 329 owner and 201 routing checks. A separate owner run with 100 reconnect cycles per physical family passed 2,111 checks. Visible startup retained Exclusive control on the default profile with the DualSense and then with the physical XInput controller. The user confirmed UAC navigation and navigation back in the still-visible overlay with the Xbox controller on the updated candidate. The earlier DualSense UAC test used the first prototype. The background D-pad observation used an independent XInput client, not an actual game.
+
+### Controller switching while waiting
+
+**Reproduced.** ControllerIsolationHostSession.cpp restricted reconnect discovery to the selected enrollment. OverlayPlatformInterop.cpp consumed Guide only from the selected reader. Switching from DualSense to Xbox left no controller path back into the overlay.
+
+| Consumer | Behavior and coverage |
+| --- | --- |
+| Native controller owner | One bounded temporary reader for a verified alternative while waiting. The shortcut issues a ticket. Require neutral buttons after the dialog opens. Retire on disconnect, shutdown or original return. Only confirmation can replace the owned HidHide policy. Verify the requested identity again, restore the original policy, then apply the new one through the normal guarded path. Keep the virtual target and startup preference. |
+| OverlayPlatformClient and WinUI | Additive native command and ticket event, no struct layout change. PlatformInputPump dispatches to the host. Use the existing host decision dialog. Capture only explicit responses during the 20-second ticket lifetime. |
+| Settings and Controller Mapper | Explain the opening shortcut during the wait. The mapper uses existing snapshot fields to show the actual active layout, current app and reason separately. A manual-only link no longer implies automatic activation. |
+| Other shipping widgets, samples, SDK and templates | No access to a replacement reader or switch command. No widget permissions added. |
+
+Native injected tests cover Guide, View + Menu, cancellation, stale tickets, distinct device hiding and retained output. The WinUI fixture covers the prompt with simulated responses. The live replacement results are recorded below. Multiple connected alternatives are not a device picker. Legacy XInput Guide detection can also see another slot. Explicit confirmation is required. A running game may already have opened a replacement before it was hidden.
+
+### Process exit recovery
+
+The native owner journals the owned HidHide changes before applying them. Abrupt termination can skip scoped cleanup. A second process must never undo a newer session, even if the old and new policy deltas are identical.
+
+| Consumer | Decision and evidence |
+| --- | --- |
+| ControllerIsolationHostSession, both output backends and both physical readers | Arm WidgetRail.ControllerRecovery.exe after publishing a fresh generation and before applying HidHide. Require the ready event, monitor helper health in the owner loop, retain the helper through reconnects and replace it at explicit device switches. The helper owns no pad or virtual target. |
+| LocalControllerPolicy, Settings and startup recovery | Use the existing owner mutex, expected record comparison, policy reconciliation and verified cleanup. The guard snapshots only its generation. Older records without a generation remain valid for startup and manual recovery. Never authorize an old guard to restore a new generation. |
+| Settings widget | Preferred controller at startup is a label and guidance change only. No preference or profile migration. |
+| WinUI build and publication | Build the native executable using the same journal and policy objects. Require it beside the platform DLL, copy to output and publish, check the published hash and require it in inventory. |
+| Other widgets, SDK, templates and headless consumers | No new widget permission or recovery API. Tests using simulated ownership avoid live driver changes. |
+
+Use an inherited [process handle](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-duplicatehandle) and an explicit [handle list](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute). The helper waits in Windows without polling and exits on cancellation. No service, user startup registration, parent PID lookup or job breakaway. An entire process-tree termination, power loss, inaccessible driver or conflicting policy can still require startup recovery.
+
+ControllerWatchdogTests launches actual processes with fake policy effects in an isolated directory. Tests force an owner exit holding the mutex, both restart orderings, same-device journal replacement, stale generation refusal, disarm, missing helper and conflicting policy. LocalControllerOwnerTests also exercises old and malformed journal records. Physical HidHide crash testing remains separate from the process fixtures.
+
+### Returning to Xbox after using DualSense
+
+The user reproduced Xbox → DualSense → Xbox without a prompt on the second switch. The old host logged waiting for the disconnected DualSense but no ready replacement. A separate process found the physical Xbox in three consecutive GameInput probes. The old logs do not establish which device won selection. Source review showed that rejecting a stale device after picking a winner could repeatedly starve the other controller.
+
+| Consumer | Decision and evidence |
+| --- | --- |
+| ControllerIsolationHostSession, GameInputSelectedControllerReader and DualSenseHidReader | Only replacement discovery excludes the current device key and same-device interfaces before ranking. Preserve original reconnect priority, virtual device exclusion, explicit confirmation, separate startup preference and post-confirmation identity verification. Report discovery status changes and reader preparation failures without logging input or device identifiers. |
+| Regular input, Controller Mapper, Settings, prompts, SDK, samples and templates | No new entry point, permission or widget behavior. The host owns discovery. |
+| Native fixtures | Both candidate orders with a stale interface, both opening shortcuts, retired tickets, the full two-switch sequence, exact policy restoration and a single retained virtual controller. |
+
+Live test on December 16, 2026 with the updated candidate confirmed both switches without restarting between them. The Xbox controller was connected before the DualSense disconnected. At 07:12:09.574 UTC the reader retired. The Xbox replacement was ready at 07:12:12.182, the prompt opened at 07:12:13.583 and physical GameInput resumed at 07:12:21.770. Guide subsequently closed the overlay. The VIIPER helper process was unchanged, a separate client saw one XInput slot and the new watchdog matched the active Xbox journal. No Sony nodes remained in the owned device set. A shortcut pressed before the replacement reader is ready may still need a second press.
+
+### Confirmation through controller readiness
+
+The original confirmation dismissed before the native owner finished its checks. The live Xbox return took another 2.3 seconds between owner confirmation and a working reader. ControllerIsolationHostSession now correlates progress to the accepted ticket and device key. A queued request, an old controller and a fresh reader waiting for release are distinct from a successful switch. Cancellation of an unaccepted ticket remains separate from hiding the accepted operation.
+
+OverlayPlatformClient exposes progress on the existing switch call. The WinUI host keeps one decision dialog open with an indeterminate progress bar and updates its message for held input or failure. Status polling lasts only while this dialog is visible. Other decision dialogs, SDK widgets, templates and examples do not submit controller switches and retain their existing behavior. Native tests check stale tickets and readiness in both directions. Isolated WinUI tests simulate delayed success, duplicate confirmation, release, failure, cancellation and expiry.

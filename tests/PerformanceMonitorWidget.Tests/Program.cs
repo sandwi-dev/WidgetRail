@@ -18,6 +18,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Manual application selection survives reopening before fresh readings", ReopenSelection),
     ("Manual application selection survives read failures and reconciles a closed target", FailedReadSelection),
     ("Hidden monitor stops polling and stale lifecycle results are cancelled", Lifecycle),
+    ("Live tile publishes CPU and GPU only during active sampling", RailPresentation),
     ("SDK rejects malformed and nonfinite metrics", Malformed),
     ("Broker scopes targets and gates FPS control behind interactive consent", BrokerAuthority),
     ("Graphs preserve gaps, reject malformed data and require native protocol support", GraphContract),
@@ -282,6 +283,22 @@ static async Task Lifecycle()
     await Hide(widget).WaitAsync(TimeSpan.FromSeconds(2));
     fake.ReadGate.TrySetResult();
 }
+static async Task RailPresentation()
+{
+    var fake = new Fake();
+    var widget = fake.Create();
+    await Activate(widget);
+    try
+    {
+        await Until(() => fake.Reports.Any(a => a.Icon?.WideWidth == 152));
+        var icon = fake.Reports.Last(a => a.Icon?.WideWidth == 152).Icon!;
+        Check(icon.IsValid() && icon.WideRoot?.Children.Count(n => n.Graph != null) == 2, "Missing history");
+        Check(icon.WideRoot!.Children.Any(n => n.Text?.StartsWith("CPU ") == true), "CPU absent");
+        Check(icon.WideRoot!.Children.Any(n => n.Text?.StartsWith("GPU ") == true), "GPU absent");
+    }
+    finally { await Hide(widget); }
+    Check(fake.Reports.Last().Icon == null, "Hidden widget left a stale sample");
+}
 static async Task Malformed()
 {
     var fake = new Fake();
@@ -425,7 +442,13 @@ file sealed class Fake
     public TaskCompletionSource? EnableGate, ReadGate, PermissionGate;
     public WidgetPerformanceSnapshot Sample = new(DateTimeOffset.UtcNow, 10, 0, 2L << 30, 8L << 30, 0, null,
         "not-enabled", "target-a", [new("target-a", "Game", "Game window"), new("target-b", "Editor", "Document")]);
+    public readonly System.Collections.Concurrent.ConcurrentQueue<WidgetActivity> Reports = new();
     public WidgetHostServices Client() => new WidgetTestHostServicesBuilder()
+        .WithHandler(WidgetActivityCapabilities.Report, (activity, _) =>
+        {
+            Reports.Enqueue(activity);
+            return ValueTask.FromResult(new WidgetActivityReceipt(true));
+        })
             .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(
                 new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id, (id == "system.performance.read.v1" ? ReadGranted : Granted) ? WidgetPermissionState.Granted : WidgetPermissionState.NotDecided)).ToArray())))
         .WithHandler(WidgetPermissionCapabilities.Request, async (query, token) =>

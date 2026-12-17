@@ -25,6 +25,19 @@ internal sealed partial class WidgetStatusBadges : Grid
             secondary.Translation = rendered?.Integrated == true
                 ? new(pose.DotX, pose.DotY, 0) : new(pose.BadgeX, pose.BadgeBottom, 0);
     }
+    // Keep transient badges inside the current slot. Measure the actual count
+    // (including scaled text) without feeding it back into the rail layout.
+    internal double TrailingInset()
+    {
+        static double MeasureBadge(Border badge)
+        {
+            if (badge.Visibility != Visibility.Visible) return 0;
+            badge.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            return badge.DesiredSize.Width + 4;
+        }
+        return Math.Max(MeasureBadge(primary), MeasureBadge(secondary));
+    }
+
     private readonly Border primary = Badge(VerticalAlignment.Top);
     private readonly Border secondary = Badge(VerticalAlignment.Bottom);
     internal WidgetStatusBadges()

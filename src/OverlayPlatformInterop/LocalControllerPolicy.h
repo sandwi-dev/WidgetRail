@@ -23,6 +23,7 @@ private:
 struct LocalPolicyRecord final {
     HidHideJournal policy;
     std::string encoded;
+    std::wstring generation; // Empty only on legacy records.
 };
 
 class LocalPolicyEffects {

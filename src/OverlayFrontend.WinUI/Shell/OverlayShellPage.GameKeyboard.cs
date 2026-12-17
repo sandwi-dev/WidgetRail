@@ -19,11 +19,7 @@ internal sealed partial class OverlayShellPage
     private WidgetTextEntryDialog? gameDraft;
     private readonly DialogControllerAdmission draftAdmission = new();
     private ShellUtilityEntry GameKeyboardEntry() => new(GameKeyboardId, "Game keyboard. " + keyboardDescription, keyboardDescription,
-        () => new ShellUtilityActionRow("Game keyboard", keyboardDescription, "\uE765", () =>
-        {
-            if (shownUtility == ShellUtility.Tasks && utilityPanel is { } panel)
-                _ = ActivateUtilityItemAsync(panel, ShellUtility.Tasks, GameKeyboardId, true);
-        }), DismissLabel: "Typing mode");
+        () => new ShellUtilityActionRow("Game keyboard", keyboardDescription, "\uE765"), DismissLabel: "Typing mode");
 
     private static string ModeName(string mode) => mode switch
     {

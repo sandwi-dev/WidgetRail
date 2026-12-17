@@ -91,7 +91,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Connect action acknowledges while OAuth remains pending", ConnectAcknowledgesWhilePending),
     ("OAuth survives Background and reconciles when visible", ConnectSurvivesBackground),
     ("Explicit connect requests implemented playback and library scopes", ExplicitConnect),
-    ("Ready UI exposes native controller transport and attribution", ReadyControllerUi),
+    ("Ready UI exposes native controller transport without a duplicate footer", ReadyControllerUi),
     ("Ready UI publishes responsive wide and compact navigation", ResponsiveNavigation),
     ("Desktop acrylic covers every Spotify state and both pins without clearing content panels", SpotifyResponsiveLayoutTests.DesktopAcrylicBoundaries),
     ("Ready UI publishes persistent player navigation metadata and WRSS contracts", SpotifyResponsiveLayoutTests.PersistentPlayerNavigationAndMetadataContract),
@@ -228,6 +228,16 @@ static async Task DisconnectedLayoutContract()
     var compiled = WrssThemeCompiler.Compile([parsed.Document]);
     Assert.True(compiled.IsValid, string.Join(Environment.NewLine, compiled.Diagnostics));
     var theme = compiled.Theme!;
+    foreach (var part in new[] { "rail-envelope-bass", "rail-envelope-lead", "rail-curve-bass", "rail-curve-lead" })
+    {
+        var curve = part.StartsWith("rail-curve-", StringComparison.Ordinal);
+        var style = theme.Resolve(new WrssElement(curve ? "line-graph" : "grid",
+            StyleClasses: new HashSet<string>([part, curve ? "rail-curve" : "rail-envelope"])));
+        if (curve) Assert.Equal("periodic", style.Get("graph-curve")?.Text);
+        var motion = style.Get("animation")?.Text?.Split(' ')[0];
+        Assert.True(motion != null && theme.Motions.ContainsKey(motion) && style.Get("animation-input") == null,
+            $"The Spotify {part} animation must run without an audio subscription.");
+    }
     var fullLogo = theme.Resolve(new WrssElement(
         "icon", StyleClasses: new HashSet<string>(["spotify-full-logo"])))!;
     Assert.Equal("117px", fullLogo.Get("width")?.Text);
@@ -270,6 +280,8 @@ static async Task VolumeControls()
         WidgetRail.Tests.RendererFixtureExporter.WriteCollectionFixture("Spotify-Volume", view);
         var slider = Find(view.Root, "spotify.volume");
         Assert.Equal(55D, slider.Value!.Value);
+        Assert.Equal("Playback volume", slider.AccessibilityLabel);
+        Assert.Equal("spotify.volume.row", Find(view.Root, "spotify.transport").Children.Last().Id);
         var row = Find(view.Root, "spotify.volume.row");
         var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss");
         var rowStyle = theme.Resolve(new WrssElement("row", StyleClasses: row.StyleClasses.ToHashSet()));
@@ -762,7 +774,7 @@ static async Task ReadyControllerUi()
     var snapshot = widget.Render().CreateSnapshot("spotify.ready", 8);
     Assert.Equal("spotify.playlists.scroll", snapshot.InitialFocusId);
     Assert.Equal("spotify.window", snapshot.ActiveInputScopeId);
-    Assert.Equal("Spotify", Find(snapshot.Root, "spotify.attribution").Text);
+    Assert.True(!ContainsId(snapshot.Root, "spotify.attribution"), "Redundant player footer");
     Assert.Equal(WidgetGlyph.Previous, Find(snapshot.Root, "spotify.previous").Glyph);
     Assert.Equal(WidgetGlyph.Next, Find(snapshot.Root, "spotify.next").Glyph);
     var scrubber = Find(snapshot.Root, "spotify.seek.slider");

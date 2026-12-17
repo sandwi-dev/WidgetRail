@@ -29,8 +29,8 @@ public sealed partial class WidgetBridgeServer
             var completion = BridgeJson.FromElement<BridgeFilePickerCompletion>(message.Payload);
             var accepted = valid && pending!.Id == completion.RequestId && (pending.IsButtonChoice
                 ? IsTrustedControllerMapper(configured!) && completion.Paths is { Count: 0 } && completion.WindowMatch is null &&
-                    FilePickerRequests.CompleteButton(completion.RequestId, completion.Button, completion.Output)
-                : completion.Button is null && completion.Output is null && (pending.IsWindowChoice
+                    FilePickerRequests.CompleteButton(completion.RequestId, completion.Button, completion.Output, completion.Desktop, completion.Disable)
+                : completion.Button is null && completion.Output is null && completion.Desktop is null && !completion.Disable && (pending.IsWindowChoice
                     ? completion.Paths is { Count: 0 } && FilePickerRequests.CompleteWindow(completion.RequestId, completion.WindowMatch)
                     : completion.WindowMatch == null && FilePickerRequests.Complete(completion.RequestId, completion.Paths)));
             await ReplyAsync(message.Type, message.RequestId, new BridgeFilePickerCurrent(accepted), token).ConfigureAwait(false);

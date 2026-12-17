@@ -98,6 +98,11 @@ $fixture = Join-Path $evidence 'guard.proj'
 "@ | Set-Content -LiteralPath $fixture
 $present = Join-Path $evidence 'present.dll'
 [IO.File]::WriteAllBytes($present, [byte[]]@(0))
+[IO.File]::WriteAllBytes((Join-Path $evidence 'WidgetRail.ControllerRecovery.exe'), [byte[]]@(0))
+$withoutGuard = Join-Path $evidence 'missing-guard'
+New-Item -ItemType Directory -Path $withoutGuard | Out-Null
+$unguarded = Join-Path $withoutGuard 'OverlayPlatformInterop.dll'
+[IO.File]::WriteAllBytes($unguarded, [byte[]]@(0))
 $absent = Join-Path $evidence 'absent.dll'
 $capture = Join-Path $evidence 'capture'
 New-Item -ItemType Directory -Path $capture | Out-Null
@@ -116,6 +121,7 @@ foreach ($partial in @($missingReplayWorker, $missingReplayHost)) {
 }
 $cases = @(
     @{ Name='missing-platform'; Target='Build'; Platform=$absent; Preview=$present; Error='Missing OverlayPlatformInterop.dll' },
+    @{ Name='missing-recovery-helper'; Target='Build'; Platform=$unguarded; Preview=$present; Error='Missing WidgetRail.ControllerRecovery.exe' },
     @{ Name='missing-preview'; Target='Build'; Platform=$present; Preview=$absent; Error='Missing WinUiWindowPreviewNative.dll' },
     @{ Name='missing-web-capture'; Target='Build'; Platform=$present; Preview=$present; Capture=$absent; Error='Missing native web capture inputs' },
     @{ Name='publish-missing-web-capture'; Target='Publish'; Platform=$present; Preview=$present; Capture=$absent; Error='Missing native web capture inputs' },

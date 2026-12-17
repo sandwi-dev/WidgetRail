@@ -251,6 +251,7 @@ internal sealed class BridgeClientPublication<TValue>(
 
 internal interface IBridgeWidgetClient : IAsyncDisposable
 {
+    WorkerIdleLease? IdleLease => null;
     event EventHandler<long>? Invalidated;
     event EventHandler<WidgetActionFailure>? ActionFailed;
     event EventHandler<WidgetFailure>? Failed;
@@ -301,6 +302,8 @@ internal interface IBridgeWidgetClient : IAsyncDisposable
         Task.FromResult<WidgetEncodedArtwork?>(null);
     async Task<WidgetArtworkSource?> ResolveArtworkSourceAsync(string artworkHandle, bool allowFileSource, CancellationToken token) =>
         await ResolveArtworkAsync(artworkHandle, token).ConfigureAwait(false);
+    Task<WidgetArtworkSource?> ResolveRunningArtworkAsync(string handle, bool allowFile, int start, CancellationToken token) =>
+        IsRunning && Starts == start ? ResolveArtworkSourceAsync(handle, allowFile, token) : Task.FromResult<WidgetArtworkSource?>(null);
     Task SendEmbeddedMediaPlaybackEventAsync(
         EmbeddedMediaPlaybackEvent playbackEvent,
         CancellationToken cancellationToken, int expectedStartOrdinal);
@@ -315,9 +318,10 @@ internal interface IBridgeWidgetClient : IAsyncDisposable
     Task UnloadAsync(CancellationToken cancellationToken);
 }
 
-internal sealed class WidgetProcessBridgeClient(WidgetProcessClient client)
+internal sealed class WidgetProcessBridgeClient(WidgetProcessClient client, WorkerIdleLease? idleLease = null)
     : IBridgeWidgetClient
 {
+    public WorkerIdleLease? IdleLease { get; } = idleLease;
     public event EventHandler<long>? Invalidated
     {
         add => client.Invalidated += value;
@@ -396,6 +400,8 @@ internal sealed class WidgetProcessBridgeClient(WidgetProcessClient client)
         client.ResolveArtworkAsync(artworkHandle, cancellationToken);
     public Task<WidgetArtworkSource?> ResolveArtworkSourceAsync(string artworkHandle, bool allowFileSource, CancellationToken token) =>
         client.ResolveArtworkSourceAsync(artworkHandle, allowFileSource, token);
+    public Task<WidgetArtworkSource?> ResolveRunningArtworkAsync(string handle, bool allowFile, int start, CancellationToken token) =>
+        client.ResolveArtworkSourceAsync(handle, allowFile, token, start);
     public Task SendEmbeddedMediaPlaybackEventAsync(
         EmbeddedMediaPlaybackEvent playbackEvent,
         CancellationToken cancellationToken, int expectedStartOrdinal) =>
@@ -1398,7 +1404,8 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
 
     internal BridgeClientPublication<(BridgeWidgetDescriptor Descriptor, BridgeWorkerRun WorkerRun)>? TryAdmitWidgetBackgroundPublication(
         string widgetId,
-        string expectedWorkerFingerprint, bool requireInteractive = false)
+        string expectedWorkerFingerprint, bool requireInteractive = false,
+        long? activitySequence = null, string? artworkHandle = null)
     {
         lock (_gate)
         {
@@ -1410,10 +1417,32 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                     StringComparison.Ordinal) &&
                 registration.Client.IsRunning && (!requireInteractive || registration.HostLifecycle == WidgetLifecycleState.Interactive) &&
                 registration.HostLifecycle is WidgetLifecycleState.Background or WidgetLifecycleState.Visible or WidgetLifecycleState.Interactive)
+            {
+                var start = registration.Client.Starts;
+                if (activitySequence is { } sequence)
+                {
+                    if (registration.RailArtwork.Sequence >= sequence) return null;
+                    registration.RailArtwork = (sequence, start, artworkHandle);
+                }
                 return AdmitPublicationLocked(
-                    registration, (registration.Configured.PublicDescriptor(), new BridgeWorkerRun(registration.Generation, registration.Client.Starts)));
+                    registration, (registration.Configured.PublicDescriptor(), new BridgeWorkerRun(registration.Generation, start)));
+            }
         }
         return null;
+    }
+
+    private ClientRegistration CurrentRailOwner(string widget, string handle, long sequence, out int start)
+    {
+        lock (_gate)
+        {
+            if (sequence <= 0 || !_clients.TryGetValue(widget, out var owner) || !IsCurrentLocked(owner) ||
+                owner.IsRetiring || !owner.Client.IsRunning || owner.RailArtwork.Sequence != sequence ||
+                owner.RailArtwork.Handle != handle || owner.RailArtwork.Start != owner.Client.Starts ||
+                owner.HostLifecycle is not (WidgetLifecycleState.Background or WidgetLifecycleState.Visible or WidgetLifecycleState.Interactive))
+                throw new BridgeStaleArtworkAuthorityException("Rail artwork retired.");
+            start = owner.RailArtwork.Start;
+            return owner;
+        }
     }
 
     internal async Task<BridgeClientPublication<BridgeResolvedArtwork>> ResolveArtworkAsync(
@@ -1424,12 +1453,13 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
         CancellationToken sessionCancellation,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task>? acknowledge = null,
-        BridgePinnedArtworkRequest? pinned = null, bool allowFileSource = false)
+        BridgePinnedArtworkRequest? pinned = null, bool allowFileSource = false, long? railSequence = null)
     {
         if (!BridgeRequestKey.IsBoundedIdentifier(artworkHandle))
             throw new BridgeProtocolException("Artwork handle is invalid.");
-        var registration = await GetOrCreateAsync(widgetId, cancellationToken)
-            .ConfigureAwait(false);
+        var registration = railSequence is { } sequence
+            ? CurrentRailOwner(widgetId, artworkHandle, sequence, out _)
+            : await GetOrCreateAsync(widgetId, cancellationToken).ConfigureAwait(false);
         await registration.OperationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -1438,13 +1468,20 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                 registration.Configured,
                 expectedRuntimeGeneration,
                 expectedPresentationGeneration);
-            if (!registration.HasCurrentSnapshotWorker ||
+            int start = 0;
+            if (railSequence is { } rail)
+            {
+                if (pinned != null || expectedRuntimeGeneration == null ||
+                    CurrentRailOwner(widgetId, artworkHandle, rail, out start) != registration)
+                    throw new BridgeStaleArtworkAuthorityException("Rail artwork owner changed.");
+            }
+            else if (!registration.HasCurrentSnapshotWorker ||
                 registration.CachedSnapshot is not { } snapshot ||
                 !ContainsArtwork(snapshot, artworkHandle))
                 throw new BridgeStaleArtworkAuthorityException(
                     "Artwork authority is stale or unavailable.");
             if (pinned is not null) DemandPinnedArtwork(registration, pinned);
-            registration.CancelIdleUnload();
+            if (railSequence is null) registration.CancelIdleUnload();
             // Retained pages survive idle unload, but their worker-local handles
             // cannot resolve until the new worker publishes its own snapshot.
             // Acknowledge under the operation gate so unload or presentation
@@ -1453,7 +1490,9 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                 await acknowledge(cancellationToken).ConfigureAwait(false);
             var artwork = await ExecuteClientOperationAsync(
                     registration,
-                    (client, token) => client.ResolveArtworkSourceAsync(artworkHandle, allowFileSource, token),
+                    (client, token) => railSequence is not null
+                        ? client.ResolveRunningArtworkAsync(artworkHandle, allowFileSource, start, token)
+                        : client.ResolveArtworkSourceAsync(artworkHandle, allowFileSource, token),
                     cancellationToken)
                 .ConfigureAwait(false);
             DemandCurrent(registration);
@@ -1461,12 +1500,17 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                 registration.Configured,
                 expectedRuntimeGeneration,
                 expectedPresentationGeneration);
-            if (registration.CachedSnapshot is not { } current ||
+            if (railSequence is { } completed)
+            {
+                if (CurrentRailOwner(widgetId, artworkHandle, completed, out _) != registration)
+                    throw new BridgeStaleArtworkAuthorityException("Rail artwork owner changed.");
+            }
+            else if (registration.CachedSnapshot is not { } current ||
                 !ContainsArtwork(current, artworkHandle))
                 throw new BridgeProtocolException(
                     "Artwork authority retired during resolution.");
             if (pinned is not null) DemandPinnedArtwork(registration, pinned);
-            ScheduleIdleUnload(registration, sessionCancellation);
+            if (railSequence is null) ScheduleIdleUnload(registration, sessionCancellation);
             return AdmitPublication(
                 registration,
                 new BridgeResolvedArtwork(
@@ -2215,9 +2259,11 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
         try
         {
             if (shortcutOnly) await registration.Client.TrayWorkDrained.WaitAsync(cancellationToken).ConfigureAwait(false);
-            await _delay(delay, cancellationToken).ConfigureAwait(false);
+            var remaining = delay;
             while (true)
             {
+                if (remaining > TimeSpan.Zero) await _delay(remaining, cancellationToken).ConfigureAwait(false);
+                remaining = TimeSpan.Zero;
                 await registration.Client.TrayWorkDrained.WaitAsync(cancellationToken).ConfigureAwait(false);
                 await registration.OperationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
@@ -2230,6 +2276,11 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                         return;
                     // A subsequent press can acquire another work lease between the wait and the gate.
                     if (!registration.Client.TrayWorkDrained.IsCompleted) continue;
+                    if (!shortcutOnly && registration.Client.IdleLease is { } lease)
+                    {
+                        remaining = lease.BeginUnloadOrDelay(delay);
+                        if (remaining > TimeSpan.Zero) continue;
+                    }
                     using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     shutdown.CancelAfter(RetireDeadline);
                     await registration.Client.UnloadAsync(shutdown.Token).ConfigureAwait(false);
@@ -2861,6 +2912,7 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
             _cachedSnapshotWorkerStart = workerStart;
         }
 
+        internal (long Sequence, int Start, string? Handle) RailArtwork { get; set; }
         internal bool HasCurrentSnapshotWorker => Client.IsRunning &&
             _cachedSnapshotWorkerStart > 0 && Client.Starts == _cachedSnapshotWorkerStart;
 

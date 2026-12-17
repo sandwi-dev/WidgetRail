@@ -91,6 +91,9 @@ clear activity; late publications or exit events from older runs cannot revive o
 clear the replacement's state. Nothing is persisted as ongoing activity across
 application restart.
 
+Publishing activity does not change worker lifetime. For an ongoing task
+in an unload-after-idle widget, see [temporary background work](widget-residency.md#temporary-background-work).
+
 ## Live rail icons
 
 A running widget can publish one passive visual. Use existing SDK elements
@@ -108,6 +111,33 @@ await HostServices.Rail.SetIconAsync(icon, "Download progress", token);
 await HostServices.Rail.ClearIconAsync(cleanupToken);
 ```
 
+To offer both widths, submit one report with two passive fragments.
+The host chooses a presentation and uses the same artwork, authority,
+clock and styles for both. For example, reuse the compact meter above.
+
+```csharp
+var wide = UI.Grid("transfer", [GridTrack.Star(), GridTrack.Pixel(5)], [GridTrack.Star()],
+    UI.Text("Downloading · 42%", "transfer.label"),
+    UI.Progress(42, 100, "transfer.bar", "Completed").InGrid(1));
+await HostServices.Rail.SetAdaptiveIconAsync(icon, wide, "Download progress",
+    preferredWidth: 160, cancellationToken: token);
+```
+
+Use distinct IDs across the two fragments. The preferred width includes
+insets and any cover and must be 128–200 logical pixels. For text layouts
+it caps the measured width. The dock uses at least 128 logical pixels and
+includes the native grid tracks, font metrics, padding and cover. Use WRSS
+`min-width` or `width` on the wide root to reserve space for a custom layout.
+Those styles apply to the content inside the tile. History graphs and layouts
+without text retain their preferred width. A periodic curve fits the space
+requested by adjacent text. Progress alone does not resize a tile.
+If the compact fragment declares an Image, the host places it beside the wide fragment.
+Do not repeat the image. Use flexible columns and one-line text. The
+user can select either width. Wide gives an active report preference over
+fitting the full row. A compact-only report can use its accessible name as
+the detail. Clear the report when activity ends so the slot can shrink.
+The host can hold geometry during navigation without retaining stale data.
+
 For playback, express progress and maximum in seconds and opt in with
 `advanceProgressInSeconds: true`. The host advances visible progress locally
 until it reaches the maximum. Publish again on seeks and track changes.
@@ -115,14 +145,41 @@ Pause by publishing the current position without this option, or clear the
 visual. Use a stable accessible name. Host status and focus stay on the
 widget button.
 
-Limit the tree to 10 nodes, four levels, 32 KiB, 48 graph points in total,
-24 characters per text node and 96 characters for the accessible name.
+Each layout allows 10 nodes. Together they allow 14 nodes, 32 KiB and 48 graph points.
+Each can be four levels deep. Text nodes allow 24 characters in the compact
+fragment and 96 in the wide fragment. The accessible name and optional
+`toolTip` each allow 512 characters within the same 32 KiB budget. Supply
+single-line values without the app name. For example, pass
+`accessibleName: "Night Drive by After Hours", toolTip: "Night Drive — After Hours"`
+to the adaptive overload. The host adds the widget name and playback state
+for screen readers. Compact and clipped tiles show the app name and visual
+detail on hover. Wide tiles with fully visible text show only the app name.
+Omitting `toolTip` reuses the accessible name as the visual detail.
+
 Use Grid, Stack, Row, Spacer, Text, Progress, LineGraph, Icon, ControllerGlyph
-or one HTTPS Image. The image identifies a decoded asset held by the same
-widget presentation and worker. The dock does no fetching. Avoid publishing
-private or short-lived URLs. No actions, input, files, virtualized lists,
-browser or media surfaces are allowed. Use only data already needed for
-the widget. Send changes through the existing activity channel, which
+or one Image. Keep the normal glyph fallback for package SVG icons.
+A live icon can refer to its own declared package icons only.
+
+* Use `UI.PublicImage` for public covers. The dock first looks for pixels
+  decoded for the same widget instance and worker. For full-trust widgets,
+  an eligible HTTPS image can also load independently of the main view.
+  This includes ordinary `UI.Image` URLs. The dock uses anonymous public
+  HTTPS, the default port, same-origin redirects and the framework's public
+  media limits. Other widgets can reuse matching pixels without a new fetch.
+  Avoid private or short-lived URLs.
+* Use `UI.InlinePngImage` for bounded canonical PNG data.
+* Use `UI.Artwork` for an opaque local or package artwork handle. The
+  activity declares the handle for the current worker even if the main page
+  doesn't display it. The host calls the existing artwork resolver only
+  while that worker is running. File and encoded byte results retain the
+  ordinary package, trust and revision checks. Use a new handle for changed
+  content. Never send a raw file path in the icon.
+
+Only visible tiles request artwork. A tile retains one current thumbnail
+and can briefly keep the previous cover while a replacement loads. The
+outgoing rail remains painted through the exit animation. Hidden tiles
+stop their timers and release thumbnail demand. No actions, input,
+virtualized lists, browser or media surfaces are allowed. Activity delivery
 coalesces pending reports and spaces deliveries at least 100 ms apart.
 
 The optional icon field is separate from local audio, remote playback

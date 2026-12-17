@@ -632,7 +632,17 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             case ViewNodeKind.CapturedMedia: element = new Media.MediaPlayerView(); break;
             case ViewNodeKind.WebBrowser: element = new Browser.BrowserSlot(); break;
             case ViewNodeKind.WindowPreview: element = new Previews.WidgetWindowPreview(); break;
-            case ViewNodeKind.Text: element = new TextBlock { TextWrapping = TextWrapping.Wrap }; break;
+            case ViewNodeKind.Text:
+                var label = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                if (IsDockFragment)
+                {
+                    // Give unstyled live tiles the same overflow signal as styled tiles.
+                    // The text style adapter can still override this default.
+                    label.TextTrimming = TextTrimming.CharacterEllipsis;
+                    label.IsTextTrimmedChanged += (_, _) => DockTextChanged?.Invoke();
+                }
+                element = label;
+                break;
             case ViewNodeKind.Progress: element = new ProgressBar(); break;
             case ViewNodeKind.LineGraph: element = new WidgetLineGraph(IsDockFragment); break;
             case ViewNodeKind.LoadingIndicator: element = new ProgressRing { IsActive = true }; break;
@@ -750,7 +760,6 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             ((StackPanel)binding.Children!).Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical;
         }
         if (element is Slider slider) UpdateSlider(slider, node);
-        if (element is WidgetLineGraph graph) graph.Apply(node.Graph!);
         if (element is ProgressBar progress)
         {
             progress.Minimum = node.Minimum ?? 0;

@@ -15,4 +15,6 @@
 
 .rail-sample { background: var(--surface-raised); corner-radius: 8px; gap: 0; }
 .rail-reading { color: var(--text); font-weight: 600; font-size: 13px; max-lines: 1; }
+.rail-wide { gap: 0; }
+.rail-cpu { color: var(--text-muted); }
 .rail-plot { color: var(--accent); min-height: 0; }

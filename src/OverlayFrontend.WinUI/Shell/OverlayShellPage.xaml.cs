@@ -172,6 +172,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
             InitializeMediaOwner();
             owner.Session.PresentationChanged += Changed;
             owner.Session.CatalogChanged += CatalogChanged;
+            owner.Session.ControllerMappingChanged += ControllerMappingChanged;
             owner.Session.AppearanceChanged += AppearanceChanged;
             owner.Session.HostEffectReceived += HostEffectReceived;
             applicationControlPump = PumpApplicationControlAsync();
@@ -527,11 +528,12 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
 
     internal void SetVisible(bool value, bool retainExitPresentation = false)
     {
-        if (!value) gameDraft?.Hide();
+        if (!value) { dockReveal = null; StopDockMotion(); gameDraft?.Hide(); }
         if (retired || visible == value) return;
         // An entrance can reverse the exit before the HWND is physically hidden.
         if (value) DismissRadialWhileHidden();
         retainingExitPresentation = !value && retainExitPresentation;
+        if (!value) foreach (var tile in statusTiles) tile.SuspendCover();
         ProductionRoot.IsHitTestVisible = value;
         if (!value)
         {
@@ -609,6 +611,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         DismissRadialWhileHidden();
         if (!retainingExitPresentation) return;
         retainingExitPresentation = false;
+        QueueWidgetStatusRefresh();
         RefreshPinPointerAdmission();
         CloseUtilityPanel(cancelSwitch: false);
         if (retired || visible) return;
@@ -1048,6 +1051,9 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         favoriteFlyout?.Hide();
         desktopFavoriteFeedback?.Dispose();
         if (owner is not null) owner.Session.ActivityReceived -= ReceiveWidgetActivity;
+        if (owner is not null) owner.Session.ControllerMappingChanged -= ControllerMappingChanged;
+        foreach (var tile in statusTiles) tile.SuspendCover();
+        ClearDockMeasures();
         reportedActivities.Clear(); nativeAudioSources.Clear(); statusTiles.Clear();
         if (owner is not null) owner.Session.AppUpdateChanged -= ReceiveAppUpdate;
         notificationCenter?.Dispose();

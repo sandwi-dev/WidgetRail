@@ -21,6 +21,8 @@ public sealed partial class OverlayPlatformNative : IOverlayPlatformNative
     public uint RequiresLegacyGuidePolling(nint handle) => NativeRequiresLegacyGuidePolling(handle);
     public uint ControllerPrerequisites() => NativeControllerPrerequisites();
     public uint ControllerControlState(nint handle) => NativeControllerControlState(handle);
+    public uint ControllerSwitch(nint handle, uint ticket, ControllerSwitchOperation operation) =>
+        NativeControllerSwitch(handle, ticket, operation);
     public PlatformStatus SetExclusiveControlOutput(nint handle, PlatformControllerOutput output, ReadOnlySpan<byte> preferred) =>
         NativeSetExclusiveControlOutput(handle, output, preferred, (uint)preferred.Length);
     public PlatformStatus SetGameplayMap(nint handle, ReadOnlySpan<ushort> outputs) =>
@@ -75,6 +77,11 @@ public sealed partial class OverlayPlatformNative : IOverlayPlatformNative
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static partial PlatformStatus NativeSetExclusiveControlOutput(nint handle, PlatformControllerOutput output,
         ReadOnlySpan<byte> preferred, uint length);
+
+    [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformControllerSwitch")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static partial uint NativeControllerSwitch(nint handle, uint ticket, ControllerSwitchOperation operation);
 
     [LibraryImport("OverlayPlatformInterop.dll", EntryPoint = "WidgetRailOverlayPlatformSelectedControllerKey")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]

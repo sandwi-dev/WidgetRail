@@ -118,6 +118,15 @@ static void Poses()
 static void NamedMotion()
 {
     const string source = "@motion lift { duration: 320ms; easing: ease-out; 0% { offset-y: 14px; opacity: 0; } 40% { rotation: -3deg; scale: 1.05; } 100% { travel: 1; } }";
+    var loop = Compile("@motion beat { duration: 800ms; 0% { scale-y: .2; } 100% { scale-x: 1.2; } } .bar { animation: beat infinite; transform-origin: bottom; animation-delay: 80ms; animation-input: playback 1; }");
+    Assert.True(loop.IsValid, "Element animation failed to compile");
+    foreach (var curve in new[] { "linear", "smooth", "periodic" })
+        Assert.True(Compile(".plot { graph-curve: " + curve + "; graph-glow-opacity: .3; }").IsValid,
+            "Graph style rejected " + curve);
+    Assert.True(!Compile(".plot { graph-curve: bounce; }").IsValid, "Invalid curve accepted");
+    Assert.Equal(.2d, loop.Theme!.Motions["beat"].Frames[0].Incoming.ScaleY!.Value);
+    foreach (var invalid in new[] { "animation: beat forever", "animation-input: playback 4", "animation: a b c", "animation-delay: stop" })
+        Assert.True(!Compile(".bad { " + invalid + "; }").IsValid, "Invalid animation accepted " + invalid);
     var authored = Compile(source).Theme!.Motions["lift"];
     Assert.Equal(3, authored.Frames.Count);
     Assert.Equal(-3d, authored.Frames[1].Incoming.Rotation);

@@ -54,5 +54,5 @@ internal sealed partial class OverlayShellPage
         RefreshRadialChooser();
     }
 
-    internal void DisposeShellChrome() { DockSurface.Retire(); returnPointerMonitor?.Dispose();returnPointerMonitor=null;RetirePinnedAdjustmentToolbar(false);WaitForGuideLayout(null); chromeStyles?.Dispose(); chromeStyles = null; trayGuide.Dispose(); radialView?.Dispose(); }
+    internal void DisposeShellChrome() { StopDockMotion(); DockSurface.Retire(); returnPointerMonitor?.Dispose();returnPointerMonitor=null;RetirePinnedAdjustmentToolbar(false);WaitForGuideLayout(null); chromeStyles?.Dispose(); chromeStyles = null; trayGuide.Dispose(); radialView?.Dispose(); }
 }

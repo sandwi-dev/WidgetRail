@@ -14,7 +14,9 @@ public sealed partial class WidgetPresentationSession
             BridgeMessageTypes.ControllerMapping, token).ConfigureAwait(false);
         var selection = BridgeJson.FromElement<BridgeMappingSelection>(reply.Payload);
         if (selection.Ticket is not null && selection.Ticket != target.Ticket ||
-            selection.ProfileId.HasValue && !selection.Ticket.HasValue)
+            selection.ProfileId.HasValue && !selection.Ticket.HasValue ||
+            selection.DesktopSession.HasValue && (selection.DesktopSession == Guid.Empty ||
+                selection.Ticket.HasValue || selection.ProfileId.HasValue || selection.Revision == Guid.Empty))
             throw new BridgeProtocolException("Invalid controller profile selection.");
         return selection;
     }

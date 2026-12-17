@@ -72,6 +72,56 @@ internal static class ControllerProfileScenarios
             bridge.Observe(new(null,null,null,null,true));
             await Denied(manual with { Revision=removed.Revision },"controller_target_changed");
             if (!(await Issue(new("read"))).DetectionFailed) throw new Exception("Lost foreground uncertainty.");
+            var globalGame = new ControllerMappingCommand("apply", removed.Revision, id, DesktopSession:true);
+            if ((await Issue(globalGame)).DesktopSession != id || bridge.Observe(other).DesktopSession != id)
+                throw new Exception("Explicit controller profile did not span apps");
+            if ((await Issue(globalGame with { ProfileId = Guid.Empty })).SelectedProfile != null)
+                throw new Exception("Global controller selection did not clear");
+            bridge.Observe(new(null,null,null,null,true));
+            var desktop = ControllerLayout.Desktop;
+            var desktopDoc = await Issue(new("save", removed.Revision, Name:"Desktop", Bindings:desktop.Bindings,
+                Automatic:false, Controls:desktop.Controls));
+            var desk = desktopDoc.Profiles.Single(p => p.Name == "Desktop");
+            if (desktopDoc.SelectedProfile != null || desk.Automatic) throw new Exception("Desktop activated without selection");
+            var command = new ControllerMappingCommand("apply",desktopDoc.Revision,desk.Id,DesktopSession:true);
+            await Issue(command);
+            if (bridge.Observe(other).DesktopSession != desk.Id || (await Issue(new("read"))).SelectedProfile != desk.Id)
+                throw new Exception("Explicit desktop session lost on app change");
+            if ((await restored.ExecuteAsync(new("read"),default)).DesktopSession != null)
+                throw new Exception("Desktop session persisted across restart");
+            if ((await Issue(command with { ProfileId = Guid.Empty })).SelectedProfile != null)
+                throw new Exception("Desktop session did not end");
+            var linked = await Issue(new("save", desktopDoc.Revision, desk.Id,"Desktop",desktop.Bindings,false,other.Ticket,Controls:desktop.Controls));
+            if (linked.SelectedProfile != null) throw new Exception("Linked manual desktop auto-started.");
+            var globalLinked = await Issue(command with { Revision=linked.Revision });
+            if (globalLinked.DesktopSession != desk.Id || globalLinked.ManualForTarget ||
+                bridge.Observe(app).DesktopSession != desk.Id || bridge.Observe(other).DesktopSession != desk.Id)
+                throw new Exception("Explicit global override lost the linked profile");
+            var local = new ControllerMappingCommand("apply", linked.Revision, desk.Id, TargetTicket: other.Ticket);
+            var localOnly = await Issue(local);
+            if (localOnly.SelectedProfile != desk.Id || !localOnly.ManualForTarget || localOnly.DesktopSession.HasValue)
+                throw new Exception("Target session did not replace the global override.");
+            bridge.Observe(app);
+            if ((await Issue(new("read"))).SelectedProfile != null) throw new Exception("Manual desktop followed app switch.");
+            await Denied(local, "controller_target_changed");
+            var different = await Issue(local with { TargetTicket = app.Ticket });
+            if (!different.ManualForTarget || different.SelectedProfile != desk.Id ||
+                different.Profiles.Single(p => p.Id == desk.Id).MatchesTarget)
+                throw new Exception("Manual target choice changed the saved link");
+            var unchanged = (await store.LoadAsync()).Items.Single(p => p.Id == desk.Id);
+            if (unchanged.Automatic || unchanged.Application?.Key != other.Key)
+                throw new Exception("Manual choice altered the automatic rule");
+            bridge.Observe(other);
+            await Issue(new("save", linked.Revision, desk.Id,"Desktop",desktop.Bindings,true,other.Ticket,Controls:desktop.Controls));
+            var automatic = await Issue(new("read"));
+            if (automatic.SelectedProfile != desk.Id || automatic.ManualForTarget) throw new Exception("Automatic desktop profile missing");
+            var original = await Issue(new("apply", automatic.Revision, Guid.Empty, TargetTicket:other.Ticket));
+            if (!original.ManualForTarget || original.SelectedProfile != Guid.Empty) throw new Exception("Default override lost");
+            var resumed = await Issue(new("apply", automatic.Revision, DesktopSession:true));
+            if (resumed.ManualForTarget || resumed.SelectedProfile != desk.Id || resumed.DesktopSession.HasValue)
+                throw new Exception("Automatic selection did not resume immediately");
+            bridge.Observe(app);
+            if ((await Issue(new("read"))).SelectedProfile != null) throw new Exception("Desktop followed unlinked foreground");
         }
         finally { root.Delete(true); }
     }

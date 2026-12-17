@@ -43,7 +43,29 @@ internal sealed partial class ShellUtilityPanel : UserControl, IDisposable
     private bool busy, subscribed, disposed;
     internal bool Busy { get => busy; set { busy = value; RefreshRowHints(); } }
     internal bool FocusedActionable => FocusedId is { } id && rows.TryGetValue(id, out var row) && row.Entry.Actionable;
-    internal string? FocusedDismissLabel => FocusedId is { } id && rows.TryGetValue(id, out var row) ? row.Entry.DismissLabel : null;
+    internal string? FocusedDismissLabel => !Busy && FocusedId is { } id && rows.TryGetValue(id, out var row) &&
+        row.Row.Content is ShellUtilityRowContent { Closing: false } ? row.Entry.DismissLabel : null;
+
+    internal ShellUtilityRowContent? BeginWindowClose(string id)
+    {
+        if (!rows.TryGetValue(id, out var target) ||
+            target.Row.Content is not ShellUtilityRowContent { Body: ShellTaskWindowRow, Closing: false } content) return null;
+        content.SetClosing(true);
+        AutomationProperties.SetItemStatus(target.Row, "Closing");
+        RefreshRowHints();
+        return content;
+    }
+
+    internal bool IsCurrentTaskRow(string id, ShellUtilityRowContent content) =>
+        !disposed && rows.TryGetValue(id, out var target) && ReferenceEquals(target.Row.Content, content);
+
+    internal void EndWindowClose(string id, ShellUtilityRowContent content)
+    {
+        content.SetClosing(false);
+        if (disposed || !rows.TryGetValue(id, out var target) || !ReferenceEquals(target.Row.Content, content)) return;
+        AutomationProperties.SetItemStatus(target.Row, "");
+        RefreshRowHints();
+    }
 
     internal ShellUtilityPanel()
     {
@@ -288,8 +310,9 @@ internal sealed partial class ShellUtilityPanel : UserControl, IDisposable
         var focused = Busy ? null : FocusedId;
         foreach (var (entry, row) in rows.Values)
         {
-            var shown = entry.Id == focused && entry.DismissLabel is not null;
-            ((ShellUtilityRowContent)row.Content).SetFocused(shown);
+            var content = (ShellUtilityRowContent)row.Content;
+            var shown = !content.Closing && entry.Id == focused && entry.DismissLabel is not null;
+            content.SetFocused(shown);
             AutomationProperties.SetHelpText(row, shown ? $"{WidgetGlyphs.AccessibleName(WidgetRail.WidgetProtocol.ControllerPrompt.X, WidgetControllerPrompts.PlayStation)}: {entry.DismissLabel}" : "");
         }
     }

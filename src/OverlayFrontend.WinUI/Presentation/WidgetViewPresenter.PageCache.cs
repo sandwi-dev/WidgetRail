@@ -107,6 +107,7 @@ internal sealed partial class WidgetViewPresenter
             foreach (var binding in page.Bindings.Values)
             {
                 // Retain paint, not an unsent input intent from the hidden view.
+                RetireElementAnimation(binding);
                 RetireSlider(binding);
                 if (binding.Children is WidgetActionPanel face) face.EndLighting();
                 if (binding.Element is WidgetPresentationSurface background) background.ArtworkMotion.SetSuspended(true);

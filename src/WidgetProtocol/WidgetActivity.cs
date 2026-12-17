@@ -6,4 +6,7 @@ public sealed record WidgetActivity(bool LocalAudio = false, bool RemotePlayback
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RailIcon? Icon { get; init; }
 }
+/// <summary>A worker-local, ordered renewal or release. The host owns the deadline.</summary>
+public sealed record WidgetBackgroundWork(long Revision, bool Active);
+
 public sealed record WidgetActivityReceipt(bool Accepted, bool Superseded = false);

@@ -138,7 +138,8 @@ internal static class ControllerSettingsScenarios
             await widget.OnActionAsync(new("open.controller-help", "controllers.help"));
             await widget.OnActionAsync(new("controllers.preferred.remember", "controllers.preferred"));
             var remembered = (await new PlatformSettingsStore(paths).LoadAsync()).Controllers;
-            if (remembered.PreferredController != service.Status.SelectedController || remembered.Revision != 42 ||
+            if (!JsonSerializer.Serialize(widget.Render().CreateSnapshot("settings", 1)).Contains("Preferred controller at startup") ||
+                remembered.PreferredController != service.Status.SelectedController || remembered.Revision != 42 ||
                 JsonSerializer.Serialize(widget.Render().CreateSnapshot("settings", 1)).Contains(service.Status.SelectedController!))
                 throw new Exception("Preferred controller must persist privately without changing live ownership.");
             await widget.OnActionAsync(new("controllers.preferred.clear", "controllers.preferred"));
@@ -153,12 +154,16 @@ internal static class ControllerSettingsScenarios
             var snapshot = widget.Render().CreateSnapshot("settings", 1);
             var json = JsonSerializer.Serialize(snapshot);
             var errors = ViewSnapshotValidator.Validate(snapshot);
-            if (errors.Count != 0 || !json.Contains("DualSense") || !json.Contains("Next start") || !json.Contains("ViGEmBus"))
+            if (errors.Count != 0 || !json.Contains("DualSense (advanced)") || !json.Contains("Next start") || !json.Contains("ViGEmBus") ||
+                !json.Contains("Windows menus and UAC prompts") || !json.Contains("Xbox 360 (recommended)"))
                 throw new Exception("Active and deferred output must both be shown. " + string.Join(", ", errors));
             await widget.OnActionAsync(new("controllers.emulation.xbox", "controllers.emulation"));
             await widget.OnActionAsync(new("controllers.backend.vigem", "controllers.backend"));
             if ((await store.LoadAsync()).Controllers.Backend != ControllerBackend.ViGEmBus)
                 throw new Exception("Could not return to the original output.");
+            var xbox = JsonSerializer.Serialize(widget.Render().CreateSnapshot("settings", 2));
+            if (xbox.Contains("may not respond") || !xbox.Contains("even with a DualSense controller"))
+                throw new Exception("Xbox output should recommend Windows compatibility without a DualSense warning.");
             var shortcut = snapshot.QuickActions.Single(a => a.OnDashboard);
             if (shortcut.Button != ControllerButton.X || shortcut.ActionId != "controllers.dashboard.off")
                 throw new Exception("Missing controller emergency off shortcut.");
@@ -237,6 +242,7 @@ internal static class ControllerSettingsScenarios
             await widget.OnActionAsync(new WidgetActionEvent("refresh", "controllers.refresh"));
             var waiting = widget.Render().CreateSnapshot("settings", 2);
             if (!JsonSerializer.Serialize(waiting).Contains("Reconnect the same controller") ||
+                !JsonSerializer.Serialize(waiting).Contains("on another controller to switch") ||
                 ViewSnapshotValidator.Validate(waiting).Count != 0)
                 throw new Exception("Waiting status must explain how to reconnect the selected controller.");
             service.Status = ControllerControlStatus.Unavailable;

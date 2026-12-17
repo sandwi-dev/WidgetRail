@@ -2,9 +2,9 @@
 
 WidgetRail over **Hollow Knight: Silksong**, with examples of full widgets, rich previews and pinned content. Select an image to see it at full resolution.
 
-Captured on 21 October 2026 from a local development candidate. Downloaded releases, themes and service pages may look different. [Capture details and credits](../images/widgets/README.md).
+The game overlays were captured on 21 October 2026. The Controller Mapper examples were captured separately on 16 December 2026. Downloaded releases, themes and service pages may look different. [Capture details and credits](../images/widgets/README.md).
 
-[Quick controls](#audio-mixer) · [Browser](#browser) · [Music](#spotify) · [Path of Building](#poe1-path-of-building) · [Pinned video](#youtube-video)
+[Quick controls](#audio-mixer) · [Browser](#browser) · [Controller Mapper](#controller-mapper) · [Music](#spotify) · [Path of Building](#poe1-path-of-building) · [Pinned video](#youtube-video)
 
 
 ## Audio Mixer
@@ -26,6 +26,14 @@ A public Wikipedia article in the browser and a game guide pinned alongside Silk
 Screenshots and a short clip captured from Silksong.
 
 ![Capture Library in WidgetRail](../images/widgets/capture-library.png)
+
+## Controller Mapper
+
+The Desktop preset linked to a sample Browser app. The buttons handle clicks and shortcuts. The sticks move the pointer and scroll.
+
+![Controller Mapper with A assigned to left click](../images/widgets/controller-mapper.png)
+
+![Controller Mapper with the right stick assigned to scrolling](../images/widgets/controller-mapper-sticks.png)
 
 ## Display Controls
 

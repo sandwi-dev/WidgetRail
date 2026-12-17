@@ -10,6 +10,81 @@ namespace WidgetRail.Tests.PlayniteLibrary;
 public sealed partial class PlayniteLibraryTests
 {
     [TestMethod, Timeout(30000)]
+    [DataRow("exit")]
+    [DataRow("disconnect")]
+    [DataRow("replacement")]
+    [DataRow("return")]
+    [DataRow("declined")]
+    public async Task LiveTileFollowsOnlyAnExistingSessionInBackground(string ending)
+    {
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<WidgetBackgroundWork>();
+        var icons = new System.Collections.Concurrent.ConcurrentQueue<WidgetActivity>();
+        var host = new FakeHost(2) { ConfigureServices = builder => builder
+            .WithHandler(WidgetActivityCapabilities.BackgroundWork, (work, _) =>
+            {
+                requests.Enqueue(work);
+                return ValueTask.FromResult(new WidgetActivityReceipt(ending != "declined"));
+            })
+            .WithHandler(WidgetActivityCapabilities.Report, (activity, _) =>
+            {
+                icons.Enqueue(activity);
+                return ValueTask.FromResult(new WidgetActivityReceipt(true));
+            }) };
+        var widget = Create(host, out var app);
+        var feed = Channel.CreateUnbounded<PlayniteEventBatch?>();
+        var reads = 0;
+        var concurrent = 0;
+        var overlap = false;
+        app.EventsHandler = async (_, token) =>
+        {
+            if (Interlocked.Increment(ref concurrent) > 1) overlap = true;
+            Interlocked.Increment(ref reads);
+            try { return await feed.Reader.ReadAsync(token); }
+            finally { Interlocked.Decrement(ref concurrent); }
+        };
+        var details = 0;
+        app.DetailsHandler = (_, _) => { Interlocked.Increment(ref details); return ValueTask.FromResult<PlayniteGameDetails?>(null); };
+        var game = Item(0);
+        var batch = new PlayniteEventBatch("profile", "instance", true, 7, [], [game.SavedId]);
+        await Interactive(widget);
+        await Ready(widget, host);
+        await feed.Writer.WriteAsync(batch);
+        await WaitFor(() => icons.LastOrDefault()?.Icon != null && reads >= 2, "foreground tile");
+        var published = icons.Count;
+        await Background(widget);
+        var priorDetails = details;
+        await WaitFor(() => requests.Any(r => r.Active), "temporary residency requested");
+        if (ending != "declined")
+        {
+            await WaitFor(() => reads >= 3, "background monitoring");
+            Assert.IsNotNull(icons.Last().Icon);
+            var current = batch with { RunningSince = new Dictionary<string,long>
+                { [game.SavedId] = DateTimeOffset.UtcNow.AddMinutes(-8).ToUnixTimeMilliseconds() } };
+            await feed.Writer.WriteAsync(current);
+            await WaitFor(() => icons.LastOrDefault()?.Icon?.AccessibleName.Contains("8m") == true, "elapsed time updated");
+            Assert.AreEqual(priorDetails, details);
+            if (ending == "return")
+            {
+                await Interactive(widget);
+                await WaitFor(() => requests.Last().Active == false, "hold released on return");
+                Assert.IsFalse(icons.Skip(published).Any(a => a.Icon == null), "Returning briefly cleared the tile");
+                await feed.Writer.WriteAsync(current with { RunningGames = [] });
+            }
+            else await feed.Writer.WriteAsync(ending switch
+            {
+                "exit" => current with { RunningGames = [] },
+                "replacement" => current with { InstanceId = "new" },
+                _ => null
+            });
+        }
+        await WaitFor(() => requests.LastOrDefault()?.Active == false && icons.Count > published &&
+            icons.LastOrDefault()?.Icon == null, "release and clear");
+        Assert.IsFalse(overlap, "Overlapping Playnite readers");
+        Assert.IsTrue(requests.Last().Revision > requests.First().Revision);
+        await WidgetTestHost.DestroyAsync(widget);
+    }
+
+    [TestMethod, Timeout(30000)]
     public async Task DiscordStartKeepsCardUntilProviderRespondsAndLetsUserRetry()
     {
         var providerEvents = Channel.CreateUnbounded<WidgetCapabilityAcknowledgement>();
@@ -415,7 +490,12 @@ public sealed partial class PlayniteLibraryTests
     [TestMethod, Timeout(30000)]
     public async Task OpeningShelfCanFocusBeforeDetailsAndReusesSameGamesReadOnReopen()
     {
-        var host = new FakeHost(2);
+        var icons = new System.Collections.Concurrent.ConcurrentQueue<WidgetActivity>();
+        var host = new FakeHost(2) { ConfigureServices = builder => builder.WithHandler(WidgetActivityCapabilities.Report, (activity, _) =>
+        {
+            icons.Enqueue(activity);
+            return ValueTask.FromResult(new WidgetActivityReceipt(true));
+        }) };
         var widget = Create(host, out var app);
         var feed = Channel.CreateUnbounded<PlayniteEventBatch>();
         app.EventsHandler = async (_, token) => await feed.Reader.ReadAsync(token);
@@ -443,6 +523,8 @@ public sealed partial class PlayniteLibraryTests
             new(game.SavedId, "Test", "Steam", true, false, false, null, [], ["Adventure"], [], 0, null)
             { SteamAppId = 123, Developers = ["Team Cherry"], ReleaseDate = "2025-09-04" }));
         await Bounded(newsStarted.Task, "details available before remote news");
+        await WaitFor(() => icons.LastOrDefault()?.Icon?.ImageNode()?.ArtworkHandle == "cover", "live game artwork");
+        Assert.IsTrue(icons.Last().Icon!.WideRoot!.Children.Any(n => n.Text == game.Presentation.DisplayName));
         var profile = Nodes(Snapshot(widget, 2).Root).Single(n => n.Id == entry);
         Assert.AreEqual("wallpaper", profile.FocusBackgroundArtworkHandle);
         var portrait = Nodes(profile).Single(n => n.Id == entry + ".art");
@@ -481,6 +563,7 @@ public sealed partial class PlayniteLibraryTests
         Assert.AreEqual(1, reads, "Returning to Home reuses the same registered artwork.");
         await feed.Writer.WriteAsync(batch with { RunningGames = [] });
         await WaitFor(() => widget.RenderState.Value.RunningGames?.Count == 0, "exit reconciliation");
+        await WaitFor(() => icons.LastOrDefault() == new WidgetActivity(), "game closed clears tile");
         Assert.IsFalse(Nodes(Snapshot(widget, 4).Root).Any(n => n.Id == entry));
         await Background(widget);
     }

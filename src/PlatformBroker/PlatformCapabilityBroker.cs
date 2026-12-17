@@ -179,7 +179,8 @@ public sealed partial class PlatformCapabilityBroker : IAsyncDisposable
         Func<WebSessionCommand, CancellationToken, ValueTask<WebSessionReply>>? webSessions = null,
         WebSessionRegistry.Owner? webSessionOwner = null,
         WidgetSummaryExchange? summaries = null,
-        Func<ControllerMappingCommand, CancellationToken, ValueTask<ControllerMappingSnapshot>>? controllerMapping = null)
+        Func<ControllerMappingCommand, CancellationToken, ValueTask<ControllerMappingSnapshot>>? controllerMapping = null,
+        Func<WidgetBackgroundWork, bool>? backgroundWork = null)
     {
         _identity = authenticatedIdentity ?? throw new ArgumentNullException(nameof(authenticatedIdentity));
         _identity.Validate();
@@ -216,7 +217,7 @@ public sealed partial class PlatformCapabilityBroker : IAsyncDisposable
         _marketplaceDomain = new(marketplace);
         _mappingDomain = new(_identity, controllerMapping);
         _notificationDomain = new(notifications);
-        _activityDomain = new(activity);
+        _activityDomain = new(activity, backgroundWork);
         _summaries = summaries;
         _summaryWebOwner = webSessionOwner;
         if (_declaredCapabilities.Contains(PlatformCapabilities.WidgetSummaryPublishV1) || _hostGrantedCapabilities.Contains(PlatformCapabilities.WidgetSummaryServiceV1))
@@ -411,7 +412,7 @@ public sealed partial class PlatformCapabilityBroker : IAsyncDisposable
             BrokerCapabilityDomain.Pinning => PinningCapabilityDomain.Admit(request.Operation,request.Payload),
             BrokerCapabilityDomain.Files => await (_fileDomain??throw new BrokerException("permission_denied","File references are unavailable.")).ExecuteAsync(request.Operation,request.Payload,requestToken).ConfigureAwait(false),
             BrokerCapabilityDomain.WebSessions => await _webSessionDomain.ExecuteAsync(request.Operation, request.Payload, requestToken).ConfigureAwait(false),
-            BrokerCapabilityDomain.Activity => await _activityDomain.ExecuteAsync(request.Payload, requestToken).ConfigureAwait(false),
+            BrokerCapabilityDomain.Activity => await _activityDomain.ExecuteAsync(request.Operation, request.Payload, requestToken).ConfigureAwait(false),
             BrokerCapabilityDomain.Summaries when _summaries is not null && _summaryReader is not null && request.Operation == "summary.read" =>
                 _summaries.Read(_summaryReader, request.CapabilityId, request.Payload, requestToken),
             BrokerCapabilityDomain.Summaries when _summaries is not null && _publication is not null && request.Operation == "summary.check-reader" =>

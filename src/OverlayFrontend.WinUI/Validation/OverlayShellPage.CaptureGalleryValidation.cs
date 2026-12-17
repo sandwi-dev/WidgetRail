@@ -69,7 +69,9 @@ internal sealed partial class OverlayShellPage
                 await Until(() => App.Window is MainWindow { ValidationOwnsForeground: true });
                 Check(activeWidget == widgetId, "The real first-party Capture Library is active with its actual broker data");
                 Check(Node("capture-library.active.type") is null, "Smoke starts with the existing All captures media filter");
-                if(favoriteOnly) await FavoriteContinuityAsync();
+                if(Environment.GetCommandLineArgs().Contains("--capture-selection-navigation"))
+                    await SelectionNavigationAsync();
+                else if(favoriteOnly) await FavoriteContinuityAsync();
                 else if(Environment.GetCommandLineArgs().Contains("--capture-detail-focus-only"))
                     await DetailFocusAsync();
                 else
@@ -277,6 +279,71 @@ internal sealed partial class OverlayShellPage
                 ? Walk(chrome).OfType<FrameworkElement>().FirstOrDefault(element => AutomationProperties.GetAutomationId(element) == "Widget." + id) : null;
             async Task Button(ControllerButton button)
             { await Until(() => MainFocusEnabled); await RouteButtonAsync(button, ControllerEventPhase.Pressed); await RouteButtonAsync(button, ControllerEventPhase.Released); }
+            async Task SelectionNavigationAsync()
+            {
+                ControllerTestProfile(path);
+                const string id = "capture-library.entries";
+                WidgetIndexedCollectionView? Gallery() => Walk(surface!).OfType<WidgetIndexedCollectionView>()
+                    .SingleOrDefault(view => AutomationProperties.GetAutomationId(view) == "Widget." + id);
+                const string batch = "Widget.capture-library.batch.";
+                async Task Expect(string command, Func<bool> expected)
+                {
+                    step = command;
+                    await Until(expected);
+                    await Task.Delay(180);
+                    Check(expected(), command + " (focus " + FocusId() + ")");
+                }
+                async Task Move(FocusNavigationDirection direction, string target)
+                {
+                    surface!.MoveFocus(direction, false);
+                    await Expect(direction + " to " + target, () => FocusId() == target);
+                }
+                async Task Row(FocusNavigationDirection direction, IndexedCollectionFocusTarget target)
+                {
+                    surface!.MoveFocus(direction, false);
+                    await Expect(direction + " to capture " + target.Index, () => Gallery()?.CaptureFocusedItem()?.ItemKey == target.ItemKey);
+                }
+                Check(surface!.FocusHostTarget("capture-library.selection.toggle"), "Select captures is available");
+                await Button(ControllerButton.A);
+                await Expect("Select enters the gallery", () => Node(id)?.IndexedSelection?.IsActive == true &&
+                    Gallery()?.CaptureFocusedItem()?.Index == 0);
+                await Button(ControllerButton.A);
+                await Expect("First selection keeps focus", () => Node(id)?.IndexedSelection?.Count == 1 &&
+                    Gallery()?.CaptureFocusedItem()?.Index == 0);
+                await CaptureSettingsListAsync(surface!, path + ".selected.png");
+                var first = Gallery()!.CaptureFocusedItem()!;
+                await Move(FocusNavigationDirection.Up, batch + "share");
+                await Move(FocusNavigationDirection.Up, "Widget.capture-library.selection.toggle");
+                await Move(FocusNavigationDirection.Down, batch + "share");
+                await Row(FocusNavigationDirection.Down, first);
+                surface.MoveFocus(FocusNavigationDirection.Right, false);
+                await Expect("Second column", () => Gallery()?.CaptureFocusedItem()?.Index == 1);
+                var second = Gallery()!.CaptureFocusedItem()!;
+                await Move(FocusNavigationDirection.Up, batch + "share");
+                await Move(FocusNavigationDirection.Right, batch + "link");
+                await Move(FocusNavigationDirection.Right, batch + "favorite");
+                await Row(FocusNavigationDirection.Down, second);
+                await Move(FocusNavigationDirection.Up, batch + "favorite");
+                await Row(FocusNavigationDirection.Down, second);
+                for (var row = 0; row < 5; row++)
+                {
+                    int index = Gallery()!.CaptureFocusedItem()!.Index;
+                    surface.MoveFocus(FocusNavigationDirection.Down, false);
+                    await Expect("Next row", () => Gallery()?.CaptureFocusedItem()?.Index > index);
+                }
+                var deep = Gallery()!.CaptureFocusedItem()!;
+                await Button(ControllerButton.A);
+                await Expect("Second selection preserves the row", () => Node(id)?.IndexedSelection?.Count == 2 &&
+                    Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey);
+                await Button(ControllerButton.LeftStick);
+                await Expect("Left stick to selection actions", () => FocusId() == batch + "favorite");
+                await Row(FocusNavigationDirection.Down, deep);
+                await Button(ControllerButton.B);
+                await Expect("Done returns to the same capture", () => Node(id)?.IndexedSelection is { IsActive: false, Count: 0 } &&
+                    Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey);
+                await Button(ControllerButton.LeftStick);
+                await Expect("Left stick returns to library controls", () => FocusId() == "Widget.capture-library.search");
+            }
             async Task DetailFocusAsync()
             {
                 async Task Open()

@@ -2,13 +2,24 @@ using System.Text.Json;
 using WidgetRail.WidgetProtocol;
 namespace WidgetRail.PlatformBroker;
 
-internal sealed class ActivityCapabilityDomain(Func<WidgetActivity, CancellationToken, ValueTask<WidgetActivityReceipt>>? report)
+internal sealed class ActivityCapabilityDomain(Func<WidgetActivity, CancellationToken, ValueTask<WidgetActivityReceipt>>? report,
+    Func<WidgetBackgroundWork, bool>? backgroundWork)
 {
     private readonly SemaphoreSlim gate = new(1, 1);
     private WidgetActivity? last;
     private long nextAllowed;
-    internal async Task<JsonElement> ExecuteAsync(JsonElement payload, CancellationToken token)
+    internal async Task<JsonElement> ExecuteAsync(string operation, JsonElement payload, CancellationToken token)
     {
+        if (operation == "activity.background-work")
+        {
+            if (payload.ValueKind != JsonValueKind.Object || payload.EnumerateObject().Count() != 2 ||
+                !payload.TryGetProperty("revision", out var revision) || revision.ValueKind != JsonValueKind.Number ||
+                !revision.TryGetInt64(out var sequence) || sequence <= 0 ||
+                !payload.TryGetProperty("active", out var active) || active.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new BrokerException("invalid_payload", "Invalid background work request.");
+            token.ThrowIfCancellationRequested();
+            return BrokerJson.ToElement(new WidgetActivityReceipt(backgroundWork?.Invoke(new(sequence, active.GetBoolean())) == true));
+        }
         if (payload.ValueKind != JsonValueKind.Object || payload.EnumerateObject().Any(property =>
             property.Name == "icon" ? property.Value.ValueKind != JsonValueKind.Object ||
                 System.Text.Encoding.UTF8.GetByteCount(property.Value.GetRawText()) > RailIcon.MaximumBytes :
