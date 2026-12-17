@@ -19,8 +19,9 @@ FPS starts disabled. **Enable FPS** requires the separate FPS-control permission
 and requests Windows approval for a dedicated collector. If the permission is
 missing, the widget directs you to its Permissions page in Settings.
 The main overlay never elevates.
-Production uses the existing bundled .NET host (the UAC publisher may display
-Microsoft .NET Host); development candidates can use the collector executable.
+Windows asks for approval to run `PerformanceCollector.exe` directly. The
+Windows x64 release uses a self-contained Native AOT executable. The Bridge
+and widgets continue running without elevation.
 Declining leaves other metrics available. **Stop FPS** stops tracing. The helper
 can remain idle for this app session, allowing reenablement without another UAC
 prompt. No service is installed and no account-group membership is changed.
@@ -85,6 +86,9 @@ Local collector diagnostics are written by the unelevated Bridge to
 `diagnostics/fps-collector.log` under the settings root. Rotation keeps the current
 file and one previous file, approximately 128 KiB each. The elevated helper sends
 bounded messages through collector protocol v3 and never writes diagnostic files.
+The collector uses generated JSON metadata for its three wire messages.
+The frame reader reuses a bounded character buffer and discards rows over
+8,192 characters, including an oversized row split across multiple reads.
 Logs include session starts/stops, exit codes, ten-second row/reader health counters,
 connection failures and at most eight bounded stderr chunks per trace. Paths and
 control characters are sanitized; raw frame CSV, capture media and pipe credentials

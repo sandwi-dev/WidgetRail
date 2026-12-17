@@ -20,44 +20,72 @@ public sealed class PresentFrameAccumulator
     public const int MaximumSamplesPerStream = 1024;
     public const int MaximumHistorySamplesPerStream = 65536;
     public const int MaximumHistorySamplesTotal = 262144;
+    internal const int MaximumRowLength = 8192;
+    private const int MaximumFields = 128;
+    private const int MaximumChainLength = 32;
     private readonly object _gate = new();
-    private readonly Dictionary<(int ProcessId, string SwapChain), Samples> _streams = [];
+    private readonly Dictionary<(int ProcessId, ChainId SwapChain), Samples> _streams = [];
     private int _pid = -1, _chain = -1, _interval = -1, _timestamp = -1;
     private double _lastNow;
     private int _historyCount;
 
-    public bool Observe(string row, double nowSeconds)
+    public bool Observe(string row, double nowSeconds) => Observe(row.AsSpan(), nowSeconds);
+
+    internal bool Observe(ReadOnlySpan<char> row, double nowSeconds)
     {
-        if (!double.IsFinite(nowSeconds) || nowSeconds < 0 || row.Length > 8192) return false;
-        var fields = ParseCsv(row);
-        if (fields is null) return false;
+        if (!double.IsFinite(nowSeconds) || nowSeconds < 0 || row.Length > MaximumRowLength) return false;
+        // One extra slot distinguishes exactly 128 fields from a truncated split.
+        Span<Range> fields = stackalloc Range[MaximumFields + 1];
+        if (!row.Contains('"'))
+        {
+            var count = row.Split(fields, ',');
+            return count <= MaximumFields && ObserveFields(row, fields[..count], nowSeconds);
+        }
+
+        // Preserve quoted commas and doubled quotes, including in ignored columns.
+        char[]? rented = null;
+        Span<char> decoded = row.Length <= 512 ? stackalloc char[row.Length] :
+            (rented = ArrayPool<char>.Shared.Rent(row.Length));
+        try
+        {
+            var count = Unquote(row, decoded, fields);
+            return count > 0 && ObserveFields(decoded, fields[..count], nowSeconds);
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
+    private bool ObserveFields(ReadOnlySpan<char> row, ReadOnlySpan<Range> fields, double nowSeconds)
+    {
         lock (_gate)
         {
             if (nowSeconds < _lastNow) { _streams.Clear(); _historyCount = 0; }
             _lastNow = nowSeconds;
-            if (fields.Length > 2 && fields[0].Equals("Application", StringComparison.OrdinalIgnoreCase) &&
-                fields.Contains("ProcessID", StringComparer.OrdinalIgnoreCase))
+            if (fields.Length > 2 && row[fields[0]].Equals("Application", StringComparison.OrdinalIgnoreCase) &&
+                FindColumn(row, fields, "ProcessID") is >= 0 and var pid)
             {
-                _pid = Array.FindIndex(fields, v => v.Equals("ProcessID", StringComparison.OrdinalIgnoreCase));
-                _chain = Array.FindIndex(fields, v => v.Equals("SwapChainAddress", StringComparison.OrdinalIgnoreCase));
-                _interval = Array.FindIndex(fields, v => v.Equals("MsBetweenPresents", StringComparison.OrdinalIgnoreCase));
-                _timestamp = Array.FindIndex(fields, v => v.Equals("QPCTime", StringComparison.OrdinalIgnoreCase));
+                _pid = pid;
+                _chain = FindColumn(row, fields, "SwapChainAddress");
+                _interval = FindColumn(row, fields, "MsBetweenPresents");
+                _timestamp = FindColumn(row, fields, "QPCTime");
                 _streams.Clear(); _historyCount = 0;
                 return _pid >= 0 && _chain >= 0 && _interval >= 0 && _timestamp >= 0;
             }
             if (_pid < 0 || _chain < 0 || _interval < 0 || _timestamp < 0 ||
                 fields.Length <= Math.Max(_timestamp, Math.Max(_interval, Math.Max(_pid, _chain))) ||
-                !int.TryParse(fields[_pid], NumberStyles.None, CultureInfo.InvariantCulture, out var processId) || processId <= 0 ||
-                fields[_chain].Length is 0 or > 32 ||
-                !double.TryParse(fields[_interval], NumberStyles.Float, CultureInfo.InvariantCulture, out var milliseconds) ||
+                !int.TryParse(row[fields[_pid]], NumberStyles.None, CultureInfo.InvariantCulture, out var processId) || processId <= 0 ||
+                row[fields[_chain]].Length is 0 or > MaximumChainLength ||
+                !double.TryParse(row[fields[_interval]], NumberStyles.Float, CultureInfo.InvariantCulture, out var milliseconds) ||
                 !double.IsFinite(milliseconds) || milliseconds < .1 || milliseconds > 10_000) return false;
             // The QPC clock is shared with PresentMon. Arrival time can be a
             // second or more later, or many historical frames can arrive at once.
-            if (!long.TryParse(fields[_timestamp], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) || ticks < 0)
+            if (!long.TryParse(row[fields[_timestamp]], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) || ticks < 0)
                 return false;
             var frameSeconds = ticks / (double)Stopwatch.Frequency;
             if (frameSeconds > nowSeconds || frameSeconds < nowSeconds - 60) return false;
-            var key = (processId, fields[_chain]);
+            var key = (processId, new ChainId(row[fields[_chain]]));
             if (!_streams.TryGetValue(key, out var samples))
             {
                 if (_streams.Count == MaximumStreams)
@@ -155,28 +183,56 @@ public sealed class PresentFrameAccumulator
         }
     }
 
-    private static string[]? ParseCsv(string row)
+    private static int FindColumn(ReadOnlySpan<char> row, ReadOnlySpan<Range> fields, ReadOnlySpan<char> name)
     {
-        var fields = new List<string>();
-        var value = new System.Text.StringBuilder();
+        for (var i = 0; i < fields.Length; ++i)
+            if (row[fields[i]].Equals(name, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    private static int Unquote(ReadOnlySpan<char> row, Span<char> decoded, Span<Range> fields)
+    {
+        int count = 0, start = 0, end = 0;
         var quoted = false;
         for (var i = 0; i < row.Length; i++)
         {
             var c = row[i];
             if (c == '"')
             {
-                if (quoted && i + 1 < row.Length && row[i + 1] == '"') { value.Append('"'); i++; }
+                if (quoted && i + 1 < row.Length && row[i + 1] == '"') { decoded[end++] = '"'; i++; }
                 else quoted = !quoted;
             }
             else if (c == ',' && !quoted)
             {
-                fields.Add(value.ToString()); value.Clear();
-                if (fields.Count >= 128) return null;
+                if (count == MaximumFields - 1) return 0;
+                fields[count++] = start..end;
+                start = end;
             }
-            else value.Append(c);
+            else decoded[end++] = c;
         }
-        if (quoted) return null;
-        fields.Add(value.ToString());
-        return fields.ToArray();
+        if (quoted) return 0;
+        fields[count++] = start..end;
+        return count;
+    }
+
+    // The reader reuses its buffer. Own just the bounded swap-chain identifier
+    // and preserve ordinal identity, including leading zeros and non-hex labels.
+    private readonly struct ChainId : IEquatable<ChainId>
+    {
+        [System.Runtime.CompilerServices.InlineArray(MaximumChainLength)]
+        private struct Characters { private char first; }
+
+        private readonly Characters value;
+        private readonly int length;
+
+        public ChainId(ReadOnlySpan<char> text)
+        {
+            text.CopyTo(value);
+            length = text.Length;
+        }
+
+        public bool Equals(ChainId other) => value[..length].SequenceEqual(other.value[..other.length]);
+        public override bool Equals(object? obj) => obj is ChainId other && Equals(other);
+        public override int GetHashCode() => string.GetHashCode(value[..length]);
     }
 }

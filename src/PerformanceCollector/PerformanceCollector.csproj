@@ -9,5 +9,12 @@
     <Description>Collects game frame rates for WidgetRail</Description>
     <ApplicationIcon>../../assets/branding/widgetrail.ico</ApplicationIcon>
   </PropertyGroup>
+  <!-- Scope AOT to the shipping helper. A command-line PublishAot property
+       would also enable AOT analysis on unrelated WidgetProtocol serializers. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <PublishAot>true</PublishAot>
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <RuntimeFrameworkVersion>8.0.34</RuntimeFrameworkVersion>
+  </PropertyGroup>
   <ItemGroup><ProjectReference Include="../PerformanceTelemetry/PerformanceTelemetry.csproj" /></ItemGroup>
 </Project>

@@ -104,7 +104,11 @@ foreach($entry in @(@('WidgetBridge','Bridge'),@('WidgetWorkerHost','WidgetWorke
     Publish "src/$($entry[0])/$($entry[0]).csproj" (Join-Path $build "runtime/$($entry[1])") $entry[1]
 }
 $performance=Join-Path $build 'runtime/Performance'
-Publish 'src/PerformanceCollector/PerformanceCollector.csproj' $performance 'performance-collector'
+Publish 'src/PerformanceCollector/PerformanceCollector.csproj' $performance 'performance-collector' -SelfContained
+$collectorFiles=@(Get-ReleaseFiles $performance | Where-Object { $_ -notlike '*.pdb' })
+if ($collectorFiles.Count -ne 1 -or $collectorFiles[0] -cne 'PerformanceCollector.exe') {
+    throw 'FPS collector publication must produce a standalone Native AOT executable.'
+}
 $presentMon=& (Join-Path $PSScriptRoot 'Get-PresentMon.ps1') -Destination (Join-Path $repository 'artifacts/tools/presentmon-2.6.0/PresentMon.exe')
 Copy-Item -LiteralPath $presentMon -Destination (Join-Path $performance 'PresentMon.exe')
 Copy-Item -LiteralPath (Join-Path $repository 'third_party/PresentMon/LICENSE.txt') -Destination (Join-Path $performance 'PresentMon-LICENSE.txt')

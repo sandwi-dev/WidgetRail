@@ -73,13 +73,10 @@ public sealed class FpsCollectorClient(string executable, Action<string>? diagno
             }
             await using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
-            // Shell elevation does not reliably inherit DOTNET_ROOT. Use the
-            // distribution's existing .NET host explicitly, avoiding a second
-            // runtime copy or a dependency on a machine-wide .NET installation.
-            var bundledDotnet = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(executable)!, "..", "..", "dotnet", "dotnet.exe"));
-            var info = new ProcessStartInfo(File.Exists(bundledDotnet) ? bundledDotnet : executable)
+            // The native collector owns its runtime, even in editions that
+            // ship a private dotnet host for the Bridge and widget workers.
+            var info = new ProcessStartInfo(executable)
                 { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
-            if (File.Exists(bundledDotnet)) info.ArgumentList.Add(Path.ChangeExtension(executable, ".dll"));
             foreach (var value in new[] { "--pipe", name, "--parent", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture), "--nonce", nonce })
                 info.ArgumentList.Add(value);
             using var helper = Process.Start(info) ?? throw new IOException("Collector launch failed.");

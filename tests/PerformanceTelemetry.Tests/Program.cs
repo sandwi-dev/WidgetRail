@@ -38,6 +38,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Stale processes and collector restarts lose old FPS", StaleAndRestart),
     ("Malformed CSV and non-finite metrics are rejected", Malformed),
     ("Frame storage remains bounded", Bounded),
+    ("CSV quoting, header changes and field limits", FrameCsvTests.Fields),
+    ("Fragmented frame reads, oversized rows and cancellation", FrameCsvTests.BufferedReader),
+    ("Warmed frame parsing avoids per-row allocations", FrameCsvTests.Allocation),
     ("Collector protocol enforces numeric-only result bounds", Protocol),
     ("Collector diagnostics are bounded sanitized and rotated without privileged writes", Diagnostics),
     ("Rolling lows use the slowest individual frames, not sampled FPS", FrameStatistics),
@@ -170,12 +173,29 @@ static Task Bounded()
 }
 static async Task Protocol()
 {
-    var valid = new CollectorReading("collecting", [new(123, 60, 60)]);
+    var valid = new CollectorReading("collecting", [new(123, 60, 60)
+    {
+        FrameStatistics = new(60, 45, 1000d / 60, 24, 3600, 60),
+    }]);
     using var memory = new MemoryStream();
     await CollectorProtocol.WriteAsync(memory, valid, default);
     memory.Position = 0;
     var parsed = await CollectorProtocol.ReadAsync<CollectorReading>(memory, default);
     CollectorProtocol.Validate(parsed);
+    Check(parsed.Processes.SequenceEqual(valid.Processes), "Collector lost frame statistics");
+    Check(memory.ToArray().AsSpan(4).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(valid)),
+        "Generated JSON changed the collector v3 wire format");
+    await RoundTrip(new CollectorHello(CollectorProtocol.Version, "nonce"));
+    await RoundTrip(new CollectorCommand(true));
+    await RoundTrip(new CollectorCommand(false));
+
+    static async Task RoundTrip<T>(T message) where T : notnull
+    {
+        using var stream = new MemoryStream();
+        await CollectorProtocol.WriteAsync(stream, message, default);
+        stream.Position = 0;
+        Check(message.Equals(await CollectorProtocol.ReadAsync<T>(stream, default)), "Collector message changed");
+    }
     foreach (var bad in new[] { valid with { State = "private/path" }, valid with { Processes = [new(0, 60, 1)] },
         valid with { Processes = [new(123, double.NaN, 1)] }, valid with { Processes = [new(123, 60, 1), new(123, 30, 1)] },
         valid with { Diagnostics = [new string('x', 1025)] }, valid with { Diagnostics = ["bad\nline"] },

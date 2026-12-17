@@ -49,7 +49,7 @@ Put (Join-Path $build 'frontend/frontend.pdb') 'symbols do not ship'
 Put (Join-Path $build 'DoNotShipTests.exe') 'test only'
 Put (Join-Path $build 'developer-machine.env') 'must not ship'
 foreach ($name in $content.hostRuntimeDirectories) {
-    Put (Join-Path $build "runtime/$name/$name.dll") $name
+    if ($name -ne 'Performance') { Put (Join-Path $build "runtime/$name/$name.dll") $name }
 }
 Put (Join-Path $build 'runtime/Bridge/Bridge.pdb') 'do not ship'
 Put (Join-Path $build 'runtime/WidgetWorkerHost/WidgetWorkerHost.exe') 'worker'
@@ -102,6 +102,7 @@ foreach ($widget in $prodInitial.widgets) {
 Check (@($bareCatalog.widgets).Count -eq 1 -and $bareCatalog.widgets[0].id -ceq 'settings' -and
     @($bareCatalog.bundledWidgets).Count -eq 1 -and $bareCatalog.bundledWidgets[0].id -ceq 'marketplace') 'Bare must contain only Settings and Catalogue.'
 foreach ($edition in @($production, $bare)) {
+    Check (!(Test-Path (Join-Path $edition 'runtime/Performance/PerformanceCollector.dll'))) 'FPS collector must be native.'
     foreach ($file in @('PerformanceCollector.exe', 'PresentMon.exe', 'PresentMon-LICENSE.txt')) {
         Check (Test-Path -LiteralPath (Join-Path $edition "runtime/Performance/$file")) 'Shared FPS capability or license missing from an edition.'
     }

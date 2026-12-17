@@ -6,6 +6,7 @@
     "OverlayFrontend.WinUI.dll",
     "OverlayFrontend.WinUI.runtimeconfig.json",
     "OverlayPlatformInterop.dll",
+    "WidgetRail.ControllerRecovery.exe",
     "WinUiWindowPreviewNative.dll",
     "OverlayFrontend.WinUI.pri",
     "coreclr.dll",

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WidgetRail.PerformanceTelemetry;
 
@@ -11,6 +12,11 @@ public sealed record CollectorReading(string State, IReadOnlyList<ProcessFrameRa
 {
     public IReadOnlyList<string> Diagnostics { get; init; } = [];
 }
+
+[JsonSerializable(typeof(CollectorHello))]
+[JsonSerializable(typeof(CollectorCommand))]
+[JsonSerializable(typeof(CollectorReading))]
+internal partial class CollectorJson : JsonSerializerContext { }
 
 /// <summary>Private numeric-only channel between the Bridge and its collector.</summary>
 public static partial class CollectorProtocol
@@ -22,7 +28,7 @@ public static partial class CollectorProtocol
 
     public static async Task WriteAsync<T>(Stream stream, T value, CancellationToken token)
     {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(value);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(value, typeof(T), CollectorJson.Default);
         if (payload.Length > MaximumFrameBytes) throw new IOException("Collector frame exceeds its bound.");
         var header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, payload.Length);
@@ -39,7 +45,7 @@ public static partial class CollectorProtocol
         if (count <= 0 || count > MaximumFrameBytes) throw new IOException("Invalid collector frame.");
         var buffer = new byte[count];
         await stream.ReadExactlyAsync(buffer, token).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<T>(buffer) ?? throw new IOException("Missing collector message.");
+        return (T?)JsonSerializer.Deserialize(buffer, typeof(T), CollectorJson.Default) ?? throw new IOException("Missing collector message.");
     }
 
     public static void Validate(CollectorReading reading)

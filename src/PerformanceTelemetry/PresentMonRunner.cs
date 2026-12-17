@@ -90,12 +90,47 @@ public sealed class PresentMonRunner(string executable, Action<string>? diagnost
         }
     }
 
-    private async Task ReadFramesAsync(StreamReader reader, CancellationToken token)
+    internal async Task ReadFramesAsync(TextReader reader, CancellationToken token)
     {
-        while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { } line)
+        // Allow one extra character for the terminator of a maximum-size row.
+        // Drain oversized rows to their terminator without parsing their tails.
+        var buffer = new char[PresentFrameAccumulator.MaximumRowLength + 1];
+        var pending = 0;
+        var discarding = false;
+        var afterCr = false;
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(pending), token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                if (pending > 0 || discarding) Submit(0, pending);
+                return;
+            }
+
+            var end = pending + read;
+            var start = 0;
+            for (var i = pending; i < end; i++)
+            {
+                var c = buffer[i];
+                if (c == '\r' || c == '\n')
+                {
+                    if (!(afterCr && c == '\n')) Submit(start, i - start);
+                    discarding = false;
+                    start = i + 1;
+                }
+                afterCr = c == '\r';
+            }
+            pending = end - start;
+            if (pending == buffer.Length) discarding = true;
+            if (discarding) pending = 0;
+            else if (start > 0 && pending > 0) Array.Copy(buffer, start, buffer, 0, pending);
+        }
+
+        void Submit(int start, int length)
         {
             Interlocked.Increment(ref rows);
-            if (_frames.Observe(line, Now)) Interlocked.Increment(ref acceptedRows);
+            if (!discarding && _frames.Observe(buffer.AsSpan(start, length), Now))
+                Interlocked.Increment(ref acceptedRows);
         }
     }
 
