@@ -370,7 +370,7 @@ internal sealed partial class WidgetViewPresenter
         return false;
     }
 
-    private static ScrollViewer? NearestScroll(DependencyObject element)
+    internal static ScrollViewer? NearestScroll(DependencyObject element)
     {
         for (var current = VisualTreeHelper.GetParent(element); current is not null; current = VisualTreeHelper.GetParent(current))
             if (current is ScrollViewer scroll) return scroll;

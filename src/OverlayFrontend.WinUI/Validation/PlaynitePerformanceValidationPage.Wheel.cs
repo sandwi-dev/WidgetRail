@@ -19,6 +19,7 @@ internal sealed partial class PlaynitePerformanceValidationPage
         await Task.Delay(450, lifetime.Token);
         using var wheel = new NativeWheelProbe(scroll);
         double Offset() => horizontal ? scroll.HorizontalOffset : scroll.VerticalOffset;
+        if (horizontal) await CheckSectionReversalsAsync(view, scroll, wheel);
         foreach (var delta in new[] { -120, -360, 120, -240, 120 })
         {
             var before = Offset();
@@ -43,6 +44,72 @@ internal sealed partial class PlaynitePerformanceValidationPage
             new(WidgetRail.WidgetProtocol.FocusAnchorPoint.Center, horizontal ? 50 : 45), visible, bounds, horizontal);
         if (Offset() > 1 && distance > 3) throw new InvalidOperationException($"{mode} controller drift after wheel {distance}");
         navigationChecks.Add($"{mode} scrolls freely, reverses and returns to directional alignment");
+    }
+
+    private async Task CheckSectionReversalsAsync(ListViewBase view, ScrollViewer scroll, NativeWheelProbe wheel)
+    {
+        if (Presentation.WidgetFocusRevealGrid.Containing(scroll) is not { } sections) return;
+        var outer = sections.Viewport;
+        var home = outer.VerticalOffset;
+        if (outer.ScrollableHeight <= home + 1 || scroll.ScrollableWidth < 1) return;
+
+        // A nested ScrollViewer can report the right offsets while the
+        // compositor still paints the previous section. Compare desktop
+        // pixels from the same visible, unfocused cards across reversals.
+        wheel.MoveToTarget();
+        await Task.Delay(350, lifetime.Token);
+        uint[] Paint()
+        {
+            if (!foreground.IsOverlayForeground) throw new InvalidOperationException("Wheel fixture lost foreground.");
+            return Enumerable.Range(1, 4).Select(index =>
+            {
+                if (view.ContainerFromIndex(index) is not FrameworkElement { IsLoaded: true } card)
+                    throw new InvalidOperationException($"Home poster {index} was not realized.");
+                return OverlayMouseValidationPage.Pixel(card);
+            }).ToArray();
+        }
+
+        // The synthetic library can have thousands of games. Scale travel
+        // through the list, keeping the actual handoff at one wheel notch.
+        var travel = 120 * Math.Clamp((int)Math.Ceiling(scroll.ScrollableWidth / (6 * scroll.ViewportWidth)), 1, 250);
+        var baseline = Paint();
+        foreach (var delay in new[] { 70, 50, 90, 150, 550 })
+        {
+            var deadline = Environment.TickCount64 + 3500;
+            while (scroll.HorizontalOffset < scroll.ScrollableWidth - 1)
+            {
+                if (Environment.TickCount64 > deadline) throw new TimeoutException("Wheel did not reach the end of Home.");
+                wheel.Send(-travel);
+                await Task.Delay(13, lifetime.Token);
+            }
+            wheel.Send(-120);
+            await Task.Delay(delay, lifetime.Token);
+            var turnedAt = outer.VerticalOffset;
+            if (delay >= 150 && turnedAt <= home + 1)
+                throw new InvalidOperationException("Wheel did not cross the Home section boundary.");
+            deadline = Environment.TickCount64 + 3500;
+            while (scroll.HorizontalOffset > 1)
+            {
+                if (Environment.TickCount64 > deadline) throw new TimeoutException("Wheel did not return to the first game.");
+                wheel.Send(travel);
+                await Task.Delay(13, lifetime.Token);
+            }
+            await Task.Delay(600, lifetime.Token);
+            var returned = Paint();
+            var matches = baseline.Zip(returned, SimilarColor).Count(match => match);
+            navigationOffsets.Add(new { mode = "Home reversal", delay, home, turnedAt,
+                settled = outer.VerticalOffset, scroll.HorizontalOffset, matches });
+            if (Math.Abs(outer.VerticalOffset - home) > 2 || scroll.HorizontalOffset > 1 || matches < 2)
+                throw new InvalidOperationException($"Home reversal after {delay}ms left stale poster paint or offset.");
+        }
+        navigationChecks.Add("Fast reversals across the Home rail boundary restore the visible posters");
+
+        static bool SimilarColor(uint a, uint b)
+        {
+            for (var shift = 0; shift <= 16; shift += 8)
+                if (Math.Abs((int)((a >> shift) & 255) - (int)((b >> shift) & 255)) >= 20) return false;
+            return true;
+        }
     }
 
     private async Task CompareWheelAsync(string mode)

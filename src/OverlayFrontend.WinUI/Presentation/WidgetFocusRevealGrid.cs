@@ -19,6 +19,11 @@ internal sealed partial class WidgetFocusRevealGrid : Grid
         VerticalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
         ZoomMode = ZoomMode.Disabled,
     };
+    private readonly Border wheelTarget = new()
+    {
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        IsHitTestVisible = false,
+    };
     private int? activeRow;
     private double?[]? snapEnds;
     private FrameworkElement? peekTarget;
@@ -52,7 +57,17 @@ internal sealed partial class WidgetFocusRevealGrid : Grid
     internal WidgetFocusRevealGrid()
     {
         Children.Add(viewport);
-        viewport.Content = content;
+        // WinUI can start a second native scroll on a list passing under
+        // the pointer during a section snap. A quick reversal can then leave
+        // the painted content frozen even as both offsets keep changing.
+        // Hit-test the moving viewport instead. The presenter still receives
+        // reversals, and the focused control stays in the input tree.
+        var surface = new Grid { Children = { content, wheelTarget } };
+        viewport.Content = surface;
+        viewport.ViewChanged += (_, args) =>
+        {
+            if (!args.IsIntermediate) wheelTarget.IsHitTestVisible = false;
+        };
         // GotFocus can arrive after a subsequent wheel event. Sample the
         // committed destination on the dispatcher and let newer wheel input win.
         content.GettingFocus += (_, _) => RevealFocusedSection();
@@ -60,8 +75,12 @@ internal sealed partial class WidgetFocusRevealGrid : Grid
         // leaving the outer viewport between sections. The presenter observes
         // handled events too, after the innermost scroll viewer has had its turn.
         content.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        content.PointerWheelChanged += (_, args) => args.Handled = true;
-        Unloaded += (_, _) => wheelDirection = 0;
+        surface.PointerWheelChanged += (_, args) => args.Handled = true;
+        Unloaded += (_, _) =>
+        {
+            wheelDirection = 0;
+            wheelTarget.IsHitTestVisible = false;
+        };
         content.SizeChanged += (_, _) => { if (activeRow.HasValue) QueueReveal(); };
         // Nested controls have already processed their own reveal. The outer
         // viewport moves to a section boundary, never to an individual child.
@@ -99,15 +118,27 @@ internal sealed partial class WidgetFocusRevealGrid : Grid
         return null;
     }
 
-    // Called on the content, before ScrollViewer processes the event. Do not
-    // scroll an exposed sliver of the next section underneath its own reveal.
+    // Reserve the boundary packet before the native viewer starts scrolling.
+    // The presenter observes handled events and decides whether to step.
+    // Also guard a sliver of a different section under its own reveal.
     internal static void GuardInnerWheel(object sender, PointerRoutedEventArgs args)
     {
         if (sender is not FrameworkElement element || Containing(element) is not { } sections ||
             args.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)) return;
         var point = args.GetCurrentPoint(element).Properties;
-        if (!point.IsHorizontalMouseWheel && sections.Towards(element, -Math.Sign(point.MouseWheelDelta)))
+        if (point.IsHorizontalMouseWheel || point.MouseWheelDelta == 0) return;
+        var direction = -Math.Sign(point.MouseWheelDelta);
+        if (sections.Towards(element, direction) ||
+            WidgetViewPresenter.NearestScroll(element) is { } inner && sections.AtEdge(inner, direction))
             args.Handled = true;
+    }
+
+    private bool AtEdge(ScrollViewer inner, int direction)
+    {
+        var horizontal = inner.VerticalScrollMode == ScrollMode.Disabled;
+        var offset = horizontal ? inner.HorizontalOffset : inner.VerticalOffset;
+        var extent = horizontal ? inner.ScrollableWidth : inner.ScrollableHeight;
+        return (direction < 0 ? offset : extent - offset) <= 1 / XamlRoot.RasterizationScale;
     }
 
     private bool Towards(DependencyObject element, int direction) =>
@@ -131,14 +162,7 @@ internal sealed partial class WidgetFocusRevealGrid : Grid
         if (continuing) return true;
         wheelDirection = 0;
         var current = activeRow ?? 0;
-        if (!ReferenceEquals(inner, viewport))
-        {
-            var horizontal = inner.VerticalScrollMode == ScrollMode.Disabled;
-            var offset = horizontal ? inner.HorizontalOffset : inner.VerticalOffset;
-            var extent = horizontal ? inner.ScrollableWidth : inner.ScrollableHeight;
-            var remaining = direction < 0 ? offset : extent - offset;
-            if (remaining > 1 / XamlRoot.RasterizationScale && !Towards(inner, direction)) return false;
-        }
+        if (!ReferenceEquals(inner, viewport) && !AtEdge(inner, direction) && !Towards(inner, direction)) return false;
         // Several rows can share one stop (e.g. tabs and body in Details).
         var from = OffsetFor(current);
         for (var row = current + direction; row >= 0 && row < content.RowDefinitions.Count; row += direction)
@@ -186,7 +210,10 @@ internal sealed partial class WidgetFocusRevealGrid : Grid
             if (!IsLoaded || activeRow is not { } row || content.RowDefinitions.Count < 2) return;
             // Restoring the initial section should not play a long scroll.
             var offset = OffsetFor(row);
-            viewport.ChangeView(null, offset, null, disableAnimation: ReducedMotion || snapEnds is not null && initialSectionPosition);
+            var instant = ReducedMotion || snapEnds is not null && initialSectionPosition;
+            wheelTarget.IsHitTestVisible = wheelDirection != 0 && !instant &&
+                Math.Abs(viewport.VerticalOffset - offset) > 1 / XamlRoot.RasterizationScale;
+            if (!viewport.ChangeView(null, offset, null, disableAnimation: instant)) wheelTarget.IsHitTestVisible = false;
             initialSectionPosition = false;
         });
     }
