@@ -49,10 +49,10 @@ constexpr std::uint64_t kGuideCompatibilityPollMilliseconds = 25;
         : std::filesystem::path(std::wstring_view(path.data(), length));
 }
 
-// Validation-only opt-in. Ask about our own thread desktop, never open or
-// inspect another desktop. A failed query must not release the controller.
+// Query only our own thread desktop. A failed query must not release
+// overlay input. Windows handles the virtual pad on the other desktop.
 using DesktopProbe = bool (*)() noexcept;
-#if defined(WRAIL_VIIPER_VALIDATION)
+#if !defined(WRAIL_LOCAL_CONTROLLER_TESTING)
 bool OtherDesktopHasInput() noexcept {
     const auto desktop = GetThreadDesktop(GetCurrentThreadId());
     BOOL receiving = TRUE;
@@ -546,16 +546,15 @@ struct ControllerIsolationHostSession::Impl final {
             *ownedOutputAdapter;
         feedbackSignaled = adapter.SetFeedbackSignal(wake.Signal());
         RetainedControllerOutput output(adapter, queues.shortcut, mapPending);
+        // Windows understands Xbox output irrespective of the physical pad
+        // or virtual driver. DualSense emulation stays contained.
+        if (outputKind == 1 || outputKind == 2) {
 #if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
-        if (test) output.otherDesktop = test->otherDesktop;
-#elif defined(WRAIL_VIIPER_VALIDATION)
-        wchar_t optIn[2]{};
-        if (outputKind != 3 && GetEnvironmentVariableW(L"WIDGETRAIL_TEST_DESKTOP_HANDOFF", optIn, 2) == 1 &&
-            optIn[0] == L'1') {
+            if (test) output.otherDesktop = test->otherDesktop;
+#else
             output.otherDesktop = OtherDesktopHasInput;
-            QueueDiagnostic(L"Desktop handoff prototype enabled for Xbox output.");
-        }
 #endif
+        }
         // Destruction order on shutdown: neutralize and retire the reader,
         // drain GameInput queries, then unplug the virtual controller. The
         // last runtime release can wait on the unplug notification itself.

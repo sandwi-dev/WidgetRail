@@ -84,9 +84,16 @@ internal sealed class ReplayNativePlatform : IOverlayPlatformNative
     {
         PreferredKey = preferred.IsEmpty ? null : Convert.ToHexString(preferred);
         RequestedOutput = output;
-        return SetExclusiveControl(handle, output == PlatformControllerOutput.Off ? 0u : 1u);
+        return RecordExclusiveControl(output == PlatformControllerOutput.Off ? 0u : 1u);
     }
     public PlatformStatus SetExclusiveControl(nint handle, uint enabled)
+    {
+        // As in the native boolean ABI, enabling requests Xbox via ViGEmBus.
+        PreferredKey = null;
+        RequestedOutput = enabled == 0 ? PlatformControllerOutput.Off : PlatformControllerOutput.ViGEmXbox360;
+        return RecordExclusiveControl(enabled);
+    }
+    private PlatformStatus RecordExclusiveControl(uint enabled)
     {
         ExclusiveControlCalls++; ExclusiveControlRequests.Add(enabled);
         var result = enabled == 0 ? PlatformStatus.Ok : ExclusiveControlResult;

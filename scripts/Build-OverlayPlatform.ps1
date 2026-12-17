@@ -160,15 +160,19 @@ function Invoke-PlatformContractTest {
         $libraryArguments + $Libraries
     & $compiler @testCompilerArguments *> (Join-Path $logDirectory "$Name-build.txt")
     if ($LASTEXITCODE -ne 0) { throw "$Name compile failed; see $logDirectory/$Name-build.txt" }
-    $stdout = Join-Path $logDirectory "$Name-tests.txt"
-    $stderr = Join-Path $logDirectory "$Name-errors.txt"
+    Invoke-PlatformTestProcess $Name $TestDirectory $TestArguments
+}
+function Invoke-PlatformTestProcess {
+    param([string]$Name, [string]$TestDirectory, [string[]]$TestArguments, [string]$LogName = $Name)
+    $stdout = Join-Path $logDirectory "$LogName-tests.txt"
+    $stderr = Join-Path $logDirectory "$LogName-errors.txt"
     $start = @{ FilePath=(Join-Path $TestDirectory "$Name.exe"); WindowStyle='Hidden'; PassThru=$true;
         RedirectStandardOutput=$stdout; RedirectStandardError=$stderr }
     if ($TestArguments.Count) { $start.ArgumentList = $TestArguments }
     $process = Start-Process @start
-    if (!$process.WaitForExit(30000)) { $process.Kill(); throw "$Name exceeded its 30 second fixture bound." }
+    if (!$process.WaitForExit(30000)) { $process.Kill(); throw "$LogName exceeded its 30 second fixture bound." }
     Get-Content -LiteralPath $stdout,$stderr
-    if ($process.ExitCode -ne 0) { throw "$Name failed with exit code $($process.ExitCode)." }
+    if ($process.ExitCode -ne 0) { throw "$LogName failed with exit code $($process.ExitCode)." }
 }
 try {
     $env:PATH = "$sdkBin;$compilerDirectory;$originalPath"
@@ -231,7 +235,9 @@ try {
         Invoke-PlatformContractTest 'X360FeedbackReaderTests'
         Invoke-PlatformContractTest 'HidHideConfigurationAdapterTests' @('HidHideConfigurationAdapter.cpp')
         Invoke-PlatformContractTest 'ControllerWatchdogTests' @('ControllerWatchdog.cpp','LocalControllerPolicy.cpp','ControllerIsolationCore.cpp','HidHideConfigurationAdapter.cpp') -Definitions @('/DWRAIL_LOCAL_CONTROLLER_TESTING','/DWRAIL_WATCHDOG_TESTING') -Libraries @('shell32.lib','ole32.lib','advapi32.lib')
-        Invoke-PlatformContractTest 'LocalControllerOwnerTests' @('ControllerIsolationHostSession.cpp','ControllerWatchdog.cpp','LocalControllerPolicy.cpp','ControllerIsolationCore.cpp','ControllerIsolationReader.cpp','ControllerIsolationRoutingSession.cpp','ViGEmOutputAdapter.cpp','HidHideConfigurationAdapter.cpp') -Definitions @('/DWRAIL_LOCAL_CONTROLLER_TESTING','/DWRAIL_GAMEINPUT_ISOLATION_READER','/DWRAIL_CONTROLLER_ISOLATION_READER_TESTING') -Libraries @('shell32.lib','ole32.lib','advapi32.lib')
+        # Keep each batch within the same 30-second bound on coarse Windows timers.
+        Invoke-PlatformContractTest 'LocalControllerOwnerTests' @('ControllerIsolationHostSession.cpp','ControllerWatchdog.cpp','LocalControllerPolicy.cpp','ControllerIsolationCore.cpp','ControllerIsolationReader.cpp','ControllerIsolationRoutingSession.cpp','ViGEmOutputAdapter.cpp','HidHideConfigurationAdapter.cpp') -Definitions @('/DWRAIL_LOCAL_CONTROLLER_TESTING','/DWRAIL_GAMEINPUT_ISOLATION_READER','/DWRAIL_CONTROLLER_ISOLATION_READER_TESTING') -Libraries @('shell32.lib','ole32.lib','advapi32.lib') -TestArguments @('--lifecycle')
+        Invoke-PlatformTestProcess 'LocalControllerOwnerTests' $OutputDirectory @('--mapping') 'LocalControllerMappingTests'
         Invoke-PlatformContractTest 'OverlayPlatformInteropTests' @('OverlayPlatformPolicy.cpp') -Definitions @('/DWRAIL_OVERLAY_PLATFORM_IMPORTS') -Libraries @((Join-Path $OutputDirectory 'OverlayPlatformInterop.lib'),'user32.lib')
     }
     if ($TestHardwareInput) {

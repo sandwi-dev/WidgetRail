@@ -328,16 +328,16 @@ Keep isolation intact on focus loss. Close the overlay before requesting elevati
 
 ### Desktop handoff prototype
 
-Validation build only. Launch with WIDGETRAIL_TEST_DESKTOP_HANDOFF=1 and Xbox output. ControllerIsolationHostSession checks [UOI_IO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getuserobjectinformationw) on its own desktop at most every 40 ms while controlling a visible overlay. Reuse the existing input loop and release barrier. A focus change alone does nothing. Never inspect or activate the other desktop. No new thread, permissions, SDK or persistent preference.
+The original experiment used an environment flag. The release now enables handoff for Xbox 360 output on either backend. ControllerIsolationHostSession checks [UOI_IO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getuserobjectinformationw) on its own desktop at most every 40 ms while controlling a visible overlay. Reuse the existing input loop and release barrier. A focus change alone does nothing. Never inspect or activate the other desktop. No new thread, permissions, SDK or persistent preference.
 
 | Consumer | Behavior |
 | --- | --- |
 | Selected Xbox and DualSense readers, Xbox output | On a confirmed desktop switch, retire overlay edges and require release before forwarding physical controls on the same virtual device. Block mapped output and shortcuts. On return, neutralize and clear held input before resuming. |
 | WinUI platform pump and Controller Mapper | Existing focus and mapping APIs. No widget routing or activation changes. |
 | Other widgets, samples, templates and SDK examples | No direct ownership. Only the native controller owner may make this decision. |
-| Normal control, DualSense output and builds without opt-in | No handoff. |
+| Normal control and DualSense emulation | No handoff. |
 
-The simulated owner tests cover both readers, retained device identity, remap bypass, held input across both edges, rapid reversal, overlay close while away and no desktop queries during ordinary play. The signal indicates a desktop change, not the identity of the new desktop. A lock screen or other desktop can trigger the same path. Other applications could still observe a virtual gamepad. Keep this experimental pending lock and unlock, background-game input and broader hardware testing.
+The simulated owner tests cover both readers, retained device identity, remap bypass, held input across both edges, rapid reversal, overlay close while away and no desktop queries during ordinary play. The signal indicates a desktop change, not the identity of the new desktop. A lock screen or other desktop can trigger the same path. Other applications could still observe a virtual gamepad. Retest physical pads after backend changes. Desktop switching does not guarantee lock-screen typing or isolation from background readers.
 
 **Live result on December 16, 2026.** With the overlay open, a physical DualSense and VIIPER Xbox 360 output, the user confirmed D-pad selection in the whoami elevation prompt and normal navigation back in WidgetRail after cancellation. The log at 06:08:08 UTC December 17 shows approximately 47 ms from observed focus loss to output ready, then 74 ms from return detection to restored overlay input. These are single-run log intervals. The overlay remained visible. The local owner fixture passed 319 checks, including 36 new handoff checks.
 

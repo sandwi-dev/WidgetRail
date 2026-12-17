@@ -899,7 +899,7 @@ void BusyStartup(const std::filesystem::path& root) {
           "real edge overflow retires the target and identifies the UI queue");
     owner.Stop();
 }
-void DesktopHandoff(const std::filesystem::path& root, bool sony) {
+void DesktopHandoff(const std::filesystem::path& root, bool sony, std::uint32_t outputKind = 1) {
     Effects effects; Source source; Output output;
     auto deps = Dependencies(root / (sony ? L"handoff-ds" : L"handoff-x") / L"local-session.v1", effects, &source, output);
     if (sony) {
@@ -922,12 +922,20 @@ void DesktopHandoff(const std::filesystem::path& root, bool sony) {
         ControllerIsolationHostReading input;
         return owner.Poll(input,error) && input.state.buttons == bits;
     };
-    Check(owner.Start(true, error) && queries == 0, "no desktop checks in normal gameplay");
+    Check(owner.Start(true, error, nullptr, nullptr, false, outputKind) &&
+          wait(LocalControllerProgress::Playing) && queries == 0, "no desktop checks in normal gameplay");
     ControllerButtonMap map;
     map.outputs[13] = 0x80;
     Check(owner.SetGameplayMap(map) && owner.PrepareOverlay(error), "enter with custom controls");
     Check(press(0x1000) && Until([&] { return seen(0x1000); }) && output.Is({}), "overlay owns physical button");
     away = true;
+    if (outputKind == 3) {
+        Sleep(100);
+        Check(queries == 0 && owner.progress() == LocalControllerProgress::Contained && output.Is({}),
+              "DualSense emulation never switches desktops");
+        owner.Stop();
+        return;
+    }
     Check(wait(LocalControllerProgress::AwaitingNeutral) && output.Is({}) && seen(0),
           "no held press reaches virtual controller during switch");
     Check(press(0) && wait(LocalControllerProgress::Playing), "physical release enables pass-through");
@@ -956,7 +964,12 @@ void DesktopHandoff(const std::filesystem::path& root, bool sony) {
     const auto count = queries.load();
     Sleep(80);
     Check(queries == count, "no background desktop polling after overlay closes");
+    Check(press(0) && sent(0) && owner.PrepareOverlay(error), "reopen after gameplay");
+    away = true;
+    Check(wait(LocalControllerProgress::Playing) && press(2) && sent(2), "new desktop accepts fresh dpad");
     owner.Stop();
+    Check(output.Is({}) && output.removals == 1 && !std::filesystem::exists(deps.journalPath),
+          "stop during desktop handoff neutralizes and releases the target and hide policy");
 }
 void GameplayMap(const std::filesystem::path& root, bool sony) {
     ControllerButtonMap map;
@@ -1194,6 +1207,8 @@ int main(int argc, char** argv) {
     const auto root = std::filesystem::temp_directory_path() / (L"wrail-local-owner-" + std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(root);
     try {
+        const auto group = argc == 2 ? std::string_view(argv[1]) : std::string_view{};
+        if (group != "--mapping") {
           if (argc == 2 && std::string_view(argv[1]) == "--soak") {
               const auto start = GetTickCount64();
               unsigned batches{};
@@ -1211,11 +1226,18 @@ int main(int argc, char** argv) {
           } else { ReconnectStress(root, false, cycles); ReconnectStress(root, true, cycles); }
           CompositeEnumeration(root); SelectedGuideOnly(root, false); SelectedGuideOnly(root, true);
           SelectedShortcutEdges(root, false); SelectedShortcutEdges(root, true);
+        }
+        if (group != "--lifecycle") {
           DesktopMap(); GameplayMap(root, false); GameplayMap(root, true);
           SwitchController(root, false); SwitchController(root, true);
           BusyStartup(root); DesktopHandoff(root, false); DesktopHandoff(root, true);
+          DesktopHandoff(root, true, 2); DesktopHandoff(root, true, 3);
+        }
+        if (group != "--mapping") {
           PowerCycle(root); PreferredController(root); ReplacedTargetDuringDisconnect(root); OutputLoss(root); RefuseChangedReconnectJournal(root); ParserAndRecovery(root); SetupCleanup(root); OwnerTransitions(root);
-          PendingTransitionsAreSingleFlight(root); DualSenseDiscoveryRequiresLiveInput(); DualSenseLossWaitsForOriginal(root); AutomaticSelectionLifetime(root); VisibleStartupAndHeldDisconnect(root); CompositeGamepadCleanup(root); }
+          PendingTransitionsAreSingleFlight(root); DualSenseDiscoveryRequiresLiveInput(); DualSenseLossWaitsForOriginal(root); AutomaticSelectionLifetime(root); VisibleStartupAndHeldDisconnect(root); CompositeGamepadCleanup(root);
+        }
+    }
     catch (const std::exception& error) { std::cerr << "FAILED: " << error.what() << "\nRetained: " << root << '\n'; return 1; }
     std::filesystem::remove_all(root);
     std::cout << "LocalControllerOwnerTests passed " << checks << " checks\n";

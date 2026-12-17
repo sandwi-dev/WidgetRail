@@ -92,12 +92,17 @@ might need a restart if it responds twice.
 
 ## Choose the virtual controller
 
-In **Settings → Controllers → Exclusive control**, choose **Xbox 360 (recommended)**
-under **Emulated controller** for Windows menus and UAC prompts. This works
-with a physical DualSense too. Use **DualSense (advanced)** only for games
-that need it. This output requires VIIPER and may not work in Windows menus.
-If Exclusive control is already on, turn it off and back on to apply the
-new output. Close the overlay before opening a UAC prompt.
+The release uses ViGEmBus with Xbox 360 output for both Xbox and DualSense
+controllers. If a previous test build saved VIIPER or DualSense output, open
+**Settings → Controllers → Exclusive control** and choose **Use ViGEmBus with
+Xbox 360**. Turn on Exclusive control when ready. This keeps saved profiles
+and the preferred physical controller. Automatic with Xbox 360 output already
+uses ViGEmBus on this build.
+
+When Windows switches to its secure desktop for a UAC prompt, release the
+controls and use the D-pad. WidgetRail passes the original controller buttons
+through without your remaps. Release the controls again after dismissing the
+prompt to resume navigation in the overlay.
 
 ## Switch profiles manually
 

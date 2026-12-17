@@ -572,7 +572,7 @@ public sealed partial class SettingsWidget : Widget
                 return;
             }
             if (CurrentPage == SettingsPage.ControllerHelp && _hostFeatures.ExclusiveControllerControl &&
-                action.ActionId is "controllers.backend.auto" or "controllers.backend.vigem" or "controllers.backend.viiper" or
+                action.ActionId is "controllers.output.recover" or "controllers.backend.auto" or "controllers.backend.vigem" or "controllers.backend.viiper" or
                     "controllers.emulation.xbox" or "controllers.emulation.dual" or
                     "controllers.preferred.remember" or "controllers.preferred.clear")
             {
@@ -1089,7 +1089,12 @@ public sealed partial class SettingsWidget : Widget
         {
             if (shown.PreferredController is null) return;
         }
-        else if (!supported && shown.Backend == ControllerBackend.ViGEmBus) return;
+        else if (action == "controllers.output.recover")
+        {
+            if (!ControllerSettingsPresentation.NeedsOutputRecovery(shown, status) ||
+                status.State == ControllerControlState.RecoveryRequired) return;
+        }
+        else if (!supported) return;
         SetOperation("Saving controller preference…", busy: true, error: false);
         try
         {
@@ -1102,6 +1107,9 @@ public sealed partial class SettingsWidget : Widget
                         controls.PreferredController is null => controls with { PreferredController = status.SelectedController },
                     "controllers.preferred.clear" when controls.PreferredController == shown.PreferredController =>
                         controls with { PreferredController = null },
+                    "controllers.output.recover" when controls.Backend == shown.Backend &&
+                        controls.Emulation == shown.Emulation && controls.Revision == shown.Revision =>
+                        controls with { Backend = ControllerBackend.ViGEmBus, Emulation = EmulatedController.Xbox360 },
                     "controllers.backend.auto" when supported => controls with { Backend = ControllerBackend.Automatic },
                     "controllers.backend.vigem" when controls.Emulation == EmulatedController.Xbox360 =>
                         controls with { Backend = ControllerBackend.ViGEmBus },
@@ -1118,7 +1126,11 @@ public sealed partial class SettingsWidget : Widget
                 _settings = saved;
                 _settingsValid = true;
                 _busy = _error = false;
-                StatusMessage = saved.Controllers.ExclusiveControl ? "Saved for next start" : "Controller preference saved";
+                StatusMessage = action == "controllers.output.recover" ?
+                    saved.Controllers.Backend == ControllerBackend.ViGEmBus
+                        ? "Xbox 360 selected. Turn on Exclusive control when ready."
+                        : "Controller settings changed. Check the selected output."
+                    : saved.Controllers.ExclusiveControl ? "Saved for next start" : "Controller preference saved";
             }
         }
         catch (PlatformSettingsException exception)

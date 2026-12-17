@@ -186,6 +186,27 @@ internal sealed partial class OverlayShellPage
                 await UntilAsync(async () => (await store.LoadAsync()).Controllers.PreferredController is null);
                 await Invoke("Widget.controllers.exclusive-control");
                 await Settled(false, PlatformControllerControlState.Off, 11);
+                // Same profile on a release host. Only the test backend's
+                // capabilities change, never touch the user's drivers.
+                backend.ControllerPrerequisiteFlags = 7;
+                await Until(() => Find("Widget.controllers.output.recover") is Control { IsEnabled: true });
+                Check(Find("Widget.controllers.backend") is null && Find("Widget.controllers.emulation") is null &&
+                    Find("Widget.controllers.exclusive-control") is Control { IsEnabled: false } &&
+                    StatusContains("saved VIIPER"), "unavailable output offers recovery without unusable selectors");
+                await FocusReady("Widget.controllers.output.recover");
+                await CaptureSettingsListAsync(surface!, path + ".recovery.png");
+                await Invoke("Widget.controllers.output.recover");
+                await UntilAsync(async () => (await store.LoadAsync()).Controllers.Backend == ControllerBackend.ViGEmBus);
+                await Until(() => Find("Widget.controllers.output.recover") is null &&
+                    Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true });
+                Check(backend.ExclusiveControlCalls == 12, "choosing a compatible output does not start the controller");
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(true, PlatformControllerControlState.Active, 12);
+                Check(backend.RequestedOutput == PlatformControllerOutput.ViGEmXbox360,
+                    "explicit retry selects ViGEmBus with Xbox output");
+                await Until(() => StatusContains("Active"));
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(false, PlatformControllerControlState.Off, 13);
                 var coldBackend = new ReplayNativePlatform { ControllerPrerequisiteFlags = 7, ExclusiveControlResult = PlatformStatus.Ok };
                 using (var cold = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, coldBackend, path + ".cold.log"))
                 {

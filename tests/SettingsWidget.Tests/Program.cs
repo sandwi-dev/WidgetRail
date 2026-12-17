@@ -131,6 +131,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Settings toast replaces feedback expires and retires without taking focus", SettingsToastScenarios.ExpiryAndReplacement),
     ("Controllers page separates input behavior and prerequisite status", ControllerSettingsScenarios.LayoutAndGates),
     ("Host features hide unsupported controller behaviors and reject stale actions", ControllerSettingsScenarios.HostFeatures),
+    ("Release controller recovery preserves preferences and rejects stale actions", ControllerSettingsScenarios.ReleaseRecovery),
     ("Controller output respects compatibility and defers a running change", ControllerSettingsScenarios.OutputSelection),
     ("Controller actions gate enable preserve disable and retry recovery", ControllerSettingsScenarios.ActionsAndRecovery),
     ("Keyboard shortcut editing remains host-owned and reloads the committed choice", ControllerSettingsScenarios.F1ShortcutPreference),

@@ -599,11 +599,10 @@ WidgetRailOverlayPlatformSetExclusiveControlOutput(WidgetRailOverlayPlatformHand
         (output != handle->controllerOutput || preference != handle->preferredKey))
         return WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
     const auto required = output > 1 ? 29U : 7U;
-    if (requested && (WidgetRailOverlayPlatformControllerPrerequisites() & required) != required) {
-        if (!handle->controllerIsolation.active()) handle->controllerSetupFailed = true;
+    const bool unavailable = requested && (WidgetRailOverlayPlatformControllerPrerequisites() & required) != required;
+    if (unavailable && handle->controllerIsolation.active())
         return WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
-    }
-    if (requested && requested == controllerIsolationRequested.load(std::memory_order_acquire) &&
+    if (!unavailable && requested && requested == controllerIsolationRequested.load(std::memory_order_acquire) &&
         !handle->controllerRecoveryRequired && handle->initialized &&
         handle->controllerIsolation.progress() != widgetrail::isolation::LocalControllerProgress::Fault)
         return WidgetRailOverlayPlatformStatus::Ok;
@@ -621,8 +620,11 @@ WidgetRailOverlayPlatformSetExclusiveControlOutput(WidgetRailOverlayPlatformHand
         handle->controllerRecoveryRequired = true;
         return WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
     }
+    // Even an unavailable saved output must recover a previous owner's
+    // hide policy before we report that normal input is available again.
     handle->controllerRecoveryRequired = false;
-    handle->controllerSetupFailed = false;
+    handle->controllerSetupFailed = unavailable;
+    if (unavailable) return WidgetRailOverlayPlatformStatus::ControllerIsolationUnavailable;
     handle->controllerOutput = requested ? output : 1U;
     handle->preferredKey = preference;
     handle->controllerIsolation.Reset();

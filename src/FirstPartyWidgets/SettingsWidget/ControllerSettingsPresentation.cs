@@ -7,6 +7,10 @@ namespace WidgetRail.FirstPartyWidgets.Settings;
 
 internal static class ControllerSettingsPresentation
 {
+    internal static bool NeedsOutputRecovery(ControllerSettings settings, ControllerControlStatus status) =>
+        status.State != ControllerControlState.Unavailable && !status.ViiperSupported &&
+        (settings.Backend == ControllerBackend.Viiper || settings.Emulation == EmulatedController.DualSense);
+
     public static WidgetView Render(SettingsPresentationState state, bool details = false)
     {
         var requested = state.Settings.Controllers.ExclusiveControl;
@@ -17,7 +21,8 @@ internal static class ControllerSettingsPresentation
         var route = preference.ResolveOutput(status.ViGEmBusReady, status.ViiperReady);
         var canEnable = status.CanEnable && route != ControllerOutputRoute.Unavailable;
         var canChange = displayedOn || canEnable;
-        var showPicker = status.ViiperSupported || preference.Backend != ControllerBackend.ViGEmBus;
+        var unsupported = NeedsOutputRecovery(preference, status);
+        var showPicker = status.ViiperSupported;
         var toggle = SettingsPresentation.Field("Exclusive control", UI.Switch("Exclusive control", displayedOn,
                 "controllers.exclusive-control.toggle", "controllers.exclusive-control", isDisabled: false, showLabel: false)
             .Busy(state.Busy).Disabled(!canChange).AddClasses("setting-row"),
@@ -39,6 +44,8 @@ internal static class ControllerSettingsPresentation
             ControllerControlState.RecoveryRequired => "Controller access needs to be restored. Select Restore controller access to turn this off and retry cleanup.",
             _ => "Controller status unavailable",
         };
+        if (unsupported && !recovery)
+            statusText = "This build cannot use your saved VIIPER output. Select Xbox 360 via ViGEmBus to continue.";
         if (showPicker && status.State is ControllerControlState.Active or ControllerControlState.WaitingForController)
             statusText += " · " + (status.UsingViiper ? "VIIPER" : "ViGEmBus") +
                 (status.UsingDualSense ? " · DualSense" : " · Xbox 360");
@@ -68,9 +75,10 @@ internal static class ControllerSettingsPresentation
                 UI.Text("Input behavior", "controllers.input-heading").Classes("section-heading"),
                 SettingsPresentation.Field("Hold D-pad to scroll", UI.Switch("Hold D-pad to scroll", state.Settings.Controllers.HoldDpadToScroll,
                     "controllers.hold-scroll.toggle", "controllers.hold-scroll", isDisabled: false, showLabel: false).Busy(state.Busy), "Tap to move focus. Hold Up or Down to scroll, then release to focus a visible item.")]);
+            var controlLabel = recovery || unsupported ? "Needs attention" : displayedOn ? "On" : "Off";
             if (features.ExclusiveControllerControl) navigation.AddRange([
-                SettingsPresentation.Field("Exclusive control", (UI.Button((recovery ? "Needs attention" : displayedOn ? "On" : "Off") + "  ›",
-                    "open.controller-help", "controllers.help") with { AccessibilityLabel = $"Exclusive control: {(recovery ? "Needs attention" : displayedOn ? "On" : "Off")}" }).Classes("setting-row"),
+                SettingsPresentation.Field("Exclusive control", (UI.Button(controlLabel + "  ›",
+                    "open.controller-help", "controllers.help") with { AccessibilityLabel = $"Exclusive control: {controlLabel}" }).Classes("setting-row"),
                     "Manage controller isolation, driver status, and recovery.")]);
             // Draft mode can be remembered even without exclusive controller support.
             navigation.Add(SettingsPresentation.Field("Game keyboard", UI.Button("Reset saved modes…", "controllers.typing.reset", "controllers.typing")
@@ -89,19 +97,25 @@ internal static class ControllerSettingsPresentation
                 UI.Text("Exclusive control", "controllers.exclusive.heading").Classes("page-heading"),
                 toggle,
                 UI.Text($"Status - {statusText}", "controllers.status").Classes("settings-status", "controllers-status"),
+                .. unsupported && !recovery ? new WidgetElement[] {
+                    SettingsPresentation.Field("Compatible output",
+                        UI.Button("Use ViGEmBus with Xbox 360", "controllers.output.recover", "controllers.output.recover")
+                            .Busy(state.Busy).Classes("setting-row"),
+                        "Replaces the saved output only. Your controller profiles and preferred controller are kept.")
+                } : [],
                 refresh,
                 .. OutputFields(state, showPicker, route),
                 UI.Text("Required drivers", "controllers.drivers-heading").Classes("section-heading"),
                 Driver("HidHide", "controllers.hidhide", status.HidHideReady,
                     "Keeps the physical controller from also reaching your game."),
-                route is ControllerOutputRoute.ViiperXbox360 or ControllerOutputRoute.ViiperDualSense ||
-                    preference.Backend == ControllerBackend.Viiper || preference.Emulation == EmulatedController.DualSense
-                    ? Driver("VIIPER", "controllers.viiper", status.ViiperReady, status.ViiperSupported
-                        ? "Requires the local VIIPER helper and USBip driver."
-                        : "This host does not support VIIPER. Choose Xbox 360 and ViGEmBus to use Exclusive control.")
+                showPicker && (route is ControllerOutputRoute.ViiperXbox360 or ControllerOutputRoute.ViiperDualSense ||
+                    preference.Backend == ControllerBackend.Viiper || preference.Emulation == EmulatedController.DualSense)
+                    ? Driver("VIIPER", "controllers.viiper", status.ViiperReady,
+                        "Requires the local VIIPER helper and USBip driver.")
                     : Driver("ViGEmBus", "controllers.vigem", status.ViGEmBusReady,
                         "Provides the virtual controller your game uses."),
                 UI.Text(!status.InputReady ? "Windows controller support is unavailable. Check again before turning this on."
+                    : unsupported && status.CanEnable ? "The drivers for ViGEmBus are ready."
                     : !canEnable ? "Exclusive control is unavailable until the required drivers are ready."
                     : "The required drivers are ready.", "controllers.requirements-help").Classes("page-help"),
                 UI.Text("Using exclusive control", "controllers.usage-heading").Classes("section-heading"),
@@ -111,7 +125,8 @@ internal static class ControllerSettingsPresentation
                     "controllers.compatibility-warning").Classes("page-help", "controllers-help", "controllers-warning"),
                 UI.Text("Games and apps that are already open may keep using the previous controller setup. Close and reopen them after changing this setting.",
                     "controllers.restart-help").Classes("page-help", "controllers-help")]),
-            canChange ? "controllers.exclusive-control" : "controllers.refresh", "controllers.exclusive.page");
+            unsupported && !recovery ? "controllers.output.recover" :
+                canChange ? "controllers.exclusive-control" : "controllers.refresh", "controllers.exclusive.page");
     }
 
     private static IEnumerable<WidgetElement> OutputFields(SettingsPresentationState state, bool show, ControllerOutputRoute route)

@@ -101,6 +101,70 @@ internal static class ControllerSettingsScenarios
         public StartupRegistrationStatus SetEnabled(bool enabled) => throw new Exception("Unsupported startup action reached system settings.");
     }
 
+    public static async Task ReleaseRecovery()
+    {
+        foreach (var backend in Enum.GetValues<ControllerBackend>())
+        foreach (var emulation in Enum.GetValues<EmulatedController>())
+        foreach (var enabled in new[] { false, true })
+        {
+            if (backend == ControllerBackend.ViGEmBus && emulation == EmulatedController.DualSense) continue;
+            var incompatible = backend == ControllerBackend.Viiper || emulation == EmulatedController.DualSense;
+            var original = new ControllerSettings
+            {
+                Backend = backend, Emulation = emulation, PreferredController = new string('A', 64),
+                ExclusiveControl = enabled, Revision = 15, OpenShortcut = ControllerOpenShortcut.Guide,
+            };
+            var root = Path.Combine(Path.GetTempPath(), "wrail-mapper-release-" + Guid.NewGuid().ToString("N"));
+            var paths = new PlatformSettingsPaths(root);
+            var store = new PlatformSettingsStore(paths);
+            await store.UpdateAsync(p => p with { Controllers = original });
+            var service = new ControllerService(store)
+            {
+                Status = new(!enabled ? ControllerControlState.Off :
+                    incompatible ? ControllerControlState.Failed : ControllerControlState.Active, true, true, true)
+            };
+            var widget = new SettingsWidget(store, new ThemeCatalog(paths), diagnostics: service);
+            try
+            {
+                await widget.InitializeAsync(default);
+                await widget.SetLifecycleStateAsync(WidgetLifecycleState.Visible, default);
+                await widget.InitializationTask;
+                await widget.OnActionAsync(new("open.controllers", "test"));
+                await widget.OnActionAsync(new("open.controller-help", "controllers.help"));
+                var snapshot = widget.Render().CreateSnapshot("settings", 1);
+                var nodes = Descendants(snapshot.Root).ToArray();
+                if (ViewSnapshotValidator.Validate(snapshot).Count != 0 ||
+                    nodes.Any(n => n.Id is "controllers.backend" or "controllers.emulation") ||
+                    nodes.Any(n => n.Id == "controllers.output.recover") != incompatible ||
+                    nodes.Single(n => n.Id == "controllers.exclusive-control").IsDisabled == true != incompatible)
+                    throw new Exception($"Wrong release recovery controls for {backend}/{emulation}/{enabled}.");
+                foreach (var action in new[] { "controllers.backend.auto", "controllers.backend.viiper",
+                    "controllers.backend.vigem", "controllers.emulation.xbox", "controllers.emulation.dual" })
+                    await widget.OnActionAsync(new(action, "controllers.backend"));
+                if ((await store.LoadAsync()).Controllers != original)
+                    throw new Exception("Hidden selectors must not mutate saved controller settings.");
+                await widget.OnActionAsync(new("controllers.output.recover", "controllers.output.recover"));
+                var expected = incompatible ? original with { Backend = ControllerBackend.ViGEmBus, Emulation = EmulatedController.Xbox360 } : original;
+                var restored = widget.Render().CreateSnapshot("settings", 2);
+                if ((await store.LoadAsync()).Controllers != expected || service.Requests.Count != 0 ||
+                    Descendants(restored.Root).Any(n => n.Id == "controllers.output.recover") ||
+                    Descendants(restored.Root).Single(n => n.Id == "controllers.exclusive-control").IsDisabled == true)
+                    throw new Exception("Recovery must select a compatible output without changing live ownership.");
+                if (incompatible)
+                {
+                    await widget.OnActionAsync(new("controllers.exclusive-control.toggle", "controllers.exclusive-control"));
+                    if (!service.Requests.SequenceEqual(new[] { true }))
+                        throw new Exception("An explicit start after recovery must enable the new output.");
+                }
+            }
+            finally
+            {
+                await widget.SetLifecycleStateAsync(WidgetLifecycleState.Background, default);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+    }
+
     public static async Task OutputSelection()
     {
         var legacy = JsonSerializer.Deserialize<ControllerSettings>("{}")!;

@@ -9,20 +9,16 @@ Some games can keep foreground focus when the overlay first opens, allowing
 input to reach the game too. Windows foreground restrictions and application
 privileges can affect this. Compatibility with every game is not established.
 
-Optional **Exclusive control** is off by default. It requires HidHide and a
-supported virtual controller backend (VIIPER or ViGEmBus). Changes may only
-affect another application after you close and reopen it. If Windows Settings
-or the app switcher receives duplicate presses, turn Exclusive control off.
+Optional **Exclusive control** is off by default. Release builds require
+HidHide and ViGEmBus. A running game may need a restart to pick up the virtual
+controller. If a single press moves twice, turn Exclusive control off.
 
-For Windows menus and User Account Control (UAC) prompts, choose **Xbox 360**
-output even if your physical controller is a DualSense. Reserve **DualSense**
-output for games that require it. It needs VIIPER and may leave Windows
-utilities unresponsive to the controller.
-
-Close the overlay before starting an action that needs elevation. While the
-overlay is open, Exclusive control keeps the virtual controller neutral even
-when a UAC prompt takes focus. If a prompt is already open and the controller
-doesn't respond, use the keyboard or mouse.
+With the overlay open, Xbox 360 output can follow Windows to another input
+desktop, including a secure UAC prompt. This also applies to a physical
+DualSense using Xbox output. A prompt on the same desktop may still require
+the keyboard or mouse. Other apps that read background controller input may
+see those buttons too. Controller navigation on the lock screen is not
+guaranteed. Experimental DualSense output does not use this handoff.
 
 If your controller disconnects, WidgetRail keeps its virtual controller neutral.
 Reconnect the same controller to resume, or use the overlay shortcut on a
