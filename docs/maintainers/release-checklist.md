@@ -20,27 +20,26 @@ sharing them.
 1. Run `scripts/Test-WidgetSigning.ps1` and `scripts/Test-WidgetKeyRotation.ps1`
    under PowerShell 7 with disposable test fixtures. Review the
    [signing plan](widget-signing-plan.md) gates.
-2. Set the public MSBuild property `WidgetRailReleaseKey` to the lowercase
-   64-hex SHA-256 fingerprint of the **offline root** SPKI. Keep the release
-   key separate. Supply the root fingerprint consistently
-   to every build process, including the host, bridge, Settings, CLI and
-   verifier. A missing property produces a development build. Do not
-   distribute it as the signed release.
-3. Build and independently review the exact payload directories. Before
-   host sealing, send only the payloads to the protected signing environment.
+2. Check the public `WidgetRailOfficialPublisherFingerprint` in
+   `eng/WidgetRailRelease.props` against the independently recorded SHA-256
+   fingerprint of the publisher root SPKI. The release script passes it as
+   `WidgetRailReleaseKey` to the host, bridge, workers, verifier and CLI.
+   Direct development builds stay isolated. A conflicting override fails.
+3. Run `./scripts/Build-Release.ps1 -PrepareSigning` from a clean checkout.
+   Review the resulting directories for Production's optional widgets.
+   Add the remaining Catalogue packages from their source builders as
+   separate unsigned directories. Use a new package version for every
+   changed payload and keep Settings and Catalogue on their host-owned path.
    Use [delegated batch signing](../developers/widget-signing.md) with the
-   current grants and no host integrity metadata. Verify expected IDs,
-   root, release key, generations and rollback floors against the protected
-   issuance record. Test backup restoration before the first release.
-   Return the signed archives
-   as `<package-id>.wrwidget`. Never give the build environment a private
-   key or passphrase. Do not rebuild or modify signed files between stages.
-4. Set `WidgetRailSignedPackages` to the absolute directory containing the
-   returned archives. The release sealer and CLI extract only the signature
-   and manifest signing fields. They verify the actual build against it. An altered build, missing archive,
-   wrong ID or unexpected signer must abort packaging. Keep the host-owned
-   Settings and Catalogue packages on their existing trusted path. Verify
-   every initial package and catalogue asset against the official fingerprint.
+   current grants. Confirm IDs, release key, generation and rollback floor
+   against the protected issuance record. Use a protected signer and test
+   root restoration before the first release.
+4. Return only the verified archives named `<package-id>.wrwidget` to the
+   release builder. Supply their directory with `-SignedPackages` from the
+   same clean revision. The sealer verifies signatures against fresh build
+   output and fails if the payload changed. Use the exact Production seeds
+   for Catalogue assets shared between editions. Widget package signing
+   leaves the Windows installer and Authenticode policy unchanged.
 5. Test both editions, new and previous-preview profiles, failed installs,
    a changed signer, recovery, offline operation and new capability requests.
    Confirm an old shortcut cannot invoke a freshly installed widget. Explain
@@ -97,7 +96,7 @@ widget installation.
 From a clean committed checkout with the [development tools](building.md):
 
 ```powershell
-pwsh -NoProfile -File .\scripts\Build-Release.ps1
+pwsh -NoProfile -File .\scripts\Build-Release.ps1 -SignedPackages $signedPackages
 pwsh -NoProfile -File .\scripts\Get-InstallerCompiler.ps1
 pwsh -NoProfile -File .\scripts\Build-Installer.ps1 `
   -ReleaseRoot .\artifacts\releases\0.1.0-preview.49 `
@@ -163,7 +162,19 @@ through an ordinary update. Keep the Terms of Service warning in the listing and
 user guide. User acceptance for continued testing is not exhaustive hardware or
 performance certification.
 
-The common builder also packages the first-party optional widgets and Browser:
+After building the editions, assemble the signed Catalogue locally. Set
+`$productionRoot` to the verified Production edition, `$signedPackages` to
+the signed batch, and `$assets` to a new directory. The exporter verifies
+the publisher and listing identities and creates versioned archives and
+checksums. Publish only the final signed set after approval.
+
+```powershell
+./scripts/Export-SignedWidgetCatalogue.ps1 -ProductionRoot $productionRoot `
+  -SignedPackages $signedPackages -OutputDirectory $assets
+```
+
+The common builder also prepares development packages for first-party
+widgets and Browser. Keep its unsigned outputs separate from release assets.
 
 ```powershell
 foreach ($widget in @('AudioMixer','CaptureLibrary','PerformanceMonitor','MediaSessions',

@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [string]$OutputRoot
+    [string]$OutputRoot,
+    [switch]$PrepareSigning,
+    [string]$SignedPackages = $env:WidgetRailSignedPackages
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -22,6 +24,17 @@ function Get-SourceCommit {
     return $revision
 }
 $commit=Get-SourceCommit
+$publisher=[string]$properties.Project.PropertyGroup.WidgetRailOfficialPublisherFingerprint
+if ($publisher -cnotmatch '^[0-9a-f]{64}$' -or ($env:WidgetRailReleaseKey -and $env:WidgetRailReleaseKey -cne $publisher)) {
+    throw 'A valid, matching official publisher root is required.'
+}
+if (!$PrepareSigning) {
+    if (!$SignedPackages) { throw 'Run Build-Release.ps1 -PrepareSigning, sign the staged widgets and supply -SignedPackages.' }
+    $SignedPackages=Assert-ReleasePath $SignedPackages
+    if (!(Test-Path -LiteralPath $SignedPackages -PathType Container)) { throw 'Signed widget directory is missing.' }
+}
+$previousKey=$env:WidgetRailReleaseKey
+$previousPackages=$env:WidgetRailSignedPackages
 if(Test-Path -LiteralPath (Join-Path $OutputRoot $version)){throw "Release $version already exists in $OutputRoot."}
 $work=Assert-ReleasePath (Join-Path $repository ('artifacts/release-build/'+[guid]::NewGuid().ToString('N'))) -Within $repository
 New-Item -ItemType Directory -Path (Split-Path $work) -Force | Out-Null
@@ -29,6 +42,15 @@ $lockPath=Join-Path $repository 'artifacts/release-build.lock'
 try{$lease=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
 catch{throw 'Another release build owns this checkout, or its lock is unavailable.'}
 try {
+    $env:WidgetRailReleaseKey=$publisher
+    $env:WidgetRailSignedPackages=$SignedPackages
+    if ($PrepareSigning) {
+        Import-Module (Join-Path $PSScriptRoot 'WinUiPublication.psm1') -DisableNameChecking
+        $inputs=New-WinUiPublishedPayload -OutputDirectory $work -PrepareSigning
+        if ((Get-SourceCommit) -cne $commit) {throw 'Release source changed during staging.'}
+        Write-Output "Signing inputs: $inputs"
+        return
+    }
     & (Join-Path $PSScriptRoot 'Build-WinUiReleasePayload.ps1') -OutputDirectory $work | Out-Host
     $payload=Get-Content -LiteralPath (Join-Path $work 'payload.json') -Raw | ConvertFrom-Json
     if($payload.dirty -or $payload.sourceCommit -cne $commit -or (Get-SourceCommit) -cne $commit){throw 'Release source changed during publication.'}
@@ -41,4 +63,8 @@ try {
         } -BeforePublish {if((Get-SourceCommit) -cne $commit){throw 'Source changed before release publication.'}}
     Write-Output "Release folders created: $result"
     Write-Output 'No registration, startup change, certificate trust, prerequisite installation or application launch was performed.'
-} finally {$lease.Dispose()}
+} finally {
+    $env:WidgetRailReleaseKey=$previousKey
+    $env:WidgetRailSignedPackages=$previousPackages
+    $lease.Dispose()
+}

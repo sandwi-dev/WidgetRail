@@ -24,10 +24,13 @@ if ((Get-FileHash -LiteralPath $CompilerPath).Hash -ne '0A8757031B33777E4C9CBFFE
 }
 $roots = @(Get-ChildItem -LiteralPath $ReleaseRoot -Directory)
 if ($roots.Count -ne 2) { throw 'Supply the version folder containing both verified release editions.' }
+$publisher = ([xml](Get-Content -LiteralPath (Join-Path $repository 'eng/WidgetRailRelease.props') -Raw)).Project.PropertyGroup.WidgetRailOfficialPublisherFingerprint
+if ($publisher -cnotmatch '^[0-9a-f]{64}$') { throw 'Missing official widget publisher.' }
 $manifests = @{}
 foreach ($root in $roots) {
     Test-ReleaseInventory $root.FullName
     $manifest = Get-Content -LiteralPath (Join-Path $root.FullName 'release.json') -Raw | ConvertFrom-Json
+    if ($manifest.PSObject.Properties.Name -notcontains 'widgetPublisherFingerprint' -or $manifest.widgetPublisherFingerprint -cne $publisher) { throw 'Release does not match the official widget publisher.' }
     if ($manifest.edition -notin @('production', 'bare') -or $manifests.ContainsKey($manifest.edition) -or
         $manifest.version -notmatch '^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?$' -or
         $manifest.sourceCommit -notmatch '^[0-9a-f]{40}$' -or
@@ -121,4 +124,5 @@ Write-ReleaseJson (Join-Path $stage 'installer-build.json') ([ordered]@{
     cleanMachineQualified = $false
 })
 [IO.Directory]::Move($stage, $final)
+Write-Output "Prepared installer sources: $work"
 Write-Output "Installers ready: $final"

@@ -5,7 +5,7 @@ Import-Module (Join-Path $PSScriptRoot 'ReleasePackaging.psm1') -DisableNameChec
 # Publish the unpackaged WinUI application and the private services used by Inno Setup.
 function New-WinUiPublishedPayload {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$OutputDirectory)
+    param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$PrepareSigning)
     $repository=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $output=Assert-ReleasePath $OutputDirectory
     if(Test-Path -LiteralPath $output){throw 'Choose a fresh publication directory.'}
@@ -69,6 +69,42 @@ function Copy-Assets([string]$Source,[string]$Destination) {
             Copy-Item -LiteralPath $from -Destination $to
         }
     }
+}
+$sources=@{}
+foreach($manifest in Get-ChildItem -LiteralPath (Join-Path $repository 'src/FirstPartyWidgets') -Filter manifest.json -Recurse -File){
+    if($manifest.FullName -match '[\\/](bin|obj)[\\/]'){continue}
+    $definition=Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json
+    $sources[$definition.id]=$manifest.DirectoryName
+}
+$sources['widgetrail.samples.embedded-media']=Join-Path $repository 'samples/EmbeddedMediaWidget'
+function Package([string]$Source,[string]$Root,[string]$Relative,[string]$Name){
+    $manifest=Get-Content -LiteralPath (Join-Path $Source 'manifest.json') -Raw | ConvertFrom-Json
+    $application=$manifest.entrypoint.runtime -eq 'full-trust-application-v1'
+    $entry=if($application){$manifest.entrypoint.executable}else{$manifest.entrypoint.assembly}
+    $assembly=[IO.Path]::GetFileNameWithoutExtension($entry)
+    $project=if($application){Join-Path $Source "Application/$assembly.csproj"}else{Join-Path $Source "$assembly.csproj"}
+    $published=Join-Path $output "published/$Name";$package=Assert-ReleasePath (Join-Path $Root $Relative) -Within $Root
+    Publish ([IO.Path]::GetRelativePath($repository,$project)) $published $Name
+    New-Item -ItemType Directory -Path (Join-Path $package 'payload') -Force | Out-Null
+    Copy-Publication $published (Join-Path $package 'payload') -Widget:(!$application) -SkipAssets
+    Copy-Assets $Source $package
+    if (!$PrepareSigning) { Seal $Root $package $Name }
+    return $manifest
+}
+if ($PrepareSigning) {
+    if (!$env:WidgetRailReleaseKey -or $dirty) {throw 'Staging requires the signed release entry point and a clean checkout.'}
+    # Use the exact publication and content filters used by the real sealer.
+    $stage=Join-Path $output 'signing-inputs'
+    foreach ($widget in $catalog.bundledWidgets) {
+        if ($widget.id -eq 'marketplace') {continue}
+        $null=Package $sources[$widget.packageId] $stage $widget.packageId $widget.id
+    }
+    foreach ($widget in $content.supplementalWidgets) {
+        $source=Join-Path $repository $widget.project
+        $id=(Get-Content (Join-Path $source 'manifest.json') -Raw | ConvertFrom-Json).id
+        $null=Package $source $stage $id $widget.id
+    }
+    return $stage
 }
 $platform=Join-Path $output 'native/platform';$preview=Join-Path $output 'native/preview'
 $webCapture=Join-Path $output 'native/web-capture'
@@ -137,27 +173,6 @@ Seal $build $settings 'settings'
 foreach($relative in @('Bridge/WidgetBridge.dll','WidgetWorkerHost/WidgetWorkerHost.dll','Settings/SettingsWidget.Worker.dll')){
     $metadata=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $build "runtime/$relative"))
     if($metadata.FileVersion -cne $fileVersion -or !$metadata.ProductVersion.StartsWith($version,[StringComparison]::Ordinal)){throw "Managed service canonical version mismatch: $relative"}
-}
-$sources=@{}
-foreach($manifest in Get-ChildItem -LiteralPath (Join-Path $repository 'src/FirstPartyWidgets') -Filter manifest.json -Recurse -File){
-    if($manifest.FullName -match '[\\/](bin|obj)[\\/]'){continue}
-    $definition=Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json
-    $sources[$definition.id]=$manifest.DirectoryName
-}
-$sources['widgetrail.samples.embedded-media']=Join-Path $repository 'samples/EmbeddedMediaWidget'
-function Package([string]$Source,[string]$Root,[string]$Relative,[string]$Name){
-    $manifest=Get-Content -LiteralPath (Join-Path $Source 'manifest.json') -Raw | ConvertFrom-Json
-    $application=$manifest.entrypoint.runtime -eq 'full-trust-application-v1'
-    $entry=if($application){$manifest.entrypoint.executable}else{$manifest.entrypoint.assembly}
-    $assembly=[IO.Path]::GetFileNameWithoutExtension($entry)
-    $project=if($application){Join-Path $Source "Application/$assembly.csproj"}else{Join-Path $Source "$assembly.csproj"}
-    $published=Join-Path $output "published/$Name";$package=Assert-ReleasePath (Join-Path $Root $Relative) -Within $Root
-    Publish ([IO.Path]::GetRelativePath($repository,$project)) $published $Name
-    New-Item -ItemType Directory -Path (Join-Path $package 'payload') -Force | Out-Null
-    Copy-Publication $published (Join-Path $package 'payload') -Widget:(!$application) -SkipAssets
-    Copy-Assets $Source $package
-    Seal $Root $package $Name
-    return $manifest
 }
 foreach($widget in $catalog.bundledWidgets){
     if(!$sources.ContainsKey($widget.packageId)){throw "No source for bundled widget $($widget.id)"}

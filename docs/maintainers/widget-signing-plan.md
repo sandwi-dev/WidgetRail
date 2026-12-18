@@ -232,7 +232,7 @@ never a widget. Unsigned installations do not migrate.
 | Offline CLI packing and bundled sealer | Updated. A disposable official build accepts delegated packages and rejects an unauthorized direct signer with the same release key. |
 | Widget SDK, samples, first-party widgets, templates and examples | No widget-owned key logic required. Existing staged payloads use the common packer. Host-owned utilities retain their existing distribution policy. |
 | Bindings, grants, settings and worker leases | Reuse the stable package owner and exact runtime content identity. Catalogue tests confirm private state, grants, denials and unchanged rail preferences after rotation and recovery. Native end-to-end widget update checks remain a release gate. |
-| Detached signing | A restricted signing identity passed a challenge and failed administrative read checks. Rehearse a complete release before distribution. |
+| Detached signing | A restricted signing identity passed a challenge and failed administrative read checks. The isolated signed release rehearsal passed. Keep clean-machine qualification separate. |
 
 The [bridge](../../src/WidgetBridge/BridgeWidgetMarketplace.cs) previously
 rejected unfamiliar keys before the Catalogue review could open. The private
@@ -263,6 +263,31 @@ directory can fork authorizations. A new catalogue has no history of
 retired keys and an offline device learns about recovery only through an
 accepted update. Before distribution, validate a clean-machine release,
 review anti-replay policy and plan for root loss or compromise separately.
+
+### Release and upgrade consumers
+
+| Consumer | Signed release behavior |
+| --- | --- |
+| Release builder and verifier | Check the configured public root, reproduce seed content, require matching signatures and stamp both inventories. |
+| Installer and update tests | Reject mismatched release metadata. Use `Test-InstalledUpdate.ps1 -Phase Run -PreviousReleaseRoot` with both older edition folders to exercise the cutover. Check original unsigned file hashes and the signed seed selection. Run the separate Bare optional-package case for retained signed state. |
+| Catalogue package builders | Supply staged payloads to the same signer. The export step verifies the full listing and reuses exact seed archives. |
+| Developer builds, SDK templates and third-party authors | No official private inputs or automatic enrollment. Development fixtures retain their existing isolated build policy. |
+
+### Local cutover rehearsal
+
+The preview.50 rehearsal signed and verified all 20 catalogue packages.
+Production and Bare both upgraded from preview.49 in isolated installer
+registrations with startup enabled, disabled and pointing elsewhere. Each
+case verified a hidden relaunch and preserved the unsigned catalogue.
+An interrupted Production startup resumed seeding and reached all nine
+defaults. A separate profile loaded the nine defaults plus eight optional
+packages.
+
+The signed-to-signed Bare test used a staged baseline with the same signed
+payload. Performance Monitor kept its six files, version and enabled state,
+opened in the installed UI and stayed removed after uninstall and restart.
+This checks host upgrade continuity. It does not exercise an independently
+published newer version of that widget or a clean Windows installation.
 
 ### Verification and release boundaries
 

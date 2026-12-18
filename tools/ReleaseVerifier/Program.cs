@@ -19,6 +19,8 @@ try
     }
     var root = Path.GetFullPath(args[0]);
     using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "release.json")));
+    if (manifest.RootElement.GetProperty("widgetPublisherFingerprint").GetString() != WidgetPackagePolicy.ReleaseFingerprint)
+        throw new InvalidOperationException("Publisher fingerprint differs from the release verifier.");
     var expected = manifest.RootElement.GetProperty("widgets").EnumerateArray()
         .Select(item => item.GetProperty("id").GetString()).ToArray();
     // Load only the shipped catalog. No installed user catalog, widgets or Windows

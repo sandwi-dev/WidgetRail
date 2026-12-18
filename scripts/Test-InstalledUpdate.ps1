@@ -9,7 +9,9 @@ param(
     # Run one additional Bare case only; never repeats the six baseline cases.
     [string]$BareOptionalPackage,
     # Resume only the native tail of an already successful isolated Bare upgrade.
-    [string]$ResumeOptionalNativeCase
+    [string]$ResumeOptionalNativeCase,
+    # Optional real earlier release for the six cutover cases. Preserve its inventory.
+    [string]$PreviousReleaseRoot
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -58,7 +60,7 @@ function CloseAcceptanceApp {
 function OptionalNative([string]$Payload,[string]$Case,[string]$Initial,[bool]$ExpectWidget) {
     $name=if($ExpectWidget){'optional-loaded'}else{'removed-restarted'}
     $shell=Join-Path $Case ($name+'-shell.json')
-    @{InstallationRoot=$Payload;SettingsRoot=$optionalProfile;InstalledCatalogRoot=(Join-Path $optionalProfile 'widgets');InitialWidgetId=$Initial}|
+    @{InstallationRoot=$Payload;SettingsRoot=$optionalProfile;InstalledCatalogRoot=(Join-Path $optionalProfile $catalogFolder);InitialWidgetId=$Initial}|
         ConvertTo-Json|Set-Content -LiteralPath $shell
     $winapp=(Get-Command winapp -ErrorAction Stop).Source
     # Project-mode launch supplies the WinUI runtime environment while selecting
@@ -141,12 +143,16 @@ Require ($config.registry -ceq "Software\$($config.name)\Installation") 'Invalid
 Require ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($config.installRoot)) -ceq [IO.Path]::GetTempPath().TrimEnd('\')) 'Installation escapes temporary directory.'
 Require ([IO.Path]::GetFileName($config.installRoot) -match '^wri-[a-f0-9]{8}$') 'Invalid isolated installation directory.'
 Require ([IO.Path]::GetFullPath($config.dataRoot) -ceq (Join-Path $env:LOCALAPPDATA $config.name)) 'Invalid isolated data directory.'
+$targetManifest=Get-Content -LiteralPath (Join-Path $config.editions[0].payload 'release.json') -Raw | ConvertFrom-Json
+$signed=$targetManifest.PSObject.Properties.Name -contains 'widgetPublisherFingerprint' -and !!$targetManifest.widgetPublisherFingerprint
+$catalogFolder=if($signed){'signed-widgets'}else{'widgets'}
 $optionalMode=!([string]::IsNullOrWhiteSpace($BareOptionalPackage))
 # Keep CLI and native launch on the same filesystem view: a packaged command
 # runner can redirect AppData even when the unpackaged native app does not.
 $optionalProfile=Join-Path $output 'optional-profile'
 Require (!$ResumeOptionalNativeCase -or $optionalMode) 'Resume requires the same -BareOptionalPackage archive.'
 if($optionalMode){
+    Require (!$PreviousReleaseRoot) 'Use a signed baseline for the separate optional continuity run.'
     $BareOptionalPackage=[IO.Path]::GetFullPath($BareOptionalPackage)
     Require (Test-Path -LiteralPath $BareOptionalPackage -PathType Leaf) 'Optional acceptance package is missing.'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -158,7 +164,7 @@ if($optionalMode){
     }finally{$archive.Dispose()}
     Require (@($config.editions|Where-Object edition -eq 'bare').Count -eq 1) 'Prepared installer does not identify exactly one Bare edition.'
     $null=Get-Command winapp -ErrorAction Stop
-    if(!$ResumeOptionalNativeCase){Require (!(Test-Path -LiteralPath (Join-Path $optionalProfile 'widgets/packages/widgetrail.firstparty.performance-monitor'))) 'Optional continuity case requires an isolated profile without Performance Monitor.'}
+    if(!$ResumeOptionalNativeCase){Require (!(Test-Path -LiteralPath (Join-Path $optionalProfile "$catalogFolder/packages/widgetrail.firstparty.performance-monitor"))) 'Optional continuity case requires an isolated profile without Performance Monitor.'}
 }
 Require (!(Get-Process OverlayFrontend.WinUI -ErrorAction SilentlyContinue)) 'Close WidgetRail before native installer acceptance.'
 $normalKey = 'HKCU:\Software\WidgetRail\Installation'
@@ -185,7 +191,7 @@ try {
             [IO.Path]::GetFullPath($installed.ApplicationRoot).StartsWith([IO.Path]::GetFullPath($config.installRoot)+'\versions\',[StringComparison]::OrdinalIgnoreCase)) 'Resume installation does not match the successful case.'
         Require ($before.enabled -and $after.enabled -and $before.id -ceq $optionalManifest.id -and $after.id -ceq $optionalManifest.id) 'Earlier case did not preserve the enabled optional package.'
         $script:newRoot=$installed.ApplicationRoot;Test-ReleaseInventory $script:newRoot
-        $catalogRoot=Join-Path $optionalProfile 'widgets';$case=Join-Path $attempt 'bare-native-resume';New-Item -ItemType Directory -Path $case|Out-Null
+        $catalogRoot=Join-Path $optionalProfile $catalogFolder;$case=Join-Path $attempt 'bare-native-resume';New-Item -ItemType Directory -Path $case|Out-Null
         $inventory=@(OptionalInventory $script:newRoot $catalogRoot (Join-Path $case 'optional-inventory.json'))
         Require ($inventory.Count -eq 1 -and $inventory[0].enabled -and $inventory[0].selectedVersion -ceq $optionalManifest.version) 'Resume optional version or enabled state changed.'
         $packageRoot=Join-Path $catalogRoot ('packages/'+$optionalManifest.id+'/'+$inventory[0].selectedVersion)
@@ -193,7 +199,7 @@ try {
         # CLI installation, without reinstalling or selecting a version manually.
         $archive=[IO.Compression.ZipFile]::OpenRead($BareOptionalPackage);$checked=0
         try{foreach($entry in $archive.Entries){
-            if($entry.FullName.EndsWith('/')){continue}
+            if($entry.FullName.EndsWith('/') -or $entry.FullName -ceq '.wrail-signature'){continue}
             $target=[IO.Path]::GetFullPath((Join-Path $packageRoot $entry.FullName))
             Require ($target.StartsWith([IO.Path]::GetFullPath($packageRoot)+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) 'Archive member escapes installed package.'
             $stream=$entry.Open();$hasher=[Security.Cryptography.SHA256]::Create()
@@ -213,17 +219,44 @@ try {
     foreach ($entry in @($config.editions|Where-Object { !$optionalMode -or $_.edition -eq 'bare' })) {
         $edition = $entry.edition
         $baseline = Join-Path $config.installRoot "versions\baseline-$edition"
+        if($PreviousReleaseRoot){
+            Require $signed 'Unsigned-to-signed acceptance requires a signed target.'
+            $older=@(Get-ChildItem -Directory -LiteralPath $PreviousReleaseRoot | Where-Object {
+                (Get-Content -LiteralPath (Join-Path $_.FullName 'release.json') -Raw | ConvertFrom-Json).edition -ceq $edition
+            })
+            Require ($older.Count -eq 1) 'Supply one prior release per edition.'
+            $baseline=$older[0].FullName
+            Test-ReleaseInventory $baseline
+        }
         if (!(Test-Path -LiteralPath $baseline)) { Copy-ReleaseTree $entry.payload $baseline $config.installRoot }
         $release = Get-Content (Join-Path $baseline 'release.json') -Raw | ConvertFrom-Json
-        $release.version = '0.1.0-acceptance.1'
-        $release | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $baseline 'release.json')
+        if(!$PreviousReleaseRoot){
+            $release.version = '0.1.0-acceptance.1'
+            $release | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $baseline 'release.json')
+        }
+        if($PreviousReleaseRoot){
+            # Use a disposable copy under the isolated installer root for handoff.
+            $from=$baseline
+            $baseline=Join-Path $config.installRoot "versions\old-$edition-$([IO.Path]::GetFileName($attempt))"
+            Copy-ReleaseTree $from $baseline $config.installRoot
+            Test-ReleaseInventory $baseline
+        }
         $choices=if($optionalMode){@('disabled')}else{@('enabled','disabled','foreign')}
         foreach ($choice in $choices) {
             $case = Join-Path $attempt "$edition-$choice"
             New-Item -ItemType Directory -Path $case | Out-Null
             Copy-Item -LiteralPath $entry.installer -Destination (Join-Path $case 'update.exe')
+            if($PreviousReleaseRoot){
+                $legacy=Join-Path $case 'profile/widgets'
+                $oldProduction=Get-ChildItem -Directory -LiteralPath $PreviousReleaseRoot | Where-Object {Test-Path (Join-Path $_.FullName 'initial-widgets/widgetrail.firstparty.performance-monitor.wrwidget')}
+                $legacyArchive=Join-Path $oldProduction.FullName 'initial-widgets/widgetrail.firstparty.performance-monitor.wrwidget'
+                OptionalCli $baseline @('install',$legacyArchive,'--catalog',$legacy) (Join-Path $case 'old-install.log')
+                OptionalCli $baseline @('enable','widgetrail.firstparty.performance-monitor','--catalog',$legacy) (Join-Path $case 'old-enable.log')
+                $legacyFiles=@(Get-ChildItem $legacy -Recurse -File | ForEach-Object { @{path=$_.FullName;hash=(Get-FileHash -LiteralPath $_.FullName).Hash} })
+                Require ($legacyFiles.Count -gt 1) 'Unsigned baseline package missing.'
+            }
             if($optionalMode){
-                $catalogRoot=Join-Path $optionalProfile 'widgets'
+                $catalogRoot=Join-Path $optionalProfile $catalogFolder
                 OptionalCli $baseline @('install',$BareOptionalPackage,'--catalog',$catalogRoot) (Join-Path $case 'optional-install.log')
                 OptionalCli $baseline @('enable','widgetrail.firstparty.performance-monitor','--catalog',$catalogRoot) (Join-Path $case 'optional-enable.log')
                 $optionalBefore=@(OptionalState $catalogRoot)
@@ -281,7 +314,7 @@ try {
             $readyDeadline = [DateTime]::UtcNow.AddSeconds(30)
             do {
                 $script:app.Refresh()
-                if ($script:app.HasExited -or $script:app.MainWindowHandle -ne 0) { break }
+                if ($script:app.HasExited -or $script:app.MainWindowHandle -ne 0 -or $script:app.WaitForInputIdle(200)) { break }
                 Start-Sleep -Milliseconds 200
             } while ([DateTime]::UtcNow -lt $readyDeadline)
             Require ($script:outcome -eq 'success') "Upgrade failed: $edition/$choice ($script:outcome)"
@@ -294,9 +327,34 @@ try {
             Require ($runValue -ceq $expected) "Startup choice not preserved: $choice"
             Start-Sleep -Seconds 4
             Require (!$script:app.HasExited) 'Verified application failed to remain running after relaunch.'
+            if ($PreviousReleaseRoot) {
+                # Hidden startup intentionally defers the bridge. Exercise the ordinary
+                # second-launch handoff and wait for actual package verification.
+                $profile=Join-Path $case 'profile'
+                $wake=Start-Process (Join-Path $script:newRoot 'OverlayFrontend.WinUI.exe') -ArgumentList @('--show',('--settings-root="'+$profile+'"')) -WindowStyle Hidden -PassThru
+                Require ($wake.WaitForExit(15000) -and $wake.ExitCode -eq 0) 'Second launch did not activate the hidden host.'
+                $trace=Join-Path $profile 'overlay.log'
+                $limit=[DateTime]::UtcNow.AddSeconds(50)
+                do {
+                    Start-Sleep -Milliseconds 250
+                    $ready=(Test-Path -LiteralPath $trace) -and (Select-String -Path $trace -SimpleMatch 'stage=installed-catalog-terminal result=validated' -Quiet)
+                } while(!$ready -and !$script:app.HasExited -and [DateTime]::UtcNow -lt $limit)
+                Require ($ready -and !$script:app.HasExited) 'Signed catalogue did not reach validated state after activation.'
+            }
             & (Join-Path $PSScriptRoot 'Close-WinUiTestShell.ps1') -AppPid $script:app.Id
             Require ($script:app.WaitForExit(10000)) 'Acceptance application did not close.'
             $script:app.Dispose(); $script:app=$null
+            if ($PreviousReleaseRoot) {
+                $current=Join-Path $case 'profile/signed-widgets'
+                $seeds=(Get-Content -LiteralPath "$script:newRoot/initial-widgets.json" -Raw|ConvertFrom-Json).widgets
+                $packages=(InvokeBounded (Join-Path $script:newRoot 'dotnet/dotnet.exe') @((Join-Path $script:newRoot 'tools/wrail/wrail.dll'),'list','--catalog',$current,'--json') (Join-Path $case 'signed-inventory.json')|ConvertFrom-Json).widgets
+                Require ($packages.Count -eq $seeds.Count) 'Signed initial package count differs.'
+                foreach($seed in $seeds){
+                    Require (@($packages|Where-Object {$_.id -ceq $seed.id -and $_.enabled}).Count -eq 1) 'Expected signed seed is absent or disabled.'
+                }
+                foreach($file in $legacyFiles){Require ((Get-FileHash -LiteralPath $file.path).Hash -ceq $file.hash) 'Cutover altered an unsigned package or preference.'}
+                Require (@(Get-ChildItem $legacy -Recurse -File).Count -eq $legacyFiles.Count) 'Cutover wrote into unsigned catalog.'
+            }
             if($optionalMode){
                 $after=@(OptionalState $catalogRoot)
                 $inventory=@(OptionalInventory $script:newRoot $catalogRoot (Join-Path $case 'optional-inventory-after.json'))

@@ -322,6 +322,7 @@ function New-WidgetRailReleaseFolders {
             schemaVersion = 1; product = 'WidgetRail'; version = $Version; edition = $edition
             architecture = 'x64'; sourceCommit = $SourceCommit; sdkVersion = $SdkVersion
             packaging = 'winui-unpackaged'; signed = $false
+            widgetPublisherFingerprint = $env:WidgetRailReleaseKey
             packagingCommit = $(if ($PackagingCommit) { $PackagingCommit } else { $SourceCommit })
             requirements = @($Content.runtimeRequirements); widgets = $packages
             files = @(Get-ReleaseInventory $root)

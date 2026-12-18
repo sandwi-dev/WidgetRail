@@ -13,7 +13,12 @@ $exe=Join-Path $frontend 'OverlayFrontend.WinUI.exe'
 if(!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath (Join-Path $installation 'widget-catalog.json'))){throw 'A complete published payload is required.'}
 & (Join-Path $PSScriptRoot 'Assert-WinUiCaptureNativeExports.ps1') -DllPath (Join-Path $frontend 'WinUiWindowPreviewNative.dll')
 New-Item -ItemType Directory -Path "$output/profile" -Force | Out-Null
-@{InstallationRoot=$installation;SettingsRoot="$output/profile";InstalledCatalogRoot="$output/profile/widgets";
+$catalogFolder='widgets'
+if(Test-Path -LiteralPath "$installation/release.json"){
+    $manifest=Get-Content -LiteralPath "$installation/release.json" -Raw|ConvertFrom-Json
+    if($manifest.PSObject.Properties.Name -contains 'widgetPublisherFingerprint' -and $manifest.widgetPublisherFingerprint){$catalogFolder='signed-widgets'}
+}
+@{InstallationRoot=$installation;SettingsRoot="$output/profile";InstalledCatalogRoot="$output/profile/$catalogFolder";
     InitialWidgetId='settings';SwitchDiagnosticsPath="$output/startup.log"} | ConvertTo-Json | Set-Content "$output/shell.json"
 $errorLog=Join-Path $env:LOCALAPPDATA 'WidgetRail/WinUI/diagnostics/frontend-errors.log'
 $initialErrors=if(Test-Path -LiteralPath $errorLog){(Get-Item -LiteralPath $errorLog).Length}else{0}
