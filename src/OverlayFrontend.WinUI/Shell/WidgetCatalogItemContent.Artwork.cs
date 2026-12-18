@@ -9,7 +9,8 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class WidgetCatalogItemContent
 {
-    // Only one decoded thumbnail per visible tile. A seek or a change in
+    // One decoded image per tile, including the last visible desktop slots
+    // between reveals. A seek or a change in
     // playback status can reuse an in-flight load for the same worker and URL.
     // Bound fallback paint to a real image request. A replacement arriving
     // during the same handoff inherits its deadline, even on rapid skips.
@@ -28,6 +29,7 @@ internal sealed partial class WidgetCatalogItemContent
 
         internal bool Matches(WidgetPresentationActivity next, ViewNode source) =>
             Owner.Authority == next.Authority && Owner.WorkerRun == next.WorkerRun &&
+            Owner.CanLoadPublicIcon == next.CanLoadPublicIcon &&
             Image.ImageSource == source.ImageSource && Image.ArtworkHandle == source.ArtworkHandle &&
             (source.ArtworkHandle == null || Pixels != null || Owner.Sequence == next.Sequence);
     }
@@ -38,7 +40,7 @@ internal sealed partial class WidgetCatalogItemContent
         // A progress update can replace the report during the handoff.
         // Only reuse pixels belonging to the current source and worker.
         report.Activity.Icon?.ImageNode() is { } image && cover != null &&
-        (!background || cover.Background) && cover.Owner.CanLoadPublicIcon == report.CanLoadPublicIcon && cover.Matches(report, image)
+        (!background || cover.Background) && cover.Matches(report, image)
             ? cover.Pixels : null;
 
     private void ReleaseCover()
@@ -48,9 +50,18 @@ internal sealed partial class WidgetCatalogItemContent
         previous?.Pending?.Cancel();
     }
 
-    internal void RetireDesktopDecoration()
+    internal void DropStaleDesktopCover(WidgetPresentationActivity? current)
     {
-        ReleaseCover();
+        if (cover != null && (item?.IsStopped != false || current?.Activity.Icon?.ImageNode() is not { } image ||
+            !cover.Matches(current, image))) ReleaseCover();
+    }
+
+    internal void RetireDesktopDecoration(bool keepPixels)
+    {
+        // Hiding releases the presenter, timers and pending requests as usual.
+        // Only a completed decode can survive until the next reveal. The normal
+        // PresentDockIcon path rechecks ownership and resolution before paint.
+        if (!keepPixels || cover is not { Pixels: not null, Pending: null }) ReleaseCover();
         ClearLiveIcon();
         SetReplayRing(null);
         AnimationBrowser = null;

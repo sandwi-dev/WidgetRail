@@ -33,6 +33,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                 var checks = new List<string>();
                 var readings = new Dictionary<string, object>();
                 string? error = null;
+                Point? restorePointer = null;
                 DesktopDockPreview? dock = null;
                 PinnedWidgetWindow? bench = null;
                 void Cleanup(object sender, WindowEventArgs args)
@@ -148,6 +149,76 @@ namespace WidgetRail.OverlayFrontend.WinUI
                             "Neither test island took focus");
                         return;
                     }
+                    if (Environment.GetCommandLineArgs().Contains("--desktop-dock-wave"))
+                    {
+                        var directory = Environment.GetEnvironmentVariable("WRAIL_DOCK_CARD_FIXTURES")!;
+                        page.SetVisible(true);
+                        page.AddAdaptiveSamples(directory);
+                        var monitor = DisplayArea.Primary;
+                        var area = monitor.WorkArea;
+                        var scaleFactor = PinnedDisplayAreas.Read().Single(m => m.WorkArea ==
+                            new PinnedBounds(area.X, area.Y, area.Width, area.Height)).Scale;
+                        var cards = page.CreateDesktopStrip(900, _ => { });
+                        page.SetVisible(false, retainExitPresentation: true);
+                        page.CompleteExitPresentation();
+                        // Exercise the clipped slide even on a free, unshared monitor edge.
+                        DesktopDockEdge.ReservedForTest = 108;
+                        dock = new(monitor, scaleFactor, page.Appearance.RailAtTop, true, () => false, cards, false);
+                        var track = cards.Tiles.Single(t => t.Descriptor?.Id == "replay-approval");
+                        readings["clearance"] = dock.Clearance;
+                        object? firstCover = null;
+                        for (int cycle = 0; cycle < 5; cycle++)
+                        {
+                            dock.Transition(true, animate: cycle != 1);
+                            if (cycle > 0)
+                                Check(ReferenceEquals(firstCover, track.CoverForValidation), "Same pixels before first reveal frame");
+                            if (dock.Moving)
+                                Check(cards.Panel.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform start &&
+                                    start.Y * (page.Appearance.RailAtTop ? -1 : 1) > 0, "Slide starts at the requested edge");
+                            await Until(() => dock.Ready, "dock slide");
+                            Check(cards.Panel.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform { Y: 0 },
+                                "Slide reaches its final position");
+                            await Task.Delay(150);
+                            await Until(() => track.CoverForValidation != null, "music artwork");
+                            firstCover ??= track.CoverForValidation;
+                            var presenter = track.LivePresenter;
+                            readings["wave" + cycle] = new { presenter?.ElementStarts, presenter?.RunningAnimations, track.HasLiveFragment };
+                            Check(presenter?.RunningAnimations == 4, "Waveform starts on reveal " + cycle);
+                            var starts = presenter!.ElementStarts;
+                            cards.Refresh?.Invoke();
+                            await Task.Delay(80);
+                            Check(ReferenceEquals(presenter, track.LivePresenter) && presenter.RunningAnimations == 4 &&
+                                presenter.ElementStarts == starts, "Repaint preserves motion");
+                            dock.Transition(false);
+                            await Until(() => !dock.Visible, "physical hide");
+                            Check(presenter.RunningAnimations == 0 && !track.ClockRunning && !track.HasLiveFragment,
+                                "Hide stops all motion and retires the presenter");
+                            Check(ReferenceEquals(firstCover, track.TestRetainedCover), "Hide retains only the decoded cover");
+                        }
+                        readings["musicReads"] = page.FixtureCoverReads;
+                        Check(page.FixtureCoverReads == 1, "One artwork read across all reveals");
+                        page.ChangeMusicWorkerForTest();
+                        cards.RequiresLayout!.Invoke();
+                        Check(track.TestRetainedCover == null, "Replaced worker retires hidden artwork");
+                        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        track.ValidationCoverGate = gate.Task;
+                        dock.Transition(true, false);
+                        Check(track.CoverForValidation == null && track.AwaitingLiveVisual, "New worker cannot display old artwork");
+                        await Task.Delay(120);
+                        dock.Transition(false, false);
+                        gate.SetResult();
+                        await Task.Delay(140);
+                        Check(track.TestRetainedCover == null && !track.AwaitingLiveVisual && page.FixtureCoverReads == 1,
+                            "A cancelled decode cannot populate a hidden tile");
+                        dock.Transition(true, false);
+                        await Until(() => track.CoverForValidation != null, "replacement worker artwork");
+                        dock.Transition(false, false);
+                        Check(track.TestRetainedCover != null, "Replacement artwork retained on hide");
+                        dock.Dispose();
+                        dock = null;
+                        Check(track.TestRetainedCover == null, "Destroying the strip releases its last pixels");
+                        return;
+                    }
                     if (coverRun)
                     {
                         var directory = Environment.GetEnvironmentVariable("WRAIL_DOCK_CARD_FIXTURES")!;
@@ -157,6 +228,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         page.SetVisible(true);
                         page.AddCoverSamples(directory);
                         await Until(() => page.CoverSourcesReady, "source artwork on the overlay rail");
+                        await page.TestDesktopAppearanceAsync(path);
                         var outgoing = page.CoverSource;
                         var pixels = outgoing.CoverForValidation;
                         Check(page.CheckCoverIdentity(outgoing), "Updated status retains pixels only for the same source and worker");
@@ -211,7 +283,15 @@ namespace WidgetRail.OverlayFrontend.WinUI
                             "Ordinary wide card stays centered at its own height");
                         Check(strip.Tiles.All(t => t.HasLiveFragment), "Both fragments visible");
                         strip.SetShown(false);
-                        Check(!strip.Tiles.Any(t => t.TestCoverLoaded), "Hiding the dock releases the cover");
+                        Check(!strip.Tiles.Any(t => t.TestCoverLoaded), "Hiding the dock detaches the cover visual");
+                        strip.SetShown(true);
+                        Check(ReferenceEquals(pixels, game.CoverForValidation) && game.CaptionAboveCover,
+                            "Revealed game card reuses its own decoded cover without the overlay");
+                        strip.SetShown(false);
+                        page.SetFixtureActivity(false);
+                        strip.RequiresLayout!.Invoke();
+                        Check(strip.Tiles.Single(t => t.Descriptor?.Id == "replay-approval").TestRetainedCover == null,
+                            "Withdrawn activity releases its hidden artwork");
                         var hints = new WidgetSurfaceHints { MinimumWidth = 640, PreferredWidth = 760 };
                         Check(DesktopDockStrip.PanelWidth(1200, hints) == 760 &&
                             DesktopDockStrip.PanelWidth(740, hints) == 700 &&
@@ -225,6 +305,8 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     var screen = display.OuterBounds;
                     var work = display.WorkArea;
                     var top = page.Appearance.RailAtTop;
+                    if (Environment.GetCommandLineArgs().Contains("--desktop-dock-reserved"))
+                        DesktopDockEdge.ReservedForTest = 108;
                     var dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
                     readings["display"] = new { screen.Width, screen.Height, dpi, top };
                     await Until(() => input?.IsForeground == true, "foreground test shell");
@@ -284,7 +366,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 var bounds = screens[n].OuterBounds;
                                 var area = screens[n].WorkArea;
                                 using var probe = new DesktopDockEdge(0, bounds, top);
-                                if (!probe.Available(area)) continue;
+                                if (!probe.Available(probe.UsableArea(area))) continue;
                                 var neighbors = new List<DesktopDockLayout.Screen>();
                                 for (int j = 0; j < screens.Count; j++)
                                 {
@@ -294,14 +376,16 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 }
                                 var spans = DesktopDockLayout.ExposedEdges(new(bounds.X, bounds.Y, bounds.Width, bounds.Height),
                                     neighbors.ToArray(), top, area.X, area.Width);
+                                var end = top ? bounds.Y : bounds.Y + bounds.Height - 1;
+                                if (spans.Length == 0)
+                                    targetsByDisplay.Add(new(area.X + area.Width / 2, end + (top ? 3 : -3)));
                                 foreach (var span in spans)
                                 {
-                                    var end = top ? area.Y : area.Y + area.Height - 1;
                                     targetsByDisplay.Add(new(span.Start + Math.Min(span.Width / 2, 58), end));
                                     if (span.Width > 580) targetsByDisplay.Add(new(span.Start + span.Width - 58, end));
                                 }
                             }
-                            Check(targetsByDisplay.Count >= 2, "Found exposed display edges");
+                            Check(targetsByDisplay.Count >= 2, "Found usable physical display edges");
                             try
                             {
                                 var last = previous;
@@ -314,16 +398,38 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                     last = destination;
                                 }
                                 Move(new(previous.X, work.Y + work.Height / 2));
-                                await Task.Delay(300);
+                                await Task.Delay(400);
+                                var resting = desktopDock!;
+                                int baseline = resting.Samples;
+                                await Task.Delay(420);
+                                Check(resting == desktopDock && !resting.TimerActive && baseline == resting.Samples,
+                                    "A final movement check leaves no hidden timer or polling");
                                 foreach (var point in targetsByDisplay)
                                 {
+                                    // Keep the single-jump probe available separately. Windows
+                                    // can omit the only OBJID_CURSOR notification on a warp.
+                                    if (Environment.GetCommandLineArgs().Contains("--desktop-dock-pointer"))
+                                    {
+                                        foreach (int insetPx in new[] { 140, 70, 24, 12 })
+                                        {
+                                            Move(new(point.X, point.Y + (top ? insetPx : -insetPx)));
+                                            await Task.Delay(22);
+                                        }
+                                    }
                                     Move(point);
                                     await Until(() => desktopDock is { Ready:true } peer && peer.Bounds.X <= point.X &&
-                                        peer.Bounds.X + peer.Bounds.Width > point.X && peer.Bounds.Y <= point.Y &&
-                                        peer.Bounds.Y + peer.Bounds.Height > point.Y, $"reveal at {point.X},{point.Y}");
+                                        peer.Bounds.X + peer.Bounds.Width > point.X &&
+                                        Math.Abs((top ? peer.Bounds.Y - peer.Clearance : peer.Bounds.Y + peer.Bounds.Height - 1 + peer.Clearance) - point.Y) <= 4, $"reveal at {point.X},{point.Y}");
                                     var revealed = desktopDock!;
-                                    Check(GetForegroundWindow() == bench.Handle && GetAncestor(WindowFromPoint(point), 2) == revealed.Handle,
-                                        $"Dock takes the pointer at {point.X},{point.Y} without foreground");
+                                    bool dockHit = GetAncestor(WindowFromPoint(point), 2) == revealed.Handle;
+                                    Check(GetForegroundWindow() == bench.Handle && dockHit == (revealed.Clearance == 0),
+                                        $"Reveal at {point.X},{point.Y} respects {revealed.Clearance}px clearance and foreground");
+                                    if (revealed.Clearance > 0)
+                                    {
+                                        Move(new(point.X, point.Y + (top ? 1 : -1) * revealed.Clearance / 2));
+                                        await Task.Delay(410);
+                                        Check(revealed.Ready, "Crossing taskbar retains revealed dock beyond leave grace");
+                                    }
                                     var inside = new Point(revealed.Bounds.X + revealed.Bounds.Width / 2,
                                         revealed.Bounds.Y + revealed.Bounds.Height / 2);
                                     Move(inside);
@@ -602,16 +708,38 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 readings["menuHeight"] = menu.ActualHeight;
                                 Check(menu.ActualHeight >= 5 * row.ActualHeight, "All five group entries fit without scrolling");
                                 await OverlayShellPage.CaptureDesktopDockAsync(menu, path, "group");
-                                // Native menus can extend beyond the fixture HWND on either edge.
-                                var midpoint = new Windows.Foundation.Point(row.ActualWidth / 2, row.ActualHeight / 2);
-                                var local = row.TransformToVisual(null).TransformPoint(midpoint);
-                                if (local.X >= 0 && local.Y >= 0 && local.X < row.XamlRoot.Size.Width && local.Y < row.XamlRoot.Size.Height)
-                                    await NativeContextProbeInput.LeftClickAsync(row, midpoint);
-                                else
+                                NativeContextProbeInput.Escape();
+                                await Until(() => !dock.Strip.HasPopup, "dismiss picker");
+                                await Task.Delay(180);
+                                await NativeContextProbeInput.RightClickAsync(button);
+                                await Until(() => dock.Strip.MemberBranchForTest("network-controls")?.IsLoaded == true, "tiered desktop commands");
+                                await Task.Delay(220);
+                                var network = dock.Strip.MemberBranchForTest("network-controls")!;
+                                var mixerBranch = dock.Strip.MemberBranchForTest("audio-mixer")!;
+                                Point Center(FrameworkElement entry)
                                 {
-                                    Check(row.Focus(FocusState.Keyboard), "Group entry accepts keyboard focus");
-                                    Press(0x0D, dock.Handle);
+                                    var point = entry.TransformToVisual(null).TransformPoint(new(entry.ActualWidth / 2, entry.ActualHeight / 2));
+                                    var scale = entry.XamlRoot.RasterizationScale;
+                                    return new(dock.Bounds.X + (int)Math.Round(point.X * scale),
+                                        dock.Bounds.Y + (int)Math.Round(point.Y * scale));
                                 }
+                                if (GetCursorPos(out var beforeHover) == 0) throw new InvalidOperationException("Pointer unavailable");
+                                try
+                                {
+                                    NativeContextProbeInput.MoveOnDockBench(Center(network));
+                                    await Until(() => network.Items[0].IsLoaded, "hover Network branch");
+                                    Check(network.IsLoaded && network.Items.OfType<MenuFlyoutItem>().All(i => !Equals(i.Tag, "mixer.levels")) &&
+                                        Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(network.Items[0]) == "DesktopDock.Open.network-controls",
+                                        "Network options target only Network with parent still open");
+                                    NativeContextProbeInput.MoveOnDockBench(Center(mixerBranch));
+                                    row = mixerBranch.Items.OfType<MenuFlyoutItem>().Single(i => Equals(i.Tag, "mixer.levels"));
+                                    await Until(() => row.IsLoaded && !network.Items[0].IsLoaded, "hover Mixer branch");
+                                    await Task.Delay(250);
+                                    var point = Center(row);
+                                    await NativeContextProbeInput.ClickWindowElementAsync(GetAncestor(WindowFromPoint(point), 2), row,
+                                        screenPoint: new(point.X, point.Y));
+                                }
+                                finally { NativeContextProbeInput.RestoreDockPointer(beforeHover); }
                                 Check(!AppWindow.IsVisible, "Group menu routes panel choice without opening the overlay");
                             }
                             await Until(() => dock.Strip.FlyoutForTest is { IsLoaded: true }, "mixer placement");
@@ -821,7 +949,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     }
 
                     var b = dock.Bounds;
-                    var edge = new Point(dock.TestDwellX, top ? b.Y : b.Y + b.Height - 1);
+                    var edge = new Point(dock.TestDwellX, top ? screen.Y : screen.Y + screen.Height - 1);
                     var outside = new Point(edge.X, edge.Y + (top ? 2 : -2) * b.Height);
                     bench = new("Dock hit test");
                     bench.Place(new(b.X - 30, b.Y, b.Width + 60, b.Height));
@@ -844,9 +972,11 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     foregroundReturnTarget = null;
                     HideOverlayImmediately();
                     await Until(() => !AppWindow.IsVisible && GetForegroundWindow() == bench.Handle, "foreground after hide");
-                    nint Hit() => GetAncestor(WindowFromPoint(edge), 2);
+                    nint Hit() => GetAncestor(WindowFromPoint(new(edge.X,
+                        edge.Y + (top ? 1 : -1) * dock.Clearance)), 2);
                     var other = new DesktopDockEdge(bench.Handle, screen, top);
                     using var opposite = new DesktopDockEdge(bench.Handle, screen, !top);
+                    var originalOwner = other.Owner;
                     var previousOwner = opposite.Owner;
                     readings["oppositeOccupied"] = previousOwner != 0;
                     if (previousOwner != 0)
@@ -854,18 +984,22 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     Check(dock.ShortcutAvailable, "Ctrl+Alt+F8 registered separately");
                     if (dock.EdgeAvailable && !transferRun)
                     {
-                        // Simulate turning on taskbar auto-hide after the dock is armed.
-                        // Abort if a real app claimed the edge in the meantime.
-                        using (other)
+                        if (dock.Clearance == 0 && originalOwner == 0)
                         {
-                            Check(other.TryRegister(work) && !dock.EdgeAvailable, "A later auto-hide owner can take the edge");
-                            dock.Observe(outside, 0);
-                            dock.Observe(edge, 1);
-                            dock.Observe(edge, 500);
-                            Check(!dock.Visible && other.OwnsEdge && Hit() == bench.Handle,
-                                "Dock yields without displacing the new owner or taking clicks");
+                            // Simulate turning on taskbar auto-hide after the dock is armed.
+                            // Abort if a real app claimed the edge in the meantime.
+                            using (other)
+                            {
+                                Check(other.TryRegister(work) && !dock.EdgeAvailable, "A later auto-hide owner can take the edge");
+                                dock.Observe(outside, 0);
+                                dock.Observe(edge, 1);
+                                dock.Observe(edge, 500);
+                                Check(!dock.Visible && other.OwnsEdge && Hit() == bench.Handle,
+                                    "Dock yields without displacing the new owner or taking clicks");
+                            }
+                            Check(dock.EdgeAvailable && other.Owner == 0, "Free edge works again after owner leaves");
                         }
-                        Check(dock.EdgeAvailable && other.Owner == 0, "Free edge works again after owner leaves");
+                        else Check(other.Owner == originalOwner, "Leave real taskbars untouched");
                         Check(display.WorkArea.Equals(work), "Registration preserved work area");
                         Check(Hit() == bench.Handle, "Hidden dock passes edge hit to underlying control");
                         int lookups = 0;
@@ -911,7 +1045,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         dock.Observe(outside, 500);
                         dock.Observe(outside, 801);
                         await Task.Delay(42);
-                        dock.Observe(edge, 901);
+                        dock.Observe(new(edge.X, edge.Y + (top ? 1 : -1) * dock.Clearance), 901);
                         if (dock.Moving || dock.Visible)
                         {
                             await Until(() => dock.Ready, "reversal");
@@ -989,7 +1123,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     await Until(() => handoff is { IsCompleted: true }, "widget activation");
                     Check(await handoff! && page.DesktopDockSelection == targets[2] && !dock.Visible && AppWindow.IsVisible,
                         "Enter went to the requested widget in the full overlay");
-                    if (dock.EdgeAvailable && Environment.GetCommandLineArgs().Contains("--desktop-dock-pointer"))
+                    if (!transferRun && dock.EdgeAvailable && Environment.GetCommandLineArgs().Contains("--desktop-dock-pointer"))
                     {
                         bench.Activate();
                         await Until(() => GetForegroundWindow() == bench.Handle, "pointer test target");
@@ -1006,12 +1140,15 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     Check(!dock.Listening && !dock.TimerActive, "No detector remains after pointer test");
                     bool owned = dock.EdgeAvailable;
                     dock.Dispose();
-                    Check(!owned || other.Owner == 0, "Dock did not leave an edge registration");
+                    Check(other.Owner == originalOwner, "Dock did not change the original edge registration");
                     var reserved = work;
                     reserved.Height -= 40;
                     if (top) reserved.Y += 40;
                     using var inset = new DesktopDockEdge(bench.Handle, screen, top);
-                    Check(!inset.TryRegister(reserved), "Simulated occupied work area rejected");
+                    Check(!inset.TryRegister(reserved), "A reserved work area cannot be taken exclusively");
+                    var safe = inset.UsableArea(reserved);
+                    Check(top ? safe.Y >= reserved.Y : safe.Y + safe.Height <= reserved.Y + reserved.Height,
+                        "Reserved bars reduce the usable dock area");
                     Check(opposite.Owner == previousOwner && display.WorkArea.Equals(work), "Opposite edge and work area unchanged");
 
                     // Now use the real profile, lifecycle and full catalog instead of
@@ -1019,6 +1156,21 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     await Until(() => AppWindow.IsVisible && page.NativeStartupHasContent, "integration startup");
                     await page.EnableDesktopForTestAsync();
                     await Until(() => desktopSessionRegistered && desktopDock == null, "profile enable while open");
+                    var destination = DisplayArea.Primary;
+                    if (transferRun)
+                    {
+                        if (Environment.GetCommandLineArgs().Contains("--desktop-dock-secondary"))
+                        {
+                            var candidates = DisplayArea.FindAll();
+                            for (int i = 0; i < candidates.Count; i++)
+                                if (candidates[i].DisplayId != DisplayArea.Primary.DisplayId) { destination = candidates[i]; break; }
+                            Check(destination.DisplayId != DisplayArea.Primary.DisplayId, "A second monitor is present");
+                        }
+                        var region = destination.OuterBounds;
+                        Check(GetCursorPos(out var original) != 0 && !MouseDown, "Pointer available for transfer");
+                        restorePointer = original;
+                        NativeContextProbeInput.MoveOnDockBench(new(region.X + region.Width / 2, region.Y + region.Height / 2));
+                    }
                     bench.Activate();
                     foregroundReturnTarget = null;
                     HideOverlayImmediately();
@@ -1035,7 +1187,18 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         await Until(() => desktopDock?.ShortcutAvailable == true, "resume");
                     }
                     dock = desktopDock!;
-                    Check(dock.EdgeAvailable == owned, "Display following preserves Windows edge availability");
+                    if (transferRun)
+                    {
+                        var region = destination.OuterBounds;
+                        readings["transferDisplay"] = new { region.X, region.Y, region.Width, region.Height, dock.Clearance };
+                        if (DesktopDockEdge.ReservedForTest > 0)
+                            Check(dock.Clearance >= DesktopDockEdge.ReservedForTest, "Reserved work-area inset respected");
+                        Check(dock.EdgeAvailable && dock.Bounds.X >= region.X && dock.Bounds.X + dock.Bounds.Width <= region.X + region.Width &&
+                            (top ? dock.Bounds.Y - region.Y : region.Y + region.Height - dock.Bounds.Y - dock.Bounds.Height) == dock.Clearance,
+                            "Transfer starts on the requested screen inside reserved bars");
+                        owned = true;
+                    }
+                    else Check(dock.EdgeAvailable == owned, "Display following preserves Windows edge availability");
                     if (!owned && dock.CanFollowPointer)
                     {
                         Check(dock.Listening && !dock.TimerActive, "Blocked edge only watches for a move to another display");
@@ -1045,10 +1208,41 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         Check(!dock.Visible && !dock.TimerActive, "Blocked edge cannot reveal on dwell");
                     }
                     else Check(dock.Listening == owned, "Only an available edge arms the event detector");
-                    await ActivateShortcut();
+                    bool clickTransfer = transferRun && Environment.GetCommandLineArgs().Contains("--desktop-dock-pointer");
+                    if (clickTransfer)
+                    {
+                        var r = destination.OuterBounds;
+                        // Exercise the outer part of the widened shared band.
+                        // Leave room for SendInput rounding on exposed edges.
+                        int midX = r.X + r.Width / 2;
+                        int dwellInset = dock.TestDwellInset(midX);
+                        var start = new Point(midX, top ? r.Y + dwellInset : r.Y + r.Height - dwellInset);
+                        await Until(() => GetForegroundWindow() == bench.Handle && dock.Listening, "pointer bench");
+                        NativeContextProbeInput.MoveOnDockBench(new(start.X, start.Y + (top ? 200 : -200)));
+                        await Task.Delay(100);
+                        NativeContextProbeInput.MoveOnDockBench(start);
+                        await Task.Delay(80);
+                        if (GetCursorPos(out var actualPoint) != 0)
+                            readings["inward"] = top ? actualPoint.Y - r.Y : r.Y + r.Height - 1 - actualPoint.Y;
+                        try { await Until(() => dock.Ready, "pointer dwell before transfer"); }
+                        finally
+                        {
+                            readings["listener"] = new { dock.Samples, dock.Signals, dock.Listening, dock.TimerActive,
+                                dock.EdgeAvailable, current = desktopDock == dock, allowed = AllowsReveal(GetForegroundWindow(), r) };
+                        }
+                        if (dwellInset > 1)
+                            Check(Math.Abs((int)readings["inward"] - dwellInset) <= 1, "Dwell well inside the shared monitor band");
+                        Check(GetForegroundWindow() == bench.Handle, "Dwell kept foreground before click");
+                        if (dock.Clearance > 0)
+                            Check(GetAncestor(WindowFromPoint(start), 2) != dock.Handle, "Physical edge remains available to the taskbar");
+                    }
+                    else
+                    {
+                        await ActivateShortcut();
+                        Press(0x24, dock.Handle);
+                        await Until(() => dock.Selection == 0 && dock.KeyboardReady, "Home");
+                    }
                     await OverlayShellPage.CaptureDesktopDockAsync(dock.Panel, path, "catalog");
-                    Press(0x24, dock.Handle);
-                    await Until(() => dock.Selection == 0 && dock.KeyboardReady, "Home");
                     var first = page.DesktopDockFirst;
                     if (Environment.GetCommandLineArgs().Contains("--desktop-dock-preferences"))
                     {
@@ -1078,13 +1272,20 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         File.WriteAllText(path + ".ready", top ? "top" : "bottom");
                         await Task.Delay(650);
                     }
-                    Press(0x0D, dock.Handle);
+                    if (clickTransfer)
+                    {
+                        var entry = dock.Strip.Buttons[0];
+                        await NativeContextProbeInput.ClickWindowElementAsync(dock.Handle, entry, right: false);
+                    }
+                    else Press(0x0D, dock.Handle);
                     if (transferRun)
                     {
                         await Until(() => activeTransfer?.Count > 0, "opening composition");
                         readings["openingTiles"] = activeTransfer!.Count;
                         await Until(() => activeTransfer == null, "opening paint cleanup");
                         Check(DockTransferLayer.Children.Count == 0, "Opening removes temporary rail paint");
+                        Check(DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).DisplayId == destination.DisplayId,
+                            "Overlay opens on the dock display");
                     }
                     await Until(() => desktopDock == null && AppWindow.IsVisible && page.NativeStartupHasContent &&
                         page.DesktopDockSelection == first, "production handoff");
@@ -1117,6 +1318,8 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         {
                             await Until(() => desktopDock?.Listening == true, "resume after physical hide");
                             Check(desktopDock!.Ready, "The painted peer remains visible when input resumes");
+                            Check(desktopDock.Clearance == dock.Clearance && desktopDock.Bounds.Y == dock.Bounds.Y,
+                                "Returning dock preserves vertical placement");
                         }
                         readings["materialFade"] = desktopDock?.Strip.RevealingMaterial == true;
                         if (desktopDock?.Strip.Panel.HasDesktopAcrylic == true && desktopDock.Strip.AnimateActions)
@@ -1137,7 +1340,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     await Until(() => desktopDock?.ShortcutAvailable == true, "rearm after overlay");
                     await page.DisableDesktopDockAsync();
                     await Until(() => desktopDock == null && !desktopSessionRegistered, "turn off");
-                    Check(!page.DesktopDockEnabled && (!owned || other.Owner == 0), "Turn off released the session and edge");
+                    Check(!page.DesktopDockEnabled && other.Owner == originalOwner, "Turn off preserved the original edge owner");
                 }
                 catch (Exception ex)
                 {
@@ -1147,6 +1350,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                 }
                 finally
                 {
+                    if (restorePointer is { } saved) NativeContextProbeInput.RestoreDockPointer(saved);
                     NativeArtworkStream.ValidationPublicImage = null;
                     Closed -= Cleanup;
                     dock?.Dispose();
@@ -1178,6 +1382,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
 {
     internal sealed partial class WidgetCatalogItemContent
     {
+        internal object? TestRetainedCover => cover?.Pixels;
         internal bool TestRingLoaded => replayRing != null;
         internal bool TestCoverLoaded => artworkBackground && coverImage?.Source != null && coverShade?.Visibility == Visibility.Visible;
         internal bool CaptionAboveCover => clip != null && coverFrame != null &&
@@ -1197,6 +1402,35 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             var host = new ContentControl { DataContext = PowerForTest };
             TrayItemContentLoaded(host, null!);
             return host;
+        }
+
+        internal async Task TestDesktopAppearanceAsync(string path)
+        {
+            var descriptor = CoverSource.Descriptor!;
+            var sample = descriptor with
+            {
+                Icon = WidgetGlyph.Music,
+                TrayActions = (TrayActionDefinition[])[
+                    new("previous", "Previous") { Dock = new(WidgetGlyph.Previous, 0) },
+                    new("toggle", "Play") { Dock = new(WidgetGlyph.Play, 1) { PlayingGlyph = WidgetGlyph.Pause } },
+                    new("next", "Next") { Dock = new(WidgetGlyph.Next, 2) }]
+            };
+            var rows = DesktopAppearanceChoices(sample);
+            if (!rows.Select(r => r.Id).SequenceEqual(new[] { "Automatic", "App icon", "Compact", "Wide", "Interactive" }) ||
+                DesktopAppearanceChoices(sample with { TrayActions = null }).Any(r => r.Id == "Interactive"))
+                throw new InvalidOperationException("Only declared dock controls offer interactive cards.");
+            using var bench = new PinnedWidgetWindow("Desktop appearance validation");
+            bench.Place(new(-20000, -20000, 1050, 960));
+            var root = new Grid { RequestedTheme = ElementTheme.Dark };
+            bench.SetContent(root);
+            bench.PrepareContent();
+            var dialog = new HostChoiceDialog("Now Playing", DesktopAppearanceHint, rows) { XamlRoot = root.XamlRoot };
+            dialog.ConfigurePreferenceList("Automatic");
+            dialog.SetListHeight(360);
+            var result = dialog.ShowAsync();
+            try { await CaptureDesktopDockAsync(dialog, path, "appearance"); }
+            finally { dialog.Hide(); }
+            await result;
         }
 
         internal bool CheckCoverIdentity(WidgetCatalogItemContent tile)
@@ -1243,9 +1477,18 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             }
         }
 
+        internal void ChangeMusicWorkerForTest()
+        {
+            const string id = "replay-approval";
+            reportedActivities[id] = reportedActivities[id] with { WorkerRun = new BridgeWorkerRun(9, 9) };
+        }
         internal void AddAdaptiveSamples(string directory)
         {
-            NativeArtworkStream.ValidationPublicImage = _ => File.ReadAllBytes(Path.Combine(directory, "cover.png"));
+            NativeArtworkStream.ValidationPublicImage = _ =>
+            {
+                Interlocked.Increment(ref FixtureCoverReads);
+                return File.ReadAllBytes(Path.Combine(directory, "cover.png"));
+            };
             foreach (var id in new[] { "replay-approval", "capture-replay-fixture" })
             {
                 var music = id == "replay-approval";
@@ -1374,7 +1617,10 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             if (Environment.GetCommandLineArgs().Contains("--desktop-dock-transfer") && catalogItems.Count >= 6)
                 next = next.Assign(catalogItems[2].Id, "Tools").Assign(catalogItems[3].Id, "Tools")
                     with { Dividers = [catalogItems[5].Id] };
-            if (Environment.GetCommandLineArgs().Contains("--desktop-dock-panels") &&
+            // A group and divider alone are compact. Exercise the actual
+            // wide destination surface on both legs of the transfer.
+            if ((Environment.GetCommandLineArgs().Contains("--desktop-dock-panels") ||
+                Environment.GetCommandLineArgs().Contains("--desktop-dock-transfer")) &&
                 !Environment.GetCommandLineArgs().Contains("--desktop-dock-group"))
             {
                 var mixer = catalogItems.Single(item => item.Id == "audio-mixer");

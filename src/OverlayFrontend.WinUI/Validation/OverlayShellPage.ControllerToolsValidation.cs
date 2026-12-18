@@ -158,6 +158,8 @@ internal sealed partial class OverlayShellPage
                     step = "left-click Mixer";
                     await Until(() => activeWidget == target.Id && !switching && interactive);
                     checks.Add("Left click still enters Mixer");
+                    if (Environment.GetCommandLineArgs().Contains("--group-live"))
+                        Check(catalogItems.Any(i=>i.Id=="widgetrail.tests.discord-ui"), "Voice fixture is present");
                     if (catalogItems.SingleOrDefault(i=>i.Id=="widgetrail.tests.discord-ui") is { } voice)
                     {
                         await SelectAsync(voice.Id);
@@ -176,22 +178,56 @@ internal sealed partial class OverlayShellPage
                         await Until(() => trayMenu?.Items[0].IsLoaded == true);
                         var offer = trayMenu!.Items.Single(i=>AutomationProperties.GetAutomationId(i)=="Overlay.TrayCommand.Offer.mute");
                         Check(offer.Text == label,"Menu label comes from current voice offer");
+                        bool grouped = Environment.GetCommandLineArgs().Contains("--group-live");
+                        async Task OpenGroupedVoice()
+                        {
+                            var slot = RailRepresentative(voice.Id)!;
+                            Check(slot.Id != voice.Id, "Voice is a non-leading member");
+                            await Until(() => Tray.ContainerFromItem(slot) is Control { IsLoaded: true });
+                            await ShowTrayMenuAsync(slot, railContext: true);
+                            await Until(() => TestMemberBranch(voice.Id)?.IsLoaded == true);
+                            var branch = TestMemberBranch(voice.Id)!;
+                            trayMenu!.Navigation!.FocusItem(branch);
+                            trayMenu.Navigation.Move(FocusNavigationDirection.Right);
+                            await Until(() => branch.Items[0].IsLoaded);
+                        }
+                        if (grouped)
+                        {
+                            step = "compare live grouped actions";
+                            var expected = Items().Where(id => !id.EndsWith(".Reorder") && !id.EndsWith(".Dock.Divider")).ToArray();
+                            CloseTrayMenu(false);
+                            await ChangeDockAsync(dock.Assign("marketplace", "Mixed").Assign(voice.Id, "Mixed"));
+                            await Task.Delay(300);
+                            await OpenGroupedVoice();
+                            Check(TestMemberCommands(voice.Id).Select(i => AutomationProperties.GetAutomationId(i)).Order()
+                                .SequenceEqual(expected.Order()), "Grouped menu retains every widget command and both pin layouts");
+                            var staleOffer = offer.Command!;
+                            staleOffer.Execute(null);
+                            Check(TestMemberBranch(voice.Id) != null && MuteLabel() == label, "Discarded standalone command is inert");
+                            offer = TestMemberCommands(voice.Id).Single(i=>AutomationProperties.GetAutomationId(i)=="Overlay.TrayCommand.Offer.mute");
+                            version = selectionVersion;
+                        }
                         offer.Command!.Execute(null);
                         step = "background voice change";
                         await Until(() => MuteLabel()!=null && MuteLabel()!=label);
-                        Check(activeWidget=="settings" && interactive && selectionVersion==version, "Background mute preserves current selection");
+                        Check(activeWidget=="settings" && (grouped || interactive) && selectionVersion==version, "Background mute preserves current selection");
 
                         async Task VoiceCommand(string id)
                         {
                             step = "voice command " + id;
                             var descriptor = catalogItems.Single(t=>t.Id==voice.Id);
-                            await Until(() => Tray.ContainerFromItem(descriptor) is Control { IsLoaded:true, ActualWidth:>0, ActualHeight:>0 });
-                            var tile = (Control)Tray.ContainerFromItem(descriptor);
-                            await Validation.NativeContextProbeInput.HoverAsync(tile, () => Validation.NativeContextProbeInput.RightClickAsync(tile));
-                            await Until(() => trayMenu?.Items[0].IsLoaded == true);
-                            var entry = trayMenu!.Items.Single(i=>AutomationProperties.GetAutomationId(i)=="Overlay.TrayCommand."+id);
+                            if (grouped) await OpenGroupedVoice();
+                            else
+                            {
+                                await Until(() => Tray.ContainerFromItem(descriptor) is Control { IsLoaded:true, ActualWidth:>0, ActualHeight:>0 });
+                                var tile = (Control)Tray.ContainerFromItem(descriptor);
+                                await Validation.NativeContextProbeInput.HoverAsync(tile, () => Validation.NativeContextProbeInput.RightClickAsync(tile));
+                                await Until(() => trayMenu?.Items[0].IsLoaded == true);
+                            }
+                            var commands = grouped ? TestMemberCommands(voice.Id) : trayMenu!.Items;
+                            var entry = commands.Single(i=>AutomationProperties.GetAutomationId(i)=="Overlay.TrayCommand."+id);
                             if (id == "Restart")
-                                Check(entry.Text == "Start widget" && !Items().Any(i=>i.Contains(".Pin.") || i.Contains(".Offer.") || i.EndsWith(".Widget.Open")),
+                                Check(entry.Text == "Start widget" && !commands.Select(i => AutomationProperties.GetAutomationId(i)).Any(i=>i.Contains(".Pin.") || i.Contains(".Offer.") || i.EndsWith(".Widget.Open")),
                                     "Stopped menu offers Start without playback or pin commands");
                             entry.Command!.Execute(null);
                         }

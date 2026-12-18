@@ -104,8 +104,7 @@ internal sealed partial class OverlayShellPage
         else tile.SetFolder(null, palette);
         var decorate = (desktop || visible && !IsMediaFullscreen) && folder == null && !status.Stopped && !status.Failed &&
             dock.LiveIcons && !palette.HighContrast &&
-            (desktop && dock.DesktopMode(descriptor.Id) != "Inherit" ? dock.DesktopMode(descriptor.Id) != "App icon" :
-                !dock.StaticIcons.Contains(descriptor.Id)) && (desktop || DockSlotVisible(descriptor));
+            (desktop ? dock.DesktopMode(descriptor.Id) != "App icon" : !dock.StaticIcons.Contains(descriptor.Id)) && (desktop || DockSlotVisible(descriptor));
         var ready = decorate ? ReplayFill(descriptor.Id) : null;
         tile.SetReplayRing(ready);
         var activity = decorate && ready is null

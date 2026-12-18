@@ -121,16 +121,27 @@ Solid uses an opaque fill. Changing the background keeps your icon size.
 Adjust size, spacing, magnification and live icons independently.
 
 **Desktop dock (preview)** is in **Settings → Appearance**. Turn it on,
-close the overlay and pause the pointer anywhere on an exposed part of
-the selected edge for about a quarter second. If you approach beyond the
+close the overlay and pause the pointer at the physical top or bottom edge
+for about a quarter second, even if the Windows taskbar is there. If you approach beyond the
 centered dock, it opens near the pointer. With multiple
 monitors, **Display** lets you choose **Follow pointer** or **Primary
 only**. The dock stays on its current display through a press or an open
-menu. On stacked displays, moving across a shared edge does not trigger
-the dock. Continue to the outer edge of the other display to open it there.
+menu. On stacked displays, pause for about 0.4 seconds within the first
+24 pixels of the shared edge at 100% display scaling (30 pixels at 125%).
+Moving straight across continues to the next screen.
 Hover leaves your app in front. Click a widget to open it in the overlay. Move away to hide the
-dock. A group stays together. Click its mosaic for a menu of members and
-available controls.
+dock. Click a group to see its members, then click a name to open that widget.
+
+Right-click a group on the overlay rail or desktop dock and hover over a
+widget name to see its commands. With keyboard focus on the group, press
+Shift+F10 and use Right Arrow to enter a submenu. Left Arrow or Esc goes
+back one level. The desktop dock lists available actions and flyouts.
+
+On the overlay rail, press the controller Menu button on a group, then A
+or D-pad Right on a widget to inspect its commands. B or D-pad Left goes
+back one level. A running widget can offer quick actions and pin layouts.
+Group management appears below the widget names. Reordering and divider
+controls apply to the group’s position on the rail.
 
 Opening a menu or flyout explicitly can temporarily move keyboard focus to
 the dock. An app that pauses on focus loss may pause then. Click another
@@ -150,17 +161,22 @@ The dock can use a compact layout at larger text sizes or when space is
 limited. Right-click a widget for its available actions and panels.
 The overlay always uses one row. With animations enabled, tiles
 move between the two layouts. Clicking the active widget on its main page
-can return to the desktop dock when the edge is free. If the app underneath
+can return to the desktop dock on that display. If the app underneath
 covers the display in fullscreen, clicking that tile closes the overlay directly
 so the dock does not briefly appear over the game.
 
 - Widget order, groups and dividers always follow the overlay rail. Reorder
   widgets there to change both surfaces. A divider separates whole columns
   even when icons are stacked. The dock stays as wide as its contents.
-- **Tile formats** lets you override individual desktop tiles. Choose
-  **Interactive** to reserve space for available controls, **Wide** for
-  details, **Compact** for smaller live icons or **Widget icon** for ordinary
-  artwork. Automatic details can collapse on smaller displays.
+- **Widget appearance** changes only the desktop dock. **Automatic** is
+  the default and fits details and buttons to the available space. Choose
+  **Icon only** for the regular widget icon, **Live icon** for a small live
+  update, or **Detailed card** for details without action buttons.
+  **Interactive card** gives available action buttons priority on widgets
+  that offer them. Smaller displays and larger text can limit card height.
+  Previews illustrate the layouts using available artwork. Changing a
+  widget’s overlay icon or width does not override its desktop choice.
+  The main live icons switch still turns off live content on both surfaces.
 - Click a playback control or **Save replay** directly when available.
   Right-click for more actions. **Extra widget controls** adds shortcuts
   to the widget’s card. Click the body to open the widget or a control to
@@ -171,7 +187,7 @@ so the dock does not briefly appear over the game.
   or a configured shortcut gets one additional card next to the group on
   the desktop dock. Choose **Always** to keep the shortcut available or
   **During activity** to show it while the widget publishes that panel.
-  **Off** removes the shortcut. Choose **Widget icon** in Tile formats to
+  **Off** removes the shortcut. Choose **Icon only** in Widget appearance to
   suppress the temporary live card. Changes to card positions take effect
   on the next reveal so controls stay under the pointer.
 
@@ -186,8 +202,12 @@ WidgetRail stores the app's display name and a hash of its identity.
 
 The dock shows WidgetRail widgets and their controls. Use the Games & Apps widget to launch programs and Task Switcher to change windows.
 
-If the Windows taskbar or another dock owns that edge, choose a free
-**Rail position** or turn on **Keyboard access** in Desktop dock.
+The dock opens above a bottom taskbar or below a top taskbar. It respects
+space reserved by other desktop toolbars. With Windows auto-hide, the dock
+leaves room for the taskbar and stays put while you move into the dock.
+Secondary taskbar detection depends on what Windows reports. If another
+auto-hide dock owns the edge, choose a different **Rail position** or
+turn on **Keyboard access** in Desktop dock.
 Ctrl+Alt+F8 requests focus, the arrow keys select a tile, Enter opens
 it and Escape dismisses the dock. The shortcut is optional and subject to
 Windows availability. Shift+F1 still opens the normal overlay.

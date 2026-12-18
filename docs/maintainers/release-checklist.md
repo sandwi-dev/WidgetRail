@@ -10,6 +10,10 @@ branding. Publishing those artifacts is a separate step.
 
 ## Signed widget cutover
 
+Include the [preview.50 upgrade and optional File Explorer cleanup instructions](../releases/0.1.0-preview.50.md)
+in the public release notes. Keep the folder names and the warning about
+unsigned builds intact when copying the notes into GitHub.
+
 Build and test the entire signed distribution with the same publisher root.
 Use disposable keys in public examples and test reports. Keep operator
 names, machine paths, backup locations, cloud account identifiers, signing
@@ -28,7 +32,10 @@ sharing them.
 3. Run `./scripts/Build-Release.ps1 -PrepareSigning` from a clean checkout.
    Review the resulting directories for Production's optional widgets.
    Add the remaining Catalogue packages from their source builders as
-   separate unsigned directories. Use a new package version for every
+   separate unsigned directories. For Playnite, follow the
+   [integration reuse checks](../../samples/PlayniteLibraryWidget/DEVELOPMENT.md#reuse-the-released-playnite-integration)
+   before signing. For widget-only changes verify the staged integration
+   matches the last released add-on. Use a new package version for every
    changed payload and keep Settings and Catalogue on their host-owned path.
    Use [delegated batch signing](../developers/widget-signing.md) with the
    current grants. Confirm IDs, release key, generation and rollback floor
@@ -99,7 +106,7 @@ From a clean committed checkout with the [development tools](building.md):
 pwsh -NoProfile -File .\scripts\Build-Release.ps1 -SignedPackages $signedPackages
 pwsh -NoProfile -File .\scripts\Get-InstallerCompiler.ps1
 pwsh -NoProfile -File .\scripts\Build-Installer.ps1 `
-  -ReleaseRoot .\artifacts\releases\0.1.0-preview.49 `
+  -ReleaseRoot .\artifacts\releases\0.1.0-preview.50 `
   -CompilerPath .\artifacts\tools\installer-compiler\package\tools\ISCC.exe
 ```
 

@@ -1,0 +1,13 @@
+{
+  "tag": "v0.1.0-preview.49",
+  "widgetVersion": "0.4.116",
+  "sha256": "2bbd08bec7f65792c7f8ee634d35956db1e3cd4f1a848d7e59d35fe530da963c",
+  "sourceDigest": "94578C44BA15CF87BA28FB9910B572A639D040104D9A82545C8096C6BAE312AC",
+  "buildInputs": {
+    "Directory.Build.props": "4AC5CAF54F6E03E802FE09ECE9482FE0A5398E841ADAC7C20953274C5AD47006",
+    "global.json": "373EDCAC7570C9ACDFE318C5AC0DB425621FB2BEFE8D89530DA82435CC18FDA4",
+    "Directory.Build.targets": null,
+    "Directory.Packages.props": null,
+    "NuGet.config": null
+  }
+}

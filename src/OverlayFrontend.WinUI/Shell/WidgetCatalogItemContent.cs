@@ -96,9 +96,13 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
         art.Children.Insert(0, mosaic);
     }
 
-    internal IDisposable PresentMemberIcon(MenuFlyoutItem entry, BridgeWidgetDescriptor member)
+    internal IDisposable PresentMemberIcon(MenuFlyoutItemBase entry, BridgeWidgetDescriptor member)
     {
-        var glyph = new WidgetNativePackageIcon(value => entry.Icon = value, () => entry.XamlRoot)
+        var glyph = new WidgetNativePackageIcon(value =>
+        {
+            if (entry is MenuFlyoutSubItem branch) branch.Icon = value;
+            else if (entry is MenuFlyoutItem command) command.Icon = value;
+        }, () => entry.XamlRoot)
             { ShowPendingFallback = false };
         glyph.Update(member.Icon, member.PackageIcon, member.Name, (asset, token) => resolve(member, asset.AssetId, token),
             member.PackageContentDigest, null);

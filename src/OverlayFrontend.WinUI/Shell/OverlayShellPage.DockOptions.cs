@@ -88,7 +88,7 @@ internal sealed partial class OverlayShellPage
                 new("spacing", "Spacing", Value: dock.Gap + " px"),
                 new("zoom", "Magnification", Value: dock.Magnification == 0 ? "Off" : "+" + dock.Magnification + "%"),
                 new("center", "Keep selection centered", Value: dock.CenterSelection ? "On" : "Off"),
-                new("live", "Live icons", Value: dock.LiveIcons ? "On" : "Off"),
+                new("live", "Live icons on rail and desktop", Value: dock.LiveIcons ? "On" : "Off"),
             };
             current = await ShowHostPreferenceAsync("Dock", "Use a widget’s Commands menu to arrange groups and dividers.",
                 items, lifetime.Token, currentChoiceId: current, closeLabel: "Done", pages: pages);

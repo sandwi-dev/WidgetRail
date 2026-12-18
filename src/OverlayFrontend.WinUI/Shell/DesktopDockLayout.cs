@@ -20,9 +20,27 @@ internal sealed class DesktopDockLayout
         Limit(width, height, textScale) == CardLimit.None;
 
     // Use physical pixels for display seams, including portrait and negative
-    // monitor origins. Never claim a dwell edge the pointer can cross.
+    // monitor origins. Shared spans require a more deliberate dwell.
     internal readonly record struct Screen(int X, int Y, int Width, int Height)
     {
+        // The work area already accounts for every permanent reservation.
+        // A hidden Explorer bar can straddle the edge by only a few pixels.
+        // Use its full thickness, never add it twice or borrow another screen's bar.
+        internal int TaskbarDepth(Screen bar, bool top)
+        {
+            if (bar.Height <= 0 || bar.Height >= Height || bar.Width <= bar.Height ||
+                bar.X >= X + Width || bar.X + bar.Width <= X) return 0;
+            int edge = top ? Y : Y + Height - 1;
+            return edge >= bar.Y && edge < bar.Y + bar.Height ? bar.Height : 0;
+        }
+
+        internal Screen WithClearance(Screen work, bool top, int taskbarDepth)
+        {
+            int start = top ? Math.Max(work.Y, Y + taskbarDepth) : work.Y;
+            int end = top ? work.Y + work.Height : Math.Min(work.Y + work.Height, Y + Height - taskbarDepth);
+            return new(work.X, start, work.Width, Math.Max(0, end - start));
+        }
+
         internal bool Contains(int x, int y) => x >= X && x < X + Width && y >= Y && y < Y + Height;
         internal bool SharesEdge(Screen other, bool top, int left, int width) =>
             (top ? other.Y + other.Height == Y : other.Y == Y + Height) &&

@@ -64,6 +64,16 @@ internal static class ControllerProfileTests
                 DesktopModes = new() { ["chat"] = "Interactive" },
                 DesktopPanels = [new("chat","package","publisher","call",true)] });
             var priorRail = await rails.LoadAsync();
+            var independent = priorRail.WithIconWidth("chat", "Compact").WithDesktopMode("chat", "Automatic");
+            Check(independent.DesktopModes == null && independent.DesktopMode("chat") == "Automatic" &&
+                independent.IconWidth("chat") == "Compact", "Desktop defaults ignore per-widget rail choices");
+            foreach (var mode in new[] { "App icon", "Compact", "Wide", "Interactive", "Automatic" })
+            {
+                await rails.SaveAsync(independent.WithDesktopMode("chat", mode));
+                var reload = await rails.LoadAsync();
+                Check(reload.DesktopMode("chat") == mode && reload.IconWidth("chat") == "Compact" &&
+                    reload.DesktopPanels!.SequenceEqual(priorRail.DesktopPanels!), "Desktop choices persist independently");
+            }
             var call = priorRail.DesktopPanels!.Single();
             var people = call with { LayoutId = "people", DuringActivity = false };
             await rails.SaveAsync(priorRail with { DesktopPanels = [call, people] });

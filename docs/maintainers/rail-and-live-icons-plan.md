@@ -371,3 +371,22 @@ OverlayShellPage.TrayCommands.cs previously routed both keyboard and controller 
 | Notifications, task switcher, widget SDK, first-party widgets, samples and templates | Separate utility navigation or no rail ownership. No widget-specific handling or protocol change. |
 
 The isolated WinUI controller tools fixture uses --study-dock with --group-navigation for keyboard and controller checks, and --dock-options for shared regressions.
+
+### Group member menus
+
+The [overlay menu](../../src/OverlayFrontend.WinUI/Shell/OverlayShellPage.TrayCommands.cs)
+uses the representative as its anchor and the requested member as its command
+owner. Group membership, catalogue instance and worker guards remain live.
+The [desktop strip](../../src/OverlayFrontend.WinUI/Shell/DesktopDockStrip.cs)
+resolves offers for the requested member under the same root flyout.
+Right-click the group for native member submenus. Left-click retains the
+launch picker. The old popup replacement and its tooltip were removed.
+Both surfaces reuse the standalone command builders and native popup theme.
+
+| Consumer | Coverage |
+| --- | --- |
+| Overlay group picker | Native group-pointer and group-navigation checks cover secondary click, native hover, simulated Menu and D-pad input, keyboard access and returning through two nested tiers. |
+| Widget commands and pins | With a staged Discord UI fixture, --rail-context --group-live compares standalone and grouped commands and exercises background mute, pin, unpin and starting a stopped member. Reorder and divider stay with the group. |
+| Desktop groups | The native grouped mixer fixture hovers Network, verifies its action owner and absence of sibling panels, moves to Mixer, then clicks Mixer levels. Check both edges. |
+| Radial menu | A group in the rail must not produce a submenu on the wheel. Exercise a second member on another page, including Menu, Back and activation. |
+| Other native menus, SDK widgets and templates | Existing commands remain authoritative. No widget declarations or routing changes are required. |

@@ -13,7 +13,10 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed record HostChoiceSection(string Id, string Label);
 internal sealed record HostDialogChoice(string Id, string Label, long ContentRevision = 0, string? Group = null, string? Value = null,
-    HostChoiceSection? Section = null);
+    HostChoiceSection? Section = null)
+{
+    internal Func<UIElement>? Preview { get; init; }
+}
 internal sealed record HostChoicePreference(string? CurrentChoiceId = null, string CloseLabel = "Back",
     HostPreferencePages? Pages = null, double ListHeight = 320);
 
@@ -337,6 +340,21 @@ internal sealed partial class HostChoiceDialog : Presentation.FrameworkDialog
         if (choiceContent is not null) return choiceContent(entry);
         UIElement label = new TextBlock { Text = entry.Label, FontWeight = Microsoft.UI.Text.FontWeights.Normal,
             VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxLines = 5 };
+        if (entry.Preview is { } preview)
+        {
+            var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+            copy.Children.Add(label);
+            if (entry.Value != null) copy.Children.Add(new TextBlock { Text = entry.Value,
+                FontSize = 13, Opacity = .85, TextWrapping = TextWrapping.Wrap });
+            var visual = preview();
+            visual.IsHitTestVisible = false;
+            AutomationProperties.SetAccessibilityView(visual, AccessibilityView.Raw);
+            var row = new Grid { ColumnSpacing = 12, MinHeight = 52, Children = { visual, copy } };
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(copy, 1);
+            return row;
+        }
         if (entry.Value is { } value)
         {
             var row = new Grid { ColumnSpacing = 16 };

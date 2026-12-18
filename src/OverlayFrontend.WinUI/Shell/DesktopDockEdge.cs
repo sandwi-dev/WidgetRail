@@ -8,12 +8,67 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 // changes the taskbar, or creates an invisible mouse target along the edge.
 internal sealed partial class DesktopDockEdge(nint handle, RectInt32 screen, bool top) : IDisposable
 {
-    private const uint GetAutoHideBarEx = 11;
-    // A passive widget surface must never occupy Explorer's exclusive
-    // auto-hide registration, including when Explorer enables it later.
-    internal bool Available(RectInt32 work) =>
-        (top ? work.Y == screen.Y : work.Y + work.Height == screen.Y + screen.Height) && Owner == 0;
+    private const uint GetState = 4, GetTaskbarPos = 5, GetAutoHideBarEx = 11;
+
+    // Observe only. Ordinary AppBars have already inset WorkArea. Only Explorer
+    // may share an auto-hide edge, and only if we can place clear of its tray.
+    private nint tray;
+    internal RectInt32 UsableArea(RectInt32 work)
+    {
+        var monitor = new DesktopDockLayout.Screen(screen.X, screen.Y, screen.Width, screen.Height);
+        var depth = 0;
+        tray = 0;
+        var data = new AppBar { Size = (uint)Marshal.SizeOf<AppBar>() };
+        if ((SHAppBarMessage(GetState, ref data) & 1) != 0 || Owner != 0)
+        {
+            // ABM_GETTASKBARPOS describes the system tray even when hidden.
+            // Only accept it on the screen to which the returned rectangle belongs.
+            if (SHAppBarMessage(GetTaskbarPos, ref data) != 0 && data.Edge == (top ? 1u : 3u))
+                depth = monitor.TaskbarDepth(data.Bounds.Screen, top);
+
+            // Windows exposes no equivalent per-display taskbar rectangle. The
+            // secondary Explorer tray is best effort. Check shell process and
+            // monitor before using its thickness, especially at a stacked seam.
+            var shell = GetShellWindow();
+            if (shell != 0 && GetWindowThreadProcessId(shell, out uint pid) != 0)
+            {
+                var primary = FindWindowExW(0, 0, "Shell_TrayWnd", null);
+                if (depth > 0 && primary != 0 && GetWindowThreadProcessId(primary, out var owner) != 0 && owner == pid)
+                    tray = primary;
+                if (depth == 0)
+                {
+                    nint candidate = 0;
+                    while ((candidate = FindWindowExW(0, candidate, "Shell_SecondaryTrayWnd", null)) != 0)
+                    {
+                        if (GetWindowThreadProcessId(candidate, out var process) == 0 || process != pid ||
+                            IsWindowVisible(candidate) == 0 || GetWindowRect(candidate, out var bar) == 0) continue;
+                        depth = monitor.TaskbarDepth(bar.Screen, top);
+                        if (depth == 0) continue;
+                        tray = candidate;
+                        break;
+                    }
+                }
+            }
+        }
 #if ENABLE_WIDGET_VALIDATION
+        // Simulate a visible AppBar without changing other applications' work areas.
+        if (ReservedForTest > 0)
+        {
+            work.Height -= ReservedForTest;
+            if (top) work.Y += ReservedForTest;
+        }
+#endif
+        var area = monitor.WithClearance(new(work.X, work.Y, work.Width, work.Height), top, depth);
+        return new(area.X, area.Y, area.Width, area.Height);
+    }
+
+    internal bool Available(RectInt32 work)
+    {
+        var owner = Owner;
+        return work.Width > 0 && work.Height > 0 && (owner == 0 || owner == tray);
+    }
+#if ENABLE_WIDGET_VALIDATION
+    internal static int ReservedForTest { get; set; }
     // Only the independent competing test window may take an edge.
     private const uint SetAutoHideBarEx = 12;
     private bool registered;
@@ -24,7 +79,8 @@ internal sealed partial class DesktopDockEdge(nint handle, RectInt32 screen, boo
     internal bool TryRegister(RectInt32 work)
     {
         if (registered) return OwnsEdge;
-        if (!Available(work) || Message(SetAutoHideBarEx, 1) == 0) return false;
+        if (Owner != 0 || (top ? work.Y != screen.Y : work.Y + work.Height != screen.Y + screen.Height) ||
+            Message(SetAutoHideBarEx, 1) == 0) return false;
         registered = true;
         return OwnsEdge;
     }
@@ -57,7 +113,10 @@ internal sealed partial class DesktopDockEdge(nint handle, RectInt32 screen, boo
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct Rect(int Left, int Top, int Right, int Bottom);
+    private readonly record struct Rect(int Left, int Top, int Right, int Bottom)
+    {
+        internal DesktopDockLayout.Screen Screen => new(Left, Top, Right - Left, Bottom - Top);
+    }
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct Point(int X, int Y);
 
@@ -106,6 +165,13 @@ internal sealed partial class DesktopDockEdge(nint handle, RectInt32 screen, boo
     private static partial short GetAsyncKeyState(int key);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial nint GetShellWindow();
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint FindWindowExW(nint parent, nint after, string windowClass, string? title);
+    [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial uint GetWindowThreadProcessId(nint hwnd, out uint process);
+    [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int IsWindowVisible(nint hwnd);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int IsZoomed(nint hwnd);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

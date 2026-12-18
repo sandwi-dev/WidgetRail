@@ -228,7 +228,7 @@ public sealed partial class MainWindow
             if (page.DesktopDockStatus is not "Shortcut in use" and not "Edge busy · Shortcut in use")
             {
                 using var probe = new DesktopDockEdge(0, bounds, top);
-                bool busy = probe.Owner != 0 || (top ? work.Y != bounds.Y : work.Y + work.Height != bounds.Y + bounds.Height);
+                bool busy = !probe.Available(probe.UsableArea(work));
                 page.DesktopDockStatus = busy ? page.DesktopShortcut ? "Keyboard only" : "Edge busy" : "On";
             }
             return;

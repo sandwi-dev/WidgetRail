@@ -5,6 +5,7 @@ param(
     [string]$OutputDirectory,
     [string]$Catalog,
     [string]$IntegrationBundleDirectory,
+    [switch]$RebuildIntegration,
     [switch]$Install
 )
 
@@ -28,7 +29,6 @@ $buildLogRoot = Join-Path $repositoryRoot 'logs\playnite-package'
 $manifestPath = Join-Path $widgetRoot 'manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $bridgeOutput = Join-Path $artifactsRoot 'integration-bundle'
-& (Join-Path $widgetRoot 'Build-IntegrationPackage.ps1') -OutputDirectory $bridgeOutput -ReuseBundleDirectory $IntegrationBundleDirectory
 $packagePath = Join-Path $artifactsRoot "$($manifest.id)-$($manifest.version).wrwidget"
 $applicationProject = Join-Path $widgetRoot 'Application\PlayniteLibraryApplication.csproj'
 $cliProject = Join-Path $repositoryRoot 'tools\WrailCli\WrailCli.csproj'
@@ -67,6 +67,8 @@ function Assert-NoReparsePoint {
 New-Item -ItemType Directory -Force -Path $artifactsRoot | Out-Null
 New-Item -ItemType Directory -Force -Path $buildLogRoot | Out-Null
 Assert-NoReparsePoint $artifactsRoot
+Assert-NoReparsePoint $bridgeOutput
+& (Join-Path $widgetRoot 'Build-IntegrationPackage.ps1') -OutputDirectory $bridgeOutput -ReuseBundleDirectory $IntegrationBundleDirectory -RebuildIntegration:$RebuildIntegration
 foreach ($generated in @($stagingRoot, $publishRoot, $buildGraphRoot)) {
     Assert-ChildPath $artifactsRoot $generated
     Assert-NoReparsePoint $generated

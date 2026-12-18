@@ -51,7 +51,17 @@ public sealed record RailPreferences
     internal JsonElement RetiredFollow { get => default; set { } }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string,string>? DesktopModes { get; init; }
-    public string DesktopMode(string id) => DesktopModes?.GetValueOrDefault(id) ?? "Inherit";
+    public string DesktopMode(string id) => DesktopModes?.GetValueOrDefault(id) ?? "Automatic";
+
+    public RailPreferences WithDesktopMode(string id, string mode)
+    {
+        var next = new Dictionary<string, string>(DesktopModes ?? [], StringComparer.Ordinal);
+        if (mode == "Automatic") next.Remove(id);
+        else next[id] = mode;
+        var updated = this with { DesktopModes = next.Count == 0 ? null : next };
+        updated.Validate();
+        return updated;
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DesktopPanelChoice[]? DesktopPanels { get; init; }
     public bool LiveIcons { get; init; } = true;

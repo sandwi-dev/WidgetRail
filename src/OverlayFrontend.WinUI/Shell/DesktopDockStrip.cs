@@ -44,6 +44,7 @@ internal sealed class DesktopDockStrip : IDisposable
     private readonly ShellChromePalette palette;
     private readonly Action<BridgeWidgetDescriptor> open;
     private bool shown;
+    internal bool Shown => shown;
     internal readonly List<WidgetCatalogItemContent> Tiles = [];
     internal readonly List<Button> Buttons = [];
     internal readonly DesktopAcrylicSurface Panel = new();
@@ -144,7 +145,7 @@ internal sealed class DesktopDockStrip : IDisposable
             dock.Style == "Minimal" && !palette.HighContrast ? color with { A = 222 } : color);
     }
 
-    internal void Add(WidgetCatalogItemContent tile, BridgeWidgetDescriptor item, Func<DesktopDockCommand[]> offers, BridgeWidgetDescriptor[] members, WidgetDockPanel[]? shortcuts = null)
+    internal void Add(WidgetCatalogItemContent tile, BridgeWidgetDescriptor item, Func<BridgeWidgetDescriptor, DesktopDockCommand[]> offers, BridgeWidgetDescriptor[] members, WidgetDockPanel[]? shortcuts = null)
     {
         int index = Tiles.Count;
         var slot = layout.Slots[index];
@@ -160,9 +161,8 @@ internal sealed class DesktopDockStrip : IDisposable
         }) : null;
         if (bar != null && ResolveIcon is { } resolve)
             bar.ResolveIcon = (asset, token) => resolve(item, asset.AssetId, token);
-        var panels = !item.IsStopped && members.Length == 0 && item.PinningSupported ? item.DockPanels : null;
         shortcuts ??= [];
-        actions.Add((bar, offers));
+        actions.Add((bar, () => offers(item)));
         var footer = bar != null || !slot.Split && shortcuts.Length != 0;
         tile.DesktopCard = width > 64 && slot.Height > 64;
         tile.DesktopBody = slot.Height - (footer ? 42 : 0);
@@ -198,11 +198,17 @@ internal sealed class DesktopDockStrip : IDisposable
         button.Click += (_, _) =>
         {
             if (!shown) return;
-            if (members.Length == 0) { open(item); return; }
+            if (members.Length == 0) open(item);
+            else ShowMembers();
+        };
+
+        void ShowMembers()
+        {
             var chooser = CreateMenu();
             foreach (var member in members)
             {
                 var entry = new MenuFlyoutItem { Text = member.Name };
+                AutomationProperties.SetAutomationId(entry, "DesktopDock.Member." + member.Id);
                 menuIcons.Add(tile.PresentMemberIcon(entry, member));
                 entry.Click += (_, _) => { if (shown && popup == chooser) open(member); };
                 chooser.Items.Add(entry);
@@ -213,26 +219,29 @@ internal sealed class DesktopDockStrip : IDisposable
                 }
             }
             ShowMenu(chooser, button);
-        };
-        button.ContextRequested += (_, e) =>
+        }
+
+        // Standalone tiles and member branches use the same offers. Keep the
+        // root popup as owner so only closing the entire menu retires icons.
+        void AddOptions(MenuFlyout menu, BridgeWidgetDescriptor target, MenuFlyoutSubItem? branch = null)
         {
-            if (!shown || popup != null) return;
-            var commands = members.Length == 0 ? offers().Where(c => c.Invoke != null).ToArray() : [];
-            if (commands.Length == 0 && panels == null && Customize == null) return;
-            e.Handled = true;
-            var menu = CreateMenu();
-            if (panels != null)
-            foreach (var panel in panels)
-                AddPanelEntry(menu, item, panel, button);
+            var items = branch?.Items ?? menu.Items;
+            var launch = new MenuFlyoutItem { Text = "Open " + target.Name };
+            AutomationProperties.SetAutomationId(launch, "DesktopDock.Open." + target.Id);
+            launch.Click += (_, _) => { if (shown && popup == menu) open(target); };
+            if (branch != null) items.Add(launch);
+            if (target is { IsStopped: false, PinningSupported: true, DockPanels: { } panels })
+                foreach (var panel in panels) AddPanelEntry(menu, target, panel, button, branch);
+            var commands = offers(target).Where(c => c.Invoke != null);
             foreach (var command in commands)
             {
                 var entry = new MenuFlyoutItem { Text = command.Name };
                 if (command.Glyph is { } glyph)
-                    AddMenuIcon(entry, item, glyph, command.PackageIcon);
+                    AddMenuIcon(entry, target, glyph, command.PackageIcon);
                 entry.Click += async (_, _) =>
                 {
                     if (!shown || popup != menu) return;
-                    if (bar != null) await bar.ExecuteAsync(command);
+                    if (bar != null && members.Length == 0) await bar.ExecuteAsync(command);
                     else
                     {
                         var request = visibilityVersion;
@@ -241,15 +250,31 @@ internal sealed class DesktopDockStrip : IDisposable
                             await ShowReceiptAsync(button, result.Handled ? "Saved" : result.Reason ?? "Action unavailable");
                     }
                 };
-                menu.Items.Add(entry);
+                items.Add(entry);
             }
-            if (members.Length == 0)
+            if (branch == null)
             {
-                if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
-                var launch = new MenuFlyoutItem { Text = "Open " + item.Name };
-                launch.Click += (_, _) => { if (shown && popup == menu) open(item); };
-                menu.Items.Add(launch);
+                if (items.Count > 0) items.Add(new MenuFlyoutSeparator());
+                items.Add(launch);
             }
+            else if (items.Count > 1) items.Insert(1, new MenuFlyoutSeparator());
+        }
+
+        button.ContextRequested += (_, e) =>
+        {
+            if (!shown || popup != null) return;
+            e.Handled = true;
+            var menu = CreateMenu();
+            if (members.Length == 0) AddOptions(menu, item);
+            else foreach (var member in members)
+            {
+                var branch = new MenuFlyoutSubItem { Text = member.Name };
+                AutomationProperties.SetAutomationId(branch, "DesktopDock.Group." + member.Id);
+                menuIcons.Add(tile.PresentMemberIcon(branch, member));
+                AddOptions(menu, member, branch);
+                menu.Items.Add(branch);
+            }
+            if (members.Length > 0 && Customize != null) menu.Items.Add(new MenuFlyoutSeparator());
             AddCustomize(menu);
             ShowMenu(menu, button);
         };
@@ -321,7 +346,8 @@ internal sealed class DesktopDockStrip : IDisposable
     private bool CanPresentPanel(BridgeWidgetDescriptor item, WidgetDockPanel panel) =>
         PanelPinned?.Invoke(item, panel) != true && (!panel.Contextual || PanelHints?.Invoke(item, panel) != null);
 
-    private void AddPanelEntry(MenuFlyout menu, BridgeWidgetDescriptor item, WidgetDockPanel panel, Button button)
+    private void AddPanelEntry(MenuFlyout menu, BridgeWidgetDescriptor item, WidgetDockPanel panel, Button button,
+        MenuFlyoutSubItem? branch = null)
     {
         if (!CanPresentPanel(item, panel)) return;
         var entry = new MenuFlyoutItem { Text = panel.Name == item.Name ? panel.Name + " controls" : panel.Name,
@@ -332,7 +358,7 @@ internal sealed class DesktopDockStrip : IDisposable
             if (!shown || popup != menu) return;
             menu.Closed += (_, _) => { if (shown && popup == null) ShowPanel(item, panel, button); };
         };
-        menu.Items.Add(entry);
+        (branch?.Items ?? menu.Items).Add(entry);
     }
 
     private void AddRule(double x, double y, double height)
@@ -681,6 +707,8 @@ internal sealed class DesktopDockStrip : IDisposable
     }
     internal MenuFlyoutItem? SettingsForTest => (popup as MenuFlyout)?.Items.OfType<MenuFlyoutItem>()
         .FirstOrDefault(i => AutomationProperties.GetAutomationId(i) == "DesktopDock.Settings");
+    internal MenuFlyoutSubItem? MemberBranchForTest(string id) => (popup as MenuFlyout)?.Items.OfType<MenuFlyoutSubItem>()
+        .FirstOrDefault(i => AutomationProperties.GetAutomationId(i) == "DesktopDock.Group." + id);
     internal MenuFlyoutItem? PanelMenuForTest(string name) => (popup as MenuFlyout)?.Items.OfType<MenuFlyoutItem>()
         .FirstOrDefault(i => Equals(i.Tag, name));
     internal Button? PanelForTest(string name) => ShortcutsForTest.FirstOrDefault(button => Equals(button.Tag, name));
@@ -728,9 +756,9 @@ internal sealed class DesktopDockStrip : IDisposable
     internal bool InViewport(int i) => layout.Slots[i].X < scroll.HorizontalOffset + scroll.Width &&
         layout.Slots[i].X + layout.Slots[i].Width > scroll.HorizontalOffset;
 
-    internal void ClearLive(int i)
+    internal void ClearLive(int i, bool keepPixels = false)
     {
-        Tiles[i].RetireDesktopDecoration();
+        Tiles[i].RetireDesktopDecoration(keepPixels);
         actions[i].Bar?.Clear();
     }
 
@@ -822,7 +850,7 @@ internal sealed class DesktopDockStrip : IDisposable
         if (shown) Refresh?.Invoke();
         else for (int i = 0; i < Tiles.Count; i++)
         {
-            ClearLive(i);
+            ClearLive(i, keepPixels: true);
             Tiles[i].SetLens(0, 0, TimeSpan.Zero, false, atTop: top);
         }
     }

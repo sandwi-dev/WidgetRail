@@ -97,6 +97,21 @@ internal sealed partial class OverlayShellPage
         File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks, rendered, handlers, allocated }));
     }
 
+    private MenuFlyoutSubItem? TestMemberBranch(string id) =>
+        trayMenu?.Flyout.Items.OfType<MenuFlyoutSubItem>().SingleOrDefault(i => Equals(i.Tag, id));
+
+    private IEnumerable<MenuFlyoutItem> TestMemberCommands(string id)
+    {
+        static IEnumerable<MenuFlyoutItem> Leaves(MenuFlyoutSubItem parent)
+        {
+            foreach (var entry in parent.Items)
+                if (entry is MenuFlyoutItem action) yield return action;
+                else if (entry is MenuFlyoutSubItem nested)
+                    foreach (var child in Leaves(nested)) yield return child;
+        }
+        return TestMemberBranch(id) is { } branch ? Leaves(branch) : Enumerable.Empty<MenuFlyoutItem>();
+    }
+
     // Opt in because this test sends real keyboard events to the focused test shell.
     private async Task ValidateGroupNavigationAsync(string path)
     {
@@ -108,7 +123,7 @@ internal sealed partial class OverlayShellPage
             while (!ready())
             {
                 if (clock.Elapsed.TotalSeconds > 5)
-                    throw new TimeoutException($"{step} active={activeWidget} focus={FocusedTrayWidget()?.Id} menu={trayMenu?.Folder} interactive={interactive}");
+                    throw new TimeoutException($"{step} active={activeWidget} focus={FocusedTrayWidget()?.Id} menu={trayMenu?.Folder} target={trayMenu?.Owner.Id} member={trayMenu?.Navigation?.Focused()?.Tag} interactive={interactive}");
                 await Task.Delay(20);
             }
         }
@@ -153,6 +168,63 @@ internal sealed partial class OverlayShellPage
             await Press(ControllerButton.A);
             await Wait(() => trayMenu is { GroupPicker: true } menu && menu.Items[0].IsLoaded, "A opens group");
             checks.Add("Controller A still opens the group");
+            await Press(ControllerButton.B);
+            await Wait(GroupFocused, "return from picker");
+            await Press(ControllerButton.Menu);
+            await Wait(() => TestMemberBranch("controller-mapper")?.IsLoaded == true, "Menu opens grouped commands");
+            await Task.Delay(200);
+            var root = trayMenu!;
+            var first = TestMemberBranch("controller-mapper")!;
+            var second = TestMemberBranch("power")!;
+            bool At(MenuFlyoutItemBase item) => ReferenceEquals(root, trayMenu) && item.IsLoaded && item.FocusState != FocusState.Unfocused;
+            var openFirst = (MenuFlyoutItem)first.Items[0];
+            var openSecond = (MenuFlyoutItem)second.Items[0];
+            await Wait(() => At(first), "first group command");
+            await Press(ControllerButton.A);
+            await Wait(() => At(openFirst), "A enters first submenu");
+            await Press(ControllerButton.B);
+            await Wait(() => At(first), "B returns to first member");
+            NavigateTray(FocusNavigationDirection.Down);
+            await Wait(() => At(second), "D-pad Down to Power");
+            NavigateTray(FocusNavigationDirection.Right);
+            await Wait(() => At(openSecond), "D-pad Right to Power commands");
+            var arrangement = second.Items.OfType<MenuFlyoutSubItem>().Single(i =>
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(i) == "Overlay.TrayGroup.Dock");
+            for (int n = 0; n < second.Items.Count && !At(arrangement); n++)
+            {
+                NavigateTray(FocusNavigationDirection.Down);
+                await Task.Delay(30);
+            }
+            await Wait(() => At(arrangement), "Dock in Power submenu");
+            NavigateTray(FocusNavigationDirection.Right);
+            await Wait(() => At(arrangement.Items[0]), "nested Dock commands");
+            await Press(ControllerButton.B);
+            await Wait(() => At(arrangement), "Back one level");
+            NavigateTray(FocusNavigationDirection.Left);
+            await Wait(() => At(second), "Left back to Power");
+            if (activeWidget != "power" || requestedWidget != "power" || openSecond.Text != "Open " + second.Text)
+                throw new InvalidOperationException("Inspecting a member changed the selected widget");
+            checks.Add("Menu, A, B and D-pad navigate two tiers and return to the right member without switching");
+            await Press(ControllerButton.B);
+            await Wait(GroupFocused, "Back returns to group icon");
+            Validation.NativeContextProbeInput.Keyboard(true);
+            await Wait(() => TestMemberBranch("controller-mapper") is { IsLoaded: true, FocusState: not FocusState.Unfocused }, "Shift+F10");
+            await Task.Delay(180);
+            Validation.NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Right);
+            await Wait(() => TestMemberBranch("controller-mapper")?.Items[0].IsLoaded == true, "keyboard submenu");
+            Validation.NativeContextProbeInput.Escape();
+            await Wait(() => TestMemberBranch("controller-mapper")?.Items[0].IsLoaded == false, "Escape one level");
+            Validation.NativeContextProbeInput.Escape();
+            await Wait(GroupFocused, "Escape closes the menu");
+            checks.Add("Shift+F10, Right and Escape navigate the native tiers");
+            await Press(ControllerButton.Menu);
+            await Wait(() => TestMemberBranch("controller-mapper") is { IsLoaded: true, FocusState: not FocusState.Unfocused }, "controller reopen");
+            await Press(ControllerButton.A);
+            await Wait(() => TestMemberBranch("controller-mapper")?.Items[0].FocusState is FocusState.Keyboard, "controller Open command");
+            await Press(ControllerButton.A);
+            await Wait(() => trayMenu == null && !switching && interactive && activeWidget == "controller-mapper",
+                "controller activation of grouped command");
+            checks.Add("A on Open enters the chosen member");
         }
         finally
         {
@@ -185,6 +257,28 @@ internal sealed partial class OverlayShellPage
             await Task.Delay(400);
             await Click("controller-mapper");
             Check(trayMenu is { GroupPicker: true, Folder: "Controls" }, "Click opens Controls");
+            Check(trayMenu!.Items.All(i => ToolTipService.GetToolTip(i) == null), "Picker has no obsolete secondary tooltip");
+            await Click("controller-mapper");
+            await Task.Delay(220);
+            var anchor = (Control)Tray.ContainerFromItem(RailItems.Single(i => i.Id == "controller-mapper"));
+            await Validation.NativeContextProbeInput.HoverAsync(anchor, () => Validation.NativeContextProbeInput.RightClickAsync(anchor));
+            await Task.Delay(240);
+            var root = trayMenu;
+            var power = TestMemberBranch("power") ?? throw new InvalidOperationException("Missing Power branch");
+            Check(root is { GroupPicker: false } && TestMemberBranch("controller-mapper") != null &&
+                !root.Items.Any(i => i.Text == "Open Controls"), "Right-click exposes both member submenus and no duplicate group action");
+            await Validation.NativeContextProbeInput.HoverAsync(power, async () =>
+            {
+                await Task.Delay(700);
+                Check(power.Items[0] is MenuFlyoutItem { IsLoaded: true } action && action.Text == "Open " + power.Text &&
+                    activeWidget == "settings" && trayMenu == root && power.IsLoaded, "Hover keeps the group visible and targets Power without selecting it");
+                await Validation.NativeContextProbeInput.ClickWindowElementAsync(DesktopDockEdge.GetForegroundWindow(), power.Items[0]);
+            });
+            for (int n = 0; n < 100 && (activeWidget != "power" || switching || !interactive); n++) await Task.Delay(30);
+            Check(trayMenu == null && activeWidget == "power" && interactive, "Click on Open enters the non-leading member");
+            await SelectAsync("settings", false);
+            await Task.Delay(300);
+            await Click("controller-mapper");
             var guide = trayGuide.HelpText;
             await Click("marketplace", () => Check(!trayGuide.ContextualReady && trayGuide.HelpText == guide,
                 "Held press retains the last guide without publishing the old group"));
@@ -325,9 +419,26 @@ internal sealed partial class OverlayShellPage
             await BackFromTrayAsync();
             await Until(() => RadialOpen && radialView!.ButtonFor(firstMember.Id) is { } button &&
                 ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), button), "group radial opening");
-            if (catalogItems.IndexOf(secondMember) == catalogItems.IndexOf(firstMember) + 1)
-                StepRadialSelection(FocusNavigationDirection.Right);
-            else radialView!.ButtonFor(secondMember.Id)!.Focus(FocusState.Keyboard);
+            async Task FocusRadialMember(BridgeWidgetDescriptor member, int delta)
+            {
+                // The built-in catalogue spans multiple pages. A group never
+                // puts its members together on the wheel.
+                var pageIndex = catalogItems.IndexOf(member) / RadialChooserPolicy.PageSize;
+                if (radialPage == pageIndex && catalogItems.ToList().FindIndex(i => i.Id == radialSelection) + delta == catalogItems.IndexOf(member))
+                    StepRadialSelection(delta > 0 ? FocusNavigationDirection.Right : FocusNavigationDirection.Left);
+                else
+                {
+                    while (radialPage != pageIndex)
+                    {
+                        var previous = radialPage;
+                        BrowseRadialPage(delta);
+                        await Until(() => radialPage != previous, "browse wheel");
+                    }
+                    await Until(() => radialView!.ButtonFor(member.Id) is { IsLoaded: true }, "member on wheel");
+                    radialView!.ButtonFor(member.Id)!.Focus(FocusState.Keyboard);
+                }
+            }
+            await FocusRadialMember(secondMember, 1);
             await Until(() => !switching && activeWidget == secondMember.Id, "second member preview");
             void CheckSecond(string step)
             {
@@ -337,6 +448,15 @@ internal sealed partial class OverlayShellPage
                     throw new InvalidOperationException($"{step} expected radial={secondMember.Id}, actual={radialSelection}, rail={Tray.SelectedIndex}, active={activeWidget}");
             }
             CheckSecond("Preview");
+            await Press(ControllerButton.Menu);
+            await Until(() => trayMenu is { Folder: null } m && m.Owner.Id == secondMember.Id &&
+                m.Flyout.Items.Any(i => i.IsLoaded), "individual radial commands");
+            if (TestMemberBranch(firstMember.Id) != null || TestMemberBranch(secondMember.Id) != null)
+                throw new InvalidOperationException("Group submenu leaked into radial commands");
+            await Press(ControllerButton.B);
+            await Until(() => trayMenu == null && RadialOpen &&
+                ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), radialView!.ButtonFor(secondMember.Id)), "wheel focus after menu");
+            checks.Add("Radial Menu stays on the individual widget, Back restores that wheel item");
             await Press(ControllerButton.A);
             await Until(() => interactive && !RadialOpen && !switching && MainFocusEnabled && activeWidget == secondMember.Id, "open second member");
             await Task.Delay(350);
@@ -353,9 +473,7 @@ internal sealed partial class OverlayShellPage
             await Until(() => RadialOpen && radialView!.ButtonFor(secondMember.Id) is { } button &&
                 ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), button), "second member Back");
             CheckSecond("Back");
-            if (catalogItems.IndexOf(secondMember) == catalogItems.IndexOf(firstMember) + 1)
-                StepRadialSelection(FocusNavigationDirection.Left);
-            else radialView!.ButtonFor(firstMember.Id)!.Focus(FocusState.Keyboard);
+            await FocusRadialMember(firstMember, -1);
             await Until(() => !switching && activeWidget == firstMember.Id && radialSelection == firstMember.Id, "return to first member");
             await Press(ControllerButton.A);
             await Until(() => interactive && !switching && activeWidget == firstMember.Id, "open first member");
@@ -395,10 +513,11 @@ internal sealed partial class OverlayShellPage
             FinishTrayReorder();
             await Until(() => RailItems[0].Id == "settings" && FocusedTrayWidget()?.Id == "settings", "move left");
             checks.Add("Controller reorder retains focus, guide and item identity");
-            dragOrder = RailItems.ToArray();
+            var beforeDrag = RailItems.ToArray();
+            dragOrder = beforeDrag;
             RailItems.Move(1, 3);
             FinishDockDrag(false);
-            if (RailItems[1].Id != "controller-mapper") throw new InvalidOperationException("Cancelled move persisted");
+            if (!RailItems.SequenceEqual(beforeDrag)) throw new InvalidOperationException("Cancelled move persisted");
             checks.Add("Interrupted native reorder rolls back");
             var settings = RailItems[0];
             var frame = owner!.Session.GetState(settings.Id)!.LastGood!;

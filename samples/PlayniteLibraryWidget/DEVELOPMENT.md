@@ -350,19 +350,36 @@ background/resume and refresh, and optional providers remain on-demand.
 
 ## Development candidate completeness
 
-For a widget-only update, `Build-CommunityPackage.ps1` accepts
-`-IntegrationBundleDirectory <trusted-prior-payload/integration>`. This explicitly
-reuses the prior integration archive after validating the integration source
-digest, version, identity, archive checksum and all six entry checksums. It avoids
-requiring a Playnite restart merely because a fresh integration build includes
-different repository/build provenance. Runtime verification still compares exact
-installed binary hashes; no source-digest shortcut is used at runtime.
+### Reuse the released Playnite integration
 
-Only use a known trusted previous bundle, after reviewing shared build inputs and
-dependencies for compatibility. The source digest covers `integrations/Playnite`,
-not every external SDK/build input, and is not a signature or trust mechanism.
-Omit this parameter when integration sources or relevant build inputs change;
-the default remains a fresh integration build. The builder rejects mismatched
-source or archive checksums rather than silently falling back to a new bundle.
+`Build-CommunityPackage.ps1` and `Build-IntegrationPackage.ps1` reuse the
+add-on pinned in [integration-release.json](integration-release.json) when the
+integration source digest and shared build inputs match. The first build
+downloads the named widget from GitHub. Subsequent builds check the cached
+archive under `artifacts/playnite-integration-cache` against the same reviewed
+SHA-256 before reading the two integration files. Only the integration is
+reused. No installed profile supplies build inputs.
+
+The integration source digest includes the Playnite projects, extension
+manifest, license and shared CaptureProcessKey.cs. A change there or to the
+listed repository build inputs triggers a fresh integration build. An invalid
+download or cache entry fails packaging. For an offline build, prepopulate
+the cache as `<sha256>.wrwidget`, or explicitly supply a reviewed bundle with
+`-IntegrationBundleDirectory <prior-payload/integration>`. Both reuse paths
+check source digest, version, identity, archive checksum and all six entries.
+The explicit path assumes the operator verified provenance and shared inputs.
+
+Use `-RebuildIntegration` for an intentional rebuild, including a relevant
+toolchain change outside the tracked inputs. An actual integration update
+can require a Playnite restart. After publishing it, refresh the pin from
+the reviewed release tag, widget version, widget archive SHA-256, integration
+metadata sourceDigest and shared input hashes. Keep the pin unchanged for
+widget-only releases. Run `Test-IntegrationReuse.ps1` with a current pin to
+exercise the cache, overrides, tampering and changed inputs in isolation.
+
+The runtime still verifies exact installed bytes. Recompiling the same
+sources can change build provenance and all three DLLs. Setup treats that
+as an update even at the same add-on version. It replaces the installation
+in place and keeps rollback data outside Playnite's Extensions scan.
 
 Run `Test-CommunityPackage.ps1 -PackagePath <wrwidget>` on the exact archive before updating a development candidate. `Build-CommunityPackage.ps1` runs it after packing. The archive must include `payload/integration/integration-package.json` and the matching `WidgetRail.Playnite.pext`, including all six hashed plugin files. Copying only the application publish output is insufficient: setup checks the bundled integration even when Playnite is already installed. A missing bundle now reports a widget packaging problem instead of suggesting that the user's Playnite folders are wrong.

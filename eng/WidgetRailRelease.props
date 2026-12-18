@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
-    <WidgetRailReleaseVersion>0.1.0-preview.49</WidgetRailReleaseVersion>
-    <WidgetRailFileVersion>0.1.0.50</WidgetRailFileVersion>
+    <WidgetRailReleaseVersion>0.1.0-preview.50</WidgetRailReleaseVersion>
+    <WidgetRailFileVersion>0.1.0.51</WidgetRailFileVersion>
     <!-- Public SHA-256 of the publisher root SPKI. Only the official release entry point
          enables enforcement. Local SDK builds and disposable test roots stay isolated. -->
     <WidgetRailOfficialPublisherFingerprint>e2f1f7b1530825941892dcccc1680333342da42a0bcb61dfb3850b6bf934778b</WidgetRailOfficialPublisherFingerprint>

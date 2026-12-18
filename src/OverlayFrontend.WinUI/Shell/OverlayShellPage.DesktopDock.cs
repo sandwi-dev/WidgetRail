@@ -130,7 +130,7 @@ internal sealed partial class OverlayShellPage
                 if (dock.DesktopPrimaryOnly || Microsoft.UI.Windowing.DisplayArea.FindAll().Count > 1)
                     choices.Add(new("display", "Display", Value: dock.DesktopPrimaryOnly ? "Primary only" : "Follow pointer"));
                 if (dock.LiveIcons && catalogItems.Count > 0)
-                    choices.Add(new("formats", "Tile formats"));
+                    choices.Add(new("formats", "Widget appearance"));
                 choices.Add(new("panels", "Extra widget controls", Value: (dock.DesktopPanels?.Length ?? 0).ToString()));
                 choices.Add(new("exclude", "Excluded apps", Value: (dock.DesktopExclusions?.Count ?? 0).ToString()));
                 choices.Add(new("shortcut", "Keyboard access · Ctrl+Alt+F8", Value: dock.DesktopShortcut ? "On" : "Off"));
@@ -143,7 +143,7 @@ internal sealed partial class OverlayShellPage
                 "Shortcut in use" => $"Ctrl+Alt+F8 is in use. Pause at the {edge} edge of the {where}.",
                 "Paused" => "Resume the desktop dock from the WidgetRail menu in the Windows notification area.",
                 "Display too narrow" => "This display is too narrow for the dock at the current interface scale.",
-                _ => $"Pause at the exposed {edge} edge of the {where}. " +
+                _ => $"Pause at the {edge} edge of the {where}, even over the taskbar. " +
                     (DesktopCardHint() ?? "The dock follows your overlay order and grows to fit active cards.")
             };
             current = await ShowHostPreferenceAsync("Desktop dock", guidance,
@@ -255,33 +255,20 @@ internal sealed partial class OverlayShellPage
         {
             var tiles = catalogItems.ToArray();
             if (tiles.Length == 0) return;
-            current = await ShowHostPreferenceAsync("Tile formats", DesktopCardHint() ??
-                "Choose how each widget looks on the desktop. The dock grows to fit available controls and stacks nearby icons automatically.",
-                tiles.Select(i => new HostDialogChoice(i.Id, i.Name, Value: dock.DesktopMode(i.Id) switch
-                    {
-                        "Inherit" => "Follow rail", "App icon" => "Widget icon",
-                        var format => format
-                    })).ToArray(),
+            current = await ShowHostPreferenceAsync("Widget appearance", DesktopCardHint() ??
+                "Choose how widgets appear on the desktop dock. The overlay rail keeps its own settings.",
+                tiles.Select(i => new HostDialogChoice(i.Id, i.Name, Value: DesktopModeLabel(dock.DesktopMode(i.Id)))).ToArray(),
                 lifetime.Token, currentChoiceId: current, closeLabel: "Back", pages: pages);
             if (current == null) return;
             if (tiles.FirstOrDefault(x => x.Id == current) is not { } item) continue;
-            var modes = new List<HostDialogChoice> {
-                new("Inherit", "Follow rail", Value: "Use shared settings"),
-                new("App icon", "Widget icon", Value: "Static artwork"),
-                new("Compact", "Compact", Value: "Live icon only"),
-                new("Automatic", "Automatic", Value: "Fit available space"),
-                new("Wide", "Wide", Value: "Details while active") };
-            if (item.DockPanels?.Count > 0 || item.AvailableTrayActions.Any(a => a.Dock != null))
-                modes.Add(new("Interactive", "Interactive", Value: "Prioritize controls"));
+            var modes = DesktopAppearanceChoices(item);
+            var saved = dock.DesktopMode(current);
             var mode = await ShowHostPreferenceAsync(item.Name,
-                "Widgets without live content show their usual icon. Right-click for available actions.",
-                modes.ToArray(), lifetime.Token, currentChoiceId: modes.Any(m => m.Id == dock.DesktopMode(current)) ?
-                    dock.DesktopMode(current) : "Inherit", closeLabel: "Back", pages: pages);
+                DesktopAppearanceHint,
+                modes, lifetime.Token, currentChoiceId: modes.Any(m => m.Id == saved) ? saved : "Automatic",
+                closeLabel: "Back", pages: pages, listHeight: 360);
             if (mode == null || !catalogItems.Contains(item)) continue;
-            var next = new Dictionary<string,string>(dock.DesktopModes ?? [], StringComparer.Ordinal);
-            if (mode == "Inherit") next.Remove(current);
-            else next[current] = mode;
-            await ChangeDockAsync(dock with { DesktopModes = next.Count == 0 ? null : next }, pages: pages);
+            await ChangeDockAsync(dock.WithDesktopMode(current, mode), pages: pages);
         }
     }
 
@@ -312,8 +299,7 @@ internal sealed partial class OverlayShellPage
         bool LiveMember(BridgeWidgetDescriptor member)
         {
             if (!dock.LiveIcons || palette.HighContrast || member.IsStopped) return false;
-            var format = dock.DesktopMode(member.Id);
-            if (format == "App icon" || format == "Inherit" && dock.StaticIcons.Contains(member.Id)) return false;
+            if (dock.DesktopMode(member.Id) == "App icon") return false;
             return ReplayFill(member.Id).HasValue || HostCaptionFor(member.Id, desktop: true).Title != null ||
                 reportedActivities.TryGetValue(member.Id, out var report) && report.Activity.Icon != null &&
                 owner?.Session.IsHostEffectAuthorityCurrent(report.Authority) == true;
@@ -350,8 +336,7 @@ internal sealed partial class OverlayShellPage
             var format = dock.DesktopMode(item.Id);
             var slot = SlotFor(item, format, individual: companion);
             bool rich = tall && !palette.HighContrast && dock.LiveIcons && !item.IsStopped &&
-                (format is "Interactive" or "Automatic" ||
-                    format == "Inherit" && !dock.StaticIcons.Contains(item.Id) && dock.IconWidth(item.Id) != "Compact");
+                format is "Interactive" or "Automatic";
             // A temporarily withdrawn transport offer must never turn its
             // button into a different command on an active session.
             var active = rich && item.DockPanels?.Any(x => HasPanelContext(item, x)) == true;
@@ -361,7 +346,9 @@ internal sealed partial class OverlayShellPage
                 report.Activity.Icon?.TallRoot != null ? report.Activity.Icon : null;
             int width = interactive ? Math.Max(slot.Width, 160) : slot.Width;
             if (card != null) width = Math.Max(148, card.WideWidth + (card.ImageNode() != null ? 34 : 0));
-            if (panels.Length > 0)
+            // Compact modes keep the normal icon and the existing split flyout
+            // target. A configured shortcut must not silently expand the card.
+            if (panels.Length > 0 && format is not ("Compact" or "App icon"))
                 width = Math.Max(width, interactive ? 160 + 48 * panels.Length : panels.Length == 1 ? 192 : 248);
             return new DesktopDockLayout.Item(companion ? "member:" + item.Id : item.Id, width,
                 slot.Fixed || format == "Interactive", slot.Priority, divider, interactive, panels.Length,
@@ -386,11 +373,11 @@ internal sealed partial class OverlayShellPage
                 DockTextChanged = QueueWidgetStatusRefresh
             };
             var (item, members, panels, _) = entries[i];
-            strip.Add(tile, item, () => DesktopCommands(item), members, panels);
+            strip.Add(tile, item, target => DesktopCommands(target), members, panels);
         }
         void Refresh()
         {
-            if (retired) return;
+            if (retired || !strip.Shown) return;
             // Expiring activity revokes the command immediately, even when
             // the slot stays under the pointer until the next reveal.
             if (desktopPanel is { Definition.Contextual: true } active &&
@@ -416,7 +403,14 @@ internal sealed partial class OverlayShellPage
                 foreach (var (member, live) in grouped)
                     if (!CanOpenDesktopTile(member) || LiveMember(member) != live) return true;
                 for (int i = 0; i < entries.Count; i++)
+                {
+                    // Hidden strips have no paint subscription. Use the existing
+                    // layout check to retire revoked artwork even when the new
+                    // activity would leave the tile at exactly the same size.
+                    if (!strip.Shown)
+                        strip.Tiles[i].DropStaleDesktopCover(reportedActivities.GetValueOrDefault(entries[i].Item.Id));
                     if (Request(i) != requests[i]) return true;
+                }
                 return !ExtraPanels().SequenceEqual(extras);
             };
         strip.Refresh = Refresh;

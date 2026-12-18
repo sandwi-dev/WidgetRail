@@ -23,7 +23,11 @@ internal sealed partial class OverlayShellPage
     private TrayMenu? trayMenu;
     private object? trayMenuRequest;
     private sealed record TrayMenu(BridgeWidgetDescriptor Owner, long Selection, MenuFlyout Flyout,
-        Control Anchor, List<MenuFlyoutItem> Items, string? Folder, bool GroupPicker, Func<bool>? ContextCurrent = null) { internal NativeMenuNavigator? Navigation; internal IDisposable? Theme; }
+        Control Anchor, List<MenuFlyoutItem> Items, string? Folder, bool GroupPicker, Func<bool>? ContextCurrent = null)
+    {
+        internal NativeMenuNavigator? Navigation;
+        internal IDisposable? Theme;
+    }
 
     private void InitializeTrayCommands()
     {
@@ -220,10 +224,8 @@ internal sealed partial class OverlayShellPage
             var openedAt = visibleSince;
             bool ContextCurrent() => !retired && visible && foreground && !RadialOpen &&
                 ReferenceEquals(owner, sessionOwner) && visibleSince == openedAt && selection == selectionVersion &&
-                CanOpenDesktopTile(descriptor) && RailItems.Contains(descriptor) && ReferenceEquals(folder, dock.FolderFor(descriptor.Id));
-            var running = railContext && folder == null ? LiveFrame()?.Authority : null;
-            bool SameRun() => running != null && ContextCurrent() && LiveFrame() is { } now &&
-                now.Authority.WorkerRun == running.WorkerRun && now.Authority.SessionGeneration == running.SessionGeneration;
+                CanOpenDesktopTile(descriptor) && ReferenceEquals(RailRepresentative(descriptor.Id), descriptor) &&
+                ReferenceEquals(folder, dock.FolderFor(descriptor.Id));
             var trayCurrent = CaptureTrayOperationGuard(descriptor, selection);
             failureCurrent = () => ReferenceEquals(trayMenuRequest, request) && (railContext ? ContextCurrent() : folder == null ? trayCurrent() :
                 !retired && visible && foreground && !interactive && !RadialOpen && selection == selectionVersion &&
@@ -238,148 +240,7 @@ internal sealed partial class OverlayShellPage
             Input.GamepadKeyBoundary.ObserveFlyout(menu.Flyout, anchor);
             trayMenu = menu;
             if (railContext) surface?.SetAutomaticFocusEnabled(false);
-            if (folder is not null)
-            {
-                var members = catalogItems.Where(x => folder.Members.Contains(x.Id)).ToArray();
-                if (folderOnly)
-                {
-                    foreach (var member in members)
-                    {
-                        Add(member.Name, "Member." + member.Id, async () =>
-                        {
-                            if (catalogItems.Contains(member) && dock.FolderFor(member.Id) == folder) await SelectAsync(member.Id);
-                        });
-                        menu.Items[^1].Tag = member.Id;
-                    }
-                }
-                else
-                {
-                    Add("Open " + folder.Name, "Folder.Open", () => ShowTrayMenuAsync(descriptor, true));
-                    Add("Rename group", "Folder.Rename", async () =>
-                    {
-                        var name = await FolderNameAsync(folder.Name);
-                        if (name is not null && dock.Folders.Contains(folder))
-                            await ChangeDockAsync(dock with { Folders = dock.Folders.Select(f => f == folder ? f with { Name = name } : f).ToArray() }, descriptor.Id);
-                    });
-                    var group = Group("Move out of group", "Folder.Remove");
-                    foreach (var member in members)
-                        Add(member.Name, "Remove." + member.Id, () => ChangeDockAsync(dock.Assign(member.Id, null), member.Id), group: group);
-                    Add("Ungroup widgets", "Folder.Clear", () =>
-                        ChangeDockAsync(dock with { Folders = dock.Folders.Where(f => f != folder).ToArray() }, descriptor.Id));
-                    Add("Reorder widgets", "Reorder", () => { anchor.Focus(FocusState.Keyboard); ToggleTrayReorder(); return Task.CompletedTask; });
-                }
-            }
-            else
-            {
-                if (railContext && !descriptor.IsStopped)
-                {
-                    Add("Open " + descriptor.Name, "Widget.Open", () => SelectAsync(descriptor.Id));
-                    if (running != null)
-                    {
-                        foreach (var command in DesktopCommands(descriptor, SameRun))
-                        {
-                            if (command.Invoke is not { } invoke) continue;
-                            Add(command.Name, "Offer." + command.Id, async () =>
-                            {
-                                var result = await invoke();
-                                if (!result.Handled && ContextCurrent())
-                                    await ShowFavoriteNoticeAsync(result.Reason ?? "The action is no longer available.");
-                            });
-                        }
-                    }
-                }
-                if (railContext && descriptor.IsStopped)
-                    Add("Start widget", "Restart", () => RestartWidgetAsync(descriptor, selection, ContextCurrent));
-                var pinStart = menu.Flyout.Items.Count;
-                AddPinnedCommands(descriptor, (label, id, action) =>
-                {
-                    Add(label, id, action, id == "Pin.Interact" ? ControllerButton.View : null);
-                }, railContext ? SameRun : null);
-                if (railContext && menu.Flyout.Items.Count > pinStart && pinStart > 0)
-                    menu.Flyout.Items.Insert(pinStart, new MenuFlyoutSeparator());
-                if (railContext) menu.Flyout.Items.Add(new MenuFlyoutSeparator());
-                var preferencesGroup = Group("Preferences", "Preferences");
-                if (browserOwner?.PermissionTargets(descriptor.Id).Length > 0)
-                    Add("Website settings", "Browser.Permissions", () => ManageBrowserPermissionsAsync(descriptor), group: preferencesGroup);
-                if (ExtensionTargets(descriptor.Id).Length > 0)
-                    Add("Extensions", "Browser.Extensions", () => ManageWidgetExtensionsAsync(descriptor.Id), group: preferencesGroup);
-                if (notificationCenter is not null)
-                    Add("Notification preferences", "Notification.Preferences", () => ShowNotificationPreferencesAsync(descriptor), group: preferencesGroup);
-                if (preferencesGroup.Items.Count == 0) menu.Flyout.Items.Remove(preferencesGroup);
-                var widgetGroup = railContext ? null : Group("Widget", "Widget");
-                if (descriptor.CanManage)
-                    Add("Manage widget", "Widget.Manage", () => descriptor.IsUserWebApp ? EditUserWebAppAsync(descriptor.Id) : InvokeIntentCoreAsync(prepareNotification: token =>
-                        owner!.Session.PrepareWidgetSettingsIntentAsync(owner.Session.GetTarget(descriptor.Id), token)), group: widgetGroup);
-                if (!railContext)
-                {
-                    Add("Reorder widgets", "Reorder", () => { anchor.Focus(FocusState.Keyboard); ToggleTrayReorder(); return Task.CompletedTask; }, ControllerButton.Y, group: widgetGroup);
-                    Add(descriptor.IsStopped ? "Start widget" : "Restart widget", "Restart", () => RestartWidgetAsync(descriptor, selection), group: widgetGroup);
-                    var quickActionStart = menu.Flyout.Items.Count;
-                    if (DashboardFrame(descriptor) is { } displayed)
-                        foreach (var action in displayed.Snapshot.QuickActions.Where(action => action.OnDashboard))
-                            Add(action.Label, "Dashboard." + action.Button,
-                                () => InvokeDashboardButtonAsync(descriptor, action.Button, ControllerInputOrigin.AccessibilityAutomation),
-                                TrayShortcutAvailable(action.Button) ? action.Button : null);
-                    foreach (var action in descriptor.IsStopped ? [] : descriptor.QuickActions)
-                        Add(action.Label, "Quick." + action.Id, () => InvokeTrayQuickActionAsync(descriptor, action, selection),
-                            action.ControllerButton is { } button && TrayShortcutAvailable(button) &&
-                            DashboardFrame(descriptor)?.Snapshot.QuickActions.Any(item => item.OnDashboard && item.Button == button) != true
-                                ? button : null);
-                    if (menu.Flyout.Items.Count > quickActionStart)
-                        menu.Flyout.Items.Insert(quickActionStart, new MenuFlyoutSeparator());
-                    if (browserOwner is { } notificationOwner)
-                    {
-                        menu.Flyout.Items.Add(new MenuFlyoutSeparator());
-                        Add($"Notifications ({notificationOwner.Notifications.Entries.Count})", "Browser.Notifications", ShowNotificationsAsync,
-                            HasPendingNotifications ? ControllerButton.Y : null, hold: true);
-                    }
-                    Add("Task Switcher", "Shell.TaskSwitcher", () => { FocusUtility(ShellUtility.Tasks); return Task.CompletedTask; },
-                        HasPendingNotifications ? null : ControllerButton.Y, hold: true);
-                    if (RadialOpen) Add("Assign quick action…", "Shell.AssignFavorite", EditFavoriteSlotsAsync);
-                    if(ReplayStatusForHost is {} replay && (replay.Settings.Enabled || replay.SessionId is not null || replay.Saving))
-                    {
-                        if(replay.SessionId is {} replaySession&&!replay.Saving&&replay.BufferedDurationSeconds>0&&replay.Phase is CaptureReplayPhase.Recording or CaptureReplayPhase.Paused)
-                            Add("Save replay","Shell.SaveReplay",()=>SaveReplayFromHostAsync(replaySession));
-                        Add(replay.Phase==CaptureReplayPhase.Stopping?"Stopping replay recording…":"Stop replay recording","Shell.StopReplay",
-                            ()=>StopReplayFromHostAsync(replay.SessionId),enabled:replay.Phase!=CaptureReplayPhase.Stopping);
-                    }
-                    if (introductionLoaded && !introduction.Finished)
-                        Add("Continue introduction", "Shell.Introduction", () => { ContinueIntroduction(); return Task.CompletedTask; });
-                    if (descriptor.CanStop && !descriptor.IsStopped)
-                        Add("Stop widget", "Widget.Stop", () => StopWidgetAsync(descriptor));
-                }
-            }
-            if (!folderOnly)
-            {
-                var arrangement = Group("Dock", "Dock");
-                if (folder == null)
-                {
-                    if (railContext)
-                        Add("Reorder widgets", "Reorder", () => { anchor.Focus(FocusState.Keyboard); ToggleTrayReorder(); return Task.CompletedTask; }, group: arrangement);
-                    Add("Move to group…", "Dock.Group", () => AssignFolderAsync(descriptor), group: arrangement);
-                    var liveLabel = !dock.LiveIcons ? "Live icons are off in dock settings" :
-                        dock.StaticIcons.Contains(descriptor.Id) ? "Turn on live icon for this widget" : "Turn off live icon for this widget";
-                    Add("Icon width · " + dock.IconWidth(descriptor.Id), "Dock.Width", () => ChooseIconWidthAsync(descriptor),
-                        group: arrangement, enabled: dock.LiveIcons && !dock.StaticIcons.Contains(descriptor.Id));
-                    Add(liveLabel, "Dock.Live",
-                        () => ChangeDockAsync(dock with { StaticIcons = ToggleDockItem(dock.StaticIcons, descriptor.Id) }, descriptor.Id),
-                        group: arrangement, enabled: dock.LiveIcons);
-                }
-                Add(dock.Dividers.Contains(descriptor.Id) ? "Remove divider" : "Add divider before", "Dock.Divider",
-                    () => ChangeDockAsync(dock with { Dividers = ToggleDockItem(dock.Dividers, descriptor.Id) }, descriptor.Id), group: arrangement);
-                Add("Customize dock…", "Dock.Options", EditDockAsync, group: arrangement);
-            }
-            WidgetPresentationFrame? LiveFrame() => !descriptor.IsStopped &&
-                sessionOwner.Session.GetState(descriptor.Id) is { Failure: null, LastGood: { } frame } &&
-                SameSurfaceOwner(descriptor, frame.Descriptor) ? frame : null;
-
-            if (running != null)
-            {
-                menu.Flyout.Items.Add(new MenuFlyoutSeparator());
-                Add("Restart widget", "Restart", () => RestartWidgetAsync(descriptor, selection, ContextCurrent, SameRun));
-                if (descriptor.CanStop)
-                    Add("Stop widget", "Widget.Stop", () => StopWidgetAsync(descriptor, SameRun));
-            }
+            BuildTrayCommands(menu, descriptor, railContext, ContextCurrent);
             menu.Navigation = new(menu.Flyout, () => ReferenceEquals(trayMenu, menu) && TrayMenuCurrent(menu));
             menu.Flyout.Opened += (_, _) => OnTrayMenuOpened(menu);
             menu.Flyout.Closed += (_, _) =>
@@ -398,34 +259,202 @@ internal sealed partial class OverlayShellPage
             UpdateTrayHelp();
             menu.Theme = NativePopupTheme.Menu(menu.Flyout, this);
             menu.Flyout.ShowAt(anchor);
-
-            bool TrayShortcutAvailable(ControllerButton button) => button is not (ControllerButton.A or ControllerButton.B or ControllerButton.Y or ControllerButton.Menu) &&
-                (button != ControllerButton.View || !HasInteractivePins);
-
-            MenuFlyoutSubItem Group(string label, string id)
-            {
-                var group = new MenuFlyoutSubItem { Text = label };
-                AutomationProperties.SetAutomationId(group, "Overlay.TrayGroup." + id);
-                menu.Flyout.Items.Add(group);
-                return group;
-            }
-
-            void Add(string label, string id, Func<Task> action, ControllerButton? shortcut = null, bool hold = false, MenuFlyoutSubItem? group = null, bool enabled = true)
-            {
-                var command = new AsyncRelayCommand(async () =>
-                {
-                    if (!ReferenceEquals(trayMenu, menu) || !TrayMenuCurrent(menu)) return;
-                    CloseTrayMenu(true);
-                    await action();
-                }, () => enabled);
-                var item = new MenuFlyoutItem { Text = label, Command = command, IsEnabled = enabled };
-                if (shortcut is { } button) ApplyTrayCommandShortcut(item, button, hold);
-                AutomationProperties.SetAutomationId(item, "Overlay.TrayCommand." + id);
-                menu.Items.Add(item); (group?.Items ?? menu.Flyout.Items).Add(item);
-            }
         }
         catch (OperationCanceledException) when (retired) { }
         catch (Exception error) { ReportTrayMenuFailure(error, request, openedMenu, failureCurrent); }
+    }
+
+    // Each branch captures its own descriptor, worker and command lifetime.
+    // The slot is only the anchor. Inspecting a sibling never selects it.
+    private void BuildTrayCommands(TrayMenu menu, BridgeWidgetDescriptor descriptor, bool railContext,
+        Func<bool> ContextCurrent, MenuFlyoutSubItem? branchRoot = null)
+    {
+        var items = branchRoot?.Items ?? menu.Flyout.Items;
+        var folder = branchRoot == null && menu.Folder != null ? dock.FolderFor(descriptor.Id) : null;
+        var folderOnly = menu.GroupPicker;
+        var anchor = menu.Anchor;
+        var selection = menu.Selection;
+        var running = railContext && folder == null ? LiveFrame()?.Authority : null;
+        bool SameRun() => running != null && ContextCurrent() && LiveFrame() is { } now &&
+            now.Authority.WorkerRun == running.WorkerRun && now.Authority.SessionGeneration == running.SessionGeneration;
+        if (folder is not null)
+        {
+            var members = catalogItems.Where(x => folder.Members.Contains(x.Id)).ToArray();
+            if (folderOnly)
+            {
+                foreach (var member in members)
+                {
+                    Add(member.Name, "Member." + member.Id, async () =>
+                    {
+                        if (catalogItems.Contains(member) && dock.FolderFor(member.Id) == folder) await SelectAsync(member.Id);
+                    });
+                    menu.Items[^1].Tag = member.Id;
+                }
+            }
+            else
+            {
+                // The picker launches on one click. The context menu keeps
+                // the group open while browsing each member's own commands.
+                foreach (var member in members)
+                {
+                    var branch = Group(member.Name, "Member." + member.Id);
+                    branch.Tag = member.Id;
+                    bool MemberCurrent() => ContextCurrent() && CanOpenDesktopTile(member) &&
+                        ReferenceEquals(folder, dock.FolderFor(member.Id)) &&
+                        ReferenceEquals(RailRepresentative(member.Id), descriptor);
+                    BuildTrayCommands(menu, member, true, MemberCurrent, branch);
+                }
+                items.Add(new MenuFlyoutSeparator());
+                Add("Rename group", "Folder.Rename", async () =>
+                {
+                    var name = await FolderNameAsync(folder.Name);
+                    if (name is not null && dock.Folders.Contains(folder))
+                        await ChangeDockAsync(dock with { Folders = dock.Folders.Select(f => f == folder ? f with { Name = name } : f).ToArray() }, descriptor.Id);
+                });
+                var group = Group("Move out of group", "Folder.Remove");
+                foreach (var member in members)
+                    Add(member.Name, "Remove." + member.Id, () => ChangeDockAsync(dock.Assign(member.Id, null), member.Id), group: group);
+                Add("Ungroup widgets", "Folder.Clear", () =>
+                    ChangeDockAsync(dock with { Folders = dock.Folders.Where(f => f != folder).ToArray() }, descriptor.Id));
+                Add("Reorder widgets", "Reorder", () => { anchor.Focus(FocusState.Keyboard); ToggleTrayReorder(); return Task.CompletedTask; });
+            }
+        }
+        else
+        {
+            if (railContext && !descriptor.IsStopped)
+            {
+                Add("Open " + descriptor.Name, "Widget.Open", () => SelectAsync(descriptor.Id));
+                if (running != null)
+                {
+                    foreach (var command in DesktopCommands(descriptor, SameRun))
+                    {
+                        if (command.Invoke is not { } invoke) continue;
+                        Add(command.Name, "Offer." + command.Id, async () =>
+                        {
+                            var result = await invoke();
+                            if (!result.Handled && ContextCurrent())
+                                await ShowFavoriteNoticeAsync(result.Reason ?? "The action is no longer available.");
+                        });
+                    }
+                }
+            }
+            if (railContext && descriptor.IsStopped)
+                Add("Start widget", "Restart", () => RestartWidgetAsync(descriptor, selection, ContextCurrent));
+            var pinStart = items.Count;
+            AddPinnedCommands(descriptor, (label, id, action) =>
+            {
+                Add(label, id, action, id == "Pin.Interact" ? ControllerButton.View : null);
+            }, railContext ? SameRun : null);
+            if (railContext && items.Count > pinStart && pinStart > 0)
+                items.Insert(pinStart, new MenuFlyoutSeparator());
+            if (railContext) items.Add(new MenuFlyoutSeparator());
+            var preferencesGroup = Group("Preferences", "Preferences");
+            if (browserOwner?.PermissionTargets(descriptor.Id).Length > 0)
+                Add("Website settings", "Browser.Permissions", () => ManageBrowserPermissionsAsync(descriptor), group: preferencesGroup);
+            if (ExtensionTargets(descriptor.Id).Length > 0)
+                Add("Extensions", "Browser.Extensions", () => ManageWidgetExtensionsAsync(descriptor.Id), group: preferencesGroup);
+            if (notificationCenter is not null)
+                Add("Notification preferences", "Notification.Preferences", () => ShowNotificationPreferencesAsync(descriptor), group: preferencesGroup);
+            if (preferencesGroup.Items.Count == 0) items.Remove(preferencesGroup);
+            var widgetGroup = railContext ? null : Group("Widget", "Widget");
+            if (descriptor.CanManage)
+                Add("Manage widget", "Widget.Manage", () => descriptor.IsUserWebApp ? EditUserWebAppAsync(descriptor.Id) : InvokeIntentCoreAsync(prepareNotification: token =>
+                    owner!.Session.PrepareWidgetSettingsIntentAsync(owner.Session.GetTarget(descriptor.Id), token)), group: widgetGroup);
+            if (!railContext)
+            {
+                Add("Reorder widgets", "Reorder", () => { anchor.Focus(FocusState.Keyboard); ToggleTrayReorder(); return Task.CompletedTask; }, ControllerButton.Y, group: widgetGroup);
+                Add(descriptor.IsStopped ? "Start widget" : "Restart widget", "Restart", () => RestartWidgetAsync(descriptor, selection), group: widgetGroup);
+                var quickActionStart = items.Count;
+                if (DashboardFrame(descriptor) is { } displayed)
+                    foreach (var action in displayed.Snapshot.QuickActions.Where(action => action.OnDashboard))
+                        Add(action.Label, "Dashboard." + action.Button,
+                            () => InvokeDashboardButtonAsync(descriptor, action.Button, ControllerInputOrigin.AccessibilityAutomation),
+                            TrayShortcutAvailable(action.Button) ? action.Button : null);
+                foreach (var action in descriptor.IsStopped ? [] : descriptor.QuickActions)
+                    Add(action.Label, "Quick." + action.Id, () => InvokeTrayQuickActionAsync(descriptor, action, selection),
+                        action.ControllerButton is { } button && TrayShortcutAvailable(button) &&
+                        DashboardFrame(descriptor)?.Snapshot.QuickActions.Any(item => item.OnDashboard && item.Button == button) != true
+                            ? button : null);
+                if (items.Count > quickActionStart)
+                    items.Insert(quickActionStart, new MenuFlyoutSeparator());
+                if (browserOwner is { } notificationOwner)
+                {
+                    items.Add(new MenuFlyoutSeparator());
+                    Add($"Notifications ({notificationOwner.Notifications.Entries.Count})", "Browser.Notifications", ShowNotificationsAsync,
+                        HasPendingNotifications ? ControllerButton.Y : null, hold: true);
+                }
+                Add("Task Switcher", "Shell.TaskSwitcher", () => { FocusUtility(ShellUtility.Tasks); return Task.CompletedTask; },
+                    HasPendingNotifications ? null : ControllerButton.Y, hold: true);
+                if (RadialOpen) Add("Assign quick action…", "Shell.AssignFavorite", EditFavoriteSlotsAsync);
+                if(ReplayStatusForHost is {} replay && (replay.Settings.Enabled || replay.SessionId is not null || replay.Saving))
+                {
+                    if(replay.SessionId is {} replaySession&&!replay.Saving&&replay.BufferedDurationSeconds>0&&replay.Phase is CaptureReplayPhase.Recording or CaptureReplayPhase.Paused)
+                        Add("Save replay","Shell.SaveReplay",()=>SaveReplayFromHostAsync(replaySession));
+                    Add(replay.Phase==CaptureReplayPhase.Stopping?"Stopping replay recording…":"Stop replay recording","Shell.StopReplay",
+                        ()=>StopReplayFromHostAsync(replay.SessionId),enabled:replay.Phase!=CaptureReplayPhase.Stopping);
+                }
+                if (introductionLoaded && !introduction.Finished)
+                    Add("Continue introduction", "Shell.Introduction", () => { ContinueIntroduction(); return Task.CompletedTask; });
+                if (descriptor.CanStop && !descriptor.IsStopped)
+                    Add("Stop widget", "Widget.Stop", () => StopWidgetAsync(descriptor));
+            }
+        }
+        if (!folderOnly)
+        {
+            var arrangement = Group("Dock", "Dock");
+            if (folder == null)
+            {
+                if (railContext && branchRoot == null)
+                    Add("Reorder widgets", "Reorder", () => { anchor.Focus(FocusState.Keyboard); ToggleTrayReorder(); return Task.CompletedTask; }, group: arrangement);
+                Add("Move to group…", "Dock.Group", () => AssignFolderAsync(descriptor), group: arrangement);
+                var liveLabel = !dock.LiveIcons ? "Live icons are off in dock settings" :
+                    dock.StaticIcons.Contains(descriptor.Id) ? "Turn on live icon for this widget" : "Turn off live icon for this widget";
+                Add("Icon width · " + dock.IconWidth(descriptor.Id), "Dock.Width", () => ChooseIconWidthAsync(descriptor),
+                    group: arrangement, enabled: dock.LiveIcons && !dock.StaticIcons.Contains(descriptor.Id));
+                Add(liveLabel, "Dock.Live",
+                    () => ChangeDockAsync(dock with { StaticIcons = ToggleDockItem(dock.StaticIcons, descriptor.Id) }, descriptor.Id),
+                    group: arrangement, enabled: dock.LiveIcons);
+            }
+            if (branchRoot == null)
+                Add(dock.Dividers.Contains(descriptor.Id) ? "Remove divider" : "Add divider before", "Dock.Divider",
+                    () => ChangeDockAsync(dock with { Dividers = ToggleDockItem(dock.Dividers, descriptor.Id) }, descriptor.Id), group: arrangement);
+            Add("Customize dock…", "Dock.Options", EditDockAsync, group: arrangement);
+        }
+        WidgetPresentationFrame? LiveFrame() => !descriptor.IsStopped &&
+            owner!.Session.GetState(descriptor.Id) is { Failure: null, LastGood: { } frame } &&
+            SameSurfaceOwner(descriptor, frame.Descriptor) ? frame : null;
+
+        if (running != null)
+        {
+            items.Add(new MenuFlyoutSeparator());
+            Add("Restart widget", "Restart", () => RestartWidgetAsync(descriptor, selection, ContextCurrent, SameRun));
+            if (descriptor.CanStop)
+                Add("Stop widget", "Widget.Stop", () => StopWidgetAsync(descriptor, SameRun));
+        }
+        bool TrayShortcutAvailable(ControllerButton button) => button is not (ControllerButton.A or ControllerButton.B or ControllerButton.Y or ControllerButton.Menu) &&
+            (button != ControllerButton.View || !HasInteractivePins);
+
+        MenuFlyoutSubItem Group(string label, string id)
+        {
+            var group = new MenuFlyoutSubItem { Text = label };
+            AutomationProperties.SetAutomationId(group, "Overlay.TrayGroup." + id);
+            items.Add(group);
+            return group;
+        }
+
+        void Add(string label, string id, Func<Task> action, ControllerButton? shortcut = null, bool hold = false, MenuFlyoutSubItem? group = null, bool enabled = true)
+        {
+            var command = new AsyncRelayCommand(async () =>
+            {
+                if (!ReferenceEquals(trayMenu, menu) || !TrayMenuCurrent(menu) || branchRoot != null && !ContextCurrent()) return;
+                CloseTrayMenu(true);
+                await action();
+            }, () => enabled);
+            var item = new MenuFlyoutItem { Text = label, Command = command, IsEnabled = enabled };
+            if (shortcut is { } button) ApplyTrayCommandShortcut(item, button, hold);
+            AutomationProperties.SetAutomationId(item, "Overlay.TrayCommand." + id);
+            menu.Items.Add(item); (group?.Items ?? items).Add(item);
+        }
     }
 
     private static void ApplyTrayCommandShortcut(MenuFlyoutItem item, ControllerButton button, bool hold)
@@ -459,8 +488,9 @@ internal sealed partial class OverlayShellPage
     {
         if (ReferenceEquals(trayMenu, menu) && TrayMenuCurrent(menu))
         {
-            if (menu.Folder is { } name && lastFolderItem.TryGetValue(name, out var last) &&
-                menu.Items.FirstOrDefault(item => item.Tag as string == last) is { } prior)
+            if (menu.GroupPicker && menu.Folder is { } name &&
+                lastFolderItem.GetValueOrDefault(name) is { } last &&
+                menu.Items.FirstOrDefault(item => Equals(item.Tag, last)) is { } prior)
                 menu.Navigation?.FocusItem(prior);
             else menu.Navigation?.FocusFirst();
         }
@@ -525,7 +555,8 @@ internal sealed partial class OverlayShellPage
         shellGestures.Claim(button);
         if (trayMenu is { } menu)
         {
-            if (button == ControllerButton.Menu || button == ControllerButton.B && menu.Navigation?.Back() != true) CloseTrayMenu(true);
+            if (button == ControllerButton.Menu || button == ControllerButton.B && menu.Navigation?.Back() != true)
+                CloseTrayMenu(true);
             else if (button == ControllerButton.A && TrayMenuCurrent(menu) && menu.Navigation is { } navigation) await navigation.ActivateAsync();
             return;
         }

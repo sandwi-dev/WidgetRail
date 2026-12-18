@@ -82,7 +82,9 @@ internal sealed partial class OverlayShellPage
         {
             shell = ControllerGuideModel.WithHost(ControllerGuideModel.ResolveShellHints(interactive, RecoveryVisible,
                 Retry.Visibility == Visibility.Visible, trayMenu is not null, () => []) ?? []);
-            shellContext = trayMenu is not null ? "menu" : "recovery";
+            if (trayMenu is { GroupPicker: true })
+                shell = ControllerGuideModel.WithHost((ControllerGuideHint[])[new(ControllerPrompt.A, "Open", ControllerButton.A)]);
+            shellContext = trayMenu is { GroupPicker: true } ? "group-menu" : trayMenu is not null ? "menu" : "recovery";
         }
         else if (reordering)
         { shell = ControllerGuideModel.TrayHints(true); shellContext = "reorder"; }

@@ -335,8 +335,8 @@ Physical controller testing, mixed-monitor hardware and high-refresh frame pacin
 
 | Edge state | What to show |
 | --- | --- |
-| Bottom taskbar visible, auto-hide off | A bottom inset occupies the physical bottom edge. Recommend top when free. No auto-hide requirement for Windows. |
-| Bottom taskbar auto-hidden | The shell can still own bottom. Check the owner before reveal. Recommend top if blocked. |
+| Bottom taskbar visible, auto-hide off | Reveal at the physical edge and place above the work-area inset. Mirror this at the top. |
+| Bottom taskbar auto-hidden | Keep the full measured tray thickness during reveal, dwell and handoff. Respect independent auto-hide owners. |
 | Side taskbar or another dock | Respect side insets and check the chosen edge on its own monitor. No invisible strip over another app. |
 | Both edges blocked | Keep overlay shortcuts working. Explain the conflict. Offer optional keyboard-only access if Windows grants it or leave the dock off. |
 | Successful preview | Deliberately reveal and dismiss at the chosen edge. Commit only after confirmation and release trial resources on cancel. |
@@ -350,7 +350,7 @@ Use the overlay's chosen rail edge by default. Explain the selected monitor and 
 - Check the [work area](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-monitorinfo) and [auto-hide owner](https://learn.microsoft.com/en-us/windows/win32/shell/abm-getautohidebarex) on the chosen edge. A null result also occurs on failure. A visible taskbar can occupy the physical edge without owning auto-hide.
 - The widget dock never takes the exclusive Windows auto-hide slot. Check the owner before revealing and periodically while visible. Refresh on work-area and shell changes. Only a dedicated validation window may register an auto-hide edge to simulate a later taskbar claim.
 - When the edge is occupied, keep ordinary overlay access working. Offer an explicit switch to a free edge or shortcut-only desktop access. If both edges are unavailable, explain why. Respect side insets, adjacent monitors and replacement docks. Allow a manual clearance for floating docks invisible to the shell. Never trap the pointer, intercept taskbar clicks or change Windows settings.
-- Defer the earlier shared bottom reveal experiment. The first prototype must work without tracking Explorer's animation, reserving a permanent strip or competing for the taskbar's edge. Test a dwell with the top corners left clear. Check browser tabs, title bars, window dragging and crossings between stacked displays for accidental reveals.
+- Observe the physical edge passively and separate it from dock bounds. Leave the corridor between the two available to native taskbar clicks. Never reserve that space or move the pointer.
 
 Measure minimum, intermediate and maximum heights at each DPI, text scale and icon size. Keep space for focus and magnification. Omit the controller guide on the desktop. Windows keeps Start, running windows and its system tray.
 
@@ -797,9 +797,9 @@ Run the [native test](../../scripts/Test-WinUiDesktopDock.ps1) with a Debug x64 
 
 ### Widget preview · Event-driven reveal
 
-The [host](../../src/OverlayFrontend.WinUI/MainWindow.DesktopDock.cs) creates one desktop peer for the display under the pointer, or the primary display if the user restricts it. An occupied edge cannot reveal automatically. Shared portions of an edge are excluded. Ctrl+Alt+F8 remains an optional shortcut. Production has no keyboard hook, synthetic input or controller routing for desktop reveal.
+The [host](../../src/OverlayFrontend.WinUI/MainWindow.DesktopDock.cs) creates one desktop peer for the display under the pointer, or the primary display if the user restricts it. A reserved work area moves the dock inward. Third-party exclusive auto-hide owners still block reveal. A shared monitor seam allows a deliberate 400 ms dwell within 24 display DIPs of the chosen edge. Vertical drift over six DIPs restarts the dwell. Exposed spans keep the two-pixel target. Ctrl+Alt+F8 remains an optional shortcut. Production has no keyboard hook, synthetic input or controller routing for desktop reveal.
 
-The [cursor listener](../../src/OverlayFrontend.WinUI/Shell/DesktopDockCursor.cs) observes out-of-context [location notifications](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook), ignores non-cursor objects and coalesces movement before touching XAML. A fresh approach within two physical pixels of any exposed portion of the edge starts a 240 ms dwell. Horizontal travel beyond the tolerance restarts it. Allow 300 ms to return after leaving the dock. Slide in over 180 ms, out over 140 ms and reverse if the pointer returns to a visible tile. Respect reduced motion. The [gesture](../../src/OverlayFrontend.WinUI/Shell/DesktopDockGesture.cs) has independent [boundary tests](../../tests/WinUiShell.Tests/DesktopDockGestureTests.cs). Timers run during gestures and while the dock is visible. A hidden idle dock has no sampling timer. Pause, session lock, suspend, overlay takeover and shutdown retire the listener.
+The [cursor listener](../../src/OverlayFrontend.WinUI/Shell/DesktopDockCursor.cs) observes out-of-context [location notifications](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook), ignores non-cursor objects and coalesces movement before touching XAML. A fresh approach within two physical pixels of any exposed portion of the edge starts a 240 ms dwell. Horizontal travel beyond the tolerance restarts it. Allow 300 ms to return after leaving the dock. Slide in over 180 ms, out over 140 ms and reverse if the pointer returns to a visible tile. Respect reduced motion. The [gesture](../../src/OverlayFrontend.WinUI/Shell/DesktopDockGesture.cs) has independent [boundary tests](../../tests/WinUiShell.Tests/DesktopDockGestureTests.cs). A movement can also schedule one trailing position check after 130 ms to handle a dropped final notification. Only gestures and visible surfaces sustain a timer. An idle hidden dock does no sampling. Pause, session lock, suspend, overlay takeover and shutdown retire the listener.
 
 | Consumer | Preview disposition |
 | --- | --- |
@@ -808,6 +808,67 @@ The [cursor listener](../../src/OverlayFrontend.WinUI/Shell/DesktopDockCursor.cs
 | Capture Library, Controller Mapper, Performance Monitor, Media Sessions, Playnite, Discord and music widgets | Reuse existing activity reports and host indicators. The strip requests live decoration only for visible slots and releases it on hide. No added widget polling. Third-party live playback was not exercised in the isolated fixture. |
 | Other shipping widgets, SDK examples and templates | Existing catalog icons apply without migration. The host owns monitor placement, pointer eligibility, focus and lifecycle. No SDK or protocol change. |
 | Pins and controller input | Reuse the existing passive window type. Desktop reveal does not open the overlay or activate its controller pump. Physical controller and concurrent pin interaction remain manual checks. |
+
+#### Taskbar coexistence · 18 December 2026
+
+[DesktopDockEdge](../../src/OverlayFrontend.WinUI/Shell/DesktopDockEdge.cs)
+checks the monitor work area and the reported auto-hide owner. Permanent bars
+already contribute to the work-area inset. The system taskbar rectangle
+provides Explorer's full thickness with auto-hide enabled. Secondary tray
+detection is best effort using Explorer window class, process and geometry.
+There is no assumption that every display has the primary taskbar's height.
+An unknown registered auto-hide owner continues to block pointer reveal.
+
+[DesktopDockPreview](../../src/OverlayFrontend.WinUI/Shell/DesktopDockPreview.cs)
+uses physical coordinates for dwell and one fixed inset rectangle for the
+native dock and both transfer directions. Move the contents inside the island
+at shared or reserved edges to keep the HWND off other windows. Keep the
+crossing between the trigger and tile within the leave boundary. Settings
+uses the same edge check. This is host placement only. All widget tiles,
+panels, SDK samples and templates retain their existing contracts.
+
+On a shared or reserved edge the island stays fixed. A live tile created
+during the slide could receive an empty WinUI effective viewport and never
+start its WRSS animations. Changing the compositor translation alone still
+failed on repeated reveals. A XAML translation alone missed the first cold
+reveal. Use a XAML transform and invalidate arrangement once at the final
+pose so WinUI rechecks the viewport. Keep normal hidden and clipped motion
+gates intact.
+
+| Consumer | Applicability |
+| --- | --- |
+| Spotify and YouTube Music desktop waveforms | Shared host correction. Test cold slide, instant return, repeat slides, refresh and hide. |
+| Playnite, Performance Monitor, other tiles and groups | Same desktop container. Preserve layout, artwork and actions. No widget changes. |
+| Overlay rail, pins, SDK examples and templates | No independent dock placement code or contract changes. |
+
+For native regression coverage set `WRAIL_DOCK_CARD_FIXTURES` to the
+adaptive sample folder containing `music.json`, `perf.json` and `cover.png`.
+Run `scripts/Test-WinUiDesktopDock.ps1 -Wave` with each `-Edge` and the
+validation bridge. Use the Spotify and YouTube Music exports in turn.
+This forces a reserved edge without changing Explorer.
+
+Exercise both values of `-Edge` with `-Displays -Pointer`. Use `-Transfer`
+with a full bundled validation workspace including Audio Mixer. Add
+`-Secondary` to target the other monitor, `-Pointer` for a real click instead
+of shortcut activation and `-Reserved` to simulate 108 pixels of reserved
+space without changing Explorer. The test includes a wide mixer panel,
+groups, a divider, handoff paint cleanup, selected display and return bounds.
+
+Native pointer transfers passed on the primary 5120 × 1440 monitor with a
+60-pixel auto-hidden bottom taskbar and on the upper 2560 × 1440 display
+without a taskbar. All four simulated reserved-bar combinations passed.
+A clean top-edge pointer stress run measured zero idle samples in two seconds
+and stable handle counts from 0 through 500 immediate cycles. A separate
+single-jump test (`-Displays` alone) intermittently missed the first jump
+after idle. The cursor moved without a matching Windows notification in
+an independent listener. Keep this limitation visible. The trailing sample
+addresses a dropped final event after motion, not an entirely silent warp.
+The upper-right multi-step path also timed out over Task Manager. A second
+listener saw the physical positions change without any location events.
+The same path succeeded twice with a regular test window underneath.
+Keyboard transfers passed for both monitor/edge combinations on each display.
+A live secondary Explorer tray and moving the Windows taskbar to the top
+remain unverified.
 
 #### Historical registration experiment · superseded by passive edge observation
 
@@ -822,6 +883,37 @@ One 3840 × 2160 display at 225% and 120 Hz. Windows retained bottom auto-hide. 
 ## Relationship to native drawing
 
 Proceed with the [native drawing pilot](native-drawing-plan.md) independently. Controller Mapper and Performance Monitor give repeatable tests for geometry, live data and accessibility. The desktop dock can later use the same renderer for activity contours or progress indicators if it beats the existing implementation. Window management, focus, layout, text, hit targets and dock motion stay native. The drawing API is not a prerequisite for proving any desktop behavior.
+
+### Desktop widget appearance and warm reveals
+
+The desktop defaults to Automatic. The desktop mode is stored independently
+from overlay per-widget width and static icon settings. The global live
+icons switch still disables live content on both surfaces. Extra controls
+stay available in a split target when the icon is compact. An interactive
+card requires declared dock actions. Panel declarations alone do not add
+action buttons.
+
+The [appearance choices](../../src/OverlayFrontend.WinUI/Shell/OverlayShellPage.DesktopAppearance.cs)
+use the existing settings list with passive illustrations. Use already
+prepared icons and admitted artwork, declared command glyphs and a schematic
+for the text. A second live presenter for each choice would duplicate
+media and animation lifetimes for an illustration. No widget is started.
+
+The desktop strip used to retire the decoded thumbnail along with the
+presentation on every hide. Keep at most one completed decode per previously
+visible tile. A hidden strip has no paint subscription. Its existing layout
+check drops obsolete pixels and normal paint revalidates authority, worker,
+source, public loading permission and resolution. Pending reads are canceled.
+Tiles scrolled out of view and destroyed strips release the image. Rebuilding
+a peer, switching displays or changing tracks can still require a cold read.
+
+| Consumer | Coverage |
+| --- | --- |
+| Spotify and YouTube Music | Native `-Wave` tests use both exports. Five reveals reuse the same pixels, then a new worker, canceled decode and disposal exercise retirement. |
+| Playnite | `-Cover` checks handoff, obscured captions and hidden reuse of full-resolution backgrounds. |
+| Now Playing, Discord and other widget icons | Same existing artwork contract including worker-scoped handles and inline images. No additional widget code. |
+| Performance Monitor and other non-image tiles | No artwork retained. Continue retiring motion and presenter state. |
+| Overlay rail, SDK examples and templates | No new public API. The overlay retains its width and icon preferences. |
 
 ### Full-bleed artwork lifecycle
 

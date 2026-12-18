@@ -26,9 +26,8 @@ internal sealed partial class OverlayShellPage
     private ProductionShellGeometry.SlotRequest SlotFor(WidgetRail.WidgetBridge.BridgeWidgetDescriptor item, string? desktopMode, bool individual = false)
     {
         var desktop = desktopMode != null;
-        desktopMode ??= "Inherit";
-        var mode = desktopMode == "Inherit" ? dock.IconWidth(item.Id) : desktopMode;
-        if (mode is "Compact" or "App icon" || !dock.LiveIcons || desktopMode == "Inherit" && dock.StaticIcons.Contains(item.Id) ||
+        var mode = desktopMode ?? dock.IconWidth(item.Id);
+        if (mode is "Compact" or "App icon" || !dock.LiveIcons || !desktop && dock.StaticIcons.Contains(item.Id) ||
             !individual && dock.FolderFor(item.Id) != null || item.IsStopped || dockContrast)
             return new(item.Id, 0, false, false);
         var replay = ReplayFill(item.Id).HasValue;

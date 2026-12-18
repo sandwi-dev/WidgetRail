@@ -7,6 +7,92 @@ namespace WidgetRail.WinUiShell.Tests;
 public sealed class DesktopDockGestureTests
 {
     private readonly DesktopDockGesture dock = new();
+
+    [TestMethod]
+    public void HiddenTaskbarUsesFullDepthOnItsOwnEdgeOnly()
+    {
+        var display = new DesktopDockLayout.Screen(101, -1440, 2560, 1440);
+        Assert.AreEqual(60, display.TaskbarDepth(new(101, -2, 2560, 60), false));
+        Assert.AreEqual(48, display.TaskbarDepth(new(101, -1486, 2560, 48), true));
+        Assert.AreEqual(0, display.TaskbarDepth(new(101, -1486, 2560, 48), false));
+        Assert.AreEqual(0, display.TaskbarDepth(new(101, 0, 2560, 48), false));
+        Assert.AreEqual(0, display.TaskbarDepth(new(2661, -60, 1920, 60), false));
+        Assert.AreEqual(0, display.TaskbarDepth(new(101, -1440, 64, 1440), true));
+    }
+
+    [TestMethod]
+    public void ReservedBarsAndSideInsetsAreNotCountedTwice()
+    {
+        var display = new DesktopDockLayout.Screen(-2560, 0, 2560, 1440);
+        var work = new DesktopDockLayout.Screen(-2490, 80, 2480, 1220);
+        foreach (bool top in new[] { true, false })
+        {
+            Assert.AreEqual(work, display.WithClearance(work, top, 0));
+            Assert.AreEqual(work, display.WithClearance(work, top, 60));
+        }
+        Assert.AreEqual(work with { Y = 100, Height = 1200 }, display.WithClearance(work, true, 100));
+        Assert.AreEqual(work with { Height = 1200 }, display.WithClearance(work, false, 160));
+    }
+
+    [TestMethod]
+    public void PhysicalEdgeArmsDockAndTransitAcrossAReservedBarKeepsItOpen()
+    {
+        bool Move(long time, int y) => dock.Sample(time, 40, y, 400, 80, 6, true, clearance: 100);
+        Assert.IsFalse(Move(0, 100));
+        Assert.IsFalse(Move(800, 100));
+        Assert.IsFalse(Move(801, 1));
+        Assert.IsTrue(Move(1041, 1));
+        Assert.IsTrue(Move(1400, 30));
+        Assert.IsTrue(Move(2100, 95));
+        Assert.IsTrue(Move(2401, 179));
+        Assert.IsTrue(Move(2500, 180));
+        Assert.IsFalse(Move(2800, 180));
+    }
+
+    [TestMethod]
+    public void SharedSeamAllowsDeliberatePauseAndNeverCapturesACrossing()
+    {
+        bool Move(long time, int y) => dock.Sample(time, 80, y, 320, 86, 6, true,
+            seamBand: DesktopDockGesture.SharedEdgeDepth(1));
+        Assert.IsFalse(Move(0, 30));
+        Assert.IsFalse(Move(1, 4));
+        Assert.IsFalse(Move(30, -1));
+        Assert.IsFalse(Move(600, -1));
+        Assert.IsFalse(Move(601, 5));
+        Assert.IsFalse(Move(1000, 4));
+        Assert.IsTrue(Move(1001, 4));
+        Assert.IsTrue(Move(1002, -1));
+        Assert.IsFalse(Move(1302, -1));
+    }
+    [TestMethod]
+    [DataRow(1.0, 24)]
+    [DataRow(1.25, 30)]
+    [DataRow(1.5, 36)]
+    [DataRow(2.0, 48)]
+    public void WiderTargetEndsAtScaledBoundaryAndDoesNotExpandOuterEdge(double scale, int depth)
+    {
+        int band = DesktopDockGesture.SharedEdgeDepth(scale);
+        Assert.AreEqual(depth, band);
+        Assert.IsFalse(dock.Sample(0, 40, depth, 320, 120, 6, true, seamBand: band));
+        Assert.IsFalse(dock.Sample(500, 40, depth, 320, 120, 6, true, seamBand: band));
+        Assert.IsFalse(At(510, 2));
+        Assert.IsFalse(At(920, 2));
+        Assert.IsFalse(dock.Sample(930, 40, depth - 1, 320, 120, 6, true, seamBand: band));
+        Assert.IsFalse(dock.Sample(1329, 40, depth - 3, 320, 120, 6, true, seamBand: band));
+        Assert.IsTrue(dock.Sample(1330, 40, depth - 2, 320, 120, 6, true, seamBand: band));
+    }
+
+    [TestMethod]
+    public void SlowCrossingDoesNotCountAsPausingAtTheSeam()
+    {
+        bool Move(long time, int y) => dock.Sample(time, 80, y, 320, 100, 10, true, seamBand: 24);
+        Assert.IsFalse(Move(0, 40));
+        for (int step = 0; step < 8; step++)
+            Assert.IsFalse(Move(100 + step * 100, 23 - step * 3));
+        Assert.IsFalse(Move(900, -1));
+        Assert.IsFalse(Move(1400, -1));
+    }
+
     private bool At(long time, int inward = 0, int x = 180, bool allowed = true) =>
         dock.Sample(time, x, inward, 374, 60, 6, allowed);
 

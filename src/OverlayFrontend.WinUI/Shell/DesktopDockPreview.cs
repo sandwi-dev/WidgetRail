@@ -40,17 +40,22 @@ internal sealed class DesktopDockPreview : IDisposable
     internal WindowsWindowActivation.TaskWindowTarget? ForegroundSource { get; private set; }
     private bool desktopEnabled, keyboard, disposed, animating, target;
     private nint hoverOwner;
-    private bool eventDriven;
+    private bool eventDriven, settling;
     private readonly DesktopDockLayout.Trigger[] triggers;
     private readonly DesktopDockLayout.Screen[] neighbors;
     private readonly RectInt32 workspace;
     private bool shared;
+    private readonly TranslateTransform slide = new();
+    internal int Clearance { get; }
+    private readonly int seamBand;
+    private int Inward(int y) => top ? y - screen.Y : screen.Y + screen.Height - 1 - y;
     internal bool TravelRequested { get; private set; }
 #if ENABLE_WIDGET_VALIDATION
     internal bool CanFollowPointer => otherDisplays != null;
     // Absolute SendInput coordinates can round one pixel toward the adjacent
     // monitor. Keep the injected point inside its interval. Pure geometry tests
     // cover the exact pixel on each side of a shared boundary.
+    internal int TestDwellInset(int x) => triggers.Any(span => span.Contains(x)) ? 1 : seamBand * 3 / 4;
     internal int TestDwellX => triggers.Select(t =>
     {
         int inset = Math.Min(8, (t.Width - 1) / 2);
@@ -125,7 +130,10 @@ internal sealed class DesktopDockPreview : IDisposable
         this.strip = strip;
         window.InterfaceScale = interfaceScale;
         screen = display.OuterBounds;
-        var work = workspace = display.WorkArea;
+        var original = display.WorkArea;
+        edge = new(window.Handle, screen, top);
+        var work = workspace = edge.UsableArea(original);
+        Clearance = top ? work.Y - screen.Y : screen.Y + screen.Height - work.Y - work.Height;
         int Px(double units) => (int)Math.Round(units * scale);
         int width = Px(strip.Width), height = Px(strip.Height);
         Bounds = new(work.X + (work.Width - width) / 2,
@@ -135,7 +143,7 @@ internal sealed class DesktopDockPreview : IDisposable
         // GetScaleFactorForMonitor rounds 125% to 120% on some displays.
         // Once placed, the dock HWND has the exact DPI for its XAML content.
         var actualScale = PinnedDisplayAreas.Read(window.Handle).FirstOrDefault(m =>
-            m.WorkArea == new PinnedBounds(work.X, work.Y, work.Width, work.Height))?.Scale;
+            m.WorkArea == new PinnedBounds(original.X, original.Y, original.Width, original.Height))?.Scale;
         if (actualScale.HasValue && Math.Abs(actualScale.Value * interfaceScale - scale) > .001)
         {
             scale = actualScale.Value * interfaceScale;
@@ -150,6 +158,7 @@ internal sealed class DesktopDockPreview : IDisposable
             Math.Max(48, ((work.Height - height) / scale - 32) * interfaceScale));
         buttons = strip.Buttons.ToArray();
         var panel = strip.Panel;
+        panel.RenderTransform = slide;
         panel.PreviewKeyDown += OnKey;
         strip.OpeningPopup = ActivateForPopup;
         strip.ClosedPopup = ReleasePopupActivation;
@@ -157,7 +166,6 @@ internal sealed class DesktopDockPreview : IDisposable
         window.PrepareContent();
         timer = panel.DispatcherQueue.CreateTimer();
         timer.Tick += Tick;
-        edge = new(window.Handle, screen, top);
         cursor = new(panel.DispatcherQueue, CursorMoved);
         try
         {
@@ -171,16 +179,9 @@ internal sealed class DesktopDockPreview : IDisposable
             neighbors = others;
             shared = neighbors.Any(r => displayBounds.SharesEdge(r, top, Bounds.X, width));
             triggers = DesktopDockLayout.ExposedEdges(displayBounds, others, top, work.X, work.Width);
-            desktopEnabled = triggers.Length > 0 && width <= work.Width && height <= work.Height && edge.Available(work);
-            // If this edge is unavailable, only watch for a monitor change
-            // when another display actually has an exposed edge to move to.
-            if (followPointer && others.Length > 0)
-            {
-                var screens = others.Append(displayBounds).ToArray();
-                var reachable = others.Where(other =>
-                    DesktopDockLayout.ExposedEdges(other, screens, top, other.X, other.Width).Length > 0).ToArray();
-                if (reachable.Length > 0) otherDisplays = reachable;
-            }
+            seamBand = DesktopDockGesture.SharedEdgeDepth(actualScale ?? scale / interfaceScale);
+            desktopEnabled = width <= work.Width && height <= work.Height && edge.Available(work);
+            if (followPointer && others.Length > 0) otherDisplays = neighbors;
             window.CloseRequested += Dismiss;
             window.PlacementEnvironmentChanged += InvalidateDisplay;
             window.ForegroundChanged += OnForeground;
@@ -199,12 +200,11 @@ internal sealed class DesktopDockPreview : IDisposable
         if (!eventDriven) timer.Start();
     }
 
-    // The timer handles dwell, leave grace and a visible surface only.
     internal void CursorMoved()
     {
         if (!eventDriven || disposed || keyboard || strip.HasPopup) return;
-        if (CheckDisplay()) return;
-        if (desktopEnabled && (!timer.IsRunning || Visible && !gesture.Pending)) Tick(timer, this);
+        if (CheckDisplay() || !desktopEnabled) return;
+        if (!timer.IsRunning || settling || Visible && !gesture.Pending) SampleCursor(moved: true);
     }
 
     private bool CheckDisplay()
@@ -226,7 +226,7 @@ internal sealed class DesktopDockPreview : IDisposable
     internal void YieldInput()
     {
         cursor.Dispose();
-        eventDriven = false;
+        eventDriven = settling = false;
         timer.Stop();
         keyboard = popupActivated = false;
         if (Visible) window.SetInteraction(false);
@@ -246,9 +246,17 @@ internal sealed class DesktopDockPreview : IDisposable
         Invalidated?.Invoke();
     }
 
-    private void Tick(DispatcherQueueTimer sender, object args)
+    private void Tick(DispatcherQueueTimer sender, object args) => SampleCursor(moved: false);
+
+    private void SampleCursor(bool moved)
     {
         if (disposed || keyboard) { timer.Stop(); return; }
+        if (settling)
+        {
+            timer.Stop();
+            settling = false;
+            if (!moved && CheckDisplay()) return;
+        }
         var now = Environment.TickCount64;
         if (Visible && now >= nextOwnerCheck)
         {
@@ -267,31 +275,32 @@ internal sealed class DesktopDockPreview : IDisposable
             gesture.Reset();
             return;
         }
-        var inward = top ? point.Y - Bounds.Y : Bounds.Y + Bounds.Height - 1 - point.Y;
-        var near = inward >= 0 && inward < Bounds.Height * 2;
-        var interval = TimeSpan.FromMilliseconds(Visible && !gesture.Pending ? 150 : near || Visible ? 24 : 80);
-        if (timer.Interval != interval) timer.Interval = interval;
+        var inward = Inward(point.Y);
+        var near = inward >= 0 && inward < Clearance + Bounds.Height * 2;
         Observe(point, now);
-        if (eventDriven)
-        {
-            if (gesture.Pending || Visible)
-            {
-                if (!timer.IsRunning) timer.Start();
-            }
-            else timer.Stop();
-        }
+        // A final OBJID_CURSOR notification can be lost in a burst (observed on
+        // a stacked display). One trailing read catches it. Only a real movement
+        // can arm this check, so an idle dock never polls or reveals at startup.
+        settling = moved && !gesture.Pending && !Visible;
+        if (eventDriven && !settling && !gesture.Pending && !Visible) { timer.Stop(); return; }
+        var interval = TimeSpan.FromMilliseconds(settling ? 130 : Visible && !gesture.Pending ? 150 : near || Visible ? 24 : 80);
+        if (timer.Interval != interval) timer.Interval = interval;
+        if (eventDriven && !timer.IsRunning) timer.Start();
     }
 
     internal void Observe(Point point, long now)
     {
         Samples++;
-        int x = point.X - Bounds.X, y = top ? point.Y - Bounds.Y : Bounds.Y + Bounds.Height - 1 - point.Y;
+        int x = point.X - Bounds.X, y = Inward(point.Y);
         // No shell calls outside the target. Hold geometry stationary throughout a click.
         if (Visible && MouseDown) return;
-        bool candidate = false;
-        if (y is 0 or 1)
+        // A stacked display may have no exposed segment at all. Pause just
+        // inside that screen to open, but crossing never catches the pointer.
+        bool candidate = y >= 0 && y < seamBand && point.X >= workspace.X && point.X < workspace.X + workspace.Width;
+        int band = candidate ? seamBand : 0;
+        if (candidate)
             foreach (var span in triggers)
-                if (span.Contains(point.X)) { candidate = true; break; }
+                if (span.Contains(point.X)) { band = 0; candidate = y < 2; break; }
         if (candidate || Visible)
         {
             var foreground = GetForegroundWindow();
@@ -303,17 +312,17 @@ internal sealed class DesktopDockPreview : IDisposable
             hoverOwner = foreground;
         }
         else hoverOwner = 0;
-        if (!target && animating && x >= 0 && x < Bounds.Width && y >= 0 && y < Bounds.Height * progress)
+        if (!target && animating && x >= 0 && x < Bounds.Width && y >= Clearance && y < Clearance + Bounds.Height * progress)
         {
             // Re-entering a still visible tile reverses the exit without another dwell.
             gesture.Resume();
         }
-        // Acquire on the exposed edge. Once visible, keep the hit target
-        // stationary and apply normal leave grace outside the actual strip.
+        // Acquire at the screen edge. Keep the dock fixed while the pointer
+        // crosses Explorer or another reserved toolbar on the way to a tile.
         bool show = gesture.Revealed
-            ? gesture.Sample(now, x, y, Bounds.Width, Bounds.Height, Bounds.Height / 10, desktopEnabled)
-            : gesture.Sample(now, point.X - workspace.X, candidate ? y : 2,
-                workspace.Width, Bounds.Height, Bounds.Height / 10, desktopEnabled);
+            ? gesture.Sample(now, x, y, Bounds.Width, Bounds.Height, Bounds.Height / 10, desktopEnabled, Clearance)
+            : gesture.Sample(now, point.X - workspace.X, candidate ? y : -1,
+                workspace.Width, Bounds.Height, Bounds.Height / 10, desktopEnabled, Clearance, band);
         if (show && !target && !Visible)
         {
             // One identity check after dwell, never per pointer sample. An
@@ -363,14 +372,19 @@ internal sealed class DesktopDockPreview : IDisposable
 
     private void Place()
     {
-        if (shared)
+        if (shared || Clearance > 0)
         {
-            // Moving a topmost HWND across a seam would briefly paint over the
-            // neighboring display and may cause an unwanted DPI transition.
+            // Slide the content inside its clipped island. Moving the HWND
+            // itself would intercept clicks on a bar or the adjacent display.
             if (window.Bounds != Bounds) window.Place(Bounds);
-            strip.Panel.Opacity = progress;
+            // Use a XAML transform so viewport tracking follows the slide.
+            // UIElement.Translation can leave children with an empty effective
+            // viewport and suppress their visible-only WRSS animations.
+            slide.Y = (top ? -1 : 1) * strip.Height * (1 - progress);
+            strip.Panel.Opacity = Math.Min(1, progress * 2);
             return;
         }
+        if (slide.Y != 0) slide.Y = 0;
         if (strip.Panel.Opacity != 1) strip.Panel.Opacity = 1;
         int offset = (int)Math.Round((Bounds.Height - 1) * (1 - progress));
         window.Place(Bounds with { Y = Bounds.Y + (top ? -offset : offset) });
@@ -381,7 +395,13 @@ internal sealed class DesktopDockPreview : IDisposable
         if (animating) CompositionTarget.Rendering -= Frame;
         animating = false;
         progress = target ? 1 : 0;
-        if (target) Place();
+        if (target)
+        {
+            Place();
+            // Cold tiles can first arrange fully clipped. Re-evaluate their
+            // effective viewport once at rest, even if the panel size is unchanged.
+            if (shared || Clearance > 0) strip.Panel.InvalidateArrange();
+        }
         else if (Visible)
         {
             strip.SetShown(false);
@@ -400,6 +420,7 @@ internal sealed class DesktopDockPreview : IDisposable
         gesture.Reset();
         Transition(true, false);
         keyboard = true;
+        settling = false;
         timer.Stop();
         window.SetInteraction(true);
         window.Activate();

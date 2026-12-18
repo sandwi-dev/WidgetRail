@@ -7,9 +7,12 @@ param(
     [switch]$Actions,
     [switch]$Context,
     [switch]$Cover,
+    [switch]$Wave,
     [switch]$PreparedIcons,
     [ValidateSet('Default','LargeText','HighContrast','ReducedMotion','Solid')][string]$DisplayTest = 'Default',
     [switch]$Transfer,
+    [switch]$Secondary,
+    [switch]$Reserved,
     [switch]$Preferences,
     [switch]$Panels,
     [switch]$Group,
@@ -23,10 +26,11 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dir = Join-Path $root ('artifacts/desktop-dock/' + [guid]::NewGuid().ToString('N'))
 if ($DisplayTest -ne 'Default' -and !$PreparedIcons) { throw 'Use -PreparedIcons for isolated display tests.' }
+if ($Wave) { $Cover = $true }
 if ($Context -or $Cover) { $Actions = $true }
 if ($ClickThrough) { $Group = $true }
 if ($Group) { $Panels = $true }
-if ($Preferences) { $Transfer = $true }
+if ($Preferences -or $Secondary -or $Reserved) { $Transfer = $true }
 if ($Transfer -or $Panels -or $Displays -or $Layout -or $PreparedIcons) {
     if ($Transfer -and $Panels -or $Actions -or $Interactive) { throw "Choose one dock test mode." }
     $config = Join-Path $dir 'shell.json'
@@ -72,6 +76,8 @@ $flags = '--shell-no-controller --validation-platform-activation --shell-config=
 if ($PreparedIcons) { $flags += " --desktop-dock-display-test=$DisplayTest" }
 if ($Layout) { $flags += ' --desktop-dock-layout' }
 if ($Displays) { $flags += ' --desktop-dock-displays' }
+if ($Reserved) { $flags += ' --desktop-dock-reserved' }
+if ($Secondary) { $flags += ' --desktop-dock-secondary' }
 if ($ClickThrough) { $flags += ' --desktop-dock-click-through' }
 if ($Group) { $flags += ' --desktop-dock-group' }
 if ($Panels) { $flags += ' --desktop-dock-panels' }
@@ -83,6 +89,7 @@ if ($Cover -or $PreparedIcons) {
        staticIcons=@(); dividers=@(); folders=@(); desktopDock=$true; desktopPrimaryOnly=$true
        desktopModes=@{'replay-approval'='Wide'} } | ConvertTo-Json -Depth 5 | Set-Content "$settings/rail-layout.json"
 }
+if ($Wave) { $flags += ' --desktop-dock-wave' }
 if ($Context) { $flags += ' --desktop-dock-context' }
 if ($Actions) { $flags += ' --desktop-dock-actions' }
 if ($Pointer) { $flags += ' --desktop-dock-pointer' }

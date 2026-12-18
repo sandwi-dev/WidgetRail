@@ -58,7 +58,7 @@ internal sealed class NativeMenuNavigator : IDisposable
     }
     private MenuFlyoutItemBase? pendingFocus;
     private bool Current => !disposed && isCurrent();
-    private MenuFlyoutItemBase? Focused()
+    internal MenuFlyoutItemBase? Focused()
     {
         if (!Current) return null;
         var root = parents.Keys.FirstOrDefault(item => item.IsLoaded)?.XamlRoot;

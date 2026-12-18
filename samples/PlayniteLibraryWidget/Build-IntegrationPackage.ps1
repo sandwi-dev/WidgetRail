@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDirectory,[string]$ReuseBundleDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory,[string]$ReuseBundleDirectory,[switch]$RebuildIntegration)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $repository=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -8,13 +8,71 @@ $published=Join-Path $output 'published'
 $buildGraph=Join-Path $output 'build-graph'
 $payload=Join-Path $output 'payload'
 New-Item -ItemType Directory -Path $output,$payload -Force|Out-Null
+# A previous widget supplies only the two integration files. Bind the bytes to
+# a reviewed release in source control, never to a user's installation or to
+# whatever happens to be the newest download. This is a build-time decision.
+function Get-PinnedIntegrationBundle($Pin) {
+    $asset = "widgetrail.samples.playnite-library-$($Pin.widgetVersion).wrwidget"
+    $uri = "https://github.com/sandwi-dev/WidgetRail/releases/download/$($Pin.tag)/$asset"
+    $cache = Join-Path $repository 'artifacts/playnite-integration-cache'
+    $null = New-Item -ItemType Directory -Path $cache -Force
+    $package = Join-Path $cache "$($Pin.sha256).wrwidget"
+    if (!(Test-Path -LiteralPath $package -PathType Leaf)) {
+        $temp = Join-Path $cache ([guid]::NewGuid().ToString('N') + '.download')
+        try {
+            Write-Host "Fetching the pinned Playnite integration from $($Pin.tag)."
+            Invoke-WebRequest -Uri $uri -OutFile $temp -TimeoutSec 90 -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $temp).Hash -ine $Pin.sha256) {
+                throw 'Pinned Playnite release download checksum mismatch.'
+            }
+            # Concurrent builds may have populated the cache in the meantime.
+            try { [IO.File]::Move($temp, $package) }
+            catch [IO.IOException] { if (![IO.File]::Exists($package)) { throw } }
+        } finally {
+            if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+        }
+    }
+    $stream = [IO.File]::OpenRead($package)
+    try {
+        if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) -ine $Pin.sha256) {
+            throw "Pinned Playnite release checksum mismatch. Remove the invalid cache file and retry: $package"
+        }
+        $stream.Position = 0
+        $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read, $true)
+        try {
+            foreach ($name in 'integration-package.json','WidgetRail.Playnite.pext') {
+                $entry = $zip.GetEntry("payload/integration/$name")
+                if (!$entry -or $entry.Length -lt 1 -or $entry.Length -gt 24MB) { throw "Invalid pinned file: $name" }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $output $name), $true)
+            }
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 $sourceFiles=Get-ChildItem -LiteralPath (Join-Path $repository 'integrations/Playnite') -File -Recurse|Where-Object {$_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and $_.Extension -in @('.cs','.csproj','.yaml','') }|Sort-Object FullName
 $sourceFiles = @($sourceFiles) + (Get-Item -LiteralPath (Join-Path $repository 'src/Shared/CaptureProcessKey.cs'))
 $sourceText=($sourceFiles|ForEach-Object {[IO.Path]::GetRelativePath($repository,$_.FullName).Replace('\','/')+'='+(Get-FileHash -LiteralPath $_.FullName).Hash}) -join "`n"
 $sourceDigest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($sourceText)))
+if ($RebuildIntegration -and $ReuseBundleDirectory) { throw 'Choose either a fresh integration build or an explicit bundle.' }
+$automatic = $false
+if (!$RebuildIntegration -and !$ReuseBundleDirectory) {
+    $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'integration-release.json') -Raw | ConvertFrom-Json
+    if ($pin.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $pin.widgetVersion -notmatch '^\d+(\.\d+){2,3}$' -or
+        $pin.tag -cnotmatch '^v[0-9a-z.-]+$') { throw 'Invalid Playnite integration release pin.' }
+    # The legacy integration digest omits repository-wide build inputs.
+    $automatic = $sourceDigest -eq $pin.sourceDigest
+    foreach ($inputFile in $pin.buildInputs.PSObject.Properties) {
+        $path = Join-Path $repository $inputFile.Name
+        $actual = if (Test-Path -LiteralPath $path -PathType Leaf) { (Get-FileHash -LiteralPath $path).Hash } else { $null }
+        if ($actual -ne $inputFile.Value) { $automatic = $false }
+    }
+    if ($automatic) {
+        Get-PinnedIntegrationBundle $pin
+        $ReuseBundleDirectory = $output
+    }
+}
 if($ReuseBundleDirectory){
-    # Explicit reuse of a trusted prior build for widget-only updates. Keep the
-    # exact installed-binary verification; do not replace it with a source claim.
+    # The automatic and explicit paths share the exact same content checks.
     $reuse=(Resolve-Path -LiteralPath $ReuseBundleDirectory).Path
     $archive=Join-Path $reuse 'WidgetRail.Playnite.pext'
     $metadataPath=Join-Path $reuse 'integration-package.json'
@@ -40,12 +98,15 @@ if($ReuseBundleDirectory){
         }
         if($metadata.dllSha256 -ne $metadata.files.'WidgetRail.Playnite.dll'){throw 'Reusable integration primary checksum mismatch.'}
     }finally{$zip.Dispose()}
-    Copy-Item -LiteralPath $archive,$metadataPath -Destination $output
-    @{source=$reuse;sourceDigest=$sourceDigest;archiveSha256=$metadata.sha256;version=$metadata.version}|
+    if (!$automatic) { Copy-Item -LiteralPath $archive,$metadataPath -Destination $output }
+    $origin = if ($automatic) { "$($pin.tag)/$($pin.widgetVersion)" } else { $reuse }
+    @{source=$origin;sourceDigest=$sourceDigest;archiveSha256=$metadata.sha256;version=$metadata.version}|
         ConvertTo-Json|Set-Content -LiteralPath (Join-Path $output 'reuse-provenance.json')
-    Write-Host "Reused unchanged WidgetRail for Playnite $($metadata.version) from the explicitly supplied prior build."
+    Write-Host "Reused unchanged WidgetRail for Playnite $($metadata.version) from $origin."
     return
 }
+$receipt = Join-Path $output 'reuse-provenance.json'
+if (Test-Path -LiteralPath $receipt) { Remove-Item -LiteralPath $receipt }
 $project=Join-Path $repository 'integrations/Playnite/WidgetRail.Playnite/WidgetRail.Playnite.csproj'
 & dotnet build $project -c Release -o $published --artifacts-path $buildGraph -p:ContinuousIntegrationBuild=true `
     "-p:PathMap=$output=/_/integration-output%2C$repository=/_/widgetrail" "-bl:$output/build-{}.binlog"
