@@ -59,7 +59,9 @@ internal sealed partial class OverlayShellPage
         }
         if (retained is null)
         {
-            while (!retainedSurfaces.ContainsKey(id) && retainedSurfaces.Count >= RetainedSurfaceLimit)
+            // A replacement for the displayed ID is a second native tree until
+            // commit, even though both incarnations share one dictionary key.
+            while (retainedSurfaces.Count >= RetainedSurfaceLimit)
             {
                 var oldest = retainedSurfaces.Where(pair => !ReferenceEquals(pair.Value.Presenter, surface))
                     .MinBy(pair => pair.Value.LastUse);

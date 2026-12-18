@@ -76,6 +76,10 @@ internal sealed class SpotifyApplicationService(
         CancellationToken cancellationToken = default) => new(
         _backend.GetSpotifyQueueAsync(_identity, cancellationToken));
 
+    public ValueTask<SpotifyPlaylistItemsPageSummary> GetLikedSongsAsync(int offset, int limit, string? expectedAccount,
+        CancellationToken cancellationToken = default) => new(
+        _backend.GetSpotifyLikedSongsAsync(_identity, offset, limit, expectedAccount, cancellationToken));
+
     public ValueTask<IReadOnlyList<bool>> GetSavedItemsAsync(IReadOnlyList<string> uris,
         CancellationToken cancellationToken = default) => new(
         _backend.GetSpotifySavedItemsAsync(_identity, uris, cancellationToken));

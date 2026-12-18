@@ -5,6 +5,17 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(WidgetRailReleaseKey)' != ''">
+    <DefineConstants>$(DefineConstants);WRAIL_SIGNED_WIDGETS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(WidgetRailReleaseKey)' != ''">
+    <AssemblyMetadata Include="WidgetRailReleaseKey" Value="$(WidgetRailReleaseKey)" />
+  </ItemGroup>
+  <Target Name="ValidateWidgetReleaseKey" BeforeTargets="GenerateAssemblyInfo;CoreCompile"
+          Condition="'$(WidgetRailReleaseKey)' != ''">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(WidgetRailReleaseKey)', '^[0-9a-f]{64}$'))"
+           Text="WidgetRailReleaseKey must be the lowercase SHA-256 fingerprint of the release public key." />
+  </Target>
   <ItemGroup>
     <Compile Include="../Shared/CaptureProcessKey.cs" Link="Internal/CaptureProcessKey.cs" />
     <EmbeddedResource Include="..\..\third_party\public_suffix_list\public_suffix_list.dat"

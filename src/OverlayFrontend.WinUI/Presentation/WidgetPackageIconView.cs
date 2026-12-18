@@ -135,7 +135,8 @@ internal sealed partial class WidgetPackageIconView : ContentControl, IDisposabl
         {
             icon.RequestOriginalRaster(pixels);
         }
-        else if (Content is ImageIcon image) NativePackageIconTint.For(image)?.RefreshSize(pixels / root.RasterizationScale);
+        else if (Content is ImageIcon image)
+            NativePackageIconTint.For(image)?.RefreshSize((icon.SmallTintExtent.HasValue ? needed : pixels) / root.RasterizationScale);
     }
     private void ObserveRoot()
     {
@@ -160,6 +161,10 @@ internal sealed partial class WidgetPackageIconView : ContentControl, IDisposabl
     internal void Update(ViewNode node, Func<WidgetPackageIcon, CancellationToken, Task<WidgetPresentationPackageIcon>>? resolver,
         string generation, Action<string>? diagnostic)
     {
+        // Tiny fixed controls lose antialiasing when the compositor subsamples
+        // a 128px mask. Rasterize fixed squares at their physical pixel size.
+        // Keep the normal preparation policy for scalable and moving artwork.
+        icon.SmallTintExtent = Width is > 0 and <= 24 && Height == Width && peakPaintScale == 1 ? Width : null;
         userIconNode = node;
         if (userIconGeneration != generation) { userIconKey = null; userIconGeneration = generation; }
         icon.Update(node.Glyph!.Value, node.PackageIcon, node.AccessibilityLabel, resolver, generation, diagnostic);
@@ -215,6 +220,7 @@ internal sealed partial class WidgetNativePackageIcon : IDisposable
     private string? accessibleName;
     private bool disposed;
     internal bool ShowPendingFallback { get; set; } = true;
+    internal double? SmallTintExtent { get; set; }
     // Theme-tinted masks retain their square raster contract. Original-color SVGs
     // use their admitted viewBox so wordmarks can fill a rectangular author slot.
     internal double AspectRatio { get; private set; } = 1;
@@ -224,7 +230,7 @@ internal sealed partial class WidgetNativePackageIcon : IDisposable
     {
         if (disposed || identity is not null || previous.disposed || !previous.succeeded ||
             previous.displayed is not ImageIcon source) return;
-        var image = new ImageIcon { Width = 20, Height = 20, IsHitTestVisible = false };
+        var image = new ImageIcon { Width = source.Width, Height = source.Height, IsHitTestVisible = false };
         lifetime = new();
         try
         {
@@ -339,11 +345,14 @@ internal sealed partial class WidgetNativePackageIcon : IDisposable
                 await WaitLoadedAsync(icon, token);
                 var root = rasterRoot() ?? throw new InvalidOperationException("Icon raster root is unavailable.");
                 var cache = NativePackageIconTintCache.For(root);
-                var lease = await cache.AcquireAsync(payload, 128, token);
+                int pixels = SmallTintExtent is { } dips
+                    ? Math.Clamp((int)Math.Ceiling(dips * root.RasterizationScale), 16, 128) : 128;
+                var lease = await cache.AcquireAsync(payload, pixels, token);
                 if (disposed || token.IsCancellationRequested || identity != next) { lease.Dispose(); return; }
-                var tinted = new ImageIcon { Width = 20, Height = 20, IsHitTestVisible = false };
+                var extent = SmallTintExtent ?? 20;
+                var tinted = new ImageIcon { Width = extent, Height = extent, IsHitTestVisible = false };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tinted, accessibleName);
-                try { tint = new(tinted, lease, cache, payload, root); }
+                try { tint = new(tinted, lease, cache, payload, root, pixels); }
                 catch { lease.Dispose(); throw; }
                 displayed = tinted; publish(tinted); succeeded = true; retryable = false;
                 return;
@@ -373,7 +382,11 @@ internal sealed partial class WidgetNativePackageIcon : IDisposable
     }
     private static bool IsTransient(Exception error) => error switch
     {
-        WidgetPresentationSessionException failure => failure.Code is "catalog_stale" or "package_icon_saturated" or "package_icon_resolver_unavailable",
+        // The bridge can advance the catalogue before the UI has received
+        // that revision. Re-enter the resolver to check current authority.
+        // A changed descriptor (package_icon_stale) remains terminal.
+        WidgetPresentationSessionException failure => failure.Code is "catalog_stale" or "stale_package_icon_authority"
+            or "package_icon_saturated" or "package_icon_resolver_unavailable",
         TimeoutException or OperationCanceledException or System.Runtime.InteropServices.COMException or InvalidOperationException => true,
         _ => false,
     };

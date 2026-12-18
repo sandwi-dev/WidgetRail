@@ -60,7 +60,7 @@ internal sealed partial class OverlayShellPage
         double padding, double commands)
     {
         var duration = DockMotion.Duration(210);
-        if (prior == null || settings == null || !sameWidth || !visible || retired || retainingExitPresentation ||
+        if (transferringDock || prior == null || settings == null || !sameWidth || !visible || retired || retainingExitPresentation ||
             !Tray.IsLoaded || Tray.ActualWidth < 1 || RadialOpen || draggingTile || reordering || dockContrast ||
             duration == TimeSpan.Zero || prior.Count != next.Count || next.Count == 0 ||
             !prior.Requests.Select(x => x.Id).SequenceEqual(next.Requests.Select(x => x.Id)))

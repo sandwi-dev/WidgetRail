@@ -20,9 +20,9 @@ internal sealed class NativePackageIconTint : IDisposable
     private readonly WidgetPresentationPackageIcon payload;
     private readonly XamlRoot root;
     private readonly CancellationTokenSource lifetime = new();
-    private int rasterPixels = 128;
+    private int rasterPixels;
     private bool resizing;
-    private double requestedExtent = 20;
+    private double requestedExtent;
     private readonly SpriteVisual visual;
     private readonly CompositionSurfaceBrush alpha;
     private readonly CompositionColorBrush color;
@@ -38,13 +38,15 @@ internal sealed class NativePackageIconTint : IDisposable
         var retained = lease.Duplicate();
         try
         {
-            return new(destination, retained, cache, payload, root)
-                { rasterPixels = rasterPixels, requestedExtent = requestedExtent };
+            return new(destination, retained, cache, payload, root, rasterPixels)
+                { requestedExtent = requestedExtent };
         }
         catch { retained.Dispose(); throw; }
     }
-    internal NativePackageIconTint(ImageIcon icon, NativePackageIconTintCache.Lease lease, NativePackageIconTintCache cache, WidgetPresentationPackageIcon payload, XamlRoot root)
+    internal NativePackageIconTint(ImageIcon icon, NativePackageIconTintCache.Lease lease, NativePackageIconTintCache cache, WidgetPresentationPackageIcon payload, XamlRoot root, int pixels)
     {
+        rasterPixels = pixels;
+        requestedExtent = Math.Min(icon.Width, icon.Height);
         this.icon = icon; this.lease = lease; this.cache = cache; this.payload = payload; this.root = root; Owners.Add(icon, this);
         root.Changed += RootChanged;
         var compositor = ElementCompositionPreview.GetElementVisual(icon).Compositor;
@@ -82,8 +84,8 @@ internal sealed class NativePackageIconTint : IDisposable
             size = new((float)bounds.Width, (float)bounds.Height);
         }
         var needed = Math.Max(requestedExtent, Math.Min(size.X, size.Y)) * root.RasterizationScale;
-        var bucket = 128;
-        while (bucket < needed && bucket < 512) bucket *= 2;
+        var bucket = rasterPixels;
+        while (bucket < needed && bucket < 512) bucket = Math.Min(512, bucket * 2);
         return bucket;
     }
     private async Task ResizeAsync()

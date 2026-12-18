@@ -144,7 +144,8 @@ internal sealed class SpotifyPlaybackApi(ISpotifyAuthorizedRequestSender sender)
         IReadOnlyList<string>? itemUris,
         int? offset,
         string? offsetUri,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? expectedAccount = null)
     {
         SpotifyApiValidation.ValidateStartPlayback(
             deviceId, contextUri, itemUris, offset, offsetUri);
@@ -172,9 +173,9 @@ internal sealed class SpotifyPlaybackApi(ISpotifyAuthorizedRequestSender sender)
         {
             body = JsonSerializer.Serialize(new { uris = itemUris });
         }
-        var response = await SendAsync(identity, HttpMethod.Put, uri,
-            WindowsSpotifyPlatformBackend.PlaybackControlScope, cancellationToken, body)
-            .ConfigureAwait(false);
+        var response = await _sender.SendAsync(identity, new(HttpMethod.Put, uri,
+            WindowsSpotifyPlatformBackend.PlaybackControlScope, JsonBody: body, ExpectedAccount: expectedAccount),
+            cancellationToken).ConfigureAwait(false);
         SpotifyResponseParser.EnsureSuccess(response, allowNoContent: true);
     }
 
@@ -276,8 +277,8 @@ internal sealed class SpotifyCollectionApi(ISpotifyAuthorizedRequestSender sende
         var itemsResponse = await SendAsync(identity, itemsUri, cancellationToken)
             .ConfigureAwait(false);
         SpotifyResponseParser.EnsureSuccess(itemsResponse);
-        return SpotifyResponseParser.ParsePlaylistItems(
-            itemsResponse.Body, offset, limit);
+        return SpotifyResponseParser.ParseMediaPage(
+            itemsResponse.Body, offset, limit, savedTracks: false);
     }
 
     private Task<SpotifyHttpResponse> SendAsync(

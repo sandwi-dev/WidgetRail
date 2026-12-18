@@ -32,7 +32,14 @@ internal static class PlaybackRailIcon
 
         var wide = UI.Grid("track.info", [GridTrack.Pixel(19), GridTrack.Star()],
             [GridTrack.Star()], children.ToArray()).Classes("rail-info");
-        return rail.SetAdaptiveIconAsync(Create(url, buffering), wide, spoken, hint, 172, token);
+        var rows = new List<WidgetElement> { UI.Text(Line(name, "Unknown track"), "desk.title").Classes("rail-title") };
+        if (performer.Length > 0)
+            rows.Add(UI.Text(Line(performer, ""), "desk.artist").Classes("rail-artist").InGrid(1));
+        if (buffering) rows.Add(UI.Text("Buffering…", "desk.status").Classes("rail-status").InGrid(2));
+        else AddWaves(rows, "desk", 2);
+        var tall = UI.Grid("desk.info", [GridTrack.Pixel(20), GridTrack.Pixel(performer.Length > 0 ? 17 : 2), GridTrack.Star()],
+            [GridTrack.Star()], rows.ToArray()).Classes("rail-info");
+        return rail.SetDockIconAsync(Create(url, buffering), wide, tall, spoken, hint, 172, 58, 66, token);
     }
 
     // One cycle per curve, with matching end heights for continuous travel.
@@ -45,7 +52,7 @@ internal static class PlaybackRailIcon
         new(71, .54), new(80, -.16), new(89, .32), new(100, -.52)
     ], 0, 100, -1, 1);
 
-    private static void AddWaves(List<WidgetElement> children, string prefix)
+    private static void AddWaves(List<WidgetElement> children, string prefix, int row = 1)
     {
         children.Add(Layer("bass", Bass));
         children.Add(Layer("lead", Lead));
@@ -55,7 +62,7 @@ internal static class PlaybackRailIcon
             var id = prefix + "." + name;
             return UI.Grid(id, [GridTrack.Star()], [GridTrack.Star()],
                 UI.LineGraph("Playback", shape, id + ".curve").Classes("rail-curve", "rail-curve-" + name))
-                .Classes("rail-envelope", "rail-envelope-" + name).InGrid(1);
+                .Classes("rail-envelope", "rail-envelope-" + name).InGrid(row);
         }
     }
 

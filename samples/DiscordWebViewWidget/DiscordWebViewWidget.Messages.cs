@@ -420,7 +420,7 @@ public sealed partial class DiscordWebViewWidget
                     ?(value with{Draft=value.Draft==content?"":value.Draft,PendingNonce=null,PendingContent=null,Notice="",Files=null},true)
                     :sent.Status=="failed"?(value with{PendingNonce=null,PendingContent=null,Notice=""},true)
                     :(value with{Notice="Delivery has not been confirmed. Check delivery before sending again."},false));
-                if(completed.Result)PublishFeedback(sent.Status=="sent"?"Message sent.":"Message was not sent. Your draft is saved.");
+                if(completed.Result && sent.Status=="failed")PublishFeedback("Message was not sent. Your draft is saved.");
                 if(sent.Status=="sent" && sent.Message is {} committed)
                 {
                     var reveal=completed.Result && visit.Route==Route.Conversation && visit==navigation.Value && !active.IsCancellationRequested

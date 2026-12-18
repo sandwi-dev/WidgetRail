@@ -11,6 +11,23 @@ Provider logic remains package-owned. The shared Bridge caches widget styles by
 package identity as well as appearance revision, so replacing a package applies
 its current WRSS without restarting the overlay.
 
+## Playback across restarts
+
+The application keeps a bounded queue checkpoint in `playback.dpapi` beside
+the existing encrypted session files. The helper binds it to the current
+sign-in using the same fingerprint as the stream cache. Successful sign-in
+and disconnect clear it. Late writes are rejected by account generation and
+revision. A single writer coalesces edits and saves progress about every
+30 seconds of playback, on pause and on orderly shutdown.
+
+The checkpoint contains song IDs, labels, cover references, the selected
+occurrence, original order, repeat mode and playback time. Ratings, audio
+and stream credentials are excluded. The player restores paused. The first
+Play resolves the song normally, including the existing URL cache and its
+expiry margin. Metadata for the current audio element determines whether
+the saved position is still usable. Only connected accounts offer tray
+controls, and a restored offer is scoped to that restart.
+
 ## Playback diagnostics
 
 `MusicService` reports bounded `MusicFailure` categories through

@@ -8,17 +8,30 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class OverlayShellPage
 {
+    private static (RailIcon Icon, Dictionary<string, BridgeNodeRenderStyles> Styles) ReadDockFixture(string fixture, bool music)
+    {
+        using var file = JsonDocument.Parse(File.ReadAllText(fixture));
+        var snapshot = SnapshotJson.Deserialize(System.Text.Encoding.UTF8.GetBytes(file.RootElement.GetProperty("snapshot").GetRawText()));
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        var resolved = file.RootElement.GetProperty("renderStyles").Deserialize<Dictionary<string, BridgeNodeRenderStyles>>(options)!;
+        var variants = snapshot.Root.DefaultFocusPresentation!.Children;
+        var icon = new RailIcon(variants[0], music ? "Music" : "Performance")
+        {
+            WideRoot = variants[1], WideWidth = music ? 172 : 152,
+            TallRoot = variants.Count > 2 ? variants[2] : null,
+            MinimumHeight = variants.Count > 2 ? music ? 58 : 96 : 0,
+            PreferredHeight = variants.Count > 2 ? music ? 66 : 116 : 0
+        };
+        if (!icon.IsValid()) throw new InvalidDataException("Invalid adaptive dock fixture");
+        return (icon, resolved);
+    }
+
     private static (RailIcon Icon, Dictionary<string, BridgeNodeRenderStyles> Styles) MusicMotionForValidation()
     {
         if (FrontendArguments.Value(Environment.GetCommandLineArgs(), "--music-motion-fixture") is { } fixture)
         {
-            using var file = JsonDocument.Parse(File.ReadAllText(fixture));
-            var snapshot = SnapshotJson.Deserialize(System.Text.Encoding.UTF8.GetBytes(file.RootElement.GetProperty("snapshot").GetRawText()));
-            var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-            options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-            var resolved = file.RootElement.GetProperty("renderStyles").Deserialize<Dictionary<string, BridgeNodeRenderStyles>>(options)!;
-            var variants = snapshot.Root.DefaultFocusPresentation!.Children;
-            var icon = new RailIcon(variants[0], "Music") { WideRoot = variants[1], WideWidth = 172 };
+            var (icon, resolved) = ReadDockFixture(fixture, true);
             if (!icon.IsValid()) throw new InvalidDataException("Invalid music icon fixture");
             return (icon, resolved);
         }

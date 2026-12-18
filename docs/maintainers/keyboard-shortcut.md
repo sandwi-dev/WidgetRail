@@ -31,8 +31,10 @@ active recorder. No low-level keyboard hook is used.
 `controllers.overlayShortcut` stores Enabled, Key (Windows virtual-key integer)
 and Modifiers. Its absence preserves the legacy `f1ShortcutEnabled` setting;
 an explicit disabled record wins over legacy true. Invalid key/modifier values
-use the existing strict settings failure path. Fresh profiles default to disabled
-F1. The optional `controllers.trayShortcuts` records use the same format.
+use the existing strict settings failure path. Fresh profiles and full settings
+resets use enabled **Shift + F1**. The store fills omitted fields in older
+documents with legacy values so an upgrade cannot claim a new global shortcut.
+The editor’s key reset preserves the enabled checkbox. The optional `controllers.trayShortcuts` records use the same format.
 Each defaults to disabled. Windows-reserved, conflicting or externally
 registered combinations are rejected at Save.
 

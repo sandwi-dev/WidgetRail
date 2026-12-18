@@ -109,6 +109,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             ReleaseBackgroundHook();
+            RetireDesktopSession();
             replayPowerMessages?.Dispose(); replayPowerMessages = null;
             systemTray?.Dispose(); systemTray = null;
             mouseSession?.Dispose(); mouseSession = null;
@@ -174,6 +175,7 @@ public sealed partial class MainWindow : Window
         ScaleRoot.Children.Add(RootFrame);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(RootFrame, 0);
         InitializeShellAppearance(page);
+        if (options.Development is null) InitializeDesktopDock(page);
         // Confirmed launch effects must hand foreground off without waiting for
         // decorative exit motion. Guide, keyboard and gap dismissal animate.
         page.HideRequested += HideOverlay;
@@ -207,6 +209,17 @@ public sealed partial class MainWindow : Window
                     {
                         var command=invocation.Command;
                         if (command == SystemTrayCommand.Open) ShowOverlay();
+                        else if (command == SystemTrayCommand.ToggleDockPause)
+                        {
+                            desktopPaused = !desktopPaused;
+                            QueueDesktopDock();
+                        }
+                        else if (command == SystemTrayCommand.DisableDock)
+                        {
+                            desktopPaused = true;
+                            QueueDesktopDock();
+                            _ = page.DisableDesktopDockAsync();
+                        }
                         else if(command==SystemTrayCommand.SaveReplay)_=page.SaveReplayFromHostAsync(invocation.ReplaySessionId);
                         else if(command==SystemTrayCommand.StopReplay)_=page.StopReplayFromHostAsync(invocation.ReplaySessionId);
                         else RequestApplicationExit(command switch
@@ -216,13 +229,15 @@ public sealed partial class MainWindow : Window
                             _ => null,
                         });
                     }),()=>page.ReplayStatusForHost);
+                systemTray.DesktopDockState = () => (page.DesktopDockEnabled, desktopPaused);
+                systemTray.ExplorerRestarted = QueueDesktopDock;
             }
             catch (Exception error) { Diagnostics.FrontendFailureLog.Current.Write("system-tray", error); }
         }
         page.ReturnFromPinnedRequested += () => { Activate(); input?.AcquireForeground(); page.QueueEntryFocus(); };
         page.HostTaskActivationRequested = request => RunHostTaskHandoffAsync(page, request);
         page.GameKeyboardRequested = configure => OpenGameKeyboardAsync(page, configure);
-        page.GameKeyboardTarget = () => foregroundReturnTarget is { } target && !page.OwnsBrowserUiProcess(target.ProcessId)
+        page.ForegroundApplication = () => foregroundReturnTarget is { } target && !page.OwnsBrowserUiProcess(target.ProcessId)
             ? mappingWindows.ResolveControllerApplication(target) : null;
         page.SystemTaskViewRequested = () => OpenSystemTaskViewAsync(page);
         page.OpenExternalWebPageRequested = (uri, token) => OpenExternalWebPageAsync(page, uri, token);
@@ -274,7 +289,7 @@ public sealed partial class MainWindow : Window
         var version = keyboardSettingsVersion;
         try
         {
-            // A hidden startup does not load the shell yet; its saved shortcut
+            // A hidden startup can defer the shell; its saved shortcut
             // must still be registered without opening the overlay or a widget.
             var settings = await new WidgetRail.PlatformSettings.PlatformSettingsStore(new(root)).LoadAsync();
             if (!cleanupStarted && version == keyboardSettingsVersion)
@@ -333,12 +348,12 @@ public sealed partial class MainWindow : Window
     internal void StartPresentation()
     {
         if (RootFrame.Content is DevelopmentProbePage probe) { probe.Start(); return; }
-        // Do not activate and then hide: that flashes a frame and steals focus
-        // during sign-in. The platform adapter still listens for Guide while
-        // XAML/Bridge initialization waits for the first real show.
-        if (startHidden && RootFrame.Content is Shell.OverlayShellPage)
+        // Never activate and then hide at sign-in. A saved desktop dock is
+        // independent of the first overlay show and needs a catalog to arm.
+        if (startHidden && RootFrame.Content is Shell.OverlayShellPage page)
         {
             input?.SetVisible(false);
+            _ = page.StartHiddenDesktopDockAsync();
             return;
         }
         if (RootFrame.Content is Shell.OverlayShellPage) { ShowOverlay(); return; }
@@ -374,6 +389,7 @@ public sealed partial class MainWindow : Window
     {
         if (cleanupStarted) return;
         cleanupStarted = true;
+        RetireDesktopSession();
         CloseGameKeyboard();
         unsentDraft = null;
         StopMappingObservation();

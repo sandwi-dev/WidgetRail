@@ -115,6 +115,12 @@ public static class ViewSnapshotValidator
                 continue;
             }
             CheckIdentifier(layout.Id, $"{path}.id", "pinned layout ID");
+            if (layout.Dock is { } dock && (layout.Root is null ||
+                !double.IsFinite(dock.PreferredWidth) || !double.IsFinite(dock.MinimumWidth) ||
+                dock.MinimumWidth < ProtocolConstants.MinimumSurfaceWidth ||
+                dock.PreferredWidth > ProtocolConstants.MaximumSurfaceWidth || dock.MinimumWidth > dock.PreferredWidth))
+                Add($"{path}.dock", "invalid_dock_presentation",
+                    "A dock presentation needs a root and bounded minimum and preferred widths.");
             if(layout.RestoreWhenAvailable&&!layout.IndependentSelection)
                 Add($"{path}.restoreWhenAvailable","independent_selection_required","Remembered pins require independent selection.");
             if (!Enum.IsDefined(layout.Interaction))
@@ -341,6 +347,8 @@ public static class ViewSnapshotValidator
             }
             CheckIdentifier(quickAction.ActionId, $"$.quickActions[{index}].actionId",
                 "quick action ID", ProtocolValidationIdentifierKind.Action);
+            if (quickAction.DockSelected != null && quickAction.TrayOffer == null)
+                Add($"$.quickActions[{index}].dockSelected", "invalid_dock_selection", "Dock action state requires a tray offer.");
             if (quickAction.TrayOffer is { } offer && (!TrayActionContract.ValidOffer(offer) ||
                 quickActions.Take(index).Any(other => other?.TrayOffer?.Id == offer.Id)))
                 Add($"$.quickActions[{index}].trayOffer", "invalid_tray_offer", "Tray offers require a unique ID and a bounded current target.");

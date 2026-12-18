@@ -113,7 +113,8 @@ internal sealed partial class BrowserOwner
                 { Options = videoParent?.VideoViewOptions ?? options, InteractionMode = BrowserInteractionMode.ActivateToInteract };
                 var authority = session.GetState(request.WidgetId)?.LastGood?.Authority ??
                     new WidgetPresentationAuthority(request.WidgetId, "", "", 0, request.Identity.InstanceId, 0, "");
-                var profileName = videoParent?.ProfileName ?? (await RegisterHostedProfileAsync(request, BrowserProfileIdentity.Name(request.WidgetId, document), startup.Token)
+                var profileName = videoParent?.ProfileName ?? (await RegisterHostedProfileAsync(request, BrowserProfileIdentity.Name(
+                    BrowserProfileIdentity.Owner(request.WidgetId, request.Identity.PublisherId), document), startup.Token)
                     ?? throw new InvalidOperationException("This widget was removed.")).Name;
                 BrowserSurface surface = null!;
                 Entry entry = null!;

@@ -120,6 +120,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                 AutomationProperties.SetAutomationId(args.ItemContainer, "Overlay.Widget." + item.Id);
                 AutomationProperties.SetName(args.ItemContainer, item.Name);
                 NativePopupTheme.SetToolTip(args.ItemContainer, item.Name);
+                PositionRailTip(args.ItemContainer);
             }
         };
     }
@@ -284,6 +285,8 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                     !catalogItems[index].QuickActions.SequenceEqual(next.QuickActions) || catalogItems[index].RuntimeGeneration != next.RuntimeGeneration ||
                     catalogItems[index].PresentationGeneration != next.PresentationGeneration || catalogItems[index].InstanceId != next.InstanceId ||
                     catalogItems[index].PackageContentDigest != next.PackageContentDigest || catalogItems[index].Icon != next.Icon ||
+                    !(catalogItems[index].DockPanels ?? Array.Empty<WidgetDockPanel>()).SequenceEqual(next.DockPanels ?? Array.Empty<WidgetDockPanel>()) ||
+                    !catalogItems[index].AvailableTrayActions.SequenceEqual(next.AvailableTrayActions) ||
                     catalogItems[index].PackageIcon != next.PackageIcon || !catalogItems[index].IconAssets.SequenceEqual(next.IconAssets)) catalogItems[index] = next;
             }
         }
@@ -309,8 +312,20 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
     {
         if (reordering) { FinishTrayReorder(); return; }
         if (args.ClickedItem is not BridgeWidgetDescriptor descriptor) return;
+#if ENABLE_WIDGET_VALIDATION
+        LastDockClick = $"tile={descriptor.Id} pressed={pressedTile} active={activeWidget} interactive={interactive} switching={switching} dragging={draggingTile} transient={surface?.HasTransientControl} back={surface?.CaptureControllerGuide().Any(h => h.Button == WidgetRail.WidgetProtocol.ControllerButton.B)}";
+#endif
         if (pressedTile == descriptor.Id && dismissedGroupTile == descriptor.Id) return;
-        if (!TryOpenFolder(descriptor)) await SelectAsync(descriptor.Id);
+        if (TryOpenFolder(descriptor)) return;
+        // The mouse press can move focus from the widget to the rail before
+        // ItemClick. Use the committed selection, not its keyboard focus state.
+        if (pressedTile == descriptor.Id && descriptor.Id == activeWidget && descriptor.Id == requestedWidget &&
+            visible && foreground && !retired && !switching && !draggingTile &&
+            !HostChoiceActive && trayMenu == null && !RadialOpen && !IntroductionRunning && !IsMediaFullscreen &&
+            surface is { HasTransientControl: false } current &&
+            !current.CaptureControllerGuide().Any(h => h.Button == WidgetRail.WidgetProtocol.ControllerButton.B) &&
+            ReturnToDesktop?.Invoke() == true) return;
+        await SelectAsync(descriptor.Id);
     }
 
     private WidgetLifecycleState DesiredLifecycle => activeWidget is { } id ? LifecycleFor(id) : WidgetLifecycleState.Background;
@@ -328,6 +343,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
     private void Changed(object? sender, WidgetPresentationChangedEventArgs args) => DispatcherQueue.TryEnqueue(() =>
     {
         if (BridgeDisconnected) return;
+        ApplyDesktopPanel(args.State);
         ApplyPinnedState(args.State); ApplyState(args.State); ObserveWidgetStatusState(args.State); ObserveRememberedAvailability(args.State);
     });
 
@@ -526,12 +542,21 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
     private void TraceTaskActivation(WidgetPresentationHostEffect effect, string message) =>
         WindowActivationDiagnostic?.Invoke($"Task activation widget={effect.Authority.WidgetId} targetHwnd={effect.WindowTarget?.Handle} targetPid={effect.WindowTarget?.ProcessId} initiated={effect.InitiatedAtMilliseconds} visibleSince={visibleSince} {message}");
 
-    internal void SetVisible(bool value, bool retainExitPresentation = false)
+    internal void SetVisible(bool value, bool retainExitPresentation = false, string? desktopWidget = null, bool customizeDesktop = false)
     {
         if (!value) { dockReveal = null; StopDockMotion(); gameDraft?.Hide(); }
         if (retired || visible == value) return;
+        StopDesktopReveal();
+        if (value) PrepareDesktopSurface(desktopWidget);
         // An entrance can reverse the exit before the HWND is physically hidden.
         if (value) DismissRadialWhileHidden();
+        if (value && desktopWidget != null && Tray.SelectedItem is BridgeWidgetDescriptor previousSlot &&
+            previousSlot != RailRepresentative(desktopWidget))
+        {
+            Tray.SelectedItem = null;
+            foreach (var tile in statusTiles)
+                if (tile.Descriptor == previousSlot) tile.ResetDesktopSelectionPaint();
+        }
         retainingExitPresentation = !value && retainExitPresentation;
         if (!value) foreach (var tile in statusTiles) tile.SuspendCover();
         ProductionRoot.IsHitTestVisible = value;
@@ -559,14 +584,17 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         // input until SelectAsync publishes current authority again.
         if (value && surface is { } retained)
         {
+            bool restore = desktopWidget == null || desktopWidget == activeWidget;
             retained.Opacity = 1;
-            retained.Visibility = Visibility.Visible;
-            if (interactive) retained.RestoreRetainedFocusPresentation();
+            retained.Visibility = restore ? Visibility.Visible : Visibility.Collapsed;
+            if (restore && interactive) retained.RestoreRetainedFocusPresentation();
         }
         if (value)
         {
-            ResumeUtilityPanel();
+            if (desktopWidget != null) CloseUtilityPanel(cancelSwitch: false);
+            else ResumeUtilityPanel();
             EnsureStarted();
+            if (desktopWidget != null) deferredStartupWidget = null;
             if (deferredStartupWidget is { } initial)
             {
                 deferredStartupWidget = null;
@@ -601,7 +629,10 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         if (value) visibleSince = Environment.TickCount64;
         QueueWidgetStatusRefresh();
         UpdateDiagnostics();
-        _ = ReconcileLifecycleAsync(restore: value);
+        // A desktop click already chose its target. Reopening the old widget
+        // first would start a second worker and flash its previous presentation.
+        if (value && desktopWidget != null) _ = OpenFromDesktopAsync(desktopWidget, customizeDesktop);
+        else _ = ReconcileLifecycleAsync(restore: value);
     }
 
     internal void CompleteExitPresentation()
@@ -822,6 +853,12 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                     await MappingRetryRequested();
                     if (ReferenceEquals(owner, requestOwner) && !retired)
                         await requestOwner.Session.SendActionAsync(request.Displayed, request.Action, lifetime.Token);
+                }
+                else if (request.Action.ActionId == WidgetRail.WidgetPresentationSession.WidgetPresentationSession.DesktopDockAction)
+                {
+                    requestOwner.Session.ValidateKeyboardShortcutCommand(request.Displayed, request.Action);
+                    await using var pages = new HostPreferencePages();
+                    await EditDesktopDockAsync(pages);
                 }
                 else if (request.Action.ActionId == WidgetRail.WidgetPresentationSession.WidgetPresentationSession.DockPreferencesAction)
                 {
@@ -1060,6 +1097,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         PrepareNativeShutdown();
         localInstallCancellation?.Cancel();
         webAppEditor?.Close();
+        StopDesktopReveal();
         openingIndicator?.Dispose();
         introductionCard?.Dispose();
         await introductionWrite;

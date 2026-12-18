@@ -42,6 +42,8 @@ internal sealed record ConfiguredWidget
     [JsonIgnore]
     public IReadOnlyList<WidgetNotificationCategory> NotificationCategories { get; init; } = [];
     [JsonIgnore]
+    public IReadOnlyList<WidgetDockPanel>? DockPanels { get; init; }
+    [JsonIgnore]
     public IReadOnlyList<TrayActionDefinition> TrayActions { get; init; } = [];
     /// <summary>Set only after sealed bundled admission; never accepted from JSON.</summary>
     [JsonIgnore]
@@ -132,6 +134,7 @@ internal sealed record ConfiguredWidget
         IsStopped = IsStopped,
         CanStop = CanStop,
         NotificationCategories = NotificationCategories,
+        DockPanels = DockPanels,
         TrayActions = TrayActions.Count > 0 ? TrayActions : null,
         CanManage = Id != "settings" && (PackageRoot is not null || UserWebApp is not null),
         IsUserWebApp = UserWebApp is not null,
@@ -552,7 +555,7 @@ public sealed class BridgeCatalog
                 continue;
             }
             // The host reserves this route for its mapping commands. A Catalogue
-            // install keeps its unsigned identity, sandbox and launch lease.
+            // install keeps its verified identity, sandbox and launch lease.
             // Only the exact content tree pinned by this host gets the route.
             var mapper = manifest.Id == "widgetrail.firstparty.controller-mapper";
             if (manifest.Id == "controller-mapper" || mapper &&
@@ -614,8 +617,7 @@ public sealed class BridgeCatalog
                     PackageId = manifest.Id,
                     PublisherId = manifest.Publisher,
                     Name = manifest.Name,
-                    InstanceId = InstalledWidgetInstanceIdentity.Derive(
-                        manifest.Id, manifest.Version),
+                    InstanceId = InstalledWidgetAuthority.InstanceId(widget.ActiveVersion),
                     WorkerExecutable = workerHost,
                     WorkerArguments = [],
                     StyleFile = styleFile,
@@ -643,8 +645,7 @@ public sealed class BridgeCatalog
                 MatchesControllerMapperRelease = mapper,
                 PublisherId = authorityPublisherId,
                 Name = manifest.Name,
-                InstanceId = InstalledWidgetInstanceIdentity.Derive(
-                    manifest.Id, manifest.Version),
+                InstanceId = InstalledWidgetAuthority.InstanceId(widget.ActiveVersion),
                 Icon = manifest.Presentation.Icon,
                 PackageIcon = packageIcon,
                 PinningSupported = manifest.PinningSupported,
@@ -664,6 +665,7 @@ public sealed class BridgeCatalog
                 Intents = manifest.Intents,
                 NotificationCategories = manifest.NotificationCategories,
                 TrayActions = manifest.TrayActions,
+                DockPanels = manifest.Presentation.DockPanels,
                 RequiresAppContainer = executionTrust == WidgetExecutionTrust.Sandboxed,
                 ExecutionTrust = executionTrust,
                 IsolationKey = executionTrust == WidgetExecutionTrust.Sandboxed
@@ -755,10 +757,14 @@ public sealed class BridgeCatalog
             .. (source.Intents is null ? Array.Empty<string>() : new[] { JsonSerializer.Serialize(source.Intents) }),
             JsonSerializer.Serialize(source.NotificationCategories),
             JsonSerializer.Serialize(source.TrayActions),
+            .. (source.DockPanels is null ? Array.Empty<string>() : new[] { JsonSerializer.Serialize(source.DockPanels) }),
             source.ExecutionTrust.ToString(),
             source.RequiresAppContainer ? "appcontainer-required" : "job-only",
             source.IsolationKey ?? string.Empty,
             source.AuthorityGeneration ?? string.Empty,
+            // Signed owner and instance IDs survive an update. An executable
+            // generation must still change if the same version is reissued.
+            .. (source.ContentLeaseFactory == null ? Array.Empty<string>() : new[] { source.PackageContentDigest }),
             source.ContentLeaseFactory is null
                 ? "broad-read-authority"
                 : "verified-content-lease-v1",
@@ -952,6 +958,7 @@ public sealed class BridgeCatalog
             Intents = manifest.Intents,
             NotificationCategories = manifest.NotificationCategories,
             TrayActions = manifest.TrayActions,
+            DockPanels = manifest.Presentation.DockPanels,
             DeclaredPackageIconAssetIds = manifest.IconAssets.Keys.ToHashSet(StringComparer.Ordinal),
             PackageIconAdmissionFailure = metadata.Unavailable.Values.FirstOrDefault(),
         };
@@ -1101,6 +1108,7 @@ public sealed class BridgeCatalog
             Intents = manifest.Intents,
             NotificationCategories = manifest.NotificationCategories,
             TrayActions = manifest.TrayActions,
+            DockPanels = manifest.Presentation.DockPanels,
             ExecutionTrust = executionTrust,
             RequiresAppContainer = sandboxed,
             IsolationKey = sandboxed ? BundledIsolationKey(manifest.Publisher, manifest.Id) : null,

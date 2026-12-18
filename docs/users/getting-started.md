@@ -35,11 +35,12 @@ setup again. See [Troubleshooting](troubleshooting.md) for more help.
 
 ## Open the overlay
 
-Press **View + Menu** together. Press the same shortcut again to hide it.
-You can choose **Guide** instead in **Settings → Controllers → Controller shortcut**;
-both the Xbox Guide button and PlayStation PS button are supported. For keyboard
-opening, configure **Settings → Controllers → Overlay keyboard shortcut**. It is
-off by default; choose a key combination or keep F1, enable it, then Save.
+Press **Shift + F1** to open or hide WidgetRail on a new profile. You can
+change or disable it in **Settings → Controllers → Overlay keyboard shortcut**.
+Updates keep your existing shortcut, including an earlier choice to leave it off.
+
+On a controller, press **View + Menu** together. You can also choose **Guide**
+in **Settings → Controllers → Controller shortcut** to use Xbox Guide or PlayStation PS.
 
 You can also click the WidgetRail icon in the Windows notification area to open
 the overlay. Right-click it for **Open WidgetRail**, **Restart**, **Restart

@@ -15,6 +15,52 @@ namespace WidgetRail.OverlayFrontend.WinUI.Validation;
 
 internal sealed partial class WidgetStylesValidationPage
 {
+    private async Task VerifyInlineCarouselLayoutAsync()
+    {
+        var stage = new MediaGalleryCarousel(_ => { }, _ => null, () => true) { Width = 800, Height = 180 };
+        var pair = new[] { Shot("one"), Shot("two") };
+        var three = new[] { pair[0], pair[1], Shot("three") };
+        host.Children.Insert(0, stage);
+        try
+        {
+            await Wait(() => stage.ActualWidth > 0 && stage.ActualHeight > 0);
+            Select(pair, 0);
+            var next = Find<Button>("MediaPlayer.Carousel.Next", stage)!;
+            var previous = Find<Button>("MediaPlayer.Carousel.Previous", stage)!;
+            var left = X(stage.Center);
+            var right = X(next);
+            Check(left > 0 && Math.Abs(left + right + stage.Center.ActualWidth - stage.ActualWidth) <= 1 &&
+                next.Content is Image { Stretch: Stretch.Uniform }, "Two fitting screenshots are centered and uncropped");
+            Select(pair, 1, animate: true);
+            await Task.Delay(220);
+            Check(Math.Abs(X(previous) - left) <= 1 && Math.Abs(X(stage.Center) - right) <= 1,
+                "Selecting the second screenshot preserves both positions");
+            Select(pair, 0);
+            Check(Math.Abs(X(stage.Center) - left) <= 1 && Math.Abs(X(next) - right) <= 1,
+                "Returning to the first screenshot preserves both positions");
+            stage.Width = 500;
+            await Wait(() => Math.Abs(stage.ActualWidth - 500) <= 1);
+            Select(pair, 0);
+            Check(Math.Abs(X(stage.Center)) <= 1, "A clipped pair starts at the left edge");
+            Select(pair, 1);
+            Check(Math.Abs(X(stage.Center) + stage.Center.ActualWidth - stage.ActualWidth) <= 1,
+                "A clipped pair ends at the right edge");
+            Select(three, 1);
+            Check(Math.Abs(2 * X(stage.Center) + stage.Center.ActualWidth - stage.ActualWidth) <= 1 &&
+                previous.Visibility == Visibility.Visible && next.Visibility == Visibility.Visible,
+                "Interior gallery items remain centered with both neighbors");
+        }
+        finally { stage.Clear(); host.Children.Remove(stage); }
+
+        static MediaPlayerGalleryItem Shot(string id) => new(id, id, MediaPlayerSource.PublicImage("https://example.org/" + id + ".png"));
+        double X(FrameworkElement cell) => cell.TransformToVisual(stage).TransformPoint(new()).X;
+        void Select(MediaPlayerGalleryItem[] items, int index, bool animate = false)
+        {
+            stage.Update(items, index, enabled: true, interactive: true, inline: false, animate: animate);
+            stage.UpdateLayout();
+        }
+    }
+
     private async Task GalleryPreviewAsync(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -38,6 +84,7 @@ internal sealed partial class WidgetStylesValidationPage
         };
         try
         {
+            await VerifyInlineCarouselLayoutAsync();
             var media=UI.MediaGallery(new[]{Item('a'),Item('b')},"gallery.media").Classes("gallery-media");
             var content=UI.Grid("gallery.stage",(GridTrackDefinition[])[GridTrack.Star()],(GridTrackDefinition[])[GridTrack.Star()],media.InGrid()).Classes("gallery-stage");
             var preview=UI.FocusPresentationSurface(UI.Button("Message with two images","open","gallery.source").PresentOnFocus(content),

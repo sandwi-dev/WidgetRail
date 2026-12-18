@@ -109,22 +109,27 @@ internal static class Program
             foreach (var warning in trustedCatalog.Warnings)
                 Console.Error.WriteLine($"Widget catalog warning: {warning}");
             mediaDiagnostics.RecordBridgeSessionStarted(Environment.ProcessId);
+            var appearanceStarted = Stopwatch.GetTimestamp();
             await using var appearance = new PlatformAppearanceService(
                 settingsPaths,
                 new ThemeManager(settingsStore, new ThemeCatalog(settingsPaths)));
             await appearance.StartAsync(shutdown.Token).ConfigureAwait(false);
+            mediaDiagnostics.RecordBridgeStartupPhase("appearance-ready",
+                (long)Stopwatch.GetElapsedTime(appearanceStarted).TotalMilliseconds);
+            var backendStarted = Stopwatch.GetTimestamp();
             await using var communityBackend = new WindowsCommunityPlatformBackend(
                 Path.Combine(settingsPaths.RootDirectory, "widget-state"));
             var applicationBackend = new WidgetRail.WindowsAppLibraryProvider.WindowsAppLibraryProvider(installedCatalogRoot);
             var captureLibrary = new CaptureLibraryStore(Path.Combine(settingsPaths.RootDirectory, "capture-library-v2"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "WidgetRail", "Captures"),
-                WindowsCaptureImageCodec.CreateContextAsync, WindowsCaptureImageCodec.CreateThumbnailAsync, WindowsCaptureImageCodec.InspectAsync, WindowsFileOperations.RecycleAsync);
-            captureLibrary.LinkedOriginalRecycler=WindowsFileOperations.RecycleLinkedAsync;
-            await captureLibrary.RecoverPendingEditsAsync(shutdown.Token).ConfigureAwait(false);
+                WindowsCaptureImageCodec.CreateContextAsync, WindowsCaptureImageCodec.CreateThumbnailAsync, WindowsCaptureImageCodec.InspectAsync, WindowsFileOperations.RecycleAsync)
+            {
+                LinkedOriginalRecycler = WindowsFileOperations.RecycleLinkedAsync,
+                StartupPhase = mediaDiagnostics.RecordBridgeStartupPhase
+            };
             CaptureEditPreviewFiles.CleanupExpired();
             CaptureLibraryEditRequests.Configure(WindowsCaptureEditCodec.EncodeAsync,
                 WindowsCaptureEditCodec.ValidateSourceAsync, CaptureEditPreviewFiles.CreateAsync);
-            captureLibrary.StartSources();
             WidgetBridgeServer? replayAuthority = null;
             var replaySettings = CaptureReplayPreferencesAdapter.Read((await settingsStore.LoadAsync(shutdown.Token).ConfigureAwait(false)).ReplayCapture);
             var replay = new CaptureReplayService(captureLibrary, replaySettings,
@@ -150,6 +155,10 @@ internal static class Program
                     Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Performance", "PerformanceCollector.exe")),
                     new WidgetRail.PerformanceTelemetry.FpsDiagnosticLog(Path.Combine(settingsPaths.RootDirectory, "diagnostics", "fps-collector.log")).Write),
                 captureLibrary: captureLibrary) { CaptureReplay = replay };
+            mediaDiagnostics.RecordBridgeStartupPhase("platform-backends-ready",
+                (long)Stopwatch.GetElapsedTime(backendStarted).TotalMilliseconds);
+            var serverStarted = Stopwatch.GetTimestamp();
+            captureLibrary.StartSources();
             await using var server = new WidgetBridgeServer(
                 pipeName, catalog, maximumBytes, appearance, consentStore, platformBackend,
                 catalogMonitor, residencyBudget,
@@ -158,9 +167,11 @@ internal static class Program
                 mediaDiagnostics.RecordRequestFailure,
                 Path.Combine(settingsPaths.RootDirectory, "worker-diagnostics"), settingsStore);
             replayAuthority = server;
-            mediaDiagnostics.RecordBridgeStartupPhase("control-plane-created");
+            mediaDiagnostics.RecordBridgeStartupPhase("control-plane-created",
+                (long)Stopwatch.GetElapsedTime(serverStarted).TotalMilliseconds);
             catalogMonitor.Start();
-            mediaDiagnostics.RecordBridgeStartupPhase("installed-catalog-pending");
+            mediaDiagnostics.RecordBridgeStartupPhase("installed-catalog-pending",
+                (long)Stopwatch.GetElapsedTime(trustedCatalogStarted).TotalMilliseconds);
             try
             {
                 await server.RunAsync(TimeSpan.FromMilliseconds(acceptTimeout), shutdown.Token)
@@ -257,7 +268,7 @@ internal static class Program
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsRoot);
         return OptionalValue(args, "--installed-catalog-root") is { } requestedCatalog
             ? Path.GetFullPath(requestedCatalog)
-            : Path.Combine(Path.GetFullPath(settingsRoot), "widgets");
+            : Path.Combine(Path.GetFullPath(settingsRoot), global::WidgetRail.WidgetProtocol.WidgetPackagePolicy.CatalogFolder);
     }
 
     internal static WorkerResidencyBudgetOptions ResolveWorkerResidencyBudget(string[] args)

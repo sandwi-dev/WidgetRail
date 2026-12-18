@@ -129,6 +129,7 @@ internal sealed partial class BridgeWidgetMarketplace : IAsyncDisposable
             {
                 if (_snapshot.Operation is not { State: "review" } review || review.Id != command.OperationId ||
                     _pending is not { } pending || pending.Review.Token != command.ReviewToken || !pending.Review.Compatible ||
+                    pending.Review.PublisherKeyToApprove != command.ApprovedPublisherKey ||
                     pending.Review.FullTrust && !command.ApproveFullTrust)
                     throw new PlatformDiagnosticsException("marketplace_review_required");
                 _pending = null;
@@ -354,6 +355,10 @@ internal sealed partial class BridgeWidgetMarketplace : IAsyncDisposable
             if (inspection.Id != definition.Id || inspection.Manifest.Publisher != definition.Publisher || inspection.Version != asset.Version)
                 throw new WidgetPackageException("marketplace_identity_changed", "The package does not match its catalogue listing.");
             var installed = (await _catalog.DiscoverAsync(job.Cancellation.Token).ConfigureAwait(false)).Widgets.SingleOrDefault(w => w.Id == definition.Id);
+            WidgetRail.WidgetCatalog.WidgetCatalog.CheckReviewedSigner(installed?.ActiveVersion, inspection);
+            var needsKey = await _catalog.NeedsSignerApprovalAsync(inspection, job.Cancellation.Token).ConfigureAwait(false);
+            if (needsKey && installed != null)
+                throw new WidgetPackageException("marketplace_review_changed", "The installed publisher changed.");
             var compatibility = WidgetHostCompatibility.Evaluate(inspection.Manifest);
             var required = inspection.Manifest.Permissions.ToArray();
             var optional = inspection.Manifest.OptionalPermissions.ToArray();
@@ -365,13 +370,18 @@ internal sealed partial class BridgeWidgetMarketplace : IAsyncDisposable
             { compatible = false; explanation = "The installed widget has a different publisher or execution model. Manage it in Widgets first."; }
             if (installed is not null && (inspection.Version <= installed.ActiveVersion.Version))
             { compatible = false; explanation = "This version is already selected, or the selected version is newer."; }
+            if (compatible && WidgetRail.WidgetCatalog.WidgetCatalog.SigningChangeNotice(installed?.ActiveVersion, inspection) is { } notice)
+                explanation = notice;
             var previous = installed?.ActiveVersion.Manifest;
             var known = (previous?.Permissions ?? []).Concat(previous?.OptionalPermissions ?? []).ToHashSet(StringComparer.Ordinal);
             var review = new MarketplaceReview(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), definition.Id, definition.Name,
                 inspection.Version.ToString(), installed?.ActiveVersion.Version.ToString(),
                 WidgetManifestTrust.Resolve(inspection.Manifest) == WidgetExecutionTrust.FullTrustCurrentUser,
                 compatible, explanation, required, optional, required.Concat(optional).Where(p => !known.Contains(p)).ToArray(),
-                Convert.ToHexString(downloaded.Sha256));
+                Convert.ToHexString(downloaded.Sha256))
+            {
+                PublisherKeyToApprove = needsKey ? inspection.SignerFingerprint : null,
+            };
             job.Cancellation.Token.ThrowIfCancellationRequested();
             var pending = new PendingPackage(definition, downloaded, review, source, installed?.ActiveVersion.ContentDigest, _clock.GetUtcNow().AddMinutes(10));
             downloaded = null;
@@ -383,8 +393,11 @@ internal sealed partial class BridgeWidgetMarketplace : IAsyncDisposable
     private async Task<string> InstallPackageAsync(OwnedJob job, PendingPackage package)
     {
         var approval = package.Review.FullTrust ? WidgetPackageTrustApproval.FullTrustCurrentUser : WidgetPackageTrustApproval.None;
-        async Task AdmitReviewedBaseline(WidgetPackageInspection _, CancellationToken token)
+        async Task AdmitReviewedBaseline(WidgetPackageInspection incoming, CancellationToken token)
         {
+            if (incoming.Id != package.Review.PackageId || incoming.Version.ToString() != package.Review.Version ||
+                incoming.Manifest.Publisher != package.Definition.Publisher)
+                throw new WidgetPackageException("marketplace_review_changed", "The reviewed package changed.");
             // Invoked under the catalog mutation lock. Permission deltas and
             // version review cannot be reused after another actor changes the
             // selected installation, even if the incoming version is newer.
@@ -401,7 +414,10 @@ internal sealed partial class BridgeWidgetMarketplace : IAsyncDisposable
             installed = await _catalog.UpdateFromFileAsync(package.Download.PackageStream, idHash, approval,
                 AdmitReviewedBaseline, job.Cancellation.Token, settings.PrepareAsync, settings.CompleteAsync).ConfigureAwait(false);
         }
-        else installed = await _catalog.InstallReviewedAsync(package.Download.PackageStream, AdmitReviewedBaseline, job.Cancellation.Token, approval).ConfigureAwait(false);
+        // Only the exact fingerprint retained with this review can enroll a key.
+        // InstallReviewedAsync rechecks the verified signature and pin under the catalogue lock.
+        else installed = await _catalog.InstallReviewedAsync(package.Download.PackageStream, AdmitReviewedBaseline,
+            job.Cancellation.Token, approval, package.Review.PublisherKeyToApprove).ConfigureAwait(false);
         lock (_gate) _snapshot = _snapshot with { Revision = _snapshot.Revision + 1,
             Items = _snapshot.Items.Select(item => item.Id == installed.Id
                 ? item with { InstalledVersion = installed.Version.ToString() } : item).ToArray() };
@@ -458,11 +474,21 @@ internal sealed partial class BridgeWidgetMarketplace : IAsyncDisposable
         DistributionOperationException e when e.Message.Contains("download limit", StringComparison.Ordinal) => "This package exceeds the catalogue download limit. Obtain a smaller compatible package from its author.",
         DistributionUsageException => "This release has no usable checksum or package source. It cannot be installed from the catalogue.",
         DistributionOperationException => "The download or release check failed. Check your connection and try again.",
+        WidgetPackageException { Code: "permission_store_full" } => "The permission store is full. The previous version remains selected. Review widget permissions in Settings.",
         WidgetPackageException { Code: "update_selection_failed" } => "The new version was saved, but could not be selected. The previous version remains selected. Check storage access, then retry the update.",
         WidgetPackageException { Code: "install_activation_failed" } => "The widget was saved, but could not be enabled. Open Widgets in Settings to finish installation.",
         WidgetPackageException { Code: "package_incompatible" } => "This widget is not compatible with this WidgetRail version.",
         WidgetPackageException { Code: "retained_version_mismatch" } => "The saved version differs from the reviewed update. Its files were not changed.",
         WidgetPackageException { Code: "update_not_newer" } => "The installed version changed. Refresh the catalogue and review again.",
+        WidgetPackageException { Code: "invalid_delegation" } => "The publisher authorization is invalid. Get a fresh package from the original publisher.",
+        WidgetPackageException { Code: "retired_signer" } => "This release key has been retired. Get the latest update from the original publisher.",
+        WidgetPackageException { Code: "signer_update_required" } => "Use Update from file on the installed widget to review the replacement key.",
+        WidgetPackageException { Code: "widget_signer_changed" } => "The update uses a different signing key. Keep the current version and contact the original publisher.",
+        WidgetPackageException { Code: "widget_owner_changed" } => "This unsigned installation cannot be upgraded to a signed widget in place.",
+        WidgetPackageException { Code: "unsigned_widget" } => "This version is unsigned. Check the original listing for a signed version.",
+        WidgetPackageException { Code: "widget_signer_approval_required" } => "Download the widget again and review its publisher key in Catalogue.",
+        WidgetPackageException { Code: "invalid_signature" } => "The signature is invalid. Download the package again from its original source.",
+        WidgetPackageException { Code: "official_signer_required" } => "A trusted WidgetRail release key is required. Check for a WidgetRail update.",
         WidgetPackageException { Code: "marketplace_review_changed" } => "The selected widget version changed after review. Refresh and download again to review its current permissions.",
         WidgetPackageException => "The package could not be installed or validated. Review its compatibility and your installed versions.",
         _ => "The operation could not complete. Check available disk space and try again.",

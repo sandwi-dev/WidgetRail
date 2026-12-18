@@ -54,7 +54,7 @@ internal sealed partial class OverlayShellPage
         bool Current() => !retired && visible && foreground && selectionVersion == selection && visibleSince == session &&
             !RadialOpen && !HostChoiceActive && !switching && !PinnedInputActive;
         if (!Current()) return;
-        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.Top };
+        var menu = new MenuFlyout { Placement = RailFlyoutPlacement };
         var rows = new List<Action>();
         foreach (var direction in Directions)
         {

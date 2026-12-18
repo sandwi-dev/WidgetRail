@@ -78,7 +78,8 @@ public sealed partial class StandaloneMusicWidget : Widget
                     lock (_gate)
                     {
                         _initialized = true; _status = "";
-                        if (!_service.State.Connected || !notificationSettings.SetupSeen) _panel = "setup";
+                        if (!notificationSettings.SetupSeen || (!_service.State.Connected && _service.State.Current is null))
+                            _panel = "setup";
                     }
                     LoadPage();
                 }

@@ -109,11 +109,10 @@ public sealed class WidgetPackageInstaller
                     "package_changed", "Package manifest changed between archive inspection and staging.");
 
             var stagedInspection = plan.Inspection with { Manifest = stagedManifest };
+            var contentDigest = InstalledPackageIntegrity.Seal(
+                _root, stage, _options, plan.Signature);
             if (prePublish is not null)
                 await prePublish(stagedInspection, cancellationToken);
-
-            var contentDigest = InstalledPackageIntegrity.Seal(
-                _root, stage, _options);
 
             var idParent = Path.Combine(_packagesRoot, stagedInspection.Id);
             Directory.CreateDirectory(idParent);
@@ -128,7 +127,8 @@ public sealed class WidgetPackageInstaller
             if (reuse)
             {
                 var existing = InstalledPackageIntegrity.Verify(_root, destination, _options, cancellationToken.ThrowIfCancellationRequested);
-                if (!string.Equals(existing.ContentDigest, contentDigest, StringComparison.Ordinal))
+                if (existing.Signing != stagedInspection.Signing ||
+                    !string.Equals(existing.ContentDigest, contentDigest, StringComparison.Ordinal))
                     throw new WidgetPackageException("retained_version_mismatch",
                         "The saved version differs from the reviewed update. Existing package files were not changed.");
             }
@@ -140,6 +140,7 @@ public sealed class WidgetPackageInstaller
                 stagedManifest,
                 contentDigest)
             {
+                Signing = stagedInspection.Signing,
                 VerifiedEntryCount = checked(stagedInspection.EntryCount + 1),
                 VerifiedTotalBytes = checked(stagedInspection.TotalUncompressedBytes + InstalledPackageIntegrity.MaximumMetadataBytes),
                 VerificationOptions = _options,
@@ -220,6 +221,18 @@ public sealed class WidgetPackageInstaller
             RegisterPath(path, isDirectory, knownPaths);
             entries.Add(new PlannedEntry(entry, path, isDirectory));
         }
+        byte[]? signature = null;
+        if (knownPaths.Remove(WidgetPackageSignature.EntryName, out var signaturePath))
+        {
+            if (signaturePath.IsDirectory || signaturePath.CanonicalPath != WidgetPackageSignature.EntryName)
+                throw new WidgetPackageException("reserved_path", "The signature path is reserved.");
+            var envelope = entries.Single(x => x.RelativePath == WidgetPackageSignature.EntryName);
+            if (envelope.Entry.Length != WidgetPackageSignature.EnvelopeSize)
+                throw new WidgetPackageException("invalid_signature", "Invalid widget signature length.");
+            signature = ReadEntryBounded(envelope.Entry, WidgetPackageSignature.EnvelopeSize, cancellationToken);
+            entries.Remove(envelope);
+            totalBytes -= envelope.Entry.Length;
+        }
         InstalledPackageLaunchLease.ValidateDirectoryBudget(
             entries.Where(entry => !entry.IsDirectory)
                 .Select(entry => entry.RelativePath));
@@ -281,9 +294,28 @@ public sealed class WidgetPackageInstaller
                 plannedIcon.Entry, ProtocolConstants.MaximumPackageIconBytes, cancellationToken));
         }
 
-        return new PackagePlan(
-            entries,
-            new WidgetPackageInspection(manifest.Id, version, manifest, entries.Count, totalBytes));
+        if ((signature != null) != (manifest.SignatureFormat != null))
+            throw new WidgetPackageException("invalid_signature", "The widget signature and manifest must be present together.");
+        var inspection = new WidgetPackageInspection(manifest.Id, version, manifest, entries.Count, totalBytes);
+        if (signature != null)
+        {
+            using var hash = InstalledPackageIntegrity.StartDigest();
+            var buffer = new byte[64 * 1024];
+            foreach (var file in entries.Where(x => !x.IsDirectory).OrderBy(x => x.RelativePath, StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                InstalledPackageIntegrity.AppendFileHeader(hash, file.RelativePath, file.Entry.Length);
+                using var stream = file.Entry.Open();
+                BoundedFileReader.AppendExact(hash, stream, file.Entry.Length, buffer,
+                    checkpoint: cancellationToken.ThrowIfCancellationRequested);
+            }
+            inspection = inspection with
+            {
+                Signing = SigningDelegation.Resolve(manifest, WidgetPackageSignature.Verify(signature,
+                    Convert.ToHexString(hash.GetHashAndReset()))),
+            };
+        }
+        return new PackagePlan(entries, inspection, signature);
     }
 
     private PackagePlan InspectArchiveSafe(ZipArchive archive, CancellationToken cancellationToken)
@@ -444,5 +476,5 @@ public sealed class WidgetPackageInstaller
 
     private sealed record PlannedPath(string CanonicalPath, bool IsDirectory, bool IsExplicit);
     private sealed record PlannedEntry(ZipArchiveEntry Entry, string RelativePath, bool IsDirectory);
-    private sealed record PackagePlan(IReadOnlyList<PlannedEntry> Entries, WidgetPackageInspection Inspection);
+    private sealed record PackagePlan(IReadOnlyList<PlannedEntry> Entries, WidgetPackageInspection Inspection, byte[]? Signature);
 }

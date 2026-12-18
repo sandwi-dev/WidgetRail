@@ -28,7 +28,8 @@ public sealed class WidgetActivityService
         lock (gate) return icon?.ImageNode()?.ArtworkHandle == handle ? artworkDeclaration : null;
     }
 
-    internal ValueTask<WidgetActivityReceipt> SetIconAsync(RailIcon? value, CancellationToken token)
+    internal ValueTask<WidgetActivityReceipt> SetIconAsync(RailIcon? value, CancellationToken token,
+        string? source = null, WidgetActivity? contribution = null)
     {
         token.ThrowIfCancellationRequested();
         byte[]? content = null;
@@ -47,11 +48,11 @@ public sealed class WidgetActivityService
             }
             var frozen = SnapshotJson.Deserialize(content).Root.DefaultFocusPresentation!;
             value = value.WideRoot == null ? value with { Root = frozen } :
-                value with { Root = frozen.Children[0], WideRoot = frozen.Children[1] };
+                value with { Root = frozen.Children[0], WideRoot = frozen.Children[1], TallRoot = value.TallRoot == null ? null : frozen.Children[2] };
         }
-        return ChangeAsync("rail", null, token, true, value, content);
+        return ChangeAsync(source ?? "rail", contribution, token, true, value, content);
     }
-    private bool pumping, legacyHost, compactOnly;
+    private bool pumping, legacyHost, compactOnly, noTall;
     private long nextSend;
     internal WidgetActivityService(IWidgetCapabilityClient client) => this.client = client;
     private readonly Dictionary<string, WidgetActivity> sources = new(StringComparer.Ordinal);
@@ -93,21 +94,28 @@ public sealed class WidgetActivityService
         var start = false;
         lock (gate)
         {
+            // Validate source capacity before committing either half. A rail-only
+            // change leaves all contributions (including a source named "rail") intact.
+            if (!publishIcon || value != null)
+            {
+                if (value is null || value == new WidgetActivity()) sources.Remove(source);
+                else
+                {
+                    if (!sources.ContainsKey(source) && sources.Count >= 16) throw new InvalidOperationException("A widget can report at most 16 activity sources.");
+                    sources[source] = value;
+                }
+            }
             if (publishIcon)
             {
-                if (icon?.ToolTip != nextIcon?.ToolTip || icon?.WideWidth != nextIcon?.WideWidth || icon?.AccessibleName != nextIcon?.AccessibleName || icon?.ProgressTimestamp != nextIcon?.ProgressTimestamp ||
+                if (icon?.TallArtworkBackground != nextIcon?.TallArtworkBackground ||
+                    icon?.ToolTip != nextIcon?.ToolTip || icon?.WideWidth != nextIcon?.WideWidth ||
+                    icon?.PreferredHeight != nextIcon?.PreferredHeight || icon?.MinimumHeight != nextIcon?.MinimumHeight || icon?.AccessibleName != nextIcon?.AccessibleName || icon?.ProgressTimestamp != nextIcon?.ProgressTimestamp ||
                     !content.AsSpan().SequenceEqual(iconContent))
                 {
                     if (icon?.ImageNode()?.ArtworkHandle != nextIcon?.ImageNode()?.ArtworkHandle)
                         artworkDeclaration = nextIcon?.ImageNode()?.ArtworkHandle is null ? null : new object();
                     (icon, iconContent) = (nextIcon, content);
                 }
-            }
-            else if (value is null || value == new WidgetActivity()) sources.Remove(source);
-            else
-            {
-                if (!sources.ContainsKey(source) && sources.Count >= 16) throw new InvalidOperationException("A widget can report at most 16 activity sources.");
-                sources[source] = value;
             }
             var activity = new WidgetActivity(sources.Values.Any(s => s.LocalAudio), sources.Values.Any(s => s.RemotePlayback), sources.Values.Any(s => s.Recording)) { Icon = icon };
             if (pending?.Value == activity) result = pending.Completion.Task;
@@ -157,14 +165,25 @@ public sealed class WidgetActivityService
                     // Compact-only hosts accept at most 96 UTF-16 units and no visual hint.
                     if (label.Length > 96) label = label[..(char.IsHighSurrogate(label[94]) ? 94 : 95)] + "…";
                     return current.Value with { Icon = report with
-                        { AccessibleName = label, WideRoot = null, WideWidth = 0, ToolTip = null } };
+                        { AccessibleName = label, TallRoot = null, TallArtworkBackground = false, MinimumHeight = 0, PreferredHeight = 0, WideRoot = null, WideWidth = 0, ToolTip = null } };
                 }
                 try
                 {
                     try
                     {
-                        receipt = await Report(legacyHost ? current.Value with { Icon = null } :
-                            compactOnly && current.Value.Icon != null ? Compact() : current.Value).ConfigureAwait(false);
+                        var payload = legacyHost ? current.Value with { Icon = null } :
+                            compactOnly && current.Value.Icon != null ? Compact() : current.Value;
+                        if (payload.Icon is { TallRoot: not null } card)
+                        {
+                            var fallback = payload with { Icon = card with { TallRoot = null, TallArtworkBackground = false, MinimumHeight = 0, PreferredHeight = 0 } };
+                            try { receipt = await Report(noTall ? fallback : payload).ConfigureAwait(false); }
+                            catch (WidgetCapabilityException ex) when (!noTall && ex.ErrorCode == "invalid_payload")
+                            {
+                                receipt = await Report(fallback).ConfigureAwait(false);
+                                noTall = receipt.Accepted;
+                            }
+                        }
+                        else receipt = await Report(payload).ConfigureAwait(false);
                     }
                     catch (WidgetCapabilityException ex) when (!legacyHost && !compactOnly &&
                         ex.ErrorCode == "invalid_payload" && current.Value.Icon?.WideRoot != null)

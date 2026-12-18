@@ -125,7 +125,7 @@ public sealed partial class WidgetPresentationSession
     private static void ValidatePinnedInputOrigin(WidgetPinnedProjection projection, ControllerInputEvent input)
     {
         if (input.Context != ControllerInputContext.PinnedSurface || input.PinnedLayoutId != projection.LayoutId ||
-            input.IsPinnedLayoutSelected is not null || input.PinnedSelectionId is not null || input.SnapshotSequence != projection.Frame.Authority.SnapshotSequence ||
+            input.IsDockPanel || input.IsPinnedLayoutSelected is not null || input.PinnedSelectionId is not null || input.SnapshotSequence != projection.Frame.Authority.SnapshotSequence ||
             input.ActiveInputScopeId != projection.Snapshot.ActiveInputScopeId || !Safe(input.FocusedElementId) ||
             !Enum.IsDefined(input.Button) || !Enum.IsDefined(input.Phase) || !Enum.IsDefined(input.Origin) ||
             input.RequestedValue is { } value && !double.IsFinite(value)) throw PinnedStale("The pinned controller origin is invalid.");

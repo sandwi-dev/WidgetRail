@@ -7,6 +7,12 @@ namespace WidgetRail.OverlayFrontend.WinUI.Browser;
 /// <summary>Maps logical widget/account identity to host-owned storage, never to an author-supplied path.</summary>
 internal static class BrowserProfileIdentity
 {
+    // The publisher comes from the verified bridge descriptor, never a web
+    // document. Keep signed cookies and history out of the old ID-only store.
+    internal static string Owner(string widgetId, string? publisher) =>
+        publisher?.StartsWith("signed.", StringComparison.Ordinal) == true
+            ? $"{publisher}:{widgetId}" : widgetId;
+
     internal static string Name(string widgetId, WebBrowserDocument document)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(widgetId);

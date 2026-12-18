@@ -292,9 +292,30 @@ static async Task RailPresentation()
     {
         await Until(() => fake.Reports.Any(a => a.Icon?.WideWidth == 152));
         var icon = fake.Reports.Last(a => a.Icon?.WideWidth == 152).Icon!;
+        if (Environment.GetEnvironmentVariable("WRAIL_PERFORMANCE_ICON_OUTPUT") is { Length: > 0 } path)
+        {
+            // Exercise real history collection and updates without reading the machine.
+            foreach (var load in new[] { 34, 29, 57, 69, 62, 44, 25, 39, 57, 54, 65, 80, 74, 52, 60, 68 })
+            {
+                var before = fake.Samples;
+                fake.Sample = fake.Sample with { GpuPercent = load, CpuPercent = 12 + (load * 7 % 29) };
+                await Until(() => fake.Samples > before);
+            }
+            await Until(() => fake.Reports.Last().Icon?.AccessibleName.Contains("GPU 68%") == true);
+            icon = fake.Reports.Last().Icon!;
+            WidgetRail.Tests.RendererFixtureExporter.Write(path, icon.ToSnapshot(),
+                WidgetRail.Tests.RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss"));
+        }
+        Check(icon.TallRoot?.Children.Count(n => n.Graph != null) == 2 && icon.PreferredHeight == 116, "Missing desktop history");
         Check(icon.IsValid() && icon.WideRoot?.Children.Count(n => n.Graph != null) == 2, "Missing history");
         Check(icon.WideRoot!.Children.Any(n => n.Text?.StartsWith("CPU ") == true), "CPU absent");
         Check(icon.WideRoot!.Children.Any(n => n.Text?.StartsWith("GPU ") == true), "GPU absent");
+        fake.Sample = fake.Sample with { GpuPercent = null, CpuPercent = 31 };
+        await Until(() => fake.Reports.Last().Icon is { AccessibleName: "CPU 31%", TallRoot.Children.Count: 2 });
+        fake.Sample = fake.Sample with { GpuPercent = 72, CpuPercent = null };
+        await Until(() => fake.Reports.Last().Icon is { AccessibleName: "GPU 72%", TallRoot.Children.Count: 2 });
+        fake.Sample = fake.Sample with { GpuPercent = null, CpuPercent = null };
+        await Until(() => fake.Reports.Last().Icon == null);
     }
     finally { await Hide(widget); }
     Check(fake.Reports.Last().Icon == null, "Hidden widget left a stale sample");

@@ -25,7 +25,8 @@ internal static class ControllerSettingsScenarios
             await widget.OnActionAsync(new("open.controllers", "test"));
             var before = (await store.LoadAsync()).Controllers;
             var snapshot = widget.Render().CreateSnapshot("settings", 1);
-            if (!JsonSerializer.Serialize(snapshot).Contains("controllers.keyboard-shortcut") || ViewSnapshotValidator.Validate(snapshot).Count != 0)
+            if (Descendants(snapshot.Root).Single(node => node.Id == "controllers.keyboard-shortcut").Text?.StartsWith("Shift + F1", StringComparison.Ordinal) != true ||
+                ViewSnapshotValidator.Validate(snapshot).Count != 0)
                 throw new Exception("Controllers must expose a valid host keyboard-editor action.");
             await widget.OnActionAsync(new("controllers.keyboard-shortcut.edit", "controllers.keyboard-shortcut"));
             var saved = (await new PlatformSettingsStore(new(root)).LoadAsync()).Controllers;

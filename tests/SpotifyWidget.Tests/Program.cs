@@ -6,8 +6,10 @@ using WidgetRail.WidgetStyling;
 using System.Security.Cryptography;
 using System.Text;
 
-if (args is ["--export-queue-layout", var queueDirectory])
+if (args is ["--export-queue-layout" or "--export-liked-layout", var queueDirectory])
 {
+    var liked = args[0] == "--export-liked-layout";
+    var collectionId = liked ? "spotify.liked.scroll" : "spotify.queue.scroll";
     Directory.CreateDirectory(queueDirectory);
     var provider = SpotifyHarness.Ready();
     provider.Queue = new(provider.Queue.CurrentlyPlaying, Enumerable.Range(0, 16).Select(index =>
@@ -19,16 +21,23 @@ if (args is ["--export-queue-layout", var queueDirectory])
     var widget = await StartAsync(provider);
     try
     {
-        await widget.OnActionAsync(new("spotify.nav.queue", "spotify.nav.queue"));
-        await WaitUntil(() => ContainsId(widget.RenderSnapshot("queue-layout", 1).Root, "spotify.queue.scroll"));
+        if (liked)
+        {
+            provider.LikedHandler = (offset, limit, _) => ValueTask.FromResult(new SpotifyPlaylistItemsPageSummary(
+                provider.Queue.Items.Select((song, i) => song with { Uri = "spotify:track:liked" + i }).ToArray(), offset, limit, 16));
+            await widget.OnActionAsync(new("spotify.liked.open", "spotify.liked.open"));
+        }
+        else await widget.OnActionAsync(new("spotify.nav.queue", "spotify.nav.queue"));
+        await WaitUntil(() => ContainsId(widget.RenderSnapshot("queue-layout", 1).Root, collectionId));
         using var indexed = WidgetTestHost.CreateIndexedCollectionHost(widget, "queue-layout");
-        using var lease = await indexed.AcquireAsync("spotify.queue.scroll", 0, 16);
+        if (liked) { await indexed.ContinueAsync(collectionId); indexed.PublishSnapshot(); }
+        using var lease = await indexed.AcquireAsync(collectionId, 0, 16);
         Assert.Equal(16, lease.Range.Items.Select(item => item.Key).Distinct().Count());
         Assert.True(lease.Range.Items.All(item => item.Root.IsSelected != true), "Spotify must not label an upcoming occurrence as playing");
         using var snapshot = System.Text.Json.JsonDocument.Parse(SnapshotJson.Serialize(indexed.CurrentSnapshot));
         await File.WriteAllTextAsync(Path.Combine(queueDirectory, "Spotify.queue.json"), System.Text.Json.JsonSerializer.Serialize(new
         {
-            snapshot = snapshot.RootElement, collectionId = "spotify.queue.scroll",
+            snapshot = snapshot.RootElement, collectionId,
             rows = lease.Range.Items, currentInRows = false, duplicateIndexes = new[] { 7, 12 },
         }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
         { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) } }));
@@ -39,14 +48,21 @@ if (args is ["--export-queue-layout", var queueDirectory])
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("Liked Songs loads lazily and handles playback, menu actions and Back", SpotifyDiscoveredTests.LikedSongs),
+    ("Liked Songs handles empty, retry and late results", SpotifyDiscoveredTests.LikedSongsRecovery),
+    ("Liked Songs rejects stale play requests and moved tracks", SpotifyDiscoveredTests.LikedSongsPlaybackChanges),
     ("Spotify music saved state batches deduplicates and fences account races", SpotifyMusicWorkflowTests.SavedState),
     ("Spotify music library UI coalesces writes and rejects old song actions", SpotifyMusicWorkflowTests.PlayerSavedState),
     ("Spotify music suggestions are local whole-entry and reject stale sources", SpotifyMusicWorkflowTests.Suggestions),
     ("Spotify music queue refresh preserves content and current track is separate", SpotifyMusicWorkflowTests.QueueRefresh),
+    ("Spotify Connect restores artwork and motion without a post-write read", SpotifyNotificationTests.BackgroundConnect),
     ("Spotify background local events publish without additional polling and retire safely", SpotifyNotificationTests.BackgroundPlayback),
     ("Spotify notifications deduplicate and activity distinguishes local and remote playback", SpotifyNotificationTests.Run),
     ("Discovered Spotify sources retain prefixes captured actions and route return", SpotifyDiscoveredTests.PrefixAndReturn),
     ("Discovered Spotify search preserves occurrence identity and rejects replacement", SpotifyDiscoveredTests.Search),
+    ("Search preserves the Spotify queue and skips a confirmed next track", SpotifyDiscoveredTests.SearchQueue),
+    ("Search protects unreadable and unsupported queues unless explicitly replaced", SpotifyDiscoveredTests.SearchQueueProtection),
+    ("Late Search queue reads cannot start playback after a device or query change", SpotifyDiscoveredTests.SearchQueueLate),
     ("Discovered Spotify detail refresh retains occurrence and header contracts", SpotifyDiscoveredTests.DetailRefreshAndOccurrences),
     ("Discovered Spotify retries sparse pages and respects metadata caps", SpotifyDiscoveredTests.RetrySparseAndCap),
     ("Discovered Spotify caches metadata and restores nested Setup item focus", SpotifyDiscoveredTests.DetailCacheAndSetupReturn),
@@ -77,6 +93,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Primary actions keep theme-safe fill and focus contrast", PrimaryActionContrast),
     ("Volume is available per device, coalesced and guarded against stale input", VolumeControls),
     ("Tray rejects concurrent duplicate toggles and a superseded account", TrayConcurrency),
+    ("Background tray keeps a revalidated toggle after pause and play", TrayToggleAfterAcknowledgement),
     ("Tray playback pins the account and device and rejects a changed device", TrayDevice),
     ("Unconfigured state provides safe exact setup guidance", UnconfiguredSetup),
     ("Setup is a nested B-dismissible input scope", NestedSetupBack),
@@ -100,7 +117,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Pinned Up Next preserves disabled rows and rejects retired projection targets", PinnedUpNextDisabledAndRetired),
     ("Typed pinned Up Next demand survives lifecycle and transport",
         TypedPinnedUpNextDemandSurvivesLifecycleAndTransport),
-    ("Typed pinned Up Next resumes demand after delayed startup", PinnedUpNextDelayedStartup),
+    ("Spotify pins require a loaded track and stay available while paused", PinnedUpNextDelayedStartup),
     ("Queue realizes deep bounded occurrences with native navigation authority", QueueTraversesContinuously),
     ("Duplicate queue occurrences keep unique exact actions", DuplicateQueueOccurrencesRouteExactly),
     ("Occurrence identity retention is bounded by the collection window", OccurrenceIdentityIsBounded),
@@ -309,6 +326,51 @@ static async Task VolumeControls()
     finally { await StopAsync(widget); }
 }
 
+static async Task TrayToggleAfterAcknowledgement()
+{
+    var harness = new SpotifyHarness { AccountPartition = Guid.NewGuid().ToString("N") };
+    var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(100));
+    void Observe(bool playing) => harness.Playback = harness.Playback with
+    {
+        DeviceId = "stereo", IsPlaying = playing,
+        DisallowedActions = harness.Playback.DisallowedActions with { Pausing = !playing, Resuming = playing }
+    };
+    Observe(true);
+    var widget = await StartAsync(harness, clock);
+    try
+    {
+        await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+        var calls = harness.PlaybackCalls;
+        long sequence = 0;
+        foreach (var playing in new[] { true, false, true })
+        {
+            // The dock binds each press to the newly published snapshot. The
+            // command response itself has no new restrictions or player state.
+            var frame = widget.RenderSnapshot("spotify.tray", ++sequence);
+            var toggle = frame.QuickActions.SingleOrDefault(a => a.TrayOffer?.Id == "play-pause");
+            Assert.True(toggle != null, $"Lost the dock toggle after {sequence - 1} writes");
+            Assert.True(frame.QuickActions.Any(a => a.TrayOffer?.Id == "previous") &&
+                frame.QuickActions.Any(a => a.TrayOffer?.Id == "next"), "Track controls disappeared");
+            Assert.True((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle!)).Handled,
+                "A deliberate press on the current device failed");
+            Assert.Equal(playing ? SpotifyPlaybackOperation.Pause : SpotifyPlaybackOperation.Play, harness.Commands.Last().Operation);
+            Assert.Equal(++calls, harness.PlaybackCalls);
+            Observe(!playing);
+            if (!playing) clock.Advance(TimeSpan.FromSeconds(30));
+        }
+
+        var latest = widget.RenderSnapshot("spotify.tray", ++sequence);
+        var action = latest.QuickActions.Single(a => a.TrayOffer?.Id == "play-pause");
+        harness.Playback = harness.Playback with { DisallowedActions = harness.Playback.DisallowedActions with { Resuming = true } };
+        Assert.True(!(await WidgetTestHost.InvokeTrayActionAsync(widget, latest, action)).Handled, "Ignored a real resume restriction");
+        Assert.Equal(3, harness.Commands.Count);
+        Assert.True(widget.RenderSnapshot("spotify.tray", ++sequence).QuickActions.All(a => a.TrayOffer?.Id != "play-pause"),
+            "A confirmed restriction must withdraw the toggle");
+    }
+    finally { await StopAsync(widget); }
+}
+
 static async Task TrayConcurrency()
 {
     var harness = new SpotifyHarness { AccountPartition = Guid.NewGuid().ToString("N") };
@@ -353,9 +415,12 @@ static async Task TrayDevice()
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
         var toggle = frame.QuickActions.Single(action => action.TrayOffer?.Id == "play-pause");
         harness.Playback = harness.Playback with { IsPlaying = !harness.Playback.IsPlaying };
+        var beforeToggle = harness.PlaybackCalls;
         var expected = harness.Playback.IsPlaying ? SpotifyPlaybackOperation.Pause : SpotifyPlaybackOperation.Play;
         Assert.True((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle)).Handled, "External playback change invalidated the toggle.");
         Assert.Equal(expected, harness.Commands.Single().Operation);
+        Assert.Equal(beforeToggle + 1, harness.PlaybackCalls);
+        Assert.Equal(expected == SpotifyPlaybackOperation.Play, widget.Playback!.IsPlaying);
         harness.Playback = harness.Playback with { DeviceId = "device-two" };
         Assert.True(!(await WidgetTestHost.InvokeTrayActionAsync(widget, frame, next)).Handled, "A changed Spotify device accepted a tray action.");
         Assert.Equal(1, harness.Commands.Count);
@@ -881,13 +946,16 @@ static async Task VerifyStartup(bool selectBeforeActivation)
     try
     {
         var host = WidgetTestHost.CreatePinnedLayoutHost(widget, "spotify.startup.pin");
-        Assert.True(await host.SelectAsync(SpotifyPresentation.UpNextPinnedLayoutId), "Startup selection was rejected.");
+        Assert.Equal(0, widget.Render().CreateSnapshot("spotify.startup.pin", 1).PinnedLayouts.Count);
         if (selectBeforeActivation)
             await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Visible);
         Assert.Equal(0, harness.QueueCalls);
-        playback.SetResult(harness.Playback);
+        playback.SetResult(harness.Playback with { IsPlaying = false });
         await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
-        await WaitUntil(() => harness.QueueCalls == 1, "The pin never loaded its queue after Spotify became ready.");
+        await host.ReplaceSnapshotAsync();
+        Assert.Equal(2, host.CurrentSnapshot.PinnedLayouts.Count);
+        Assert.True(await host.SelectAsync(SpotifyPresentation.UpNextPinnedLayoutId), "Paused track must support Up Next.");
+        await WaitUntil(() => harness.QueueCalls == 1, "The paused pin never loaded its queue.");
         await host.ReplaceSnapshotAsync();
         AssertPinnedUpNextReady(host.CurrentSnapshot);
     }
@@ -947,6 +1015,7 @@ static async Task TypedPinnedUpNextDemandSurvivesLifecycleAndTransport()
 static async Task PinnedUpNextFiniteActions()
 {
     var harness = SpotifyHarness.Ready();
+    harness.Playback = harness.Playback with { DeviceId = "desktop", VolumePercent = 42 };
     var repeated = harness.Queue.Items[0];
     harness.Queue = harness.Queue with { Items = [repeated, repeated, repeated with { Uri = "spotify:track:tail", Title = "Tail" }] };
     var widget = await StartAsync(harness);
@@ -954,21 +1023,32 @@ static async Task PinnedUpNextFiniteActions()
     {
         var host = WidgetTestHost.CreatePinnedLayoutHost(widget, "spotify.pinned.finite");
         Assert.True(await host.SelectAsync(SpotifyPresentation.UpNextPinnedLayoutId), "Up Next selection was rejected.");
-        await WaitUntil(() => PinnedQueueRows(widget.Render().CreateSnapshot("inspect", 1)).Length == 2);
+        await WaitUntil(() => PinnedQueueRows(widget.Render().CreateSnapshot("inspect", 1)).Length == 3);
         await host.ReplaceSnapshotAsync();
         var layout = host.CurrentSnapshot.PinnedLayouts.Single(value => value.Id == SpotifyPresentation.UpNextPinnedLayoutId);
         var rows = PinnedQueueRows(host.CurrentSnapshot);
         Assert.Equal(SpotifyPresentation.UpNextPinnedScope, layout.ActiveInputScopeId);
-        Assert.Equal(2, rows.Length);
-        Assert.Equal(2, rows.Select(row => row.Id).Distinct().Count());
-        Assert.Equal(2, rows.Select(row => row.FocusPersistenceId).Distinct().Count());
-        Assert.Equal(2, rows.Select(row => row.ActionId).Distinct().Count());
+        Assert.Equal(3, rows.Length);
+        Assert.Equal(3, rows.Select(row => row.Id).Distinct().Count());
+        Assert.Equal(3, rows.Select(row => row.FocusPersistenceId).Distinct().Count());
+        Assert.Equal(3, rows.Select(row => row.ActionId).Distinct().Count());
         Assert.True(PinnedNodes(layout.Root!).All(node => node.CollectionItemKey is null && node.CollectionAnchorKey is null && node.CollectionGeneration is null &&
             node.CollectionResetGeneration is null && node.VirtualCollectionWindow is null && node.CollectionLayout is null &&
             node.ScrollNearStartActionId is null && node.ScrollNearEndActionId is null && node.IndexedCollection is null), "Finite pinned rows must not carry lazy/cursor metadata.");
         Assert.Equal(ViewNodeKind.Scroll, Find(layout.Root!, "spotify.pinned-up-next.scroll").Kind);
         Assert.Equal(rows[1].Id, rows[0].Focus!.Down);
         Assert.Equal(rows[0].Id, rows[1].Focus!.Up);
+        Assert.Equal(rows[2].Id, rows[1].Focus!.Down);
+        Assert.Equal(rows[1].Id, rows[2].Focus!.Up);
+        foreach (var pin in host.CurrentSnapshot.PinnedLayouts)
+        {
+            var name = pin.Id == SpotifyPresentation.UpNextPinnedLayoutId ? "Spotify-UpNext-Pin" : "Spotify-Compact-Pin";
+            WidgetRail.Tests.RendererFixtureExporter.WriteCollectionFixture(name, host.CurrentSnapshot with
+            {
+                Root = pin.Root!, Surface = pin.Surface, ActiveInputScopeId = pin.ActiveInputScopeId!,
+                InitialFocusId = pin.InitialFocusId, QuickActions = [], PinnedLayouts = [], FocusGroupEntryRequest = null
+            });
+        }
         Assert.True(rows.All(row => row.Focus!.Left == layout.InitialFocusId), "Pinned rows must return to the player.");
         Assert.True(rows.All(row => PinnedNodes(row).Any(node => node.ArtworkHandle == repeated.ArtworkUrl || node.ImageSource == repeated.ArtworkUrl)),
             "Pinned row artwork reference changed while removing the cursor anchor.");
@@ -3007,6 +3087,17 @@ internal sealed class SpotifyHarness : ISpotifyApplicationService, ISpotifyLocal
         LocalTransportChanged?.Invoke(this, EventArgs.Empty);
     }
     public List<string> QueuedUris { get; } = [];
+    public List<(int Offset, int Limit, string? Account)> LikedRequests { get; } = [];
+    public Func<int, int, CancellationToken, ValueTask<SpotifyPlaylistItemsPageSummary>>? LikedHandler { get; set; }
+    public ValueTask<SpotifyPlaylistItemsPageSummary> GetLikedSongsAsync(int offset, int limit, string? expectedAccount,
+        CancellationToken token = default)
+    {
+        LikedRequests.Add((offset, limit, expectedAccount));
+        if (LikedHandler is not null) return LikedHandler(offset, limit, token);
+        var songs = Enumerable.Range(offset, Math.Min(75 - offset, limit)).Select(index =>
+            Queue.Items[0] with { Title = "Liked song " + index, Uri = "spotify:track:liked" + index }).ToArray();
+        return ValueTask.FromResult(new SpotifyPlaylistItemsPageSummary(songs, offset, limit, 75));
+    }
     public List<string[]> SavedReads { get; } = [];
     public List<(string Uri, bool Saved)> SavedWrites { get; } = [];
     public Func<IReadOnlyList<string>, CancellationToken, ValueTask<IReadOnlyList<bool>>>? SavedReadHandler { get; set; }

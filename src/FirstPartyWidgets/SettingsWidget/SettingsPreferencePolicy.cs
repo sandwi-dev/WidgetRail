@@ -32,6 +32,7 @@ internal enum SettingsPreferenceKind
     MotionChoice,
     ContrastChoice,
     PositionChoice,
+    RailPositionChoice,
 }
 
 internal readonly record struct SettingsPreferenceMutation(
@@ -46,7 +47,8 @@ internal readonly record struct SettingsPreferenceMutation(
     WidgetModalAnimation? ModalAnimation = null,
     MotionPreference? Motion = null,
     ContrastPreference? Contrast = null,
-    OverlayPosition? Position = null)
+    OverlayPosition? Position = null,
+    bool RailAtTop = false)
 {
     public bool IsScale => Kind is SettingsPreferenceKind.TextDecrease or SettingsPreferenceKind.TextIncrease
         or SettingsPreferenceKind.InterfaceDecrease or SettingsPreferenceKind.InterfaceIncrease;
@@ -193,6 +195,7 @@ internal readonly record struct SettingsPreferenceMutation(
         },
         SettingsPreferenceKind.MotionChoice when Motion is { } motion => appearance with { Motion = motion },
         SettingsPreferenceKind.ContrastChoice when Contrast is { } contrast => appearance with { Contrast = contrast },
+        SettingsPreferenceKind.RailPositionChoice => appearance with { RailAtTop = RailAtTop },
         SettingsPreferenceKind.PositionChoice when Position is { } position => appearance with { OverlayPosition = position },
         _ => appearance,
     };
@@ -231,6 +234,8 @@ internal static class SettingsPreferencePolicy
             "contrast.choose.system" => new(SettingsPreferenceKind.ContrastChoice, "Contrast preference saved", Contrast: ContrastPreference.System),
             "contrast.choose.standard" => new(SettingsPreferenceKind.ContrastChoice, "Contrast preference saved", Contrast: ContrastPreference.Standard),
             "contrast.choose.high" => new(SettingsPreferenceKind.ContrastChoice, "Contrast preference saved", Contrast: ContrastPreference.High),
+            "rail.position.bottom" => new(SettingsPreferenceKind.RailPositionChoice, "Rail position saved"),
+            "rail.position.top" => new(SettingsPreferenceKind.RailPositionChoice, "Rail position saved", RailAtTop: true),
             "position.choose.center" => new(SettingsPreferenceKind.PositionChoice, "Position saved", Position: OverlayPosition.Center),
             "position.choose.left" => new(SettingsPreferenceKind.PositionChoice, "Position saved", Position: OverlayPosition.BottomLeft),
             "position.choose.right" => new(SettingsPreferenceKind.PositionChoice, "Position saved", Position: OverlayPosition.BottomRight),

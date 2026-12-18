@@ -121,6 +121,8 @@ public sealed record AppearanceSettings
 
     /// <summary>Screen anchor for the widget and its guide and tray.</summary>
     public OverlayPosition OverlayPosition { get; init; } = OverlayPosition.Center;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RailAtTop { get; init; }
 
     /// <summary>Global host-owned override; Widget preserves each declaration.</summary>
     public WidgetSurfaceAppearanceOverride WidgetSurfaceAppearance { get; init; } =
@@ -256,6 +258,7 @@ public sealed record PlatformSettingsDocument
     {
         SchemaVersion = CurrentSchemaVersion,
         Appearance = AppearanceSettings.Default,
+        Controllers = new() { OverlayShortcut = OverlayShortcutSettings.Default },
     };
 }
 

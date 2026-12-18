@@ -101,9 +101,12 @@ internal sealed partial class WidgetTextEntryDialog
     {
         if (!state.Selectable || state.Items.Count == 0) RestoreKeyFromSuggestion();
         suggestionView = state;
-        suggestionStatus!.Text = wordCompletion ? "" : state.Loading ? "Searching…" : state.Unavailable ? "Suggestions unavailable" :
-            state.Queried && state.Items.Count == 0 ? "No matches" : "";
-        suggestionStatus.Visibility = state.Items.Count == 0 && suggestionStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Keep the current status through debounce. Clearing it between empty
+        // replies would collapse and reopen the row on every keystroke.
+        if (!state.Pending)
+            suggestionStatus!.Text = wordCompletion ? "" : state.Loading ? "Searching…" : state.Unavailable ? "Suggestions unavailable" :
+                state.Queried && state.Items.Count == 0 ? "No matches" : "";
+        suggestionStatus!.Visibility = state.Items.Count == 0 && suggestionStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         suggestionProgress!.IsActive = state.Loading || state.Stale;
         suggestionProgress.Visibility = suggestionProgress.IsActive ? Visibility.Visible : Visibility.Collapsed;
         for (var index = 0; index < suggestionButtons.Count; index++)

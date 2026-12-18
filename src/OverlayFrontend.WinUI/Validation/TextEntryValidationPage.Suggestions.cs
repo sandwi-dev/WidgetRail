@@ -82,7 +82,8 @@ internal sealed partial class TextEntryValidationPage
         Check(actions.Count == count + 1 && actions.Last().Action.CommittedText == "Fireball", "Done commits accepted suggestion once");
 
         await Open(); dialog = (WidgetTextEntryDialog)FindDialog("Widget.TextEntry.Dialog")!;
-        dialog.EnableSuggestions(node, (_, _) => Task.FromResult(TextSuggestionResult.Empty));
+        var delayedEmpty = new TaskCompletionSource<TextSuggestionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        dialog.EnableSuggestions(node, (query, _) => query.Text == "no matches" ? delayedEmpty.Task : Task.FromResult(TextSuggestionResult.Empty));
         ((TextBox)Editor()).Text = "no match";
         await Task.Delay(600);
         Check(((TextBlock)FindDialog("Widget.TextEntry.SuggestionStatus")!).Text == "No matches" && ((TextBox)Editor()).Text == "no match",
@@ -91,8 +92,23 @@ internal sealed partial class TextEntryValidationPage
         Check(emptyRows.RowDefinitions.Count == 1 && emptyRows.RowDefinitions[0].Height.IsAuto && emptyRows.ActualHeight < 40,
             "no-match status uses only its text height instead of reserved result rows");
         await CapturePopupAsync(dialog, "text-suggestions-no-matches");
+        var emptyStatus = (TextBlock)FindDialog("Widget.TextEntry.SuggestionStatus")!;
+        var emptyTop = dialog.SuggestionPositionForValidation.Top;
+        ((TextBox)Editor()).Text = "no matche";
+        await Task.Delay(80);
+        Check(emptyRows.Visibility == Visibility.Visible && !dialog.SuggestionsAnimatingForValidation,
+            "typing after no matches keeps the status row open during debounce");
+        ((TextBox)Editor()).Text = "no matches";
+        for (var i = 0; i < 100 && emptyStatus.Text != "Searching…"; i++) await Task.Delay(20);
+        Check(emptyStatus.Text == "Searching…" && !dialog.SuggestionsAnimatingForValidation,
+            "the next search uses the existing status row without animating");
+        delayedEmpty.SetResult(TextSuggestionResult.Empty);
+        for (var i = 0; i < 100 && emptyStatus.Text != "No matches"; i++) await Task.Delay(20);
+        Check(emptyStatus.Text == "No matches" && !dialog.SuggestionsAnimatingForValidation &&
+            Math.Abs(dialog.SuggestionPositionForValidation.Top - emptyTop) <= 1,
+            "consecutive empty results keep the keyboard stationary");
         await presenter.HandleControllerButtonAsync(ControllerButton.LeftStick);
-        Check(((TextBox)Editor()).Text == "no match" && !WidgetViewPresenter.CaptureKeyboardGuide(dialog).Any(h=>h.Button==ControllerButton.LeftStick),
+        Check(((TextBox)Editor()).Text == "no matches" && !WidgetViewPresenter.CaptureKeyboardGuide(dialog).Any(h=>h.Button==ControllerButton.LeftStick),
             "first-suggestion shortcut is absent and inert without results");
         await presenter.HandleControllerButtonAsync(ControllerButton.B); await Closed();
         Check(actions.Count == count + 1, "Cancel does not submit a search");

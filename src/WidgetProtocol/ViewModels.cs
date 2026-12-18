@@ -201,8 +201,18 @@ public sealed record WidgetSurfaceHints
 [JsonConverter(typeof(JsonStringEnumConverter<PinnedInteractionMode>))]
 public enum PinnedInteractionMode { Interactive, Passive }
 
+/// <summary>Dock bodies measure to content. Widths exclude host chrome and are logical pixels.
+/// Active indicates which body the worker actually rendered for this selection.</summary>
+public sealed record DockPresentation(double PreferredWidth, double MinimumWidth = 240, bool HideHeading = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Active { get; init; }
+}
+
 public sealed record PinnedPresentationLayout
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DockPresentation? Dock { get; init; }
     /// <summary>Passive layouts are display-only; host placement controls remain available.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public PinnedInteractionMode Interaction { get; init; }
@@ -276,6 +286,7 @@ public enum WidgetGlyph
     Close,
     ChevronLeft,
     ChevronRight,
+    Headphones,
 }
 
 /// <summary>Controls whether a declared package SVG keeps its authored colors or supplies a reusable alpha mask.</summary>
@@ -380,6 +391,9 @@ public sealed record WidgetQuickAction(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TrayActionOffer? TrayOffer { get; init; }
+    /// <summary>Confirmed toggle state of this dock action, independent of media playback.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DockSelected { get; init; }
     [JsonIgnore]
     public bool OnDashboard => TrayOffer?.TrayOnly != true;
 

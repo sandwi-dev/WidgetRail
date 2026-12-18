@@ -4,6 +4,7 @@ namespace WidgetRail.WidgetCatalog;
 
 public sealed record WidgetCatalogOptions
 {
+    internal string? ReleaseFingerprint { get; init; } = WidgetPackagePolicy.ReleaseFingerprint;
     public int MaximumArchiveEntries { get; init; } = 512;
     public long MaximumEntryBytes { get; init; } = WidgetPackageLimits.MaximumEntryBytes;
     public long MaximumTotalBytes { get; init; } = WidgetPackageLimits.MaximumExpandedBytes;
@@ -54,6 +55,10 @@ public sealed record InstalledWidgetVersion(
     WidgetManifest Manifest,
     string ContentDigest)
 {
+    internal SigningIdentity? Signing { get; init; }
+    public string? SignerFingerprint => Signing?.Root;
+    public string? ReleaseKeyFingerprint => Signing?.Leaf;
+    public int SigningGeneration => Signing?.Generation ?? 0;
     public bool RetentionCleanupPending { get; init; }
     internal IReadOnlyDictionary<string, string> VerifiedWrssDigests { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
@@ -79,7 +84,13 @@ public sealed record WidgetPackageInspection(
     Version Version,
     WidgetManifest Manifest,
     int EntryCount,
-    long TotalUncompressedBytes);
+    long TotalUncompressedBytes)
+{
+    internal SigningIdentity? Signing { get; init; }
+    public string? SignerFingerprint => Signing?.Root;
+    public string? ReleaseKeyFingerprint => Signing?.Leaf;
+    public int SigningGeneration => Signing?.Generation ?? 0;
+}
 
 /// <summary>
 /// An explicit caller decision for a package that runs as an ordinary

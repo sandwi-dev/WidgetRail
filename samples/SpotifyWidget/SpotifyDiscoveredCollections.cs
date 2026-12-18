@@ -59,6 +59,30 @@ internal static class SpotifyDiscoveredCollections
         OnAction = onAction,
     };
 
+    internal static WidgetDiscoveredCollectionOptions<SpotifyLikedQuery, SpotifyLikedSong> LikedSongs(
+        ISpotifyApplicationService spotify,
+        Func<SpotifyLikedQuery, SpotifyLikedSong, WidgetActionEvent, CancellationToken, ValueTask> onAction,
+        Func<Exception, WidgetResourceError> mapError) => new()
+    {
+        PageSize = SpotifyApplicationContract.MaximumCollectionPageSize,
+        MaximumItems = 4096,
+        DuplicatePolicy = WidgetDiscoveredDuplicatePolicy.KeepFirst,
+        MapError = mapError,
+        ItemKey = song => song.Key,
+        LoadNext = async (query, continuation, count, token) =>
+        {
+            if (!query.Open) throw new InvalidOperationException("Liked Songs is closed.");
+            var offset = Offset(continuation);
+            var page = await spotify.GetLikedSongsAsync(offset, count, query.Account, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            var next = Next(offset, count, page.Offset, page.Limit, page.Total, page.Items.Count);
+            return new(page.Items.Select((track, index) => new SpotifyLikedSong(track,
+                SpotifyCollectionIdentity.Media(track.Uri), offset + index)).ToArray(), next);
+        },
+        RenderItem = (_, song, _) => SpotifyPresentation.LikedSongRow(song),
+        OnAction = onAction,
+    };
+
     internal static WidgetDiscoveredCollectionOptions<SpotifySearchQuery, SpotifySearchCollectionItem> Search(
         ISpotifyApplicationService spotify, int maximumItems,
         Func<SpotifySearchQuery, SpotifySearchCollectionItem, WidgetActionEvent, CancellationToken, ValueTask> onAction,

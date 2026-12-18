@@ -9,7 +9,7 @@ internal static class CaptureReplayPreferencesAdapter
     internal static async Task RecoverReviewedUpdateAsync(string settingsRoot, ConsentStore consent,
         BridgeCatalog catalog, Action<string> warning, CancellationToken token)
     {
-        if (!catalog.IsComplete) return;
+        if (!catalog.IsComplete || WidgetRail.WidgetProtocol.WidgetPackagePolicy.ReleaseFingerprint != null) return;
         try
         {
             await new ReviewedReplayOwnerTransfer(settingsRoot, consent).RecoverAsync(owner =>

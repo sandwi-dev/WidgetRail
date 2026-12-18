@@ -55,6 +55,23 @@ internal static class MarketplaceScenarios
             Check(service.InstallCalls == 1 && service.ApprovedFullTrust, "Exact review was not approved");
             Check(Node("marketplace.version").Text!.Contains("2.0.0"), "Installed version did not refresh");
             Check(!Node("marketplace.version").Text!.Contains("Up to date"), "Retained release claimed a fully checked latest version");
+
+            service.FirstInstall('a');
+            await Action("marketplace.refresh");
+            await Action("marketplace.review.open");
+            Check(Snapshot().InitialFocusId == "marketplace.review.cancel" &&
+                Node("marketplace.review.install").ActionId == "marketplace.trust-install", "Missing first-publisher review");
+            await Action("marketplace.install");
+            Check(service.InstallCalls == 1, "Ordinary approval silently enrolled a key");
+            service.FirstInstall('b');
+            await Action("marketplace.refresh");
+            await Action("marketplace.trust-install");
+            Check(service.InstallCalls == 1 && Snapshot().ActiveInputScopeId == "marketplace.details",
+                "Review remained open across a change of publisher");
+            await Action("marketplace.review.open");
+            await Action("marketplace.trust-install");
+            Check(service.InstallCalls == 2 && service.ApprovedKey == new string('b', 64) && !service.ApprovedFullTrust,
+                "Publisher approval did not match the newly reviewed key");
             await Action("back");
             Check(Snapshot().InitialFocusId == listing.Id, "Back lost the selected listing");
         }
@@ -70,6 +87,16 @@ internal static class MarketplaceScenarios
     {
         internal int InstallCalls;
         internal bool ApprovedFullTrust;
+        internal string? ApprovedKey;
+        internal void FirstInstall(char key) => _snapshot = _snapshot with
+        {
+            Revision = _snapshot.Revision + 1,
+            Items = [_snapshot.Items[0] with { InstalledVersion = null }],
+            Operation = new(new string('A',32), "download", "review", "dev.test.marketplace",
+                Review: new MarketplaceReview(new string(key,64), "dev.test.marketplace", "Test widget", "2.0.0",
+                    null, false, true, "Compatible", [], [], [], new string('c',64))
+                    { PublisherKeyToApprove = new string(key,64) })
+        };
         internal bool ManualRefresh;
         private MarketplaceSnapshot _snapshot = new(1,
             [new("dev.test.marketplace", "Test widget", "Description", ["https://raw.githubusercontent.com/sandwi-dev/WidgetRail/main/docs/images/overview-rail.png",
@@ -82,7 +109,7 @@ internal static class MarketplaceScenarios
                 _snapshot = _snapshot with { Revision = 2, Operation = new(new string('A', 32), "download", "running", "dev.test.marketplace") };
             if (command.Action == "install")
             {
-                InstallCalls++; ApprovedFullTrust = command.ApproveFullTrust;
+                InstallCalls++; ApprovedFullTrust = command.ApproveFullTrust; ApprovedKey = command.ApprovedPublisherKey;
                 _snapshot = _snapshot with { Revision = 4, Items = [_snapshot.Items[0] with { InstalledVersion = "2.0.0" }],
                     Operation = new(new string('B', 32), "install", "completed", "dev.test.marketplace", Message: "Installed disabled.") };
             }

@@ -102,6 +102,10 @@ internal sealed partial class SyntheticDiscordSession:IDiscordSession
         if(voiceControlsMode)state=state with{Participants=state.Participants.Select(person=>person.Id==state.Account?person:person with{Audio=new(true,false,50)}).ToArray()};
         if(audioMode)state=state with{Streams=state.Streams.Select(stream=>stream with{Audio=new(true,false,100)}).ToArray()};
         if(File.Exists(Path.Combine(AppContext.BaseDirectory,"fixture-voice-overflow.enabled")))state=state with{Participants=[..state.Participants,new("5","Jules",false,false,false)]};
+        var countPath=Path.Combine(AppContext.BaseDirectory,"fixture-dock-people.txt");
+        if(File.Exists(countPath) && int.TryParse(File.ReadAllText(countPath),out var count) && count is >=1 and <=100)
+            state=state with{Participants=Enumerable.Range(1,count).Select(i=>i<=state.Participants.Length
+                ?state.Participants[i-1]:new DiscordParticipant(i.ToString(),"Participant "+i,false,false,false)).ToArray()};
         if(voicePinMode)state=state with{ChannelName="A very long voice channel name for compact controller pin layout checks",Muted=true,Deafened=true,
             Sharing=true,OutgoingViewers=new("guild:100:10:1",["2"]),
             Streams=state.Streams.Select((stream,index)=>stream with{Watching=index==0}).ToArray()};

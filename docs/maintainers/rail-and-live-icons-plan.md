@@ -1,5 +1,66 @@
 # WidgetRail dock and live icons
 
+The [desktop dock](desktop-dock-plan.md) is an opt-in widget surface that can be revealed with the overlay closed. Windows application shortcuts are outside its scope.
+
+## Targeted rail context menu
+
+18 December 2026 · Local implementation
+
+[TrayCommands](../../src/OverlayFrontend.WinUI/Shell/OverlayShellPage.TrayCommands.cs)
+previously selected the target before showing the menu. Native input also
+reproduced WinUI transferring focus on right-button release before the context
+request. On dismissal this could preview the clicked widget. The rail now
+guards that gesture in [Dock](../../src/OverlayFrontend.WinUI/Shell/OverlayShellPage.Dock.cs)
+and [Tray](../../src/OverlayFrontend.WinUI/Shell/OverlayShellPage.Tray.cs).
+The context menu captures the target independently of the visible selection.
+The dedicated controller Commands menu and radial chooser retain their
+selection-based navigation, shortcuts and shell commands.
+
+[DesktopActions](../../src/OverlayFrontend.WinUI/Shell/OverlayShellPage.DesktopActions.cs)
+resolves current background offers for both surfaces. The rail admits only
+published offers with a matching worker and session. Opening a menu cannot
+prepare a worker, request permission or substitute a fallback. Recheck
+the action, catalog identity and run before execution. Menu pin operations
+are scoped to the target. No SDK or protocol change is needed.
+
+| Consumers | Coverage |
+| --- | --- |
+| Discord | Native synthetic call exercised background Mute while Settings remained selected. |
+| Spotify, YouTube Music, YouTube and Media Sessions | Existing playback or seek offers use the same route. Provider behavior reviewed in source only. |
+| Capture Library | Commands requiring worker preparation or capture target selection stay on their dedicated routes. Global replay controls stay out of the context menu. |
+| Audio Mixer, Settings, other widgets, examples and templates | Generic menu uses declared capabilities and current pin layouts. No widget changes. Native checks covered cold Mixer, explicit Open, dismissal and the warm pin menu. |
+| Desktop dock, command menu and groups | Keep existing wake-on-invoke, global command and group workflows on their original paths. |
+
+Native validation used `--validate-controller-tools` with `--study-dock`
+and `--rail-context`. The isolated profile included the Discord voice fixture.
+Both top and bottom rails passed 16 checks each, including stale Open,
+Escape from widget focus, Back from rail focus, explicit Open, direct left
+click, background voice control, pin, unpin and Start after Stop. The native
+pointer trace reproduced a programmatic focus event on secondary release.
+Grouped pointer and keyboard/simulated controller checks passed separately.
+The test compared the scroll offset on the available ultrawide display.
+It did not exercise a physical controller or a live music account.
+
+## Coordinated live updates
+
+18 December 2026 · Local implementation
+
+The earlier speaker-only delay was rejected. The [SDK publisher](../../src/WidgetSdk/Activity.cs) previously allowed the status update to enter the delivery queue before the corresponding icon. The next delivery could be held for another 100 ms. The recording showed a brief speaker badge. Its exact division between browser audio, SDK delivery and decoding was not measured.
+
+[WithActivity](../reference/widget-activity.md#publish-status-and-the-live-icon-together) commits a source and the widget-wide icon in the same aggregate. The protocol, broker, queue limits, source isolation, compatibility retries and worker ownership remain in use. A change to only the tall background flag now invalidates the SDK's cached icon. The [host](../../src/OverlayFrontend.WinUI/Shell/WidgetCatalogItemContent.Artwork.cs) only holds fallback paint during an admitted load. Replacements inherit the first 180 ms deadline. A failed or denied load cannot suppress status indefinitely. Accessibility uses the current report immediately. Browser and native audio observed independently before a widget report can still produce a badge.
+
+| Consumer | Decision and coverage |
+| --- | --- |
+| Spotify and YouTube Music standalone | Both migrated. Tested local playback, remote controls, background, buffering, paired clear and animation with the real widget layouts and fixture media. |
+| Playnite, Discord and Media Sessions | Already publish one icon update through LiveRailTile. Background interest is a separate lifecycle contract. Tested game handoff, voice sizing and playback progress. |
+| Performance Monitor | Standalone passive cards. Numeric changes retain graph width. No paired activity source. |
+| Capture Library and Controller Mapper | Host-owned ring and profile caption remain immediate. Covered alongside music. |
+| Templates, SDK examples and other widgets | No other split icon/status publisher found. Existing API remains supported. Added a non-music example. |
+
+Native evidence under artifacts/top-rail/live-handoff includes 66 checks with YouTube Music at the top and 66 with Spotify at the bottom. These covered fast replacement, fallback, cancellation, tooltips, accessibility, pointer placement, text measurement, hidden and reduced motion, progress, layout changes and retirement. Two desktop handoff tests passed 12 checks each. Separate SDK tests exercise coalescing, duplicate suppression, invalid and oversized inputs, cancellation and older hosts. No real account or default-profile playback was changed during this verification.
+
+## Original rail implementation
+
 16 December 2026 · Local candidate · Implementation and validation
 
 Make the rail easy to read from the couch and quick to use with a pointer. A player should be able to distinguish the open widget, the next target, and important activity without reading a menu. Preserve direct access to the widget, the existing controller shortcuts and the radial chooser.

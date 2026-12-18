@@ -110,6 +110,13 @@ internal sealed partial class IntroductionCard : UserControl, IDisposable
             Row(ControllerPrompt.Y, "Tap to reorder widgets", "Use the tray to choose which widget to move");
             Row(ControllerPrompt.Y, notifications ? "Hold for Notifications" : "Hold for Task Switcher", "On the rail, click either icon or use the arrow keys and Enter");
         }
+        if (step == "appearance-details")
+        {
+            var setup = new Button { Content = "Set up desktop dock…", HorizontalAlignment = HorizontalAlignment.Stretch };
+            Wire(setup, "desktop");
+            rows.Children.Add(new TextBlock { Text = "Optional · Open widgets from the screen edge. Use the top if your taskbar is at the bottom.", TextWrapping = TextWrapping.Wrap });
+            rows.Children.Add(setup);
+        }
         ButtonLabel(primary, ControllerPrompt.X, step == "welcome" ? "Show me around" : step == steps[^1] ? "Finish" : "Continue");
         ButtonLabel(skip, ControllerPrompt.B, "Close tour");
         rows.Children.Add(new TextBlock { Text = "F8 to continue · Esc to close", TextWrapping = TextWrapping.Wrap });

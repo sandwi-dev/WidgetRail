@@ -17,7 +17,7 @@
   min-width: 0px;
   min-height: 0px;
   gap: 10px;
-  padding: 12px;
+  padding: 8px;
   background: transparent;
   color: var(--text);
   overflow: clip;
@@ -28,27 +28,27 @@
   min-width: 0px;
   min-height: 0px;
   flex-grow: 1;
-  gap: 10px;
   align: stretch;
   overflow: clip;
 }
+/* Let the host's single acrylic or opaque fallback show through both pins
+   and the Up next flyout. The full widget still uses raised player cards. */
 .spotify-player-card.spotify-pinned-player {
+  background: transparent;
   min-width: 280px;
-  flex-grow: 1;
-}
-.spotify-player-card.spotify-pinned-player-up-next {
-  min-width: 280px;
+  padding: 8px 10px;
   flex-grow: 1;
 }
 .spotify-pinned-queue {
-  width: 280px;
+  width: 100%;
   min-width: 240px;
   min-height: 0px;
   flex-grow: 1;
   gap: 8px;
-  padding: 12px;
-  background: var(--surface-raised);
-  corner-radius: 12px;
+  padding: 12px 4px 12px 16px;
+  background: transparent;
+  border-left-width: 1px;
+  border-left-color: var(--border, var(--surface-muted));
   overflow: clip;
 }
 .spotify-pinned-next-row { width: 100%; min-width: 0px; }
@@ -470,6 +470,19 @@
   padding: 2px;
   overflow: clip;
 }
+.spotify-liked-open {
+  width: 100%;
+  text-align: start;
+  padding: 10px 16px;
+}
+.spotify-liked-header { width: 100%; min-width: 0px; gap: 6px; align: center; }
+.spotify-liked-title {
+  min-width: 0px;
+  flex-grow: 1;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
 .spotify-playlist-grid {
   width: 100%;
   min-width: 0px;
@@ -600,6 +613,7 @@
 .spotify-volume-slider { min-width: 0px; flex-grow: 1; }
 
 .rail-info { gap: 0; }
+.rail-artist { text-overflow: ellipsis; color: var(--text-muted); font-size: 12px; max-lines: 1; }
 .rail-title { text-overflow: ellipsis; color: var(--text); font-weight: 600; font-size: 13px; max-lines: 1; }
 .rail-status { color: var(--text-muted); font-size: 12px; max-lines: 1; }
 .rail-wave-shade { background: rgba(0, 0, 0, .72); }

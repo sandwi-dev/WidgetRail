@@ -18,11 +18,11 @@ internal static class PackCommand
         CancellationToken cancellationToken)
     {
         var parsed = new CommandArguments(
-            args, "--output", "--configuration", "--build-timeout-seconds");
+            args, "--output", "--configuration", "--build-timeout-seconds", "--sign");
         if (parsed.Positionals.Count != 1)
             throw new CliUsageException(
                 "Usage: wrail pack <widget-directory|widget.csproj> " +
-                "[--output <file.wrwidget>] [--configuration <name>] " +
+                "[--output <file.wrwidget>] [--sign <name>] [--configuration <name>] " +
                 "[--build-timeout-seconds <10-600>]");
 
         var source = DevWidgetSource.Discover(parsed.Positionals[0]);
@@ -37,11 +37,13 @@ internal static class PackCommand
                     "--configuration and --build-timeout-seconds apply only to a source project; " +
                     "a staged package directory is packed as-is.");
             var raw = await WidgetPackagePacker.PackAsync(
-                source.Root, parsed.Option("--output")).ConfigureAwait(false);
+                source.Root, parsed.Option("--output"), parsed.Option("--sign")).ConfigureAwait(false);
             await WriteResultAsync(raw.PackagePath, raw.Inspection, output).ConfigureAwait(false);
             return 0;
         }
 
+        if (parsed.Option("--sign") != null && Console.IsInputRedirected)
+            throw new CliUsageException("Build the project first and sign the staged package directory when piping a passphrase.");
         var configuration = parsed.Option("--configuration") ?? "Release";
         if (configuration.Length is < 1 or > 64 ||
             configuration.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not '-' and not '_'))
@@ -56,7 +58,7 @@ internal static class PackCommand
         {
             var prepared = await DevGenerationBuilder.PreparePackageAsync(
                 source, generation, configuration, timeout, output, error,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, parsed.Option("--sign")).ConfigureAwait(false);
             var inspection = await new CatalogService(
                     Path.Combine(generation, "published-validation"))
                 .CreateInstaller().ValidateAsync(
@@ -158,12 +160,12 @@ internal static class InstallCommand
     {
         var parsed = new CommandArguments(
             args,
-            ["--catalog", "--sha256", "--settings-root"],
+            ["--catalog", "--sha256", "--settings-root", "--trust-key"],
             ["--accept-full-trust"]);
         if (parsed.Positionals.Count != 1)
             throw new CliUsageException(
                 "Usage: wrail install <file.wrwidget|https-url|github:owner/repository@tag/asset.wrwidget> " +
-                "[--sha256 <64-hex>] [--catalog <root>] [--settings-root <profile>] [--accept-full-trust]");
+                "[--sha256 <64-hex>] [--catalog <root>] [--settings-root <profile>] [--accept-full-trust] [--trust-key <fingerprint>]");
 
         var source = parsed.Positionals[0];
         var expectedSha256 = PackageIntegrity.ParseExpectedSha256(parsed.Option("--sha256"));
@@ -190,7 +192,7 @@ internal static class InstallCommand
             var approval = await InspectTrustAsync(
                 catalog, localPackage, parsed, output, cancellationToken);
             var installed = await catalog.InstallAsync(
-                localPackage, approval, cancellationToken);
+                localPackage, approval, cancellationToken, parsed.Option("--trust-key"));
             await output.WriteLineAsync($"Installed {installed.Id} {installed.Version} to {installed.InstallPath}.");
             await WriteSelectionHintAsync(catalog, installed, output, cancellationToken);
             return 0;
@@ -210,7 +212,7 @@ internal static class InstallCommand
         var remoteApproval = await InspectTrustAsync(
             catalog, downloaded.PackageStream, parsed, output, cancellationToken);
         var remoteInstalled = await catalog.InstallAsync(
-            downloaded.PackageStream, remoteApproval, cancellationToken);
+            downloaded.PackageStream, remoteApproval, cancellationToken, parsed.Option("--trust-key"));
         if (github is not null)
             await PackageSources.SaveAsync(CatalogPath.Resolve(parsed.Option("--catalog")), "widget",
                 new(remoteInstalled.Id, remoteInstalled.Version.ToString(), remoteInstalled.Manifest.Publisher,
@@ -497,7 +499,7 @@ internal static class CatalogPath
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(local))
             throw new CliOperationException("The current user's Local Application Data directory is unavailable; pass --catalog explicitly.");
-        return Path.Combine(local, "WidgetRail", "widgets");
+        return Path.Combine(local, "WidgetRail", global::WidgetRail.WidgetProtocol.WidgetPackagePolicy.CatalogFolder);
     }
 }
 
@@ -508,7 +510,12 @@ internal static class WidgetPackagePacker
     private static readonly DateTimeOffset ReproducibleTimestamp =
         new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    public static async Task<WidgetPackResult> PackAsync(string sourcePath, string? outputPath)
+    public static async Task<WidgetPackResult> PackAsync(string sourcePath, string? outputPath, string? signingKey = null) =>
+        await PackCoreAsync(sourcePath, outputPath, signingKey, null).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("No package was produced.");
+
+    internal static async Task<WidgetPackResult?> PackCoreAsync(string sourcePath, string? outputPath,
+        string? signingKey, BatchSigner? batch)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourcePath));
@@ -522,19 +529,57 @@ internal static class WidgetPackagePacker
             throw new CliUsageException("Package output must use the .wrwidget extension.");
 
         var options = new WidgetCatalogOptions();
-        var files = await CaptureFilesAsync(root, requestedOutput, options);
+        var files = (await CaptureFilesAsync(root, requestedOutput, options)).ToList();
         var manifestEntry = files.SingleOrDefault(file => file.RelativePath == "manifest.json")
             ?? throw new WidgetPackageException(
                 "missing_manifest", "Widget directory must contain a root-level manifest.json using exact casing.");
         var manifest = ParseManifest(manifestEntry.Content);
         ValidatePackageIdentity(manifest);
+        if (manifest.SignatureFormat != null ||
+            files.Any(file => file.RelativePath.Equals(WidgetPackageSignature.EntryName, StringComparison.OrdinalIgnoreCase)))
+            throw new CliUsageException("Start from an unsigned source directory. The packer creates the signature.");
         var entrypointPath = WidgetEntrypointRuntimes.ResolvePackagePath(
             manifest.Entrypoint);
         if (!files.Any(file => file.RelativePath == entrypointPath))
             throw new WidgetPackageException(
                 "missing_entrypoint", $"Entrypoint is missing or has different casing: {entrypointPath}");
 
-        var destination = requestedOutput ?? Path.Combine(
+        var official = WidgetPackagePolicy.ReleaseFingerprint != null &&
+            (manifest.Id == "widgetrail" || manifest.Id.StartsWith("widgetrail.", StringComparison.Ordinal));
+        if (batch != null)
+        {
+            manifest = batch.Authorize(manifest);
+            files[files.IndexOf(manifestEntry)] = new("manifest.json", ManifestJson.Serialize(manifest));
+            var signature = batch.Sign(manifest, files.Select(file => (file.RelativePath, file.Content)));
+            if (signature == null) return null;
+            files.Add(new(WidgetPackageSignature.EntryName, signature));
+        }
+        else if (signingKey != null || official)
+        {
+            manifest = manifest with { SignatureFormat = WidgetManifest.SignatureV1 };
+            files[files.IndexOf(manifestEntry)] = new("manifest.json", ManifestJson.Serialize(manifest));
+            byte[] envelope;
+            if (signingKey != null)
+            {
+                using var key = SigningCommands.Open(signingKey);
+                if (official && WidgetPackageSignature.Fingerprint(key) != WidgetPackagePolicy.ReleaseFingerprint)
+                    throw new CliOperationException("The signing key differs from the official release key.");
+                envelope = WidgetPackageSignature.Sign(key, files.Select(file => (file.RelativePath, file.Content)));
+            }
+            else
+            {
+                var directory = Environment.GetEnvironmentVariable("WidgetRailSignedPackages");
+                if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory))
+                    throw new CliOperationException("Supply the absolute WidgetRailSignedPackages directory with the offline signed package.");
+                (envelope, manifest) = await WidgetPackageSignature.ReadReleaseEnvelopeAsync(
+                    Path.Combine(directory, manifest.Id + ".wrwidget"), manifest).ConfigureAwait(false);
+                files[files.FindIndex(file => file.RelativePath == "manifest.json")] =
+                    new("manifest.json", ManifestJson.Serialize(manifest));
+            }
+            files.Add(new(WidgetPackageSignature.EntryName, envelope));
+        }
+        var destination = batch != null ? Path.Combine(batch.Output, manifest.Id + ".wrwidget") :
+            requestedOutput ?? Path.Combine(
             Directory.GetParent(root)?.FullName ?? root,
             $"{manifest.Id}-{manifest.Version}.wrwidget");
         var outputDirectory = Path.GetDirectoryName(destination)!;
@@ -565,7 +610,7 @@ internal static class WidgetPackagePacker
             var validationRoot = Path.Combine(Path.GetTempPath(), "WidgetRail", "pack-validation");
             var inspection = await new CatalogService(validationRoot, options)
                 .CreateInstaller().ValidateAsync(temporary);
-            File.Move(temporary, destination, overwrite: true);
+            File.Move(temporary, destination, overwrite: batch == null);
             return new WidgetPackResult(destination, inspection);
         }
         finally
@@ -627,6 +672,8 @@ internal static class WidgetPackagePacker
                 if (totalBytes > options.MaximumTotalBytes)
                     throw new WidgetPackageException(
                         "package_too_large", $"Widget directory exceeds {options.MaximumTotalBytes} expanded bytes.");
+                if (relative.EndsWith(".wrkey", StringComparison.OrdinalIgnoreCase))
+                    throw new CliUsageException("Signing keys must be kept outside the package.");
                 files.Add(new SourceFile(relative, content));
             }
         }

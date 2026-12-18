@@ -102,6 +102,7 @@ public sealed partial class SpotifyWidget
     {
         if (_savedAccountPartition == partition) return;
         ResetSavedSongsLocked(); _savedAccountPartition = partition;
+        if (_likedQuery.Open) ResetLikedSongsLocked();
     }
 
     private void ObserveSavedSong()
@@ -133,7 +134,13 @@ public sealed partial class SpotifyWidget
         Invalidate();
         try
         {
-            if (await _savedLibrary.WriteAsync(uri, value, generation, token).ConfigureAwait(false) && notifySuccess)
+            if (!await _savedLibrary.WriteAsync(uri, value, generation, token).ConfigureAwait(false)) return;
+            lock (_gate)
+            {
+                if (generation != _savedLibrary.Generation) return;
+                if (_likedQuery.Open) ResetLikedSongsLocked();
+            }
+            if (notifySuccess)
                 ShowActionToast(value ? "Saved to liked songs" : "Removed from liked songs", "Your Spotify library is updated.", ToastTone.Success);
         }
         catch (OperationCanceledException) { }

@@ -38,8 +38,10 @@ internal sealed partial class OverlayShellPage
                 await WebAppUntil(() => notificationBannerState.Visible.Count == 2);
                 var top = notificationBannerState.Visible[0];
                 if (top.Entry.Id == first.Entry.Id || first.ExpiresAt != deadline || top.ExpiresAt <= deadline ||
-                    Canvas.GetTop(bannerViews[first].Chrome) <= Canvas.GetTop(bannerViews[top].Chrome))
-                    throw new InvalidOperationException("A second capture did not move the first below it with its original deadline.");
+                    (Appearance.RailAtTop
+                        ? Canvas.GetTop(bannerViews[first].Chrome) >= Canvas.GetTop(bannerViews[top].Chrome)
+                        : Canvas.GetTop(bannerViews[first].Chrome) <= Canvas.GetTop(bannerViews[top].Chrome)))
+                    throw new InvalidOperationException("Banner order or the first capture deadline changed unexpectedly.");
                 Show("widgetrail.samples.discord-controls", "message.1", "Message received.");
                 await WebAppUntil(() => notificationBannerState.Visible.Count == 3);
                 await CapturePopupDecisionAsync(notificationBanner!.AutomationRoot, "stack", resultPath);

@@ -30,6 +30,7 @@ internal sealed partial class OverlayShellPage
 
     private async Task ReconcileTrayAssignmentsAsync()
     {
+        if (WidgetPackagePolicy.ReleaseFingerprint != null) return;
         var changed = false;
         foreach (var direction in Directions)
         {
@@ -65,6 +66,13 @@ internal sealed partial class OverlayShellPage
     {
         if (preferences.TrayActions.Get(direction) is not { } binding)
             return null;
+        return ResolveTrayOffer(binding, prepared);
+    }
+
+    // Desktop commands and assigned shortcuts have the same authority. The dock
+    // carries its own binding and never borrows or changes a direction.
+    private Favorite ResolveTrayOffer(TrayActionBinding binding, WidgetPresentationFrame? prepared = null)
+    {
         if (!favoriteProviders.TryGetValue(binding.Provider, out var descriptor) || descriptor.PublisherId != binding.Publisher || descriptor.PackageId != binding.Package)
             return new(binding.Label ?? binding.Action, Reason: "The widget assigned to this shortcut is no longer available.");
         var definition = descriptor.AvailableTrayActions.FirstOrDefault(item => item.Id == binding.Action);

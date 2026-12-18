@@ -66,6 +66,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Marketplace updates trim a full legacy history without manual cleanup", LegacyHistoryUpdate),
     ("Download review and approved update preserve enabled state and previous versions", UpdateReview),
     ("Updates preserve a disabled widget and feature permission decisions", DisabledUpdate),
+    ("Catalogue signed first install requires exact root consent, then uses the saved pin", FirstPublisher),
+    ("Publisher cancellation, expiry and competing installations preserve trust", PublisherRace),
+    ("Publisher approval is per-ID and cannot override the official root", PublisherScope),
     ("Full-access installation requires exact reviewed approval and rejects replay", FullTrust),
     ("A changed installed baseline invalidates its permission review", ChangedBaseline),
     ("Expired reviews release the archive and cannot install", Expiry),
@@ -82,6 +85,120 @@ foreach (var test in tests)
 }
 Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
 return failures == 0 ? 0 : 1;
+
+static async Task FirstPublisher()
+{
+    using var root = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var leaf = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var fingerprint = WidgetPackageSignature.Fingerprint(root);
+    var bytes = Fixture.Package("2.0.0", fullTrust: true, root: root, leaf: leaf);
+    await using var f = new Fixture("2.0.0", signed: bytes);
+    var snapshot = await f.Review();
+    MarketplaceContract.ValidateSnapshot(snapshot);
+    var op = snapshot.Operation!;
+    var review = op.Review!;
+    Check(review.PublisherKeyToApprove == fingerprint && review.FullTrust, "Review must show the delegated owner");
+    var install = new MarketplaceCommand("install", OperationId: op.Id, ReviewToken: review.Token, ApproveFullTrust: true);
+    await Reject(() => f.Service.HandleAsync(install, default).AsTask());
+    await Reject(() => f.Service.HandleAsync(install with { ApprovedPublisherKey = WidgetPackageSignature.Fingerprint(leaf) }, default).AsTask());
+    var approved = install with { ApprovedPublisherKey = fingerprint };
+    await Reject(() => f.Service.HandleAsync(approved with { ApproveFullTrust = false }, default).AsTask());
+    await Reject(() => f.Service.HandleAsync(approved with { ReviewToken = new string('1',64) }, default).AsTask());
+    Check((await f.Catalog.DiscoverAsync()).Widgets.Count == 0, "Rejected approval installed the widget");
+    Check(MarketplaceValidation.CommandError(approved with { Action = "install-updates" }) != null &&
+        MarketplaceValidation.CommandError(approved with { ApprovedPublisherKey = "bad" }) != null &&
+        MarketplaceValidation.SnapshotError(snapshot with { Operation = op with { Review = review with { InstalledVersion = "1.0.0" } } }) != null,
+        "Only a single first installation can carry a publisher decision");
+    await f.Service.HandleAsync(approved, default);
+    await Wait(f.Service, "completed");
+    var first = (await f.Catalog.DiscoverAsync()).Widgets.Single();
+    Check(first.Enabled && first.ActiveVersion.SignerFingerprint == fingerprint, "Wrong owner after activation");
+    await Reject(() => f.Service.HandleAsync(approved, default).AsTask());
+    await f.Catalog.SetEnabledAsync(Fixture.Id, false);
+    await f.Catalog.UninstallAsync(Fixture.Id);
+    var again = (await f.Review()).Operation!;
+    Check(again.Review!.PublisherKeyToApprove == null, "Reinstall prompted for an existing pin");
+    var reinstall = new MarketplaceCommand("install", OperationId: again.Id, ReviewToken: again.Review.Token, ApproveFullTrust: true);
+    await Reject(() => f.Service.HandleAsync(reinstall with { ApprovedPublisherKey = fingerprint }, default).AsTask());
+    await f.Service.HandleAsync(reinstall, default);
+    await Wait(f.Service, "completed");
+    using var handler = new FakeHttp(Fixture.Package("3.0.0", fullTrust: true, root: root, leaf: leaf), "3.0.0");
+    await using var updates = new BridgeWidgetMarketplace(f.Catalog, _ => Task.CompletedTask,
+        [new(Fixture.Id, "dev.test", "Test widget", "A fixture widget.", [])], handler, f.Clock);
+    await updates.HandleAsync(new("refresh", ForceRefresh: true), default);
+    await Wait(updates, "completed");
+    await updates.HandleAsync(new("download", PackageId: Fixture.Id), default);
+    var update = (await Wait(updates, "review")).Operation!;
+    Check(update.Review!.PublisherKeyToApprove == null && update.Review.InstalledVersion == "2.0.0",
+        "Same publisher update repeated enrollment");
+    await updates.HandleAsync(new("install", OperationId: update.Id, ReviewToken: update.Review.Token, ApproveFullTrust: true), default);
+    await Wait(updates, "completed");
+    Check((await f.Catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.Version.ToString()=="3.0.0","Signed update did not apply");
+}
+
+static async Task PublisherScope()
+{
+    using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var official = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var fingerprint = WidgetPackageSignature.Fingerprint(signer);
+    await using var fixture = new Fixture("1.0.0", signed: Fixture.Package("1.0.0", root: signer));
+    var review = (await fixture.Review()).Operation!;
+    await fixture.Service.HandleAsync(new MarketplaceCommand("install", OperationId: review.Id, ReviewToken: review.Review!.Token)
+        { ApprovedPublisherKey = fingerprint }, default);
+    await Wait(fixture.Service, "completed");
+    var catalog = new Catalog(fixture.Root, new WidgetCatalogOptions { ReleaseFingerprint = WidgetPackageSignature.Fingerprint(official) });
+
+    async Task<MarketplaceOperation> Download(string id, string publisher, ECDsa key, string state)
+    {
+        var bytes = Fixture.Package("1.0.0", root: key, packageId: id, publisher: publisher);
+        using var transport = new FakeHttp(bytes, "1.0.0", id);
+        await using var service = new BridgeWidgetMarketplace(catalog, _ => Task.CompletedTask,
+            [new(id, publisher, "Test widget", "Fixture", [])], transport, fixture.Clock);
+        await service.HandleAsync(new("refresh", ForceRefresh: true), default);
+        await Wait(service, "completed");
+        await service.HandleAsync(new("download", PackageId: id), default);
+        return (await Wait(service, state)).Operation!;
+    }
+
+    var second = await Download("dev.test.second", "dev.test", signer, "review");
+    Check(second.Review!.PublisherKeyToApprove == fingerprint, "A previous approval was reused across different IDs");
+    var reserved = await Download("widgetrail.samples.example", "widgetrail.samples", signer, "failed");
+    Check(reserved.Review == null && reserved.Message!.Contains("trusted WidgetRail"), "Community key could claim an official widget");
+    var known = await Download("widgetrail.samples.example", "widgetrail.samples", official, "review");
+    Check(known.Review!.PublisherKeyToApprove == null, "Official key unexpectedly required enrollment");
+    Check((await catalog.DiscoverAsync()).Widgets.Count == 1, "Downloaded reviews installed without permission");
+}
+
+static async Task PublisherRace()
+{
+    using var reviewed = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    await using var f = new Fixture("2.0.0", signed: Fixture.Package("2.0.0", root: reviewed));
+    var fingerprint = WidgetPackageSignature.Fingerprint(reviewed);
+    async Task<MarketplaceCommand> Request()
+    {
+        var op = (await f.Review()).Operation!;
+        Check(op.Review!.PublisherKeyToApprove == fingerprint && !op.Review.FullTrust, "A key was silently enrolled");
+        return new("install", OperationId: op.Id, ReviewToken: op.Review.Token) { ApprovedPublisherKey = fingerprint };
+    }
+    var cancelled = await Request();
+    await f.Service.HandleAsync(new("cancel", OperationId: cancelled.OperationId), default);
+    await Reject(() => f.Service.HandleAsync(cancelled, default).AsTask());
+    var expired = await Request();
+    f.Clock.Now = f.Clock.Now.AddMinutes(11);
+    await Reject(() => f.Service.HandleAsync(expired, default).AsTask());
+    var stale = await Request();
+    using var competing = new MemoryStream(Fixture.Package("1.0.0", root: other));
+    var pinned = WidgetPackageSignature.Fingerprint(other);
+    await f.Catalog.InstallAsync(competing, WidgetPackageTrustApproval.None, default, pinned);
+    await f.Service.HandleAsync(stale, default);
+    await Wait(f.Service, "failed");
+    Check((await f.Catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.SignerFingerprint == pinned,
+        "Stale review replaced a competing publisher");
+    await f.Service.HandleAsync(new("download", PackageId: Fixture.Id), default);
+    var failed = await Wait(f.Service, "failed");
+    Check(failed.Operation!.Review == null && failed.Operation.Message!.Contains("different signing key"), "Changed publisher offered for enrollment");
+}
 
 static async Task LegacyHistoryUpdate()
 {
@@ -336,10 +453,10 @@ file sealed class Fixture : IAsyncDisposable
     internal BridgeWidgetMarketplace Service;
     internal Clock Clock = new();
     internal int Reloads;
-    internal Fixture(string version, bool fullTrust = false, string[]? permissions = null, bool wrongId = false)
+    internal Fixture(string version, bool fullTrust = false, string[]? permissions = null, bool wrongId = false, byte[]? signed = null)
     {
-        Catalog = new(Root);
-        Handler = new(Package(version, fullTrust, permissions, wrongId), version);
+        Catalog = new(Root, signed == null ? new WidgetCatalogOptions() : new WidgetCatalogOptions { ReleaseFingerprint = new string('a', 64) });
+        Handler = new(signed ?? Package(version, fullTrust, permissions, wrongId), version);
         Service = new(Catalog, _ => { Reloads++; return Task.CompletedTask; },
             [new(Id, "dev.test", "Test widget", "A fixture widget.", [])], Handler, Clock);
     }
@@ -361,17 +478,33 @@ file sealed class Fixture : IAsyncDisposable
             await Task.Delay(10, timeout.Token);
         }
     }
-    internal static byte[] Package(string version, bool fullTrust = false, string[]? permissions = null, bool wrongId = false)
+    internal static byte[] Package(string version, bool fullTrust = false, string[]? permissions = null, bool wrongId = false, ECDsa? root = null, ECDsa? leaf = null,
+        string? packageId = null, string publisher = "dev.test")
     {
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
         {
             var entry = fullTrust ? "payload/Widget.exe" : "payload/Widget.dll";
-            var manifest = new WidgetManifest { Id = wrongId ? "dev.test.other" : Id, Publisher = "dev.test", Name = "Test widget", Version = version,
+            var manifest = new WidgetManifest { Id = wrongId ? "dev.test.other" : packageId ?? Id, Publisher = publisher, Name = "Test widget", Version = version,
                 HostApi = new("1.0", 1), Entrypoint = fullTrust ? new("full-trust-application-v1", Executable: entry) : new("dotnet-worker", entry, "Example.Widget"),
                 Permissions = permissions ?? [] };
-            using (var stream = zip.CreateEntry("manifest.json").Open()) stream.Write(ManifestJson.Serialize(manifest));
-            using var writer = new StreamWriter(zip.CreateEntry(entry).Open()); writer.Write("fixture; never executed");
+            if (root != null) manifest = manifest with
+            {
+                SignatureFormat = leaf == null ? WidgetManifest.SignatureV1 : WidgetManifest.SignatureV2,
+                SigningDelegation = leaf == null ? null : Convert.ToBase64String(
+                    SigningDelegation.Issue(manifest.Id, root, leaf.ExportSubjectPublicKeyInfo(), null, false))
+            };
+            var files = new (string Path, byte[] Data)[] { ("manifest.json", ManifestJson.Serialize(manifest)), (entry, "fixture; never executed"u8.ToArray()) };
+            foreach (var file in files)
+            {
+                using var stream = zip.CreateEntry(file.Path).Open();
+                stream.Write(file.Data);
+            }
+            if (root != null)
+            {
+                using var envelope = zip.CreateEntry(WidgetPackageSignature.EntryName).Open();
+                envelope.Write(WidgetPackageSignature.Sign(leaf ?? root, files));
+            }
         }
         return buffer.ToArray();
     }
@@ -386,7 +519,7 @@ file sealed class Clock : TimeProvider
     internal DateTimeOffset Now = DateTimeOffset.UtcNow;
     public override DateTimeOffset GetUtcNow() => Now;
 }
-file sealed class FakeHttp(byte[] package, string version) : HttpMessageHandler
+file sealed class FakeHttp(byte[] package, string version, string packageId = Fixture.Id) : HttpMessageHandler
 {
     internal TaskCompletionSource? DownloadGate;
     internal TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -394,7 +527,7 @@ file sealed class FakeHttp(byte[] package, string version) : HttpMessageHandler
     {
         if (request.RequestUri!.Host == "api.github.com")
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new[] { new { draft = false, tag_name = "v-test", prerelease = true,
-                assets = new[] { new { name = Fixture.Id + "-" + version + ".wrwidget", size = package.Length, digest = "sha256:" + Convert.ToHexString(SHA256.HashData(package)) } } } })) };
+                assets = new[] { new { name = packageId + "-" + version + ".wrwidget", size = package.Length, digest = "sha256:" + Convert.ToHexString(SHA256.HashData(package)) } } } })) };
         Entered.TrySetResult();
         if (DownloadGate is { } gate) await gate.Task.WaitAsync(token);
         return new(HttpStatusCode.OK) { Content = new ByteArrayContent(package) };

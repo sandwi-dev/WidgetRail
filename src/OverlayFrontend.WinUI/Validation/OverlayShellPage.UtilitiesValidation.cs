@@ -25,7 +25,7 @@ internal sealed partial class OverlayShellPage
                     new WidgetNotification("open-settings", "Open Settings") { Interaction = WidgetNotificationInteraction.OpenWidget })!;
                 FocusUtility(ShellUtility.Notifications);
                 await WaitUntil(() => utilityPanel is { IsLoaded: true });
-                NavigateTray(FocusNavigationDirection.Up);
+                NavigateTray(Appearance.RailAtTop ? FocusNavigationDirection.Down : FocusNavigationDirection.Up);
                 await WaitUntil(() => UtilityListFocused && utilityPanel!.FocusedId == notice.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 Receive(new() { Connected = 1 });
                 await RouteButtonAsync(ControllerButton.A, ControllerEventPhase.Pressed);
@@ -57,7 +57,7 @@ internal sealed partial class OverlayShellPage
         FocusUtility(ShellUtility.Tasks);
         while (utilityWindows.Count == 0 || utilityPanel?.IsLoaded != true)
         { if (Environment.TickCount64 >= deadline) throw new TimeoutException("Reopened utility did not load."); await Task.Delay(20); }
-        NavigateTray(FocusNavigationDirection.Up);
+        NavigateTray(Appearance.RailAtTop ? FocusNavigationDirection.Down : FocusNavigationDirection.Up);
         while (utilityPanel?.ContainsFocus != true)
         { if (Environment.TickCount64 >= deadline) throw new TimeoutException($"Reopened utility did not receive focus: panel={utilityPanel is not null} pending={utilityPanel?.HasPendingFocus} icon={UtilityIconFocused} radial={RadialOpen} interactive={interactive} switching={switching} foreground={foreground} focused={FocusManager.GetFocusedElement(XamlRoot)?.GetType().Name}."); await Task.Delay(20); }
         if (shellGestures.Owns(ControllerButton.A)) throw new InvalidOperationException("Released A remained owned after handoff and reentry.");
@@ -112,9 +112,14 @@ internal sealed partial class OverlayShellPage
                 await Until(() => utilityPanel is not null && utilityWindows.Count > 0);
                 Check(UtilityIconFocused && !UtilityListFocused, "Focusing Task Switcher opens its panel without entering it");
                 var panel = utilityPanel;
-                NavigateTray(FocusNavigationDirection.Up);
+                NavigateTray(Appearance.RailAtTop ? FocusNavigationDirection.Down : FocusNavigationDirection.Up);
                 await Task.Delay(50);
-                Check(UtilityListFocused, "Up enters Task Switcher without A");
+                Check(UtilityListFocused, "Moving toward the content enters Task Switcher without A");
+                var panelY = panel!.TransformToVisual(ProductionRoot).TransformPoint(new(0, 0)).Y;
+                var guideY = GuideRegion.TransformToVisual(ProductionRoot).TransformPoint(new(0, 0)).Y;
+                Check(panel.ActualHeight > 0 && (Appearance.RailAtTop
+                    ? panelY >= guideY + GuideRegion.ActualHeight - 1
+                    : panelY + panel.ActualHeight <= guideY + 1), "Utility panel clears the controller guide");
                 Check(SystemTaskViewFocused, "Windows Task View is the first focusable entry");
                 var taskRows = FindControl<ListView>(panel!, "Overlay.Utility.List")!;
                 Check(!taskRows.Items.Cast<ListViewItem>().Select(row => (ShellUtilityRowContent)row.Content).Any(row => row.HintShown),
@@ -164,7 +169,7 @@ internal sealed partial class OverlayShellPage
                     Check(changed == 1 && opens == 0 && utilityPanel is null, "X requests mode selection once");
                     FocusUtility(ShellUtility.Tasks);
                     await Until(() => utilityPanel is not null && utilityWindows.Count > 0);
-                    NavigateTray(FocusNavigationDirection.Up);
+                    NavigateTray(Appearance.RailAtTop ? FocusNavigationDirection.Down : FocusNavigationDirection.Up);
                     await Until(() => utilityPanel?.FocusedId == SystemTaskViewId);
                     utilityPanel!.Move(1);
                     await Until(() => utilityPanel.FocusedId == GameKeyboardId);
@@ -174,7 +179,7 @@ internal sealed partial class OverlayShellPage
                 finally { GameKeyboardRequested = keyboard; }
                 FocusUtility(ShellUtility.Tasks);
                 await Until(() => utilityPanel is not null && utilityWindows.Count > 0);
-                NavigateTray(FocusNavigationDirection.Up);
+                NavigateTray(Appearance.RailAtTop ? FocusNavigationDirection.Down : FocusNavigationDirection.Up);
                 await Until(() => utilityPanel?.ContainsFocus == true && utilityPanel?.FocusedId == SystemTaskViewId);
                 panel = utilityPanel!;
                 taskRows = FindControl<ListView>(panel, "Overlay.Utility.List")!;
@@ -215,9 +220,9 @@ internal sealed partial class OverlayShellPage
                 var entry = inbox.Add("settings", "fixture", "https://fixture.invalid", "utilities", "Fixture notification",
                     "Disposable local navigation fixture", this, new(() => true, () => { }, () => { }, () => { }, () => { }), NotificationPresentation.ListOnly)!;
                 RefreshUtilityNotifications();
-                NavigateTray(FocusNavigationDirection.Up);
+                NavigateTray(Appearance.RailAtTop ? FocusNavigationDirection.Down : FocusNavigationDirection.Up);
                 await Until(() => utilityPanel?.ContainsFocus == true);
-                Check(UtilityListFocused, "Up enters notification rows");
+                Check(UtilityListFocused, "Moving toward the content enters notification rows");
                 var notificationRows = FindControl<ListView>(utilityPanel!, "Overlay.Utility.List")!;
                 Check(notificationRows.Items.Cast<ListViewItem>().Count(row => ((ShellUtilityRowContent)row.Content).HintShown) == 1 &&
                     utilityPanel!.FocusedDismissLabel == "Dismiss", "Focused notification shows a dismiss hint");
@@ -272,7 +277,7 @@ internal sealed partial class OverlayShellPage
                 await Task.Delay(50);
                 await Until(() => utilityPanel?.FocusedId == entry.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 Check(shownUtility == ShellUtility.Notifications && UtilityListFocused && !RadialOpen && !reordering,
-                    "Hold Y enters the first pending notification without an extra Up or A");
+                    "Hold Y enters the first pending notification without an extra direction or A");
                 notificationRows = FindControl<ListView>(utilityPanel!, "Overlay.Utility.List")!;
                 await ClickEntry(entry, padding: true);
                 await Task.Delay(50);

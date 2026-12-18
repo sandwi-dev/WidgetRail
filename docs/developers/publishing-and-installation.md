@@ -19,6 +19,10 @@ unrelated WidgetRail checkout.
 
 See [Package format](../reference/widget-packaging.md) for layout and validation rules.
 
+For a signed release, follow [Sign and verify a widget](widget-signing.md).
+A signed-only host requires a signed package. The unsigned example above
+is for development builds.
+
 ## Install locally
 
 Open **Settings → Widgets → Install local widget** and choose the package file.

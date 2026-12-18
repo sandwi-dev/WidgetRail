@@ -316,6 +316,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Playnite process fixture preserves indexed workflows and stale query guards", FullTrustCommunityScenarios.PlayniteProcessWorkflow),
     ("Full-trust missing entrypoints and silent promotion fail closed", FullTrustCommunityScenarios.MissingEntrypointAndManifestPromotionFailClosed),
     ("Installed content generations receive distinct isolation identities", InstalledContentGenerationIsIsolated),
+    ("Signed widget keeps storage while replaced content retires commands", SignedGeneration),
     ("Installed launch admission rejects content changed after catalog publication", InstalledLaunchAdmissionRejectsRace),
     ("Installed widget residency policies reach the generic supervisor", InstalledResidencyPolicyIsCarried),
     ("Known installed capabilities load lazily and unknown capabilities fail closed", InstalledCapabilityDeclarationsAreClosed),
@@ -373,6 +374,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Embedded media command terminals survive intermediate compatible publications", BridgeClientRegistryScenarios.EmbeddedMediaIntermediateCommandPublication),
     ("Local package import origin is exact current Interactive Settings", BridgeClientRegistryScenarios.LocalPackageImportOriginIsExact),
     ("Local package import enables new widgets and is revisioned and path free", LocalPackageImportIsEnabledRevisionedAndPathFree),
+    ("Local signed installs bind approval to the exact key and reject replacements", LocalSigningReview),
     ("Local package full-access review is explicit cancellable and source locked", LocalPackageFullTrustReview),
     ("Local package update validates first preserves enabled state and retains rollback", LocalPackageUpdateFlow),
     ("Local package import failures preserve catalog state", LocalPackageImportFailuresPreserveCatalog),
@@ -1226,10 +1228,18 @@ static async Task MediaSessionDiagnosticsAreBounded()
             "query",
             "request",
             "platform_unavailable");
+        diagnostics.RecordBridgeStartupPhase("appearance-ready", 2);
+        diagnostics.RecordBridgeStartupPhase("platform-backends-ready", 3);
+        diagnostics.RecordBridgeStartupPhase("capture-recovery-skipped", 4);
+        diagnostics.RecordBridgeStartupPhase("capture-library-ready", 5000);
     }
 
     var lines = File.ReadAllLines(path);
-    Assert.Equal(7, lines.Length);
+    Assert.Equal(11, lines.Length);
+    Assert.True(lines[7].Contains("stage=appearance-ready elapsed-ms=2") &&
+        lines[8].Contains("stage=platform-backends-ready elapsed-ms=3") &&
+        lines[9].Contains("stage=capture-recovery-skipped elapsed-ms=4") &&
+        lines[10].Contains("stage=capture-library-ready elapsed-ms=5000"), "Startup timings missing or out of order.");
     Assert.True(lines[0].Contains(
         "stage=trusted-catalog-ready elapsed-ms=17",
         StringComparison.Ordinal), "Trusted-catalog startup phase was not recorded.");
@@ -3361,6 +3371,34 @@ static async Task InstalledLaunchAdmissionRejectsRace()
         "Launch admission exposed a host package path.");
 }
 
+static async Task SignedGeneration()
+{
+    using var trusted = TemporaryCatalog.Create();
+    using var root = new TemporaryDirectory("wrail-signed-generation");
+    using var author = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    const string id = "dev.example.owned";
+    var catalog = new WidgetRail.WidgetCatalog.WidgetCatalog(Path.Combine(root.Path, "catalog"));
+    async Task<ConfiguredWidget> Install(string style)
+    {
+        var path = await CreateWidgetPackageAsync(root.Path, id, "1.0.0", styleSource: style, signingKey: author);
+        await using var file = File.OpenRead(path);
+        await catalog.InstallAsync(file, WidgetPackageTrustApproval.None, default, WidgetPackageSignature.Fingerprint(author));
+        await catalog.SetEnabledAsync(id, true);
+        var load = await BridgeCatalog.LoadWithInstalledAsync(trusted.Path, catalog.Root, Environment.ProcessPath!);
+        return load.Catalog.GetConfigured(id);
+    }
+    var first = await Install("button { color: #123456; }");
+    await catalog.SetEnabledAsync(id, false);
+    await catalog.UninstallAsync(id);
+    var next = await Install("button { color: #987654; }");
+    Assert.Equal(first.PublisherId, next.PublisherId);
+    Assert.Equal(first.InstanceId, next.InstanceId);
+    Assert.Equal(first.IsolationKey, next.IsolationKey);
+    Assert.True(first.WorkerFingerprint != next.WorkerFingerprint, "A reissue kept the previous runtime generation");
+    Assert.Throws<WidgetProcessAdmissionException>(() => first.ContentLeaseFactory!(CancellationToken.None));
+    using var current = next.ContentLeaseFactory!(CancellationToken.None);
+}
+
 static async Task InstalledContentGenerationIsIsolated()
 {
     using var trusted = TemporaryCatalog.Create();
@@ -4866,6 +4904,47 @@ static async Task LocalPackageImportIsEnabledRevisionedAndPathFree()
     Assert.Equal(1, revisions);
 }
 
+static async Task LocalSigningReview()
+{
+    using var root = new TemporaryDirectory("wrail-signing-review");
+    var catalog = new WidgetRail.WidgetCatalog.WidgetCatalog(Path.Combine(root.Path, "catalog"));
+    var origin = new BridgeLocalWidgetPackageOrigin("settings", "widgetrail.firstparty.settings", "widgetrail.firstparty",
+        "settings.default", new string('a', 64), new string('b', 64));
+    using var author = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var replacement = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var fingerprint = WidgetPackageSignature.Fingerprint(author);
+    const string id = "dev.example.signed";
+    foreach (var mode in new[] { "decline", "approve", "wrong-key" })
+    {
+        var path = await CreateWidgetPackageAsync(root.Path, id, mode == "wrong-key" ? "2.0.0" : "1.0.0",
+            signingKey: mode == "wrong-key" ? replacement : author);
+        var review = new TaskCompletionSource<BridgeLocalWidgetPackageInstallCompleted>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var terminal = new TaskCompletionSource<BridgeLocalWidgetPackageInstallCompleted>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var service = new BridgeLocalWidgetPackageImportService(catalog,
+            _ => NoopDisposable.Instance, _ => Task.CompletedTask, result =>
+            {
+                if (result.Status == "approval-required") review.TrySetResult(result);
+                else terminal.TrySetResult(result);
+                return Task.CompletedTask;
+            }, null, null);
+        var operation = Guid.NewGuid().ToString("N");
+        service.Start(new(operation, path, origin), default);
+        if (mode != "wrong-key")
+        {
+            var prompt = await review.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(prompt.Message.Contains(fingerprint, StringComparison.Ordinal), "User did not see the verified key");
+            Assert.Equal(0, (await catalog.DiscoverAsync()).Widgets.Count);
+            Assert.True(service.Approve(operation, mode == "approve"), "Approval was ignored");
+        }
+        var result = await terminal.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(mode == "approve" ? "installed" : mode == "decline" ? "cancelled" : "failed", result.Status);
+        if (mode == "wrong-key") Assert.False(review.Task.IsCompleted, "Unexpected new-key approval prompt");
+        var selected = (await catalog.DiscoverAsync()).Widgets;
+        if (mode == "decline") Assert.Equal(0, selected.Count);
+        else Assert.Equal(fingerprint, selected.Single().ActiveVersion.SignerFingerprint);
+    }
+}
+
 static async Task LocalPackageFullTrustReview()
 {
     foreach (var mode in new[] { "approve", "decline", "cancel", "stale" })
@@ -5124,7 +5203,8 @@ static async Task<string> CreateWidgetPackageAsync(
     WidgetGlyph icon = WidgetGlyph.Connection,
     string publisher = "dev.example",
     string assembly = "payload/Widget.dll",
-    string type = "Example.EnabledWidget")
+    string type = "Example.EnabledWidget",
+    ECDsa? signingKey = null)
 {
     var packagePath = Path.Combine(
         packageDirectory, $"{id}-{version}-{Guid.NewGuid():N}.wrwidget");
@@ -5149,10 +5229,16 @@ static async Task<string> CreateWidgetPackageAsync(
     await using (var stream = new FileStream(packagePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
     using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
     {
-        WriteArchiveEntry(archive, "manifest.json", ManifestJson.Serialize(manifest));
-        WriteArchiveEntry(archive, assembly, [0x4d, 0x5a]);
-        WriteArchiveEntry(archive, "styles/default.wrss",
-            System.Text.Encoding.UTF8.GetBytes(styleSource));
+        if (signingKey != null) manifest = manifest with { SignatureFormat = WidgetManifest.SignatureV1 };
+        (string Path, byte[] Bytes)[] files =
+        [
+            ("manifest.json", ManifestJson.Serialize(manifest)),
+            (assembly, [0x4d, 0x5a]),
+            ("styles/default.wrss", System.Text.Encoding.UTF8.GetBytes(styleSource)),
+        ];
+        foreach (var file in files) WriteArchiveEntry(archive, file.Path, file.Bytes);
+        if (signingKey != null) WriteArchiveEntry(archive, WidgetPackageSignature.EntryName,
+            WidgetPackageSignature.Sign(signingKey, files));
     }
     return packagePath;
 }

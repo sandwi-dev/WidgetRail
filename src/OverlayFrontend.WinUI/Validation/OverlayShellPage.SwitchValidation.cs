@@ -32,6 +32,53 @@ internal sealed partial class OverlayShellPage
             {
                 if (startup is not null) await startup;
                 Check(activeWidget == "audio-mixer" && !switching, "Initial fixture commits");
+                if (Environment.GetCommandLineArgs().Contains("--switch-from-desktop"))
+                {
+                    await Until(() => !startupPresentationPending && surface!.ActualWidth > 0);
+                    var outgoing = surface!;
+                    var previousWidth = outgoing.ActualWidth;
+                    SetVisible(false);
+                    SetVisible(true, desktopWidget: "wide-peer");
+                    Check(awaitingDesktopSurface && WidgetSurface.Visibility == Visibility.Collapsed &&
+                        outgoing.Visibility == Visibility.Collapsed, "Dock entry retires both old content and material immediately");
+                    await Until(() => openingIndicator?.IsShowing == true);
+                    Check(switching && WidgetSurface.Visibility == Visibility.Collapsed && openingIndicator!.VerticalAlignment == VerticalAlignment.Center,
+                        "Delayed launch shows only the centered opening badge in the content area");
+                    await CaptureDesktopDockAsync(ProductionRoot, resultPath, "waiting");
+                    await Until(() => activeWidget == "wide-peer" && !switching);
+                    Check(!awaitingDesktopSurface && WidgetSurface.Visibility == Visibility.Visible &&
+                        surface!.ActualWidth > previousWidth && surface.WidgetResizeCompletion is not { IsCompleted: false },
+                        "The wider widget commits at its own size with no previous-size animation");
+                    Check(desktopReveal != null || DockMotion.Reduced, "Entrance respects the motion preference");
+                    await Until(() => desktopReveal == null && openingIndicator?.IsShowing == false);
+                    Check(Math.Abs(WidgetSurface.ActualWidth - surface!.ActualWidth) < 2 &&
+                        Math.Abs(WidgetSurface.ActualHeight - surface.ActualHeight) < 2 && surface.IsHitTestVisible,
+                        "Widget and backdrop settle together with input enabled");
+                    await CaptureDesktopDockAsync(ProductionRoot, resultPath, "opened");
+                    SetVisible(false);
+                    SetVisible(true, desktopWidget: "wide-peer");
+                    Check(!awaitingDesktopSurface && WidgetSurface.Visibility == Visibility.Visible, "Same widget retains its presentation");
+                    await Until(() => !switching);
+                    SetVisible(false);
+                    SetVisible(true, desktopWidget: "now-playing");
+                    SetVisible(false);
+                    SetVisible(true);
+                    await Until(() => !switching && activeWidget == "now-playing");
+                    Check(!awaitingDesktopSurface && WidgetSurface.Visibility == Visibility.Visible && desktopReveal == null,
+                        "Interrupted opening cannot hide the next regular presentation");
+                    SetVisible(false);
+                    SetVisible(true, desktopWidget: "spotify");
+                    await Until(() => RecoveryVisible && !switching);
+                    await Task.Delay(350);
+                    Check(!awaitingDesktopSurface && desktopReveal == null && RecoveryVisible &&
+                        WidgetSurface.Visibility == Visibility.Collapsed, "Failed dock open keeps standalone recovery after background publications");
+                    await SelectAsync("audio-mixer", true);
+                    Check(!RecoveryVisible && WidgetSurface.Visibility == Visibility.Visible && activeWidget == "audio-mixer",
+                        "A subsequent selection restores the panel");
+                    observations.Add(new { Appearance.RailAtTop, DockMotion.Reduced });
+                    Write(new { passed = true, checks, observations });
+                    return;
+                }
                 var originalFailureOwner = CapturePresentationFailureGuard();
                 Check(originalFailureOwner(), "Current presentation can report its own operation failure");
                 CompositionTarget.Rendering += Observe;
@@ -88,10 +135,29 @@ internal sealed partial class OverlayShellPage
                 };
                 {
 
-                    Receive(down);
+                    // The rail is a separate focus domain, even when directly
+                    // adjacent to the first or last control. Exercise both edges.
+                    var up = down;
+                    up.DpadNavigation.Direction = WidgetRail.OverlayPlatformClient.NavigationDirection.Up;
+                    async Task CheckBoundary(WidgetRail.OverlayPlatformClient.ControllerFrame input, string expected)
+                    {
+                        Receive(input);
+                        input.DpadNavigation.Phase = WidgetRail.OverlayPlatformClient.NavigationPhase.Repeated;
+                        Receive(input);
+                        await Task.Delay(60);
+                        Check(interactive && !RadialOpen && FocusId() == expected,
+                            $"Press and repeat stay in the widget at {expected}");
+                    }
+                    await CheckBoundary(down, "Widget.games-more");
+                    Receive(up);
+                    await Until(() => FocusId() == "Widget.games-ready");
+                    await CheckBoundary(up, "Widget.games-ready");
+                    FocusDirectionalTray();
                     await Until(() => !interactive && FocusedTrayWidget()?.Id == "games-apps");
-                    Check(!RadialOpen && Tray.IsEnabled, " Controller Down at root bottom enters rail");
-                    await SelectAsync("games-apps", true);
+                    Check(!RadialOpen && Tray.IsEnabled, "Explicit entry focuses the rail");
+                    Receive(Appearance.RailAtTop ? down : up);
+                    await Until(() => interactive && !switching && FocusId() == "Widget.games-ready");
+                    Check(!RadialOpen, "Navigation from the rail enters the displayed widget and restores focus");
                     await RouteButtonAsync(WidgetRail.WidgetProtocol.ControllerButton.B, WidgetRail.WidgetProtocol.ControllerEventPhase.Pressed);
                     await RouteButtonAsync(WidgetRail.WidgetProtocol.ControllerButton.B, WidgetRail.WidgetProtocol.ControllerEventPhase.Released);
                     await Until(() => !interactive && FocusedTrayWidget()?.Id == "games-apps");
@@ -142,6 +208,9 @@ internal sealed partial class OverlayShellPage
                 if (original.WidgetResizeCompletion is { } reveal)
                     await reveal.WaitAsync(TimeSpan.FromSeconds(3));
                 var extent = new SurfaceExtent(WidgetSurface.Width, WidgetSurface.Height);
+                double ContentEdge(FrameworkElement element) =>
+                    element.TransformToVisual(ProductionRoot).TransformPoint(new(0, Appearance.RailAtTop ? 0 : element.ActualHeight)).Y;
+                var beforeEdge = ContentEdge(original);
                 var before = await CornerPixels(original);
                 Check(before[3] > 240, "Committed widget raster is opaque, not two matching blank captures");
                 var slow = SelectAsync("wide-peer", false);
@@ -161,6 +230,8 @@ internal sealed partial class OverlayShellPage
                     Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(surface).Scale == System.Numerics.Vector3.One &&
                     Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(WidgetSurface).Scale == System.Numerics.Vector3.One,
                     "Production publication completes widget and shell-fill resizing without layout cancellation");
+                Check(Math.Abs(ContentEdge(surface) - beforeEdge) < 2 &&
+                    Math.Abs(ContentEdge(WidgetSurface) - beforeEdge) < 2, "Widget and backdrop preserve the rail-facing edge on resize");
                 Check(preparingSurface is null && surface!.Opacity == 1, "Preparation slot retires after commit");
                 await SelectAsync("audio-mixer", false);
                 Check(ReferenceEquals(original, surface), "Cached selection reuses native content");

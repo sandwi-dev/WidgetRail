@@ -99,6 +99,8 @@ internal static partial class MessagingTests
         await scenario.Widget.WaitForMessageSendAsync().WaitAsync(TimeSpan.FromSeconds(5));
         check(session.Calls.Last(call=>call.Method=="messageSend").Request.GetProperty("channelId").GetString()=="20",
             "Another recipient remains sendable while the first channel has unresolved delivery");
+        check(!scenario.Notifications.Any(command=>command.Key=="discord-action-result"),
+            "A successful chat send does not publish a confirmation banner");
         await scenario.Act("discord.messages.back");await scenario.Act("discord.conversation.10");await scenario.WaitForHistory();
         check(scenario.Find("discord.message.draft")?.Text=="Uncertain original content" && scenario.Find("discord.message.send")?.Text=="Check delivery",
             "Returning to the original conversation restores its unresolved content and reconciliation action");
@@ -114,6 +116,8 @@ internal static partial class MessagingTests
         await Wait(()=>scenario.Released.Contains(scenario.File.Id));
         check(scenario.Uploads==1 && scenario.Released.Count(id=>id==scenario.File.Id)==1 && scenario.Find("discord.message.file.0") is null,
             "Confirmed reconciliation releases the held attachment exactly once without uploading it again");
+        check(!scenario.Notifications.Any(command=>command.Key=="discord-action-result"),
+            "Confirmed delivery of an attachment does not publish a confirmation banner");
         check(WidgetTestHost.ValidateWinUiPresentation(scenario.Snapshot()).Count==0,
             "Pending-send restoration keeps the production indexed WinUI presentation valid");
     }

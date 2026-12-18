@@ -19,6 +19,7 @@ internal sealed partial class NativePopupTheme
     private readonly HashSet<Lease> leases = [];
     private readonly SolidColorBrush surface = new(), ink = new(), muted = new(), selected = new(), selectedInk = new(), border = new(), focus = new(), key = new();
     private readonly SolidColorBrush clear = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush dockBorder = new();
     private IReadOnlyDictionary<string, BridgeNodeRenderStyles>? styles;
     private AppearanceSettings appearance = AppearanceSettings.Default;
     private double fontSize = 16;
@@ -55,8 +56,12 @@ internal sealed partial class NativePopupTheme
             if (current is FrameworkElement element && Owners.TryGetValue(element, out var owner)) return owner;
         return null;
     }
+    // Desktop panels live outside a very short XAML island. Size both
+    // their menus and nested widget selects against the same monitor.
+    internal Windows.Foundation.Size? DesktopRoom { get; set; }
     private IDisposable TrackMenu(MenuFlyout menu)
     {
+        if (DesktopRoom.HasValue) menu.ShouldConstrainToRootBounds = false;
         var controls = MenuItems(menu.Items).OfType<Control>().ToArray();
         RoutedEventHandler loaded = (_, _) => Apply(menu);
         RoutedEventHandler changed = (sender, _) => PaintMenuItem((Control)sender);
@@ -86,6 +91,12 @@ internal sealed partial class NativePopupTheme
         selected.Color = ShellChromePalette.Composite(resolved.Surface, resolved.Selected); selectedInk.Color = resolved.SelectedText;
         focus.Color = resolved.Focus;
         border.Color = resolved.HighContrast ? resolved.Focus : resolved.Muted with { A = (byte)Math.Round(resolved.Muted.A * .55) };
+        // The dock frame is a surface edge, not a menu separator or a focus
+        // ring. Preserve the theme's panel hairline. Limit opaque theme strokes
+        // over acrylic, where they can otherwise read as a selection outline.
+        var edge = next?.GetValueOrDefault("panel")?.Base.GetValueOrDefault("border-color")?.Text is { } stroke &&
+            NativeComputedStyleAdapter.TryColor(stroke, out var color) ? color : resolved.Text with { A = 41 };
+        dockBorder.Color = resolved.HighContrast ? resolved.Focus : edge with { A = Math.Min(edge.A, (byte)64) };
         panelPaint.GradientStops.Clear();
         panelPaint.GradientStops.Add(new() { Offset = 0, Color = Shade(resolved.Surface, .06) });
         panelPaint.GradientStops.Add(new() { Offset = .5, Color = resolved.Surface });
@@ -102,6 +113,41 @@ internal sealed partial class NativePopupTheme
         foreach (var lease in leases.ToArray()) lease.Apply();
     }
 
+    // Like MenuFlyout, Flyout hosts its presenter in a separate popup root.
+    // Style the host chrome only. Child widget views retain their own WRSS.
+    internal IDisposable Panel(Flyout flyout, DesktopAcrylicSurface frame, TextBlock heading, ContentControl content)
+    {
+        Attach(frame);
+        return Track(() =>
+        {
+            double zoom = appearance.InterfaceScale;
+            // Use one material, with the same tint and Windows fallback as a
+            // pinned surface. The native popup still owns input and dismissal.
+            var style = new Style(typeof(FlyoutPresenter));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, clear));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, ink));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+            style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(cornerRadius * zoom)));
+            style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+            style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, DesktopRoom is { } room
+                ? Math.Max(120, room.Width - 40) + 34 * zoom : double.PositiveInfinity));
+            flyout.FlyoutPresenterStyle = style;
+            frame.Paint.Padding = new(14 * zoom);
+            frame.Paint.BorderThickness = new((palette?.HighContrast == true ? 2 : 1) * zoom);
+            frame.Paint.BorderBrush = dockBorder;
+            frame.Paint.CornerRadius = new(cornerRadius * zoom);
+            bool glass = frame.ApplyMaterial(palette is { HighContrast: false } && appearance.AcrylicEffects &&
+                appearance.Transparency == TransparencyPreference.Full, surface.Color);
+            frame.Paint.Background = glass ? clear : ResolvedPanel;
+            heading.Foreground = ink;
+            heading.FontSize = fontSize * zoom * 1.18;
+            heading.FontWeight = new() { Weight = Math.Max((ushort)600, fontWeight.Weight) };
+            content.Foreground = ink;
+            content.FontSize = fontSize * zoom;
+            if (font != null) heading.FontFamily = content.FontFamily = font;
+        }, () => { frame.Retire(); Owners.Remove(frame); });
+    }
+
     private void Apply(MenuFlyout menu)
     {
         // Flyouts live outside OverlayScaleRoot's transform. Apply its layout
@@ -113,14 +159,16 @@ internal sealed partial class NativePopupTheme
             style = new Style(typeof(MenuFlyoutPresenter));
             style.Setters.Add(new Setter(Control.BackgroundProperty, ResolvedPanel));
             style.Setters.Add(new Setter(Control.ForegroundProperty, ink));
-            style.Setters.Add(new Setter(Control.BorderBrushProperty, border));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, DesktopRoom.HasValue ? dockBorder : border));
             style.Setters.Add(new Setter(Control.FontSizeProperty, fontSize * zoom));
             style.Setters.Add(new Setter(Control.FontWeightProperty, fontWeight));
             style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(6 * zoom)));
             style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(cornerRadius * zoom)));
             style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(zoom)));
-            style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 220 * zoom));
-            style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 360 * zoom * Math.Max(1, appearance.TextScale)));
+            var maxWidth = DesktopRoom is { } area ? Math.Min(area.Width, 580 * zoom * Math.Max(1, appearance.TextScale)) :
+                360 * zoom * Math.Max(1, appearance.TextScale);
+            style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, Math.Min(220 * zoom, maxWidth)));
+            style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, maxWidth));
             if (font is not null) style.Setters.Add(new Setter(Control.FontFamilyProperty, font));
             menuPresenterStyle = style;
         }
@@ -134,7 +182,8 @@ internal sealed partial class NativePopupTheme
                 if (ancestor is MenuFlyoutPresenter presenter)
                 {
                     if (!ReferenceEquals(presenter.Style, style)) presenter.Style = style;
-                    if (presenter.XamlRoot is { } root) presenter.MaxHeight = Math.Max(48, root.Size.Height - 32);
+                    if (DesktopRoom is { } room) presenter.MaxHeight = room.Height;
+                    else if (presenter.XamlRoot is { } root) presenter.MaxHeight = Math.Max(48, root.Size.Height - 32);
                     break;
                 }
             control.FontSize = fontSize * zoom;

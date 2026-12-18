@@ -8,6 +8,21 @@ namespace WidgetRail.WinUiShell.Tests;
 public sealed class BrowserProfileIdentityTests
 {
     [TestMethod]
+    public void SignedProfilesIsolateCookiesAndBookmarksFromLegacyProfilesAndOtherKeys()
+    {
+        const string widget = "widgetrail.samples.browser";
+        var signer = "signed." + new string('a', 64);
+        var signed = BrowserProfileIdentity.Owner(widget, signer);
+        Assert.AreEqual(signed, BrowserProfileIdentity.Owner(widget, signer));
+        foreach (var other in new[] { widget, BrowserProfileIdentity.Owner(widget, "signed." + new string('b', 64)),
+            BrowserProfileIdentity.Owner("example.another", signer) })
+        {
+            Assert.AreNotEqual(BrowserProfileIdentity.Name(signed, App()), BrowserProfileIdentity.Name(other, App()));
+            Assert.AreNotEqual(BrowserProfileIdentity.LibraryFileName(signed, App()), BrowserProfileIdentity.LibraryFileName(other, App()));
+        }
+    }
+
+    [TestMethod]
     public void BuiltInBrowserRetainsLibraryWhenSwitchingToPersistentStorage()
     {
         var persistent = App();

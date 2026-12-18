@@ -13,7 +13,7 @@ internal static class LocalWidgetUpdateCommand
             throw new CliUsageException("Use --file for a local package or --repo for a release, not both.");
         var id = parsed.Positionals.Single();
         var root = CatalogPath.Resolve(parsed.Option("--catalog"));
-        var catalog = new WidgetCatalog.WidgetCatalog(root);
+        var catalog = new WidgetCatalog.WidgetCatalog(root, null, TimeProvider.System, null, parsed.Option("--settings-root"));
         var current = (await catalog.DiscoverAsync(token)).Widgets.SingleOrDefault(item => item.Id == id)
             ?? throw new CliUsageException("The requested widget is not installed.");
         var path = Path.GetFullPath(parsed.Option("--file")!);
@@ -28,6 +28,9 @@ internal static class LocalWidgetUpdateCommand
         if (next.Id != id || next.Manifest.Publisher != current.ActiveVersion.Manifest.Publisher ||
             WidgetManifestTrust.Resolve(next.Manifest) != WidgetManifestTrust.Resolve(current.ActiveVersion.Manifest))
             throw new CliOperationException("The update must have the same widget ID, publisher and execution model.");
+        WidgetCatalog.WidgetCatalog.CheckReviewedSigner(current.ActiveVersion, next);
+        await catalog.NeedsSignerApprovalAsync(next, token);
+        if (WidgetCatalog.WidgetCatalog.SigningChangeNotice(current.ActiveVersion, next) is { } notice) await output.WriteLineAsync(notice);
         if (next.Version <= current.ActiveVersion.Version || !WidgetHostCompatibility.Evaluate(next.Manifest).IsSupported)
             throw new CliOperationException("Choose a newer version compatible with this WidgetRail host.");
         var fullTrust = WidgetManifestTrust.Resolve(next.Manifest) == WidgetExecutionTrust.FullTrustCurrentUser;

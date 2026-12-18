@@ -396,7 +396,7 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(input);
         if (input.Context is ControllerInputContext.PinnedSurface or ControllerInputContext.PinnedLayoutSelection ||
-            input.PinnedLayoutId is not null || input.IsPinnedLayoutSelected is not null || input.PinnedSelectionId is not null)
+            input.PinnedLayoutId is not null || input.IsDockPanel || input.IsPinnedLayoutSelected is not null || input.PinnedSelectionId is not null)
             throw PinnedStale("Pinned input requires the pinned projection and selection API.");
         _ = ValidateAuthority(authority);
         if (input.SnapshotSequence != authority.SnapshotSequence)

@@ -1305,7 +1305,8 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         configured.ExecutionTrust == WidgetExecutionTrust.Sandboxed && configured.VerifiedPackageFiles.Count > 0 &&
         configured.PackageContentDigest.Length == 64 &&
         (configured.GrantsBundledPermissionDefaults && configured.PublisherId == "widgetrail.firstparty" ||
-         configured.MatchesControllerMapperRelease && configured.PublisherId == $"unsigned.{configured.PackageContentDigest}");
+         configured.MatchesControllerMapperRelease && configured.PublisherId ==
+            (WidgetPackagePolicy.ReleaseFingerprint is { } signer ? $"signed.{signer}" : $"unsigned.{configured.PackageContentDigest}"));
 
     internal static bool IsTrustedMarketplace(ConfiguredWidget configured) =>
         configured.GrantsBundledPermissionDefaults && configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&
@@ -1749,6 +1750,8 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
             ControllerButton.DPadLeft or ControllerButton.DPadRight)
             throw new BridgeProtocolException(
                 "A, B, Y, and D-pad input are owned by the dashboard and cannot be forwarded.");
+        if (input.IsDockPanel && (input.Context != ControllerInputContext.PinnedLayoutSelection || input.IsPinnedLayoutSelected != true))
+            throw new BridgeProtocolException("Dock presentation requires a layout selection.");
         if(input.PinnedSelectionId is { } identity && (input.Context!=ControllerInputContext.PinnedLayoutSelection ||
             !Guid.TryParseExact(identity,"N",out _)))
             throw new BridgeProtocolException("Pinned selection identity requires a selection notification.");

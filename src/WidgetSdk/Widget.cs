@@ -269,6 +269,8 @@ public sealed record ControllerInputEvent(
     public string? PinnedLayoutId { get; init; }
     public bool? IsPinnedLayoutSelected { get; init; }
     public string? PinnedSelectionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDockPanel { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TrayActionOffer? TrayOffer { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -983,6 +985,10 @@ public abstract partial class Widget
         ArgumentNullException.ThrowIfNull(input);
         cancellationToken.ThrowIfCancellationRequested();
         if (!Enum.IsDefined(input.Origin)) return ValueTask.FromResult(false);
+        if (input.IsDockPanel && (input.Context != ControllerInputContext.PinnedLayoutSelection ||
+            input.IsPinnedLayoutSelected != true || input.PinnedLayoutId == null ||
+            Volatile.Read(ref _latestSnapshot)?.PinnedLayouts.Any(l => l.Id == input.PinnedLayoutId && l.Dock != null) != true))
+            return ValueTask.FromResult(false);
         if(input.PinnedSelectionId is not null && input.Context!=ControllerInputContext.PinnedLayoutSelection)return ValueTask.FromResult(false);
         if (input.Context == ControllerInputContext.PinnedLayoutSelection)
         {
@@ -1159,7 +1165,7 @@ public abstract partial class Widget
         {
             if (!IsCurrentPinnedLayoutNotification(input)) return false;
             _pinnedSelectionSequence = input.SnapshotSequence;
-            if (!TryChangePinnedLayoutSelection(selectedId, out priorLifetime)) return true;
+            if (!TryChangePinnedLayoutSelection(selectedId, input.IsDockPanel, out priorLifetime)) return true;
         }
         CancelAndDispose(priorLifetime);
         try
@@ -1197,7 +1203,7 @@ public abstract partial class Widget
                 var lifetime=CancellationTokenSource.CreateLinkedTokenSource(_widgetLifetime.Token);
                 prior=current.Lifetime;
                 _independentSelections[layout]=(instance,lifetime);
-                handle?.SetSelection(true,lifetime.Token,instance);
+                handle?.SetSelection(true,lifetime.Token,instance, input.IsDockPanel);
             }
             else
             {
@@ -1236,7 +1242,7 @@ public abstract partial class Widget
     }
 
     private bool TryChangePinnedLayoutSelection(
-        string? selectedId,
+        string? selectedId, bool dock,
         out CancellationTokenSource? priorLifetime)
     {
         lock (_pinnedLayoutGate)
@@ -1258,7 +1264,7 @@ public abstract partial class Widget
             if (selectedId is not null &&
                 _pinnedLayoutHandles.TryGetValue(selectedId, out var selectedHandle))
                 selectedHandle.SetSelection(
-                    true, _pinnedLayoutSelectionLifetime!.Token);
+                    true, _pinnedLayoutSelectionLifetime!.Token, dock: dock);
             return true;
         }
     }

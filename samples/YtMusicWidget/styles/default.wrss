@@ -36,7 +36,7 @@
 .music-body { min-width: 0px; min-height: 0px; flex-grow: 1; padding: 12px; background: var(--surface-raised); corner-radius: 12px; overflow: clip; }
 .music-player { min-width: 0px; min-height: 0px; gap: 8px; padding: 12px; align: center; justify: center; background: var(--surface-raised); corner-radius: 12px; overflow: clip; }
 .music-player.music-player-pane { width: 320px; min-width: 260px; max-width: 340px; flex-grow: 0; }
-.music-player-pinned { width: 100%; flex-grow: 1; }
+.music-player.music-player-pinned { width: 100%; flex-grow: 1; background: transparent; }
 .music-pinned-root { min-height: 0px; padding: 12px; }
 .music-artwork-frame { width: 100%; justify: center; }
 .music-artwork { width: 142px; height: 142px; corner-radius: 10px; }
@@ -103,6 +103,7 @@
 }
 
 .rail-info { gap: 0; }
+.rail-artist { text-overflow: ellipsis; color: var(--text-muted); font-size: 12px; max-lines: 1; }
 .rail-title { text-overflow: ellipsis; color: var(--text); font-weight: 600; font-size: 13px; max-lines: 1; }
 .rail-status { color: var(--text-muted); font-size: 12px; max-lines: 1; }
 .rail-wave-shade { background: rgba(0, 0, 0, .72); }

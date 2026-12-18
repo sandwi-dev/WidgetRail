@@ -42,7 +42,7 @@ internal static class PackageUpdateCommand
         }
         else
         {
-            catalog = new CatalogService(root);
+            catalog = new CatalogService(root, null, TimeProvider.System, null, parsed.Option("--settings-root"));
             widget = (await catalog.DiscoverAsync(token)).Widgets.SingleOrDefault(item => item.Id == id)
                 ?? throw new CliUsageException("The requested widget is not installed.");
             version = widget.ActiveVersion.Version.ToString();
@@ -97,6 +97,9 @@ internal static class PackageUpdateCommand
         }
         var inspection = await catalog!.CreateInstaller().ValidateAsync(downloaded.PackageStream, token);
         RequireIdentity(id, publisher, inspection.Id, inspection.Manifest.Publisher);
+        CatalogService.CheckReviewedSigner(widget!.ActiveVersion, inspection);
+        await catalog.NeedsSignerApprovalAsync(inspection, token);
+        if (CatalogService.SigningChangeNotice(widget!.ActiveVersion, inspection) is { } notice) await output.WriteLineAsync(notice);
         if (!await ReportVersionAsync(id, version, inspection.Version.ToString(), source, output)) return 0;
         var previous = widget!.ActiveVersion.Manifest;
         var nextManifest = inspection.Manifest;
@@ -129,7 +132,7 @@ internal static class PackageUpdateCommand
                     throw new CliOperationException("The selected widget changed while the update was being prepared. Disable it and review the update again.");
             }, token, settings.PrepareAsync, settings.CompleteAsync);
         await PackageSources.SaveAsync(root, "widget", new(id, installedWidget.Version.ToString(), publisher, source.ToString(), hash, installedWidget.ContentDigest), output, token);
-        await output.WriteLineAsync($"Selected {id} {installedWidget.Version} (disabled). Widget settings were kept. Permissions are requested when needed. The previous version remains available through wrail version rollback. Older versions are cleaned up automatically.");
+        await output.WriteLineAsync($"Selected {id} {installedWidget.Version} (disabled). Widget settings were kept. Permissions are requested when needed. Older versions are cleaned up automatically.");
         if (installedWidget.RetentionCleanupPending) await output.WriteLineAsync("Older files are still in use. Cleanup will retry on the next catalog change.");
         return 0;
     }

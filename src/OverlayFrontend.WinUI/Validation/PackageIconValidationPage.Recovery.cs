@@ -29,6 +29,23 @@ internal sealed partial class PackageIconValidationPage
             Check(ReferenceEquals(good, view.Content) && calls == 2, "compatible label update preserves ready SVG without fallback flash");
 
             calls = 0;
+            view.Update(Node(), (_, _) => ++calls == 1
+                ? Task.FromException<WidgetPresentationPackageIcon>(new WidgetPresentationSessionException("stale_package_icon_authority", "Catalogue advanced"))
+                : Task.FromResult(Bytes("blue")), "catalogue-startup", null);
+            await Until(() => view.Content is Image { Source: SvgImageSource });
+            Check(calls == 2, "Bridge catalogue advance recovers on the same mounted icon");
+
+            calls = 0;
+            view.Update(Node(), (_, _) =>
+            {
+                calls++;
+                throw new WidgetPresentationSessionException("package_icon_stale", "Descriptor was replaced");
+            }, "catalogue-replaced", null);
+            view.RetryTransientFailure();
+            await Task.Delay(180);
+            Check(calls == 1 && view.Content is FontIcon, "A replaced descriptor cannot retry against a new package");
+
+            calls = 0;
             var unavailable = true;
             var failed = false;
             view.Update(Node(), (_, _) =>

@@ -250,3 +250,26 @@
   min-height: 44px;
   font-size: 14px;
 }
+
+.audio-dock-body {
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+  padding: 8px 14px 14px;
+  color: var(--text);
+}
+.audio-dock-level {
+  width: 100%;
+  gap: 1px;
+}
+.audio-dock-name {
+  font-size: 14px;
+  font-weight: 500;
+  max-lines: 1;
+}
+.audio-dock-mute {
+  width: 42px;
+  height: 42px;
+  padding: 5px;
+  corner-radius: 10px;
+}

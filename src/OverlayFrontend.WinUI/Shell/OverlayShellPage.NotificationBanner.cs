@@ -22,7 +22,7 @@ internal sealed partial class OverlayShellPage
         internal NotificationBannerChrome Chrome { get; } = new(card);
         internal long Id, Revision = -1;
         internal int Additional = -1;
-        internal double Top;
+        internal double EdgeOffset;
         internal double Height;
     }
     private readonly Dictionary<NotificationBannerState.Slot, BannerView> bannerViews = [];
@@ -30,7 +30,7 @@ internal sealed partial class OverlayShellPage
         bannerViews.TryGetValue(top, out var view) ? view.Card : null;
     private int bannerWidth, renderedBannerCount;
     private long bannerRenderRevision = -1;
-    private bool renderingBanners;
+    private bool renderingBanners, bannerAtTopRail;
 
     private void RefreshNotificationBannerAppearance()
     {
@@ -136,7 +136,8 @@ internal sealed partial class OverlayShellPage
             }
             if (bannerRenderRevision != state.Revision || renderedBannerCount != displayCount)
             {
-                var top = 0d;
+                var fromBottom = Appearance.RailAtTop;
+                var offset = 0d;
                 var motion = WidgetMotionOptions.From(Appearance, systemUi.AnimationsEnabled);
                 for (var i = 0; i < state.Visible.Count; i++)
                 {
@@ -148,25 +149,27 @@ internal sealed partial class OverlayShellPage
                     }
                     var entering = !bannerStack.Children.Contains(view.Chrome);
                     if (entering) bannerStack.Children.Add(view.Chrome);
-                    Canvas.SetTop(view.Chrome, top);
-                    if (!motion.Reduced && (entering || view.Top != top))
+                    Canvas.SetTop(view.Chrome, fromBottom ? stackHeight - offset - view.Height : offset);
+                    if (!motion.Reduced && (entering || view.EdgeOffset != offset))
                     {
                         ElementCompositionPreview.SetIsTranslationEnabled(view.Chrome, true);
                         var visual = ElementCompositionPreview.GetElementVisual(view.Chrome);
                         using var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
-                        slide.SetVector3Parameter("Delta", new(0, entering ? -10 : (float)(view.Top - top), 0));
+                        var delta = entering ? -10 : (float)(view.EdgeOffset - offset);
+                        slide.SetVector3Parameter("Delta", new(0, fromBottom ? -delta : delta, 0));
                         slide.InsertExpressionKeyFrame(0, "this.StartingValue + Delta");
                         slide.InsertKeyFrame(1, System.Numerics.Vector3.Zero);
                         slide.Duration = motion.Duration(180);
                         visual.Properties.StartAnimation("Translation", slide);
                     }
-                    view.Top = top;
-                    top += view.Height - overlap;
+                    view.EdgeOffset = offset;
+                    offset += view.Height - overlap;
                 }
-                bannerStack.Height = top + overlap;
+                bannerStack.Height = stackHeight;
                 renderedBannerCount = displayCount;
                 bannerRenderRevision = state.Revision;
             }
+            bannerAtTopRail = Appearance.RailAtTop;
             if (notificationBanner.Bounds != placement!.Value) notificationBanner.Place(placement.Value);
             if (!notificationBanner.IsVisible) notificationBanner.Show();
             for (var i = 0; i < displayCount; i++)
@@ -192,7 +195,8 @@ internal sealed partial class OverlayShellPage
         foreach(var pin in pins)if(pin.Window.IsVisible)obstacles.Add(pin.Window.Bounds);
         if(pinAdjustmentToolbar?.Window.IsVisible==true)obstacles.Add(pinAdjustmentToolbar.Window.Bounds);
         var workArea = new PinnedBounds(area.X, area.Y, area.Width, area.Height);
-        PinnedBounds? previous = notificationBanner?.IsVisible == true ? notificationBanner.Bounds : null;
+        PinnedBounds? previous = notificationBanner?.IsVisible == true && bannerAtTopRail == Appearance.RailAtTop
+            ? notificationBanner.Bounds : null;
         if (visible || retainingExitPresentation)
         {
             var origin = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(id).Position;
@@ -222,12 +226,13 @@ internal sealed partial class OverlayShellPage
             Avoid(WidgetSurface);
             if (obstacles.Count > controls)
             {
-                if (NotificationPlacement.Choose(workArea, width, height, obstacles, previous) is { } clear) return clear;
+                if (NotificationPlacement.Choose(workArea, width, height, obstacles, previous, Appearance.RailAtTop) is { } clear) return clear;
                 obstacles.RemoveAt(controls);
             }
         }
-        return NotificationPlacement.Choose(workArea, width, height, obstacles, previous)
-            ?? NotificationPlacement.Choose(workArea, width, height, [], previous);
+        // Let the caller reduce the stack or queue the banner instead of
+        // covering a pin, menu, guide or rail when all positions are occupied.
+        return NotificationPlacement.Choose(workArea, width, height, obstacles, previous, Appearance.RailAtTop);
     }
     private PinnedWidgetWindow CreateNotificationBanner()
     {

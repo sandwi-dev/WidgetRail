@@ -23,6 +23,11 @@ internal static class ProtocolVersionRequirementsTests
         True(!TrayReplayState.From(live with { Saving = true }).CanSave, "Offered a concurrent save.");
         True(!TrayReplayState.From(live with { Phase = CaptureReplayPhase.Stopping }).CanStop, "Offered a duplicate stop.");
         True(!TrayReplayState.From(off with { Issue = CaptureReplayIssue.HostUnavailable }).CanStart, "Unavailable recorder offers Start.");
+        var transport = new TrayActionDefinition("play", "Play") { Dock = new(WidgetGlyph.Play, 0) { PlayingGlyph = WidgetGlyph.Pause } };
+        True(TrayActionContract.ValidDefinitions([transport]), "Valid dock button rejected.");
+        True(!TrayActionContract.ValidDefinitions([transport, transport with { Id = "other" }]), "Duplicate dock position.");
+        True(!TrayActionContract.ValidDefinitions([transport with { Dock = new(WidgetGlyph.Save, 3) }]), "Unbounded control row.");
+        True(!TrayActionContract.ValidDefinitions([transport with { Dock = new(WidgetGlyph.Save, 0) { Caption = "Invalid\ntext" } }]), "Invalid caption.");
         True(!TrayActionContract.ValidDefinitions([new("one", "One") { StatusOperation = "capture.replay.save" }]), "Resident action accepted a preparation hint.");
         True(!TrayActionContract.ValidDefinitions([new("one", "One") { WakeOnInvoke = true, StatusOperation = "invalid" }]), "Unknown status operation accepted.");
         return Task.CompletedTask;
@@ -43,6 +48,17 @@ internal static class ProtocolVersionRequirementsTests
             [new WidgetQuickAction(ControllerButton.X, "play", "Play") { TrayOffer = new("play", "current-device") }])
             .CreateSnapshot("requirements.tray", 1);
         Equal(ProtocolConstants.TrayActionOfferVersion, offered.ProtocolVersion);
+        foreach (var state in new[]{false, true})
+        {
+            var toggle = new WidgetView(UI.Text("Ready","root"), QuickActions:
+                [offered.QuickActions.Single() with { DockSelected = state }]).CreateSnapshot("requirements.toggle", 1);
+            Equal(ProtocolConstants.DockSelectionVersion, toggle.ProtocolVersion);
+            Equal(state, SnapshotJson.Deserialize(SnapshotJson.Serialize(toggle)).QuickActions.Single().DockSelected!.Value);
+            True(ViewSnapshotValidator.Validate(toggle with { ProtocolVersion = ProtocolConstants.DockSelectionVersion - 1 })
+                .Any(e => e.Code == "feature_requires_version"), "Unguarded dock action state");
+            True(ViewSnapshotValidator.Validate(toggle with { QuickActions = [toggle.QuickActions.Single() with { TrayOffer = null }] })
+                .Any(e => e.Code == "invalid_dock_selection"), "A toggle without a tray offer was accepted");
+        }
         True(!TrayActionContract.ValidDefinitions([new("one", "One", "two"), new("two", "Two", "one")]), "Circular fallback accepted.");
         True(!TrayActionContract.ValidDefinitions([new("one", "One"), new("one", "Duplicate")]), "Duplicate tray action accepted.");
 
@@ -82,6 +98,18 @@ internal static class ProtocolVersionRequirementsTests
                     initialFocusId: "select.output"),
             ],
         };
+        var dockView = pinnedOnlySelect with
+        {
+            PinnedLayouts = [pinnedOnlySelect.PinnedLayouts.Single() with { Dock = new(300) }],
+        };
+        var dockSnapshot = dockView.CreateSnapshot("requirements.dock", 4);
+        Equal(ProtocolConstants.DockPresentationVersion, dockSnapshot.ProtocolVersion);
+        Equal(0, ViewSnapshotValidator.Validate(dockSnapshot).Count);
+        foreach (var width in new[] { double.NaN, double.PositiveInfinity, 200, 4096 })
+        {
+            var bad = dockSnapshot with { PinnedLayouts = [dockSnapshot.PinnedLayouts.Single() with { Dock = new(width) }] };
+            Equal(true, ViewSnapshotValidator.Validate(bad).Any(issue => issue.Code == "invalid_dock_presentation"));
+        }
         var pinnedSnapshot = pinnedOnlySelect.CreateSnapshot(
             "requirements.pinned-select", 3);
         Equal(ProtocolConstants.AnchoredSelectVersion, pinnedSnapshot.ProtocolVersion);
@@ -331,6 +359,12 @@ internal static class ProtocolVersionRequirementsTests
                 Button() with { Glyph = WidgetGlyph.Share }, "$.root.children[0].glyph"),
             NodeCase("navigation left chevron", "navigation-chevron-glyph", ProtocolConstants.TargetedCollectionPresentationVersion,
                 Button() with { Glyph = WidgetGlyph.ChevronLeft }, "$.root.children[0].glyph"),
+            NodeCase("headphones action glyph", "headphones-glyph", ProtocolConstants.HeadphonesGlyphVersion,
+                Button() with { Glyph = WidgetGlyph.Headphones }, "$.root.children[0].glyph"),
+            NodeCase("headphones Select action glyph", "headphones-glyph", ProtocolConstants.HeadphonesGlyphVersion,
+                new() { Id = "audio-select", Kind = ViewNodeKind.Select, Text = "Output", ActionId = "output.changed",
+                    AccessibilityLabel = "Output", SelectOptions = [new("headphones", "Headphones", "output.headphones", true, WidgetGlyph.Headphones)] },
+                "$.root.children[0].selectOptions[0].glyph"),
             NodeCase("folder Select action glyph", "common-action-glyph", ProtocolConstants.CommonActionGlyphVersion,
                 new() { Id = "folder-select", Kind = ViewNodeKind.Select, Text = "Folder", ActionId = "folder.changed",
                     AccessibilityLabel = "Folder", SelectOptions = [new("folder", "Folder", "folder.open", true, WidgetGlyph.Folder)] },

@@ -6,9 +6,9 @@ namespace WidgetRail.Samples.SpotifyWidget;
 
 internal static class SpotifyPresentation
 {
-    // Two authored 82-DIP rows plus the section header and gaps fit the
-    // 340-DIP minimum pinned surface. A third row would require clipping.
-    private const int PinnedUpNextMaximumItems = 2;
+    // Three rows fit beside the transport at the preferred height. The
+    // queue scrolls independently at minimum height or larger text sizes.
+    private const int PinnedUpNextMaximumItems = 3;
     internal const string InputScope = "spotify.window";
     private static readonly WidgetIcon SpotifyFullLogo = WidgetIcon.PackageSvg(
         "spotify.brand.full-green", WidgetPackageIconColorMode.OriginalColor,
@@ -32,8 +32,8 @@ internal static class SpotifyPresentation
     {
         Mode = WidgetSurfaceMode.Compact,
         Appearance = WidgetSurfaceAppearance.DesktopAcrylic,
-        PreferredWidth = 360,
-        PreferredHeight = 360,
+        PreferredWidth = 344,
+        PreferredHeight = 404,
         MinimumWidth = 320,
         MinimumHeight = 300,
     };
@@ -41,8 +41,8 @@ internal static class SpotifyPresentation
     {
         Mode = WidgetSurfaceMode.Wide,
         Appearance = WidgetSurfaceAppearance.DesktopAcrylic,
-        PreferredWidth = 760,
-        PreferredHeight = 420,
+        PreferredWidth = 680,
+        PreferredHeight = 404,
         MinimumWidth = 640,
         MinimumHeight = 340,
     };
@@ -90,13 +90,14 @@ internal static class SpotifyPresentation
         };
         return view.WithUnavailableTrayActions(reason, "play-pause", "previous", "next") with
         {
-            PinnedLayouts =
-            [
-                CreatePinnedLayout(presentation, compactPinnedLayout,
-                    includeUpNext: false),
-                CreatePinnedLayout(presentation, upNextPinnedLayout,
-                    includeUpNext: true),
-            ],
+            // A loaded track owns the session. Pause, buffering or a pending
+            // transport action alone must never withdraw its pin or flyout.
+            PinnedLayouts = presentation.ViewState == SpotifyWidgetViewState.Ready &&
+                presentation.Playback is { IsAvailable: true, Item: not null }
+                ? [
+                    CreatePinnedLayout(presentation, compactPinnedLayout, includeUpNext: false),
+                    CreatePinnedLayout(presentation, upNextPinnedLayout, includeUpNext: true)
+                ] : [],
         };
     }
 
@@ -107,96 +108,29 @@ internal static class SpotifyPresentation
     {
         var mode = includeUpNext ? "pinned-up-next" : "pinned-compact";
         var inputScope = layout.ActiveInputScopeId!;
-        var content = new List<WidgetElement>();
-        string? initialFocusId;
-        if (presentation.ViewState == SpotifyWidgetViewState.Ready)
-        {
-            var playerFocusId = presentation.Playback is
-                { IsAvailable: true, Item: not null }
-                    ? $"spotify.player.{mode}.play-toggle"
-                    : $"spotify.player.empty.{mode}.action";
-            var nextItemId = includeUpNext && presentation.Queue.Items.Count != 0
-                ? SpotifyCollectionIdentity.FocusId(
-                    "spotify.queue.item", mode, presentation.Queue.Items[0].Key)
-                : null;
-            var player = PlayerPanel(
-                presentation.Playback,
-                presentation.PendingOperation,
-                mode,
-                pinned: true, account: presentation.PlaybackAccount,
-                adjacentFocusId: nextItemId, savedSong: presentation.SavedSong);
-            if (includeUpNext)
-            {
-                content.Add(UI.Row($"spotify.{mode}.shell",
-                        player.AddClasses("spotify-pinned-player-up-next"), PinnedUpNext(
-                            presentation.Queue, mode, playerFocusId))
-                    .Classes("spotify-pinned-shell"));
-            }
-            else
-            {
-                content.Add(player);
-            }
-            initialFocusId = playerFocusId;
-        }
-        else
-        {
-            var state = PinnedState(presentation.ViewState, mode);
-            content.Add(state.Element);
-            initialFocusId = state.InitialFocusId;
-        }
-
-        var root = UI.Stack($"spotify.{mode}.root", content.ToArray())
+        var playerFocusId = $"spotify.player.{mode}.play-toggle";
+        var nextItemId = includeUpNext && presentation.Queue.Items.Count != 0
+            ? SpotifyCollectionIdentity.FocusId(
+                "spotify.queue.item", mode, presentation.Queue.Items[0].Key)
+            : null;
+        var player = PlayerPanel(
+            presentation.Playback, presentation.PendingOperation, mode,
+            pinned: true, account: presentation.PlaybackAccount,
+            adjacentFocusId: nextItemId, savedSong: presentation.SavedSong);
+        var content = includeUpNext
+            ? UI.Grid($"spotify.{mode}.shell", [GridTrack.Star()], [GridTrack.Star(), GridTrack.Star()],
+                    player.InGrid(column: 0),
+                    PinnedUpNext(presentation.Queue, mode, playerFocusId).InGrid(column: 1))
+                .Spacing(0, 10).Classes("spotify-pinned-shell")
+            : player;
+        var root = UI.Stack($"spotify.{mode}.root", content)
             .InputScope(inputScope)
             .Classes("spotify-pinned-root",
                 includeUpNext ? "spotify-pinned-up-next" : "spotify-pinned-now-playing");
         root = ApplyPlaybackShortcuts(root, presentation.Playback)
             .Shortcut(ControllerButton.Y, "spotify.refresh", label: "Refresh");
-        return layout.Present(root, initialFocusId);
+        return layout.Present(root, playerFocusId);
     }
-
-    private static (WidgetElement Element, string? InitialFocusId) PinnedState(
-        SpotifyWidgetViewState state,
-        string mode) => state switch
-        {
-            SpotifyWidgetViewState.Unconfigured => (
-                StateCard(WidgetGlyph.Settings, "Client ID required",
-                    "Open Spotify setup in the full widget.",
-                    UI.Button("Open setup", "spotify.setup.open",
-                            $"spotify.{mode}.setup")
-                        .Icon(WidgetGlyph.Settings, "Open Spotify setup")
-                        .Classes("spotify-primary")),
-                $"spotify.{mode}.setup"),
-            SpotifyWidgetViewState.Disconnected => (
-                StateCard(WidgetGlyph.Music, "Connect Spotify",
-                    "Connect your account to show playback here.",
-                    UI.Button("Connect", "spotify.connect",
-                            $"spotify.{mode}.connect")
-                        .Icon(SpotifyIcons.SignIn, "Connect Spotify account")
-                        .Classes("spotify-primary")),
-                $"spotify.{mode}.connect"),
-            SpotifyWidgetViewState.PermissionDenied => (
-                StateCard(WidgetGlyph.Settings, "Spotify permission is off",
-                    "Allow the declared capabilities in Settings, then retry.",
-                    UI.Button("Retry", "spotify.retry", $"spotify.{mode}.retry")
-                        .Icon(WidgetGlyph.Refresh, "Retry Spotify")
-                        .Classes("spotify-primary")),
-                $"spotify.{mode}.retry"),
-            SpotifyWidgetViewState.ServiceUnavailable or SpotifyWidgetViewState.Error => (
-                StateCard(WidgetGlyph.Music, "Spotify unavailable",
-                    "Spotify could not load. Retry from this pinned view.",
-                    UI.Button("Try again", "spotify.retry", $"spotify.{mode}.retry")
-                        .Icon(WidgetGlyph.Refresh, "Try Spotify again")
-                        .Classes("spotify-primary")),
-                $"spotify.{mode}.retry"),
-            SpotifyWidgetViewState.Authorizing => (
-                StateCard(WidgetGlyph.Music, "Finish in your browser",
-                    "This pinned view will update when Spotify finishes connecting."),
-                null),
-            _ => (
-                StateCard(WidgetGlyph.Music, "Loading Spotify",
-                    "Checking your local account state…"),
-                null),
-        };
 
     private static WidgetElement PinnedUpNext(
         WidgetCursorResourceSnapshot<SpotifyMediaCollectionItem> queue,
@@ -227,8 +161,7 @@ internal static class SpotifyPresentation
                 // occurrence. CollectionItem would imply a legacy cursor here.
                 return row.Classes("spotify-pinned-next-row");
             }).ToArray();
-            // This deliberately finite two-row projection needs no virtual window
-            // or cursor anchor. Native scrolling reveals either stable keyed row.
+            // A finite preview needs no virtual window or cursor anchor.
             content = UI.VerticalScroll($"spotify.{mode}.scroll", rows)
                 .Classes("spotify-pinned-queue-scroll");
         }
@@ -253,7 +186,7 @@ internal static class SpotifyPresentation
         }
 
         return UI.Stack($"spotify.{mode}.queue",
-                UI.SectionHeader("Up next", $"spotify.{mode}.header", "QUEUE"),
+                UI.SectionHeader("Queue", $"spotify.{mode}.header"),
                 content)
             .Classes("spotify-pinned-queue");
     }
@@ -458,6 +391,7 @@ internal static class SpotifyPresentation
                 presentation.SetupViewGeneration,
                 presentation.SetupBusy,
                 includeDisconnect: true)
+            : route.Route == SpotifyRoute.LikedSongs && presentation.LikedSongs is { } liked ? LikedSongsPage(liked)
             : destination == SpotifyDestination.Search ? SearchPage(presentation.Search)
             : DestinationPage(destination, presentation.Queue, playlists,
                 playlistDetail, presentation.Devices, presentation.LocalPlayback,
@@ -531,7 +465,7 @@ internal static class SpotifyPresentation
                     controlsEnabled: !setup, savedSong: presentation.SavedSong),
                 pageGroup.TransitionContent("spotify.pages", route.Route.ToString(), setup ? destinations.Length * 2 :
                     Array.FindIndex(destinations, item => item.Id == DestinationToken(destination)) * 2 +
-                        (route.Route == SpotifyRoute.PlaylistDetail ? 1 : 0)))
+                        (route.Route is SpotifyRoute.PlaylistDetail or SpotifyRoute.LikedSongs ? 1 : 0)))
             .Classes("spotify-connected-panes"));
         var root = UI.Stack("spotify.root", content.ToArray())
             .Classes("spotify-widget", "is-ready");
@@ -549,13 +483,18 @@ internal static class SpotifyPresentation
         if (!setup && playback is { IsAvailable: true })
         {
             var blocked = playback.DisallowedActions;
-            TrayActionOffer? Offer(string id) => presentation.PendingOperation is null ? SpotifyPlaybackPolicy.TrayOffer(playback, id, presentation.PlaybackAccount) : null;
+            // Waiting for an observation after a successful write is distinct
+            // from an in-flight command. The dock rechecks live restrictions.
+            TrayActionOffer? Offer(string id) => presentation.PendingOperation is null || presentation.RecheckTrayToggle
+                ? SpotifyPlaybackPolicy.TrayOffer(playback, id, presentation.PlaybackAccount) : null;
             if (!blocked.SkippingPrevious)
                 quickActions.Add(new(ControllerButton.LeftBumper, "spotify.previous",
                     "Previous track") { TrayOffer = Offer("previous") });
             if (!(playback.IsPlaying ? blocked.Pausing : blocked.Resuming))
                 quickActions.Add(new(ControllerButton.X, "spotify.play-toggle",
                     playback.IsPlaying ? "Pause" : "Play") { TrayOffer = Offer("play-pause") });
+            else if (presentation.RecheckTrayToggle && Offer("play-pause") is { } toggle)
+                quickActions.Add(WidgetQuickAction.ForTray(playback.IsPlaying ? "Pause" : "Play", toggle));
             if (!blocked.SkippingNext)
                 quickActions.Add(new(ControllerButton.RightBumper, "spotify.next",
                     "Next track") { TrayOffer = Offer("next") });
@@ -570,6 +509,8 @@ internal static class SpotifyPresentation
     {
         if (presentation.Navigation.Route == SpotifyRoute.Setup)
             return "spotify.setup.dashboard";
+        if (presentation.Navigation.Route == SpotifyRoute.LikedSongs && presentation.LikedSongs is { } liked)
+            return liked.Source.Count > 0 ? liked.Collection.Id : "spotify.liked.refresh.shared";
         if (presentation.Navigation.Route == SpotifyRoute.PlaylistDetail &&
             presentation.PlaylistDetail is { } detail)
         {
@@ -917,7 +858,40 @@ internal static class SpotifyPresentation
         if (detail is not null) return PlaylistDetail(detail.Selection.Playlist, detail.Items, mode);
         return UI.Stack($"spotify.playlists.page.{mode}",
             UI.SectionHeader("Your playlists", $"spotify.playlists.header.{mode}", "LIBRARY",
-                trailing: SectionRefresh("playlists", mode)), playlists.Collection).Classes("spotify-page");
+                trailing: SectionRefresh("playlists", mode)),
+            UI.Button("Liked Songs", "spotify.liked.open", "spotify.liked.open")
+                .Icon(WidgetIcon.PackageSvg("spotify.saved.filled", WidgetPackageIconColorMode.ThemeTint, WidgetGlyph.Like), "Liked Songs")
+                .FocusDown(playlists.Collection.Id).Classes("spotify-page-action", "spotify-liked-open"),
+            playlists.Collection).Classes("spotify-page");
+    }
+
+    private static WidgetElement LikedSongsPage(SpotifyDiscoveredPresentation liked)
+    {
+        var refresh = UI.IconButton(WidgetGlyph.Refresh, "spotify.refresh", "spotify.liked.refresh.shared", "Refresh Liked Songs");
+        var header = new List<WidgetElement> { UI.Text("Liked Songs", "spotify.liked.title").Classes("spotify-liked-title") };
+        if (liked.Source.Count > 0)
+        {
+            header.Add(UI.IconButton(WidgetGlyph.Play, "spotify.liked.play", "spotify.liked.play", "Play Liked Songs")
+                .FocusDown(liked.Collection.Id));
+            refresh = refresh.FocusDown(liked.Collection.Id);
+        }
+        header.Add(refresh);
+        var empty = liked.Source.Count == 0 && !liked.State.HasMore && liked.State.Status == DiscoveredCollectionStatus.Ready;
+        return UI.Stack("spotify.liked.page",
+            UI.Row("spotify.liked.header", header.ToArray()).Classes("spotify-liked-header"),
+            empty ? UI.Text("Songs you like on Spotify will appear here.", "spotify.liked.empty").Classes("spotify-search-message")
+                : liked.Collection).Classes("spotify-page", "spotify-playlist-detail");
+    }
+
+    internal static WidgetElement LikedSongRow(SpotifyLikedSong song)
+    {
+        var row = MediaRow(song.Track, "spotify.liked.track." + song.Key.Value,
+            SpotifyCollectionIdentity.FocusId("spotify.liked.item", "shared", song.Key),
+            SpotifyCollectionIdentity.FocusId("spotify.liked.persist", "shared", song.Key))
+            .ContextMenuShortcut(ControllerButton.Menu);
+        if (song.Track.IsPlayable)
+            row = row.ContextAction("spotify.liked.enqueue." + song.Key.Value, "Add to queue");
+        return row.ContextAction("spotify.library.remove", "Remove from liked songs");
     }
 
     internal static WidgetElement IndexedPlaylistRow(SpotifyPlaylistCollectionItem item) =>
@@ -1082,7 +1056,8 @@ internal static class SpotifyPresentation
             accessibilityLabel: "Play " + item.Value.Kind.ToString().ToLowerInvariant() + " " + item.Value.Title)
             .Disabled(!item.Value.IsPlayable).Classes("spotify-media-row");
         return item.Value.Kind == SpotifySearchKind.Track ? SavedSongActions(row.ContextMenuShortcut(ControllerButton.Menu)
-            .ContextAction("spotify.search.enqueue." + item.Key.Value, "Add to queue"), item.Value.Uri) : row;
+            .ContextAction("spotify.search.enqueue." + item.Key.Value, "Add to queue")
+            .ContextAction("spotify.search.replace." + item.Key.Value, "Play and replace queue"), item.Value.Uri) : row;
     }
 
     private static ActionSurfaceElement SavedSongActions(ActionSurfaceElement row, string uri) =>

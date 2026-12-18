@@ -30,8 +30,7 @@ internal sealed partial class OverlayShellPage
             if (RadialOpen && radialView.IsLoaded && radialSelection is { } selected)
                 args.TrySetNewFocusedElement(radialView.ContextAnchor(selected));
         };
-        radialView.PreparedIconFor = item => statusTiles.FirstOrDefault(tile =>
-            tile.IsLoaded && ReferenceEquals(tile.Descriptor, item))?.CatalogIcon;
+        radialView.PreparedIconFor = PreparedRailIcon;
         radialView.StatusFor = StatusFor;
         radialView.FavoriteInvoked = direction => _ = InvokeFavoriteAsync(direction, displayedFavorites[(int)direction],
             WidgetRail.WidgetSdk.ControllerInputOrigin.AccessibilityAutomation);

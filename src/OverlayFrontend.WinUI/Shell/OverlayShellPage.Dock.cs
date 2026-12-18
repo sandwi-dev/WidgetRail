@@ -16,6 +16,7 @@ internal sealed partial class OverlayShellPage
     private bool dockMouse;
     private void KeyboardDock()
     {
+        secondaryTrayPress = null;
         if (!dockMouse && lensPointer is null) return;
         lensPointer = null;
         dockMouse = false;
@@ -23,6 +24,7 @@ internal sealed partial class OverlayShellPage
         QueueWidgetStatusRefresh();
     }
     private Windows.Foundation.Point? lastDockPoint;
+    private object? secondaryTrayPress;
     private string? pressedTile;
     private string? dismissedGroupTile;
     private bool SwitchingDockGroups => dismissedGroupTile is not null && pressedTile is { } id &&
@@ -51,7 +53,10 @@ internal sealed partial class OverlayShellPage
     private int wheelSign;
     private WidgetMotionOptions DockMotion => WidgetMotionOptions.From(Appearance, systemUi.AnimationsEnabled);
 
-    private async Task LoadDockAsync()
+    private Task? initialDockPreferences;
+    private Task LoadDockAsync() => initialDockPreferences ??= ReadDockPreferencesAsync();
+
+    private async Task ReadDockPreferencesAsync()
     {
         try { dock = await new RailPreferencesStore(new(options.SettingsRoot)).LoadAsync(lifetime.Token); }
         catch (Exception error) when (error is PlatformSettingsException or IOException or UnauthorizedAccessException)
@@ -67,7 +72,7 @@ internal sealed partial class OverlayShellPage
             Appearance.Transparency == TransparencyPreference.Full;
         DockSurface.Paint.CornerRadius = new(24);
         var color = palette.Surface with { A = 255 };
-        var glass = DockSurface.ApplyMaterial(material, color);
+        var glass = DockSurface.ApplyMaterial(material && !parkDockMaterial, color);
         // Desktop acrylic already supplies the theme tint and opaque OS fallback.
         // A second surface fill over it obscures the blurred desktop.
         DockSurface.Paint.Background = ShellChromePalette.Brush(minimal || glass ? Microsoft.UI.Colors.Transparent : color);
@@ -102,7 +107,7 @@ internal sealed partial class OverlayShellPage
                 ProductionShellGeometry.Lens(d, size, pitch, dock.Magnification);
             tile.SetLens(weight, Math.Clamp(d, -1, 1) * weight * 14, duration,
                 enabled && pressedTile is not null && tile.Descriptor?.Id == pressedTile,
-                focused is not null && tile.Descriptor == focused);
+                focused is not null && tile.Descriptor == focused, Appearance.RailAtTop);
         }
     }
 
@@ -180,7 +185,12 @@ internal sealed partial class OverlayShellPage
         Tray.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
         {
             dockReveal = null;
-            if (args.GetCurrentPoint(Tray).Properties.IsLeftButtonPressed)
+            // ListView requests programmatic focus on secondary release,
+            // before ContextRequested. Testing the button state at focus
+            // time is too late. Reuse the rail's existing gesture lifetime.
+            var buttons = args.GetCurrentPoint(Tray).Properties;
+            secondaryTrayPress = buttons.IsRightButtonPressed ? new object() : null;
+            if (buttons.IsLeftButtonPressed)
             {
                 dockMouse = true;
                 lensPointer = args.GetCurrentPoint(Tray).Position.X;
@@ -201,7 +211,13 @@ internal sealed partial class OverlayShellPage
         }
         void Release(object sender, PointerRoutedEventArgs args)
         {
-            if (pressedTile is not null) EndPress();
+            // ListView may release its capture before it raises ItemClick. Retain
+            // the pointer origin through this dispatch only, never a later key press.
+            if (secondaryTrayPress is { } press)
+                DispatcherQueue.TryEnqueue(() => { if (ReferenceEquals(secondaryTrayPress, press)) secondaryTrayPress = null; });
+            var pressed = pressedTile;
+            if (pressed != null)
+                DispatcherQueue.TryEnqueue(() => { if (pressedTile == pressed) EndPress(); });
         }
         Tray.AddHandler(PointerReleasedEvent, new PointerEventHandler(Release), true);
         Tray.AddHandler(PointerCanceledEvent, new PointerEventHandler(Release), true);
@@ -209,7 +225,7 @@ internal sealed partial class OverlayShellPage
         Tray.LostFocus += (_, _) => UpdateDockLens();
         Tray.GotFocus += (_, _) =>
         {
-            if (trayMenu is { GroupPicker: true }) return;
+            if (trayMenu is { GroupPicker: true } or { ContextCurrent: not null } || secondaryTrayPress != null) return;
             if (FocusManager.GetFocusedElement(XamlRoot) is Control { FocusState: not FocusState.Pointer } && pressedTile is null)
             {
                 lensPointer = null;

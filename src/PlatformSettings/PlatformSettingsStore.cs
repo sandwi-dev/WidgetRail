@@ -11,6 +11,11 @@ public sealed class PlatformSettingsStore
     private static readonly TimeSpan LockRetry = TimeSpan.FromMilliseconds(40);
     private static readonly PlatformSettingsJsonContext JsonContext = new(CreateJsonOptions());
 
+    // Missing fields in an existing profile predate the global shortcut.
+    // Only a fresh profile or an explicit reset should claim Shift+F1.
+    private static readonly PlatformSettingsDocument LegacyDefaults =
+        PlatformSettingsDocument.Default with { Controllers = new() };
+
     private readonly PlatformSettingsPaths _paths;
     private readonly string _lockFile;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -238,7 +243,7 @@ public sealed class PlatformSettingsStore
         // Source-generated init-only contracts assign type defaults for omitted
         // members. Preserve the documented legacy omission defaults, while
         // leaving explicit nulls and required/unknown members to strict validation.
-        FillMissing(root, PlatformSettingsDocument.Default, JsonContext.PlatformSettingsDocument);
+        FillMissing(root, LegacyDefaults, JsonContext.PlatformSettingsDocument);
         if(root["replayCapture"] is JsonObject replay)
         {
             var defaults=new CaptureReplayPreferences();
@@ -256,9 +261,9 @@ public sealed class PlatformSettingsStore
             }, JsonContext.AppearanceSettings);
         if (root["controllers"] is JsonObject controllers)
         {
-            FillMissing(controllers, new ControllerSettings(), JsonContext.ControllerSettings);
+            FillMissing(controllers, LegacyDefaults.Controllers, JsonContext.ControllerSettings);
             if (controllers["overlayShortcut"] is JsonObject shortcut)
-                FillMissing(shortcut, OverlayShortcutSettings.Default, JsonContext.OverlayShortcutSettings);
+                FillMissing(shortcut, new OverlayShortcutSettings(), JsonContext.OverlayShortcutSettings);
             if (controllers["replaySaveShortcut"] is JsonObject replayShortcut)
                 FillMissing(replayShortcut, OverlayShortcutSettings.ReplayDefault, JsonContext.OverlayShortcutSettings);
         }

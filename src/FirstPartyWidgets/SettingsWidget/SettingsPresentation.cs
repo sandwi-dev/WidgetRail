@@ -259,6 +259,13 @@ internal static partial class SettingsPresentation
             Field("Acrylic effects", UI.Switch("Acrylic effects", appearance.AcrylicEffects,
                 "acrylic-effects.toggle", "appearance.acrylic-effects", isDisabled: false, showLabel: false).Busy(busy),
                 "Disable background blur to reduce graphics work."),
+            Field("Rail position", (UI.Select("Rail position", [
+                new("bottom", "Bottom", "rail.position.bottom", IsSelected: !appearance.RailAtTop),
+                new("top", "Top", "rail.position.top", IsSelected: appearance.RailAtTop)
+            ], "appearance.rail-position").Busy(busy) with { ShowLabel = false }),
+                appearance.RailAtTop ? "Press Down on the rail to enter a widget." : "Press Up on the rail to enter a widget."),
+            Field("Desktop dock (preview)", UI.Button("Desktop dock…", "appearance.desktop-dock.edit", "appearance.desktop-dock").Busy(busy).Classes("setting-row"),
+                "Open widgets with the overlay closed. Choose an available screen edge above."),
             Field("Widget dock", UI.Button("Customize…", "appearance.dock.edit", "appearance.dock").Busy(busy).Classes("setting-row"),
                 "Change the rail style, icons, spacing and magnification."),
             UI.Text("Animations", "appearance.animations.heading").Classes("section-heading"),
@@ -365,11 +372,11 @@ internal static partial class SettingsPresentation
             Field("Home widget", UI.Button(settings.HomeWidgetId == PlatformSettingsDocument.DefaultHomeWidgetId ? "Settings" : "Change widget…",
                 "overlay.home-widget.choose", "overlay.home-widget").Busy(busy),
                 "Choose which widget opens when WidgetRail starts. Reopening the overlay resumes your current widget."),
-            Field("Position", (UI.Select("Position", [
+            Field("Horizontal alignment", (UI.Select("Horizontal alignment", [
                 new("center", "Center", "position.choose.center", IsSelected: appearance.OverlayPosition == OverlayPosition.Center),
-                new("left", "Bottom left", "position.choose.left", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomLeft),
-                new("right", "Bottom right", "position.choose.right", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomRight)
-            ], "overlay.position").Busy(busy) with { ShowLabel = false }), "Corner layouts keep the outside edge fixed as widgets resize."),
+                new("left", "Left", "position.choose.left", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomLeft),
+                new("right", "Right", "position.choose.right", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomRight)
+            ], "overlay.position").Busy(busy) with { ShowLabel = false }), "Choose where widgets align as they resize. Change the rail position in Appearance."),
             UI.Text("Captures", "overlay.capture.heading").Classes("section-heading"),
             Field("Capture confirmations", UI.Button("Restore capture confirmations", "capture-confirmations.restore", "overlay.capture.restore")
                 .Busy(busy).Disabled(settings.CaptureConfirmations.Widgets.Count == 0),

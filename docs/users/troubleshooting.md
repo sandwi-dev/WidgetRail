@@ -2,10 +2,12 @@
 
 ## The overlay does not open
 
-Use **View + Menu** together on one controller, or your configured keyboard shortcut
-if you enabled **Settings → Controllers → Overlay keyboard shortcut** (off by default).
-The keyboard editor reports whether the saved combination is available. If Windows
-or another app owns it, choose a different combination; the tray icon still opens WidgetRail.
+Try **Shift + F1** on a new profile or **View + Menu** on a controller.
+If the keyboard shortcut fails, click the WidgetRail icon in the Windows
+notification area and open **Settings → Controllers → Overlay keyboard shortcut**.
+Existing profiles may have the shortcut disabled or set to different keys.
+The editor reports whether the saved combination is available. If Windows or
+another app owns it, choose a different combination.
 The opening shortcut can be changed to Guide in Settings. Release both buttons
 after reconnecting a controller before trying the shortcut again.
 
@@ -106,6 +108,20 @@ widget; features request permissions when needed. Updates keep the previous enab
 state. CLI installation leaves a new widget disabled until you enable it in Settings.
 A cancelled or expired review does not install the package. If an older build only reports
 `full_trust_approval_required`, update WidgetRail to a build with this review step.
+
+## Catalogue asks me to verify a publisher key
+
+On the first installation of a signed community widget, compare the full
+SHA-256 fingerprint in **Review installation** with the publisher’s independently
+published key fingerprint. Ignore the spaces and line break in the display.
+If you cannot verify it, choose **Cancel**. If it matches and you trust the
+widget, choose **Trust key & install**. Check the Windows access warning
+before approving a full-access widget.
+
+Approval applies to this widget only. WidgetRail remembers the publisher
+across updates and reinstalls. If the publisher changes unexpectedly,
+WidgetRail blocks the replacement. Keep your current installation and
+contact the original publisher.
 
 ## No artwork, media or window preview
 

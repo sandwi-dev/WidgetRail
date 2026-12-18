@@ -9,6 +9,18 @@ internal sealed class SpotifyLibraryApi(ISpotifyAuthorizedRequestSender sender)
     private readonly ISpotifyAuthorizedRequestSender _sender =
         sender ?? throw new ArgumentNullException(nameof(sender));
 
+    internal async Task<SpotifyPlaylistItemsPageSummary> GetLikedSongsAsync(SpotifyIntegrationIdentity identity,
+        int offset, int limit, string? expectedAccount, CancellationToken cancellationToken)
+    {
+        SpotifyApiValidation.ValidatePage(offset, limit);
+        var uri = new Uri(FormattableString.Invariant($"https://api.spotify.com/v1/me/tracks?limit={limit}&offset={offset}"));
+        var response = await _sender.SendAsync(identity, new(HttpMethod.Get, uri,
+            WindowsSpotifyPlatformBackend.LibraryReadScope, ExpectedAccount: expectedAccount), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        SpotifyResponseParser.EnsureSuccess(response);
+        return SpotifyResponseParser.ParseMediaPage(response.Body, offset, limit, savedTracks: true);
+    }
+
     internal async Task<IReadOnlyList<bool>> GetSavedItemsAsync(
         SpotifyIntegrationIdentity identity, IReadOnlyList<string> uris,
         CancellationToken cancellationToken)

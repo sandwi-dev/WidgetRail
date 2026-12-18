@@ -18,7 +18,9 @@ public sealed partial class SpotifyWidget
         lock (_gate)
         {
             var local = (_spotify as ISpotifyLocalTransport)?.GetLocalTransport()?.Playback;
-            activity = local is null && !IsActive ? new() : SpotifyNotificationPolicy.Activity(_playback, local, _localPlayback);
+            // A background Connect command is a fresh observation too. Only
+            // unsolicited track notifications require active remote demand.
+            activity = SpotifyNotificationPolicy.Activity(_playback, local, _localPlayback);
             var playback = local ?? _playback;
             cover = (activity.LocalAudio || activity.RemotePlayback) && playback is { Item.ArtworkUrl: { Length: > 0 and <= 2048 } url }
                 && Uri.TryCreate(url, UriKind.Absolute, out var art) && art.Scheme == "https" && art.UserInfo.Length == 0
@@ -36,12 +38,11 @@ public sealed partial class SpotifyWidget
             {
                 try
                 {
-                    var local = HostServices.Activity.SetAsync("local-player", new(LocalAudio: activity.LocalAudio), context.CancellationToken);
-                    var remote = HostServices.Activity.SetAsync("remote-playback", new(RemotePlayback: activity.RemotePlayback), context.CancellationToken);
-                    var visual = cover.Url is null ? HostServices.Rail.ClearIconAsync(context.CancellationToken) :
-                        Shared.PlaybackRailIcon.PublishAsync(HostServices.Rail, cover.Url, cover.Title, cover.Artist, context.CancellationToken);
-                    var results = await Task.WhenAll(local.AsTask(), remote.AsTask(), visual.AsTask());
-                    if (results.Any(result => !result.Accepted && !result.Superseded)) lock (_gate) { if (desiredActivity == activity) desiredActivity = null; }
+                    var rail = HostServices.Rail.WithActivity("spotify.playback", activity);
+                    var result = await (cover.Url is null ? rail.ClearIconAsync(context.CancellationToken) :
+                        Shared.PlaybackRailIcon.PublishAsync(rail, cover.Url, cover.Title, cover.Artist, context.CancellationToken));
+                    if (!result.Accepted && !result.Superseded)
+                        lock (_gate) { if (context.IsCurrent && desiredActivity == activity && railTrack == cover) desiredActivity = null; }
                 }
                 catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or OperationCanceledException)
                 { lock (_gate) { if (context.IsCurrent && desiredActivity == activity) desiredActivity = null; } }

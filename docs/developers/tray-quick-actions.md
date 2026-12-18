@@ -9,6 +9,103 @@ Declare stable actions in the widget package's manifest. The host can list them 
 ]
 ```
 
+## Desktop dock controls
+
+An optional `dock` field places an existing command on a tall desktop
+tile. The same command remains assignable to a tray direction. Use distinct
+orders from 0 to 2. A single command can supply a short caption.
+For a call's Deafen toggle, use the `headphones` glyph (protocol 152).
+Reserve `volume` for speaker volume.
+
+```json
+"trayActions": [
+  { "id": "previous", "label": "Previous track", "dock": { "glyph": "previous", "order": 0 } },
+  { "id": "play-pause", "label": "Play or pause", "dock": { "glyph": "play", "playingGlyph": "pause", "order": 1 } },
+  { "id": "next", "label": "Next track", "dock": { "glyph": "next", "order": 2 } }
+]
+```
+
+To use an SVG, declare it in the widget's existing `iconAssets` inventory.
+Add `packageIcon` alongside the fallback glyph. The dock resolves it using
+the same package checks and color modes as `WidgetIcon.PackageSvg`.
+For example, Discord declares this control for its voice session.
+
+```json
+{
+  "id": "deafen",
+  "label": "Deafen or undeafen",
+  "dock": {
+    "glyph": "headphones",
+    "order": 1,
+    "packageIcon": { "assetId": "discord.voice", "colorMode": "themeTint" }
+  }
+}
+```
+
+Use `playingPackageIcon` alongside `playingGlyph` for alternate artwork during
+playback. Without that alternate asset, the playing glyph appears on its own.
+Code generating these declarations can use `WithIcon(WidgetIcon)` on either a
+dock action or a panel, and `WithPlayingIcon(WidgetIcon)` on a dock action.
+Only this package's declared assets can be used. These fields require a host
+that understands the updated manifest schema.
+
+For independent toggles, declare `selectedGlyph` and optional
+`selectedPackageIcon` on the dock action (or use `WithSelectedIcon(WidgetIcon)`).
+Publish the confirmed state on each quick action using protocol 154.
+
+```csharp
+var mute = new WidgetQuickAction(ControllerButton.X, command,
+    muted ? "Unmute" : "Mute")
+{
+    TrayOffer = new("mute", command),
+    DockSelected = muted
+};
+```
+
+When `DockSelected` is true the selected icon replaces the ordinary icon
+if declared. False uses the ordinary icon. Omitting the property preserves
+the playback behavior for media controls. The label describes what pressing
+the button will do. The icon shows the current state. Keep the target key
+specific to the current command and session.
+
+The host checks the current offer at invocation and handles presentation and feedback. The
+declaration grants no permissions. A dock control cannot silently substitute
+a different capture operation. Widgets should keep using their normal
+tray handler and report completion there.
+
+With `pinningSupported` enabled, the manifest's `presentation` can
+advertise up to four existing pinned layouts as flyouts. Passive layouts
+remain read-only.
+
+```json
+"dockPanels": [
+  { "layoutId": "mixer.levels", "name": "Audio Mixer", "icon": "volume" },
+  { "layoutId": "mixer.output", "name": "Output device", "icon": "volume" }
+]
+```
+
+Each entry has a unique layout ID, a name of up to 48 characters and
+a glyph. The optional `packageIcon` object alongside `icon` works for both
+the flyout menu and its saved shortcut. Use `"contextual": true` for views that require an ongoing
+session. Publish that layout with the existing pinned-layout API while
+the session exists. For a music player, keep it published while a track
+is loaded, including while paused. For a voice call, keep it published
+while connected, including while muted. Remove the layout when the session
+ends. A change to the live icon, audio state or shortcut availability
+does not end a session.
+
+The host checks the current widget identity, selects the layout temporarily
+and releases it on dismissal or withdrawal. A selected layout cannot be
+opened twice. A pin occupying the same selection slot hides that flyout in
+menus and disables its saved shortcut until the pin is removed. Different
+layouts marked `IndependentSelection` have their own slots.
+Give a multi-column panel a minimum and preferred width in
+its surface hints. The dock uses those widths within the monitor work area.
+For a different body, a narrower preferred width, or a custom heading, see
+[Give the dock a different layout](../reference/pinned-layouts.md#give-the-dock-a-different-layout).
+
+## Publish a tray offer
+
 When the command is available, add a `TrayOffer` to a published `WidgetQuickAction`. Its ID matches the manifest. Its target key identifies the account, resource and intended change. For example, Discord's key changes when the account, call, or current mute state changes. Use an opaque identifier without secrets. A display name or list index is insufficient.
 
 Override `OnTrayActionAsync(TrayActionOffer offer, CancellationToken token)`. Recheck the current target. Return `TrayActionResult.Success` after completing the command, or return `TrayActionResult.Unavailable("The selected player disconnected.")` with a short explanation. The host delivers the reason for that press even if the worker finishes later. Returning the default result rejects the command with the host’s stale-target message. Send the exact operation to that target. The host can call this method on an already-resident background worker. Opening the chooser never starts it. Offscreen handlers must respect the cancellation token and existing capability grants. The host grants a one-use media transport operation only for the specified session and command. A physical dashboard gesture keeps its existing authority.

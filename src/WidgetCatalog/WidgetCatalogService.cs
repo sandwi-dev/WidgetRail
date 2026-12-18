@@ -78,7 +78,7 @@ public sealed partial class WidgetCatalog
             packagePath,
             (inspection, token) => PreparePackageInstallUnderLockAsync(
                 inspection, trustApproval, token),
-            cancellationToken, PrepareRetentionAsync).ConfigureAwait(false);
+            cancellationToken, PrepareInstallAsync).ConfigureAwait(false);
         return await FinishRetentionAsync(installed).ConfigureAwait(false);
     }
 
@@ -88,10 +88,15 @@ public sealed partial class WidgetCatalog
         => await InstallAsync(
             packageStream, WidgetPackageTrustApproval.None, cancellationToken);
 
-    public async Task<InstalledWidgetVersion> InstallAsync(
+    public Task<InstalledWidgetVersion> InstallAsync(
         Stream packageStream,
         WidgetPackageTrustApproval trustApproval,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        InstallAsync(packageStream, trustApproval, cancellationToken, approvedSigner: null);
+
+    internal async Task<InstalledWidgetVersion> InstallAsync(
+        Stream packageStream, WidgetPackageTrustApproval trustApproval,
+        CancellationToken cancellationToken, string? approvedSigner)
     {
         ValidateTrustApproval(trustApproval);
         await using var operation = await _operationLock.AcquireAsync(cancellationToken);
@@ -100,8 +105,8 @@ public sealed partial class WidgetCatalog
         var installed = await CreateInstaller().InstallAsync(
             packageStream,
             (inspection, token) => PreparePackageInstallUnderLockAsync(
-                inspection, trustApproval, token),
-            cancellationToken, PrepareRetentionAsync).ConfigureAwait(false);
+                inspection, trustApproval, token, approvedSigner),
+            cancellationToken, PrepareInstallAsync).ConfigureAwait(false);
         return await FinishRetentionAsync(installed).ConfigureAwait(false);
     }
 
@@ -111,7 +116,8 @@ public sealed partial class WidgetCatalog
         Stream packageStream,
         Func<WidgetPackageInspection, CancellationToken, Task> trustedPrePublish,
         CancellationToken cancellationToken = default,
-        WidgetPackageTrustApproval trustApproval = WidgetPackageTrustApproval.None)
+        WidgetPackageTrustApproval trustApproval = WidgetPackageTrustApproval.None,
+        string? approvedSigner = null)
     {
         ArgumentNullException.ThrowIfNull(packageStream);
         ArgumentNullException.ThrowIfNull(trustedPrePublish);
@@ -130,11 +136,11 @@ public sealed partial class WidgetCatalog
                 if (enableNew && !WidgetHostCompatibility.Evaluate(inspection.Manifest).IsSupported)
                     throw new WidgetPackageException("package_incompatible", "This widget is not compatible with this WidgetRail version.");
                 await PreparePackageInstallUnderLockAsync(
-                        inspection, trustApproval, token)
+                        inspection, trustApproval, token, approvedSigner)
                     .ConfigureAwait(false);
                 await trustedPrePublish(inspection, token).ConfigureAwait(false);
             },
-            cancellationToken, PrepareRetentionAsync).ConfigureAwait(false);
+            cancellationToken, PrepareInstallAsync).ConfigureAwait(false);
         if (enableNew)
         {
             // Publication has committed. Do not let late cancellation turn a
@@ -186,6 +192,7 @@ public sealed partial class WidgetCatalog
             var snapshot = await DiscoverAsync(token).ConfigureAwait(false);
             var current = snapshot.Widgets.SingleOrDefault(item => item.Id == expectedWidgetId)
                 ?? throw new WidgetPackageException("update_target_missing", "The widget is no longer installed.");
+            CheckIncomingSigner(await _stateStore.LoadAsync(token).ConfigureAwait(false), incoming, current.Versions, null);
             if (incoming.Manifest.Publisher != current.ActiveVersion.Manifest.Publisher)
                 throw new WidgetPackageException("update_publisher_changed", "The update has a different publisher.");
             if (WidgetManifestTrust.Resolve(incoming.Manifest) != WidgetManifestTrust.Resolve(current.ActiveVersion.Manifest))
@@ -209,13 +216,17 @@ public sealed partial class WidgetCatalog
         }, cancellationToken, async (sealedVersion, token) =>
         {
             await PrepareRetentionAsync(sealedVersion, token).ConfigureAwait(false);
+            // Also acquires the worker update lease and validates the previous
+            // selection. Preserve these checks even when storage is unchanged.
             await keepSettings(previous!, sealedVersion, token).ConfigureAwait(false);
         }, reuseExistingVersion: true).ConfigureAwait(false);
         // Publication is durable. Finish with a non-cancellable state commit;
         // if storage fails, the old explicit pin still prevents activation.
         try
         {
-            await _stateStore.MutateAsync(state => state with
+            // Key advancement and package selection are one atomic change.
+            // A rejected or interrupted update cannot revoke the active build.
+            await _stateStore.MutateAsync(state => AdvanceKey(state, installed, previous) with
             {
                 Widgets = state.Widgets.Select(item => item.Id == installed.Id
                     ? item with { ActiveVersion = installed.Version.ToString() } : item).ToArray(),
@@ -225,7 +236,7 @@ public sealed partial class WidgetCatalog
         {
             throw new WidgetPackageException("update_selection_failed", "The update was saved, but could not be selected. The previous version is still selected. Check storage access, then retry the update.", exception);
         }
-        if (completeSettings is not null)
+        if (installed.SignerFingerprint == null && completeSettings is not null)
             try { await completeSettings(installed, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or
                 WidgetRail.PlatformBroker.BrokerException or WidgetRail.PlatformSettings.PlatformSettingsException)
@@ -240,6 +251,7 @@ public sealed partial class WidgetCatalog
     {
         var versions = DiscoverInstalledVersions(cancellationToken);
         var state = await _stateStore.LoadAsync(cancellationToken);
+        foreach (var version in versions) CheckInstalledSigner(state, version);
         foreach (var pinned in state.Widgets.Where(entry => entry.ActiveVersion is not null))
         {
             if (!versions.Any(version =>
@@ -272,6 +284,7 @@ public sealed partial class WidgetCatalog
                             "active_version_missing",
                             $"Widget '{group.Key}' pins missing version {saved.ActiveVersion}; reinstall it or select an installed version.");
                 }
+                CheckSelection(state, active);
                 return new CatalogWidget(
                     group.Key,
                     active.Manifest.Name,
@@ -921,6 +934,8 @@ public sealed partial class WidgetCatalog
             ?? throw new KeyNotFoundException($"Widget '{widgetId}' is not installed.");
         if (!widget.Versions.Any(candidate => candidate.Version == version))
             throw new KeyNotFoundException($"Widget '{widgetId}' version {canonicalVersion} is not installed.");
+        CheckSelection(await _stateStore.LoadAsync(cancellationToken).ConfigureAwait(false),
+            widget.Versions.Single(candidate => candidate.Version == version));
         if (widget.Enabled)
             throw new WidgetPackageException("widget_enabled", $"Widget '{widgetId}' is enabled. Disable it before selecting another version.");
 
@@ -960,7 +975,8 @@ public sealed partial class WidgetCatalog
     private async Task PreparePackageInstallUnderLockAsync(
         WidgetPackageInspection inspection,
         WidgetPackageTrustApproval trustApproval,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? approvedSigner = null)
     {
         await DemandNoPendingUninstallAsync(
             inspection.Id, cancellationToken).ConfigureAwait(false);
@@ -971,6 +987,11 @@ public sealed partial class WidgetCatalog
             .OrderByDescending(version => version.Version)
             .ToArray();
         var selectedState = await _stateStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+        CheckIncomingSigner(selectedState, inspection, installed, approvedSigner);
+        if (installed.Length != 0 && inspection.SigningGeneration >
+            (selectedState.SigningHeads?.GetValueOrDefault(inspection.Id)?.Current.Generation ?? 0))
+            throw new WidgetPackageException("signer_update_required",
+                "Use Update from file to review and activate a new signing key.");
         var selectedText = selectedState.Widgets.SingleOrDefault(item => item.Id == inspection.Id)?.ActiveVersion;
         var selectedVersion = selectedText is null ? installed.FirstOrDefault()?.Version : Version.Parse(selectedText);
         EnforceProspectiveInstallLimits(allInstalled, installed, inspection, selectedVersion);
@@ -1192,6 +1213,7 @@ public sealed partial class WidgetCatalog
         return new InstalledWidgetVersion(
             manifest.Id, version, versionDirectory, manifest, verification.ContentDigest)
         {
+            Signing = verification.Signing,
             VerifiedWrssDigests = verification.WrssDigests,
             VerifiedFiles = verification.VerifiedFiles,
             VerificationOptions = _options,

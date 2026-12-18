@@ -49,6 +49,57 @@ A digest proves which bytes were reviewed. It does not prove the publisher's
 identity. Changed unsigned content requires its own review and cannot inherit
 authority simply by reusing a name or version string.
 
+## Signature version one
+
+Signed packages add `signatureFormat` with value `ecdsa-p256-sha256-v1` to
+the manifest and one root file named `.wrail-signature`. This field requires
+a matching envelope. A strict older reader rejects the manifest. A package
+cannot supply the host metadata file `.wrail-integrity.json`.
+
+The 155-byte envelope contains a 91-byte DER SubjectPublicKeyInfo for
+P-256 with an uncompressed point and a 64-byte IEEE P1363 ECDSA signature.
+The key fingerprint is lowercase hexadecimal SHA-256 of the public key DER.
+For verification, hash the concatenation of the following fields with SHA-256.
+
+1. UTF-8 bytes of `WidgetRail.WidgetPackage.v1` followed by one zero byte.
+2. The exact 91 public key bytes.
+3. The raw 32-byte SHA-256 content-tree digest.
+
+The tree hash starts with the UTF-8 bytes of `sha256-content-tree-v1`.
+For each non-directory payload entry in ordinal path order, append the UTF-8
+path length, path bytes, file length and exact file bytes. Lengths use eight
+big-endian bytes. Use canonical NFC relative paths with forward slashes.
+Include the packaged manifest and exclude the signature envelope. The installer
+checks the archive, verifies staged content before publishing and retains
+the envelope in host metadata for discovery. Download checksums and exact
+launch file checks remain independent. See [signing instructions](../developers/widget-signing.md).
+
+## Delegated signatures (version two)
+
+The manifest specifies `signatureFormat` as `ecdsa-p256-sha256-delegated-v2`.
+Its `signingDelegation` is canonical padded base64 of a 254-byte binary grant.
+The release key signs the same package statement as version one, including
+the exact manifest with that grant in the content tree. The envelope's key
+must match the authorized release key.
+
+The first 190 bytes are the root SPKI, release SPKI (91 bytes each),
+generation and minimum allowed generation (two signed big-endian 32-bit
+integers). Keys are distinct P-256 keys in the same encoding as version
+one. Generation is positive and the minimum ranges from zero to generation.
+The last 64 bytes are the root's P1363 ECDSA signature over SHA-256 of
+`WidgetRail.ReleaseKey.v1`, a zero byte, the exact package ID, a zero
+byte and the first 190 bytes. Encode strings as UTF-8.
+
+Catalogue trust pins the root fingerprint per package ID. The current
+release key, generation, minimum and optional previous digest persist
+through uninstall. A new generation needs a different release key and
+cannot lower the minimum. Programs can skip generations. A planned change
+can retain the exact previous selection for local rollback. Emergency
+recovery raises the minimum to the new generation, blocking all older
+builds. Neither operation permits new installs signed by a retired key in
+that catalogue. A directly signed v1 package is generation zero. A signed
+file by itself cannot prove it is the latest version.
+
 ## Selection and updates
 
 The catalog records the selected version separately from the versions on disk.

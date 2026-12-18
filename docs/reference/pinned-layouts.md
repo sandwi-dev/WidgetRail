@@ -20,6 +20,36 @@ The manifest's `pinningSupported` enables supported authored/compact layouts.
 The separate `fullWidgetPinningSupported` option offers the ordinary full widget;
 it defaults to false. Do not enable it if the full interface is unusable at a pinned size.
 
+## Give the dock a different layout
+
+By default, a [dock flyout](../developers/tray-quick-actions.md#desktop-dock-controls)
+shows the same body as the pin. If a transparent gameplay overlay needs a
+different arrangement on acrylic, declare its existing layout ID in
+`presentation.dockPanels` and use this overload instead of `Present`.
+
+```csharp
+var people = peoplePin.PresentWithDock(
+    () => GameplayOverlay(data),
+    () => ParticipantList(data),
+    new DockPresentation(PreferredWidth: 300, HideHeading: true))
+    with { IndependentSelection = true, RestoreWhenAvailable = true };
+```
+
+This requires presentation protocol 153. Both factories return a WidgetElement.
+Only the requested factory runs per render. Keep them side-effect free and
+reuse the same state, commands and selection token. The host owns the acrylic
+surface, border, insets, reveal and scroll viewport. Supply a naturally sized
+body without a fixed height. Widths describe content in logical pixels.
+Choose a minimum of at least 240 and a preferred width between that minimum
+and 1600. If the screen cannot fit the minimum, the body scrolls horizontally.
+Set `HideHeading` when the body includes its own heading. The accessible
+flyout name still comes from the manifest.
+
+The SDK sets `Dock.Active` on the selected variant. Leave it to the SDK.
+Both views share one selection slot and interaction mode. A passive layout
+stays passive. Keep the configured initial focus ID available in both bodies.
+An open dock view does not change saved pin placement or material.
+
 ## Remember an opted-in layout
 
 Use `RestoreWhenAvailable` only with `IndependentSelection` and a stable

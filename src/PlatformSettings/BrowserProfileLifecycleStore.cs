@@ -20,7 +20,8 @@ public sealed class BrowserProfileLifecycleStore
     public BrowserProfileLifecycleStore(string settingsRoot)
     {
         this.settingsRoot = Path.GetFullPath(settingsRoot);
-        DirectoryPath = Path.Combine(this.settingsRoot, "browser-profile-lifecycle");
+        DirectoryPath = Path.Combine(this.settingsRoot, WidgetRail.WidgetProtocol.WidgetPackagePolicy.ReleaseFingerprint == null
+            ? "browser-profile-lifecycle" : "signed-browser-profile-lifecycle");
     }
     public static string OwnerKey(string widgetId)
     {
@@ -86,14 +87,19 @@ public sealed class BrowserProfileLifecycleStore
         await using var lease = await LockAsync(widgetId, token).ConfigureAwait(false);
         var owner = await ReadAsync(widgetId, token).ConfigureAwait(false);
         if (owner.LastReset == operationId) return;
-        // Existing profiles predate the ownership registry. Import their exact identities, never paths.
-        var legacy = (await BrowserExtensionCatalogFile.ReadAsync(settingsRoot, token).ConfigureAwait(false)).Profiles
-            .Where(p => p.WidgetId == widgetId && !p.Private).Select(p => new BrowserProfileRecord(p.Name, p.Name + ".json"));
-        var pending = owner.Pending.Concat(owner.Profiles).Concat(legacy).Distinct().ToList();
-        if (widgetId is "browser" or "widgetrail.samples.browser")
+        var pending = owner.Pending.Concat(owner.Profiles).Distinct().ToList();
+        // Old ID-only deletion records belong exclusively to the unsigned
+        // catalogue. Never import them on removal of a signed installation.
+        if (WidgetRail.WidgetProtocol.WidgetPackagePolicy.ReleaseFingerprint == null)
         {
-            var profile = pending.FirstOrDefault();
-            if (profile is not null) pending.Add(profile with { LibraryFile = OwnerKey(widgetId) + ".json" });
+            var legacy = (await BrowserExtensionCatalogFile.ReadAsync(settingsRoot, token).ConfigureAwait(false)).Profiles
+                .Where(p => p.WidgetId == widgetId && !p.Private).Select(p => new BrowserProfileRecord(p.Name, p.Name + ".json"));
+            pending = pending.Concat(legacy).Distinct().ToList();
+            if (widgetId is "browser" or "widgetrail.samples.browser")
+            {
+                var profile = pending.FirstOrDefault();
+                if (profile is not null) pending.Add(profile with { LibraryFile = OwnerKey(widgetId) + ".json" });
+            }
         }
         foreach (var profile in pending) Validate(profile);
         if (pending.Count > 1024) throw new InvalidDataException("Browser cleanup must finish before another reset.");

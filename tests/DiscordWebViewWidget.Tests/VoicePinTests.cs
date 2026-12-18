@@ -8,6 +8,7 @@ internal static class VoicePinTests
     internal static async Task RunAsync(Action<bool,string> check)
     {
         await BoundedParticipants(check);
+        await DockVariants(check);
         await SpeakingAndCallState(check);
         await StreamIndicators(check);
         await FocusAndConnectionLoss(check);
@@ -46,6 +47,40 @@ internal static class VoicePinTests
                 "Voice pin has only its three call-control focus stops and does not claim host X/Y: "+count+" participants");
             check(WidgetTestHost.ValidateWinUiPresentation(snapshot).Count==0&&test.Session.Commands.IsEmpty&&test.Session.MicrophoneRequests==0,
                 "Voice pin rendering validates without joining, changing audio, or prompting: "+count+" participants");
+        }
+    }
+
+    private static async Task DockVariants(Action<bool,string> check)
+    {
+        foreach(var count in new[]{0,1,4,100})
+        {
+            await using var test=await Harness.Create(Enumerable.Range(1,count).Select(i=>
+                new DiscordParticipant(i.ToString(),"Person "+i,i==2,i==3,i==1)).ToArray());
+            long sequence=0;
+            ViewSnapshot Publish()=>test.Widget.RenderSnapshot("voice.pin",++sequence);
+            foreach(var id in new[]{"discord.people","discord.call"})
+            {
+                var identity=Guid.NewGuid().ToString("N");
+                var initial=Publish().PinnedLayouts.Single(p=>p.Id==id);
+                ValueTask<bool> Select(bool selected,string key)=>test.Widget.OnControllerInputAsync(new(ControllerButton.View,
+                    ControllerEventPhase.Pressed,ControllerInputContext.PinnedLayoutSelection,SnapshotSequence:sequence)
+                    {PinnedLayoutId=id,PinnedSelectionId=key,IsPinnedLayoutSelected=selected,IsDockPanel=selected});
+                check(initial.Dock is {Active:false,HideHeading:true} && await Select(true,identity),"Dock selection "+id);
+                var frame=Publish();
+                var layout=frame.PinnedLayouts.Single(p=>p.Id==id);
+                var nodes=Nodes(layout.Root!).ToArray();
+                check(layout.Dock?.Active==true && layout.Surface==initial.Surface &&
+                    frame.PinnedLayouts.Count(p=>p.Dock?.Active==true)==1 && layout.Interaction==initial.Interaction &&
+                    !nodes.Any(n=>n.StyleClasses.Contains("discord-overlay-label")) &&
+                    nodes.Count(n=>n.StyleClasses.Contains("discord-dock-person"))==Math.Min(count,12) &&
+                    nodes.Any(n=>n.Text=="Speaking")==(count>0) &&
+                    nodes.Where(n=>n.IsFocusable).Select(n=>n.ActionId).SequenceEqual(
+                        Nodes(initial.Root!).Where(n=>n.IsFocusable).Select(n=>n.ActionId)) &&
+                    WidgetTestHost.ValidateWinUiPresentation(frame).Count==0,"Shared dock controls and bounded themed rows "+id+count);
+                check(!await Select(false,Guid.NewGuid().ToString("N")) && await Select(false,identity) &&
+                    Publish().PinnedLayouts.Single(p=>p.Id==id).Dock?.Active==false,"Restore pin on matching dismissal "+id);
+            }
+            check(test.Session.Commands.IsEmpty,"Rendering both variants never issues voice commands");
         }
     }
 

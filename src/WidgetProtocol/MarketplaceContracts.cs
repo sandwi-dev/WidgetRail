@@ -3,7 +3,11 @@ namespace WidgetRail.WidgetProtocol;
 public sealed record MarketplaceCommand(string Action, string? PackageId = null,
     string? OperationId = null, string? ReviewToken = null, bool ApproveFullTrust = false,
     IReadOnlyList<string>? PackageIds = null, bool ForceRefresh = false, ThemeBrowseQuery? ThemeQuery = null,
-    CatalogueThemeSelection? Theme = null);
+    CatalogueThemeSelection? Theme = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApprovedPublisherKey { get; init; }
+}
 
 public sealed record CatalogueThemeSelection(string Id, string Version, string Sha256);
 public sealed record CatalogueThemeStatus(bool Installed, bool Applied, bool AtCapacity);
@@ -63,7 +67,12 @@ public sealed record MarketplaceItem(string Id, string Name, string Description,
 public sealed record MarketplaceReview(string Token, string PackageId, string Name, string Version,
     string? InstalledVersion, bool FullTrust, bool Compatible, string Compatibility,
     IReadOnlyList<string> RequiredPermissions, IReadOnlyList<string> OptionalPermissions,
-    IReadOnlyList<string> AddedPermissions, string Sha256);
+    IReadOnlyList<string> AddedPermissions, string Sha256)
+{
+    // Present only for an unenrolled package. The publisher root survives release key rotation.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublisherKeyToApprove { get; init; }
+}
 
 public sealed record MarketplaceOperation(string Id, string Kind, string State, string? PackageId,
     long DownloadedBytes = 0, long? TotalBytes = null, MarketplaceReview? Review = null, string? Message = null);

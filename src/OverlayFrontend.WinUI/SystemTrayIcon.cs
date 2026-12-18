@@ -9,12 +9,14 @@ using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.OverlayFrontend.WinUI;
 
-internal enum SystemTrayCommand : uint { Open = 1, Restart, RestartSilently, Quit, SaveReplay, StopReplay }
+internal enum SystemTrayCommand : uint { Open = 1, Restart, RestartSilently, Quit, SaveReplay, StopReplay, ToggleDockPause, DisableDock }
 internal sealed record SystemTrayInvocation(SystemTrayCommand Command,string? ReplaySessionId=null);
 
 /// <summary>Native notification-area icon; owns its icon and menus, never the borrowed window.</summary>
 internal sealed partial class SystemTrayIcon : IDisposable
 {
+    internal Func<(bool Enabled, bool Paused)>? DesktopDockState { get; set; }
+    internal Action? ExplorerRestarted { get; set; }
     private const uint CallbackMessage = 0x8000 + 0x720;
     private const uint Add = 0, Delete = 2, SetVersion = 4;
     private const uint MessageFlag = 1, IconFlag = 2, TipFlag = 4, GuidFlag = 0x20, ShowTipFlag = 0x80;
@@ -60,7 +62,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
             try
             {
                 if (taskbarCreated != 0 && args.Message.MessageId == taskbarCreated)
-                { registrationAttempts = 0; TryRegister(); return; } // Explorer restarted; add our icon again.
+                { registrationAttempts = 0; TryRegister(); ExplorerRestarted?.Invoke(); return; } // Explorer restarted; add our icon again.
                 if (args.Message.MessageId != CallbackMessage) return;
                 args.Handled = true; args.Result = 0;
                 var notification = (uint)((nuint)args.Message.LParam & 0xffff);
@@ -125,6 +127,11 @@ internal sealed partial class SystemTrayIcon : IDisposable
             using var menu = new OwnedMenu(CreatePopupMenu());
             if (menu.IsInvalid) throw new Win32Exception(Marshal.GetLastPInvokeError());
             AddItem(SystemTrayCommand.Open, "Open WidgetRail");
+            if (DesktopDockState?.Invoke() is { Enabled: true } desktop)
+            {
+                AddItem(SystemTrayCommand.ToggleDockPause, desktop.Paused ? "Resume desktop dock" : "Pause desktop dock");
+                AddItem(SystemTrayCommand.DisableDock, "Turn off desktop dock");
+            }
             var replay=replayStatus?.Invoke();
             if(replay is not null && (replay.Settings.Enabled || replay.SessionId is not null || replay.Saving))
             {
@@ -151,7 +158,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
             PostMessageW(window, 0, 0, 0);
             if (!disposed)
             {
-                if (selected is >= 1 and <= 6) dispatch(new((SystemTrayCommand)selected,selected is 5 or 6?replay?.SessionId:null));
+                if (selected is >= 1 and <= 8) dispatch(new((SystemTrayCommand)selected,selected is 5 or 6?replay?.SessionId:null));
                 else
                 {
                     var data = Data();

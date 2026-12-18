@@ -102,9 +102,9 @@
     ]
   },
   "trayActions": [
-    { "id": "play-pause", "label": "Play or pause" },
-    { "id": "seek-back", "label": "Seek backward 10 seconds" },
-    { "id": "seek-forward", "label": "Seek forward 10 seconds" }
+    { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
+    { "id": "seek-back", "label": "Seek backward 10 seconds", "dock": {"glyph": "rewind", "order": 0} },
+    { "id": "seek-forward", "label": "Seek forward 10 seconds", "dock": {"glyph": "fastForward", "order": 2} }
   ],
   "residencyPolicy": {
     "schemaVersion": 1,

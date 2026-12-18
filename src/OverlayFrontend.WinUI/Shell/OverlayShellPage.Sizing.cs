@@ -51,7 +51,14 @@ internal sealed partial class OverlayShellPage
 
     private void ApplyEffectiveAppearance()
     {
+        var previousEdge = Appearance.RailAtTop;
         Appearance = AppearanceForDisplay(activeDisplayId);
+        if (previousEdge != Appearance.RailAtTop && shellViewport.Width > 0)
+        {
+            ConfigureProductionViewport(shellViewport);
+            UpdateDockLens();
+            UpdateTrayHelp();
+        }
         surface?.ApplyAppearance(Appearance, systemUi.AnimationsEnabled);
         if (preparingSurface is { } preparing && !ReferenceEquals(preparing.Presenter, surface))
             preparing.Presenter.ApplyAppearance(Appearance, systemUi.AnimationsEnabled);

@@ -42,6 +42,36 @@
           "sha256": "35c4c62cceef904595ef9b2da81d2475d313db2e8b082e4bcda7cb19a594408b"
         }
       ]
+    },
+    {
+      "captured": "2026-12-17",
+      "captureType": "User-supplied Windows screenshots of WidgetRail over Hollow Knight: Silksong. Original PNGs. Exact build and widget versions unverified.",
+      "images": [
+        {
+          "file": "playnite-playing-now.png",
+          "id": "widgetrail.samples.playnite-library",
+          "width": 3838,
+          "height": 2157,
+          "bytes": 4054919,
+          "sha256": "58b54eae5d9abfb55a83d09e7453b44f00ef327e5d5d39f40af2b51da37d604f"
+        },
+        {
+          "file": "spotify-queue.png",
+          "id": "widgetrail.samples.spotify",
+          "width": 3838,
+          "height": 2157,
+          "bytes": 3236058,
+          "sha256": "ce7e9f495cfd491f6501b4213bc727d4717dd6c8f80f3777bd57acf6aabb948a"
+        },
+        {
+          "file": "capture-library-replay.png",
+          "id": "widgetrail.firstparty.capture-library",
+          "width": 3838,
+          "height": 2157,
+          "bytes": 4587794,
+          "sha256": "b96e986ebc24e070724a3b657408eecbff4743a3935ec89a3055014c0a3a4a77"
+        }
+      ]
     }
   ],
   "widgets": [

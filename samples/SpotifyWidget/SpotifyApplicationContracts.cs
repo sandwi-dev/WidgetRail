@@ -232,7 +232,10 @@ public sealed record StartSpotifyPlaybackRequest(
     IReadOnlyList<string>? ItemUris,
     string? DeviceId = null,
     int? Offset = null,
-    string? OffsetUri = null);
+    string? OffsetUri = null)
+{
+    public string? ExpectedAccount { get; init; }
+}
 
 public sealed class SpotifyApplicationException : Exception
 {
@@ -246,6 +249,10 @@ public sealed class SpotifyApplicationException : Exception
 
 public interface ISpotifyApplicationService : IAsyncDisposable
 {
+    ValueTask<SpotifyPlaylistItemsPageSummary> GetLikedSongsAsync(int offset, int limit, string? expectedAccount,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromException<SpotifyPlaylistItemsPageSummary>(new SpotifyApplicationException(
+            "library_unavailable", "Liked Songs is unavailable. Update the Spotify widget and try again."));
     ValueTask<IReadOnlyList<bool>> GetSavedItemsAsync(IReadOnlyList<string> uris,
         CancellationToken cancellationToken = default) =>
         ValueTask.FromException<IReadOnlyList<bool>>(new SpotifyApplicationException(

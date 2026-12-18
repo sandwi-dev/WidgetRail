@@ -140,6 +140,42 @@ public sealed class SpotifyCommunityApplicationTests
     }
 
     [TestMethod]
+    public async Task LikedSongsUsesSavedTrackPagesAndChecksAccount()
+    {
+        var scopes = new HashSet<string>(StringComparer.Ordinal) { WindowsSpotifyPlatformBackend.LibraryReadScope };
+        var calls = 0;
+        var http = new FakeHttp(request =>
+        {
+            if (request.Uri.Host == "accounts.spotify.com") return Json(200, Token("access", null, string.Join(' ', scopes)));
+            calls++;
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual("https://api.spotify.com/v1/me/tracks?limit=50&offset=50", request.Uri.AbsoluteUri);
+            return Json(200, """
+                {"items":[{"track":null},{"track":{"type":"track","id":"liked","name":"Saved Track",
+                  "duration_ms":240000,"uri":"spotify:track:liked","artists":[{"name":"Saved Artist"}],
+                  "album":{"images":[{"url":"https://i.scdn.co/image/liked"}]}}}],
+                  "limit":50,"offset":50,"total":52}
+                """);
+        });
+        await using var backend = Backend(new FakeConfigurationStore("Client123456789"),
+            new FakeVault("refresh", scopes), http, new NullBrowser(), new NullCallback());
+        await using var service = new SpotifyApplicationService(backend, Identity);
+        var page = await service.GetLikedSongsAsync(50, 50, null);
+        Assert.AreEqual(52, page.Total);
+        Assert.AreEqual(50, page.Offset);
+        Assert.AreEqual("Saved Track", page.Items.Single().Title);
+        Assert.AreEqual("Saved Artist", page.Items.Single().Subtitle);
+        Assert.AreEqual("https://i.scdn.co/image/liked", page.Items.Single().ArtworkUrl);
+        Assert.IsFalse(page.HasAuthoritativeWindow);
+        var rejected = await Assert.ThrowsExactlyAsync<SpotifyApplicationException>(async () =>
+            await service.GetLikedSongsAsync(50, 50, Guid.NewGuid().ToString("N")));
+        Assert.AreEqual("account_changed", rejected.Code);
+        await Assert.ThrowsExactlyAsync<SpotifyApplicationException>(async () =>
+            await service.GetLikedSongsAsync(0, 51, null));
+        Assert.AreEqual(1, calls);
+    }
+
+    [TestMethod]
     public async Task MutationsAndDisconnectRetainExactSessionOwnership()
     {
         var scopes = new HashSet<string>(StringComparer.Ordinal)

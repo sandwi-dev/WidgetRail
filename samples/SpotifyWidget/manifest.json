@@ -14,6 +14,7 @@
     "executable": "payload/SpotifyApplication.exe"
   },
   "presentation": {
+    "dockPanels": [{"layoutId": "spotify.pinned.up-next", "name": "Up next", "icon": "music", "contextual": true, "packageIcon": {"assetId": "spotify.queue", "colorMode": "themeTint"}}],
     "icon": "music",
     "packageIcon": {
       "assetId": "spotify.brand.green",
@@ -56,9 +57,9 @@
     ]
   },
   "trayActions": [
-    { "id": "play-pause", "label": "Play or pause" },
-    { "id": "previous", "label": "Previous track" },
-    { "id": "next", "label": "Next track" }
+    { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
+    { "id": "previous", "label": "Previous track", "dock": {"glyph": "previous", "order": 0} },
+    { "id": "next", "label": "Next track", "dock": {"glyph": "next", "order": 2} }
   ],
   "residencyPolicy": {
     "schemaVersion": 1,

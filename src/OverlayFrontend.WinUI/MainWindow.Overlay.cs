@@ -50,9 +50,13 @@ public sealed partial class MainWindow
         ShowOverlay();
     }
 
-    internal void ShowOverlay()
+    internal void ShowOverlay() => OpenOverlayCore(null, 0);
+
+    private void OpenOverlayCore(string? desktopWidget, nint source, bool customizeDesktop = false)
     {
         if (cleanupStarted) return;
+        if (desktopReturn != null) RetireDesktopPeer();
+        EndDockTransfer();
         CloseGameKeyboard();
         CancelTaskHandoff();
         if (input?.PrepareShow() == false) return;
@@ -69,14 +73,24 @@ public sealed partial class MainWindow
         ShellRoot.IsHitTestVisible = true;
         if (RootFrame.Content is Shell.OverlayShellPage page)
         {
-            placementWindow = input?.PlacementWindow ?? WinRT.Interop.WindowNative.GetWindowHandle(this);
+            placementWindow = source != 0 ? source : input?.PlacementWindow ?? WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (source != 0)
+            {
+                // Consume the desktop HWND while it is still alive. All queued
+                // placement reads use the overlay on the chosen display.
+                ResolveOverlayPlacement(page);
+                placementWindow = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            }
             QueueDisplayRefresh();
             BeginForegroundBackground();
-            page.SetVisible(true);
+            page.PrepareDesktopEntrance(desktopOrigin != null && overlayMotion != null);
+            page.SetVisible(true, desktopWidget: desktopWidget, customizeDesktop: customizeDesktop);
         }
         AppWindow.Show();
         nativeBrowserDialog?.SetHostVisibility(true);
         Activate();
+        if (desktopOrigin is { Visible: true } outgoing)
+            OverlayWindowFrame.EnsureAbove(outgoing.Handle, WinRT.Interop.WindowNative.GetWindowHandle(this));
         input?.AcquireForeground();
         if (entering && Input.PlatformInputPump.IsForegroundProcess())
         {

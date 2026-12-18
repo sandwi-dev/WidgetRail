@@ -111,7 +111,7 @@ internal sealed partial class OverlayShellPage
             }
         }
         var radialNavigation = ReceiveRadialNavigation(frame);
-        var pointerPresenter = PinnedInputActive ? pinned!.Presenter : interactive ? surface : null;
+        var pointerPresenter = trayMenu != null ? null : PinnedInputActive ? pinned!.Presenter : interactive ? surface : null;
         var activeBrowser = radialNavigation ? null : expandedBrowser?.Surface?.ActiveSurface ??
             (PinnedInputActive && pinned?.Popup is { } activePopup ? activePopup.Child.ActiveSurface : pointerPresenter?.ControllerBrowser);
         SampleBrowserDpad(activeBrowser, frame);
@@ -131,7 +131,8 @@ internal sealed partial class OverlayShellPage
         };
         if (!radialNavigation && direction.Phase != NavigationPhase.None && next != FocusNavigationDirection.None)
         {
-            if (IsMediaFullscreen) fullscreenLayer.MoveFocus(next, direction.Phase == NavigationPhase.Repeated);
+            if (trayMenu != null) NavigateTray(next);
+            else if (IsMediaFullscreen) fullscreenLayer.MoveFocus(next, direction.Phase == NavigationPhase.Repeated);
             else if (PinnedInputActive)
             {
                 if (pinned!.Presenter is { } widget) widget.MoveFocus(next, direction.Phase == NavigationPhase.Repeated);
@@ -143,6 +144,10 @@ internal sealed partial class OverlayShellPage
             else if (interactive && surface is { } focusedSurface)
             {
                 rightStick.Reset();
+                // Intentional boundary: neither a press nor a repeat at either
+                // end of a widget transfers focus to the rail. This prevents
+                // accidental widget switches after scrolling. Only an explicit
+                // shell action may change focus ownership, on both rail edges.
                 focusedSurface.MoveFocus(next, direction.Phase == NavigationPhase.Repeated);
             }
             else if (!NavigateTray(next)) FocusManager.TryMoveFocus(next, new FindNextElementOptions { SearchRoot = Tray });
@@ -162,7 +167,7 @@ internal sealed partial class OverlayShellPage
             var delta = rightStick.Sample(frame.State.RightThumbX, frame.State.RightThumbY, Environment.TickCount64);
             if (delta.X != 0 || delta.Y != 0) scrollingPopup.Slot.Scroll(delta.X, delta.Y);
         }
-        else if (!imagePan && radialInput.AllowScroll && !IsMediaFullscreen &&
+        else if (trayMenu == null && !imagePan && radialInput.AllowScroll && !IsMediaFullscreen &&
             (PinnedInputActive ? pinned!.Presenter : interactive ? surface : null) is { } current)
         {
             var now = Environment.TickCount64;
@@ -200,8 +205,8 @@ internal sealed partial class OverlayShellPage
 
     private void FocusDirectionalTray()
     {
-        // Validation fixtures can enter the rail directly, independently of
-        // the configured switcher. Widget directional boundaries stay local.
+        // Explicit shell entry for onboarding and validation, never a fallback
+        // for exhausted directional navigation inside a widget.
         radialRequested = false;
         SetInteractive(false);
         RefreshRadialChooser();
@@ -240,6 +245,11 @@ internal sealed partial class OverlayShellPage
         if (switching && interactive) return;
         try
         {
+            if (trayMenu?.ContextCurrent != null)
+            {
+                await RouteTrayButtonAsync(button, phase, origin);
+                return;
+            }
             if (await RoutePinnedPlacementButtonAsync(button, phase)) return;
             if (RouteFullscreenButton(button, phase)) return;
             if(PinnedInteractionRequested&&!PinnedInputActive)

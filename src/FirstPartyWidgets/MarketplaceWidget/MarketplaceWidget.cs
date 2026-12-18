@@ -150,10 +150,10 @@ public sealed partial class MarketplaceWidget : Widget
                 Work(ct => ReadAsync(new("download",PackageId: state.Selected),ct)); break;
             case "marketplace.review.open" when operation is { State: "review", Review: { } review }:
                 model.Update(s => s with { ReviewToken = review.Token }); break;
-            case "marketplace.install" when operation is { State: "review", Review: { Compatible: true } approved } &&
-                state.ReviewToken == approved.Token:
+            case "marketplace.install" or "marketplace.trust-install" when operation is { State: "review", Review: { Compatible: true } approved } &&
+                state.ReviewToken == approved.Token && action.ActionId == WidgetRail.Internal.MarketplaceReviewPresentation.InstallAction(approved):
                 model.Update(s => s with { ReviewToken = null });
-                Work(ct => ReadAsync(new("install",OperationId: operation.Id,ReviewToken: approved.Token,ApproveFullTrust: approved.FullTrust),ct)); break;
+                Work(ct => ReadAsync(WidgetRail.Internal.MarketplaceReviewPresentation.InstallCommand(operation, approved), ct)); break;
             case "marketplace.cancel" when operation?.State is "running" or "review":
                 Work(ct => ReadAsync(new("cancel",OperationId: operation.Id),ct)); break;
         }

@@ -7,6 +7,9 @@ namespace WidgetRail.PlatformSettings;
 // members keep their places. A folder can never contain another folder.
 public sealed record RailFolder(string Name, string[] Members);
 
+// A label or mutable icon never identifies a desktop shortcut.
+public sealed record DesktopPanelChoice(string WidgetId, string PackageId, string Publisher, string LayoutId, bool DuringActivity);
+
 public sealed record RailPreferences
 {
     public string Style { get; init; } = "Floating";
@@ -14,6 +17,43 @@ public sealed record RailPreferences
     public int Gap { get; init; } = 14;
     public int Magnification { get; init; } = 40;
     public bool CenterSelection { get; init; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DesktopDock { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DesktopShortcut { get; init; }
+    [JsonInclude, JsonPropertyName("standardDesktop"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal JsonElement RetiredHeight { get => default; set { } }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DesktopPrimaryOnly { get; init; }
+    // The key is a stable local application hash. Never store paths or window titles.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? DesktopExclusions { get; init; }
+
+    public RailPreferences WithDesktopExclusion(string key, string? displayName)
+    {
+        var excluded = new Dictionary<string, string>(DesktopExclusions ?? [], StringComparer.Ordinal);
+        if (displayName == null) excluded.Remove(key);
+        else excluded[key] = displayName;
+        var result = this with { DesktopExclusions = excluded.Count == 0 ? null : excluded };
+        result.Validate();
+        return result;
+    }
+    [JsonInclude, JsonPropertyName("singleRow"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal JsonElement RetiredStacking { get => default; set { } }
+    // Old preview profiles may contain these keys. Consume only these
+    // names so strict validation doesn't discard the rest of a user's rail.
+    // Never retain the custom order or emit it on a future save.
+    [JsonInclude, JsonPropertyName("desktopOrder"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal JsonElement RetiredOrder { get => default; set { } }
+    [JsonInclude, JsonPropertyName("desktopSections"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal JsonElement RetiredSections { get => default; set { } }
+    [JsonInclude, JsonPropertyName("followOverlay"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal JsonElement RetiredFollow { get => default; set { } }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string,string>? DesktopModes { get; init; }
+    public string DesktopMode(string id) => DesktopModes?.GetValueOrDefault(id) ?? "Inherit";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesktopPanelChoice[]? DesktopPanels { get; init; }
     public bool LiveIcons { get; init; } = true;
     public string[] StaticIcons { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -55,6 +95,14 @@ public sealed record RailPreferences
             ids.Distinct(StringComparer.Ordinal).Count() == ids.Length;
         if (Style is not ("Floating" or "Solid" or "Minimal") || Size is < 28 or > 48 ||
             Gap is < 6 or > 24 || Magnification is < 0 or > 50 || !Items(StaticIcons) || !Items(Dividers) ||
+            DesktopExclusions != null && (DesktopExclusions.Count > 64 || DesktopExclusions.Any(pair =>
+                pair.Key.Length != 64 || !pair.Key.All(char.IsAsciiHexDigitUpper) ||
+                string.IsNullOrWhiteSpace(pair.Value) || pair.Value.Length > 160 || pair.Value.Any(char.IsControl))) ||
+            DesktopPanels != null && (DesktopPanels.Length > 32 || DesktopPanels.Any(panel => panel == null ||
+                !Items([panel.WidgetId]) || !Items([panel.PackageId]) || !Items([panel.Publisher]) || !Items([panel.LayoutId])) ||
+                DesktopPanels.DistinctBy(panel => (panel.WidgetId,panel.LayoutId)).Count() != DesktopPanels.Length) ||
+            DesktopModes != null && (!Items(DesktopModes.Keys.ToArray()) ||
+                DesktopModes.Values.Any(mode => mode is not ("App icon" or "Compact" or "Automatic" or "Wide" or "Interactive"))) ||
             IconWidths != null && (!Items(IconWidths.Keys.ToArray()) || IconWidths.Values.Any(v => v is not ("Wide" or "Compact"))) ||
             Folders is not { Length: <= 32 } || Folders.Any(f => f is null || f.Name is not { Length: > 0 and <= 32 } ||
                 f.Name.Trim() != f.Name || f.Name.Any(char.IsControl) || f.Members is not { Length: > 0 } || !Items(f.Members)) ||

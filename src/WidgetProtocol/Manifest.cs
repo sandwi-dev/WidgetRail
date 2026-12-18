@@ -10,6 +10,15 @@ public sealed record WidgetManifest
     public int ManifestVersion { get; init; } = ProtocolConstants.CurrentManifestVersion;
     public required string Id { get; init; }
     public required string Publisher { get; init; }
+
+    // The packer sets this marker so older strict manifest readers reject
+    // signed packages. It never establishes trust without the signed envelope.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SignatureFormat { get; init; }
+    public const string SignatureV1 = "ecdsa-p256-sha256-v1";
+    public const string SignatureV2 = "ecdsa-p256-sha256-delegated-v2";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SigningDelegation { get; init; }
     public required string Name { get; init; }
     public required string Version { get; init; }
     public required HostApiRange HostApi { get; init; }
@@ -103,8 +112,20 @@ public static class WidgetManifestTrust
             : WidgetExecutionTrust.Sandboxed;
     }
 }
+/// <summary>A desktop entry point to an authored, interactive layout. The
+/// host must obtain a current projection and selection before admitting input.</summary>
+public sealed record WidgetDockPanel(string LayoutId, string Name, WidgetGlyph Icon)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetPackageIcon? PackageIcon { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Contextual { get; init; }
+}
+
 public sealed record WidgetPresentation(WidgetGlyph Icon = WidgetGlyph.Connection)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<WidgetDockPanel>? DockPanels { get; init; }
     public WidgetPackageIcon? PackageIcon { get; init; }
 }
 public sealed record WidgetPackageIconAsset(string Path);
@@ -217,6 +238,11 @@ public static partial class WidgetManifestValidator
         ArgumentNullException.ThrowIfNull(manifest);
         var errors = new List<ManifestValidationError>();
         WidgetIntentContracts.ValidateDeclarations(manifest.Intents, Add);
+        if (manifest.Presentation?.DockPanels is { } panels && (!manifest.PinningSupported ||
+            panels.Count is 0 or > 4 || panels.Any(panel => panel is null || !TrayActionContract.ValidId(panel.LayoutId) ||
+                !Enum.IsDefined(panel.Icon) || string.IsNullOrWhiteSpace(panel.Name) || panel.Name.Length > 48 ||
+                panel.Name.Any(char.IsControl)) || panels.Select(panel => panel.LayoutId).Distinct(StringComparer.Ordinal).Count() != panels.Count))
+            Add("$.presentation.dockPanels", "invalid_dock_panels", "Use up to four named, unique pinned layouts.");
         if (!TrayActionContract.ValidDefinitions(manifest.TrayActions))
             Add("$.trayActions", "invalid_tray_actions", "Tray actions need unique, bounded IDs and labels and a valid local fallback.");
         if (!WidgetNotificationContract.ValidCategories(manifest.NotificationCategories))
@@ -225,6 +251,11 @@ public static partial class WidgetManifestValidator
         if (manifest.FullWidgetPinningSupported && !manifest.PinningSupported)
             Add("$.fullWidgetPinningSupported", "pinning_required",
                 "Full-widget pinning requires pinningSupported to be true.");
+        if (manifest.SignatureFormat is not (null or WidgetManifest.SignatureV1 or WidgetManifest.SignatureV2) ||
+            (manifest.SignatureFormat == WidgetManifest.SignatureV2
+                ? manifest.SigningDelegation is not { Length: 340 }
+                : manifest.SigningDelegation != null))
+            Add("$.signatureFormat", "unsupported_signature", "The widget signature format is unsupported.");
         if (manifest.ManifestVersion != ProtocolConstants.CurrentManifestVersion)
             Add("$.manifestVersion", "unsupported_version", $"Expected manifest version {ProtocolConstants.CurrentManifestVersion}.");
         if (!IsValidPackageIdentity(manifest.Id))
@@ -295,6 +326,19 @@ public static partial class WidgetManifestValidator
                 manifest.Presentation.PackageIcon,
                 "$.presentation.packageIcon", manifest.IconAssets, Add);
         }
+
+        if (manifest.Presentation?.DockPanels is { Count: <= 4 } declaredPanels)
+            for (var i = 0; i < declaredPanels.Count; ++i)
+                ValidatePackageIcon(declaredPanels[i]?.PackageIcon,
+                    $"$.presentation.dockPanels[{i}].packageIcon", manifest.IconAssets, Add);
+        if (manifest.TrayActions is { Count: <= TrayActionContract.MaximumDefinitions } actions)
+            for (var i = 0; i < actions.Count; ++i)
+                if (actions[i]?.Dock is { } dock)
+                {
+                    ValidatePackageIcon(dock.PackageIcon, $"$.trayActions[{i}].dock.packageIcon", manifest.IconAssets, Add);
+                    ValidatePackageIcon(dock.SelectedPackageIcon, $"$.trayActions[{i}].dock.selectedPackageIcon", manifest.IconAssets, Add);
+                    ValidatePackageIcon(dock.PlayingPackageIcon, $"$.trayActions[{i}].dock.playingPackageIcon", manifest.IconAssets, Add);
+                }
 
         var iconAssets = manifest.IconAssets ??
             new Dictionary<string, WidgetPackageIconAsset>(StringComparer.Ordinal);

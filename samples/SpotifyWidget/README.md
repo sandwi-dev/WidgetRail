@@ -12,7 +12,8 @@ manage playback on a Spotify device, or use **Play here** to listen through Widg
 - Search for tracks, albums, artists, and playlists.
 - Browse playlists and choose a track to start from.
 - View the queue and add individual tracks to it. The separate now-playing panel stays visible.
-- Save the current track to Liked Songs; track menus also provide Save and Remove actions.
+- Browse Liked Songs under Playlists, play from a song, or add it to your queue.
+- Save the current track to Liked Songs or remove it from the track menu.
 - Get whole-search suggestions from recent searches and already-loaded music names, without extra Spotify searches.
 - Switch playback devices or play locally through **This overlay**.
 - Pin **Compact now playing** or **Now playing + up next** beside your game.
@@ -52,6 +53,17 @@ While playing here, Now Playing updates directly from the local player. Playback
 on another device is refreshed periodically through Spotify.
 
 ![Spotify player pinned over Hollow Knight Silksong](../../docs/images/widgets/spotify-pinned.png)
+
+## Liked Songs
+
+Open **Playlists → Liked Songs** above the playlist grid. Scroll to load more
+songs in batches of 50. The widget retains up to 4,096 songs per visit. Use
+**Refresh** to pick up changes made in another Spotify app.
+
+**Play** starts at the top. Selecting a song starts there instead. Each starts
+a new playback list of up to 50 tracks. To keep the current queue, open the
+track menu and choose **Add to queue**. **Remove from liked songs** updates
+your Spotify library and reloads the list.
 
 ## Volume and shortcuts
 
@@ -99,6 +111,17 @@ Your saved Spotify connection remains in the widget's existing credential store.
 and whether your Spotify app allows the account you're signing in with.
 
 **Saving songs asks me to reconnect.** Reconnect in Settings to grant library read/write access. Existing playback grants do not include this permission.
+
+**Does playing a track from Search keep my queue?** The widget reads the
+upcoming songs from Spotify. If the track is already next on the playing
+device, it can skip directly to it. Otherwise it starts the track followed by
+the songs Spotify returned, in order, including repeats. This starts a new
+playback list. Spotify may return only part of a longer playlist.
+
+If the queue cannot be read, contains unsupported items such as episodes, or
+would need more than 50 tracks including the selection, playback stays as it is. Use **Play and replace
+queue** in the track menu to start fresh, or **Add to queue** to keep listening
+to the current track.
 
 **Can I remove a queued song?** Spotify does not expose a supported queue-removal API. The widget keeps the real Spotify queue rather than hiding entries locally.
 

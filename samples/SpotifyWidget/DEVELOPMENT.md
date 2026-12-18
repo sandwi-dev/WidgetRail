@@ -56,17 +56,16 @@ demand through its SDK-owned typed pinned-layout handle only while that layout i
 selected. Selection revocation, removal, runtime replacement, unpin, and
 destruction revoke that demand without adding another provider or poller;
 ordinary overlay deactivation does not revoke a still-selected pinned surface.
-Each immutable presentation supplies the focus target that exists in its exact
-ready, empty, setup, connection, failure, or loading root while the typed handle
-continues to own the stable layout metadata.
-Up Next deliberately renders at most two ordinary rows inside a native scroll.
+Both layouts are published only for a loaded track, including paused playback.
+The compact pin defaults to 344 by 404 logical pixels. The wider pin and dock
+flyout share a 680-pixel grid with two equal columns and a 10-pixel gutter.
+Up Next renders at most three ordinary rows inside a native scroll.
 It is a finite preview, not a pageable collection, so it declares neither a
 cursor anchor nor `CollectionItem` metadata. Its stable row IDs, persistence IDs
 and action IDs still encode the exact queue occurrence, including repeated songs.
-The first occurrence performs Next; the second starts the bounded queue
+The first occurrence performs Next. Later rows start the bounded queue
 suffix from that occurrence through the existing queue action path. Native scrolling
-reveals either row; existing links return to the player or its realized neighbor.
-Pinned scope/selection lifetime, availability and artwork contracts are unchanged.
+reveals each row. Left returns to the player, and Up and Down move between rows.
 The full Queue page always uses its complete indexed source; the obsolete eager
 cursor-rendering fallback is removed.
 
@@ -116,7 +115,21 @@ drag input for 140 ms. Admitted writes finish under the command gate. Check the
 action again after waiting so an old drag cannot change a newly selected device.
 A tray toggle reads current playback on demand and rechecks the account and
 device before deciding whether to play or pause. Rejection refreshes the offer
-without replaying a stale command. See [tray completion](../../docs/developers/tray-quick-actions.md).
+without replaying a stale command. The desktop dock uses the same action.
+After Spotify accepts Play or Pause, publish the acknowledged field and
+reconcile it with subsequent observations. An immediate second read may still
+describe the old state. Next and Previous need a playback read to identify the
+new track. Remote activity and the live icon can update in the background
+without starting a polling loop or sending unsolicited song notifications.
+An acknowledged toggle can temporarily retain the previous state's
+restrictions. Keep the generic tray toggle reachable through the SDK's
+tray-only offer until the next observation. Its handler rechecks the
+live account, device and provider restrictions before every write.
+This does not grant the corresponding dashboard command.
+Successful commands taking at least 500 ms record stage durations in the
+bounded runtime diagnostics under `tray-control`. The stages cover admission,
+the device read, the write and subsequent reconciliation. They exclude time
+before the worker receives the action. See [tray completion](../../docs/developers/tray-quick-actions.md).
 
 The local playback manager uses the same `PlaybackVolumePreference` helper
 as YouTube Music, with its own file under
@@ -180,6 +193,16 @@ with a refresh warning; Refresh retries it. Track identity cannot detect a
 stale queue whose current-track URI is unchanged, including repeated tracks.
 No additional timer or unbounded event history is introduced.
 
+Playing a Search track reads the current queue even if the Queue page has
+never loaded. The command rechecks the search, account, device and playback
+after the read. A confirmed next track can use Next. Otherwise a single
+playback request includes the selection and the returned upcoming songs,
+counting an existing first match once. This preserves repeated occurrences
+within the returned list. The original playlist context and songs beyond
+Spotify’s response cannot be reconstructed. If the list cannot be represented
+safely, only the explicit **Play and replace queue** menu action bypasses
+the queue check. Albums, artists and playlists still start their own context.
+
 ## Presentation and cancellation
 
 Rendering captures one immutable presentation revision. Playlist detail is keyed
@@ -210,7 +233,7 @@ The optional disk cache is bounded to 100 playlists and 50 MiB; disk failures
 fall back to ordinary fetching. See [memory cache](SpotifyPlaylistCache.cs) and
 [disk cache](SpotifyPlaylistDiskCache.cs) for the current policy.
 
-Playlists, playlist details and Search use `WidgetDiscoveredCollection`. Provider
+Playlists, playlist details, Liked Songs and Search use `WidgetDiscoveredCollection`. Provider
 paging policy lives in [SpotifyDiscoveredCollections.cs](SpotifyDiscoveredCollections.cs);
 the non-partial widget owner retains navigation, lifecycle and command authority.
 The parent snapshot contains an empty-child indexed declaration. WinUI realizes
@@ -219,8 +242,8 @@ footer. Authors do not create offscreen row elements or neighbor-ID links.
 
 `Count` is the number of admitted logical items, never Spotify's remote total.
 Provider offsets remain worker-private continuation tokens. Library/detail requests
-use 24-item batches and Search uses 10; each source retains at most 1,024 logical
-items by default. History is not evicted from its leading edge, so reversing within
+use 24-item batches and Search uses 10. Those sources retain at most 1,024
+logical items by default. Liked Songs uses 50-item pages up to 4,096 songs. History is not evicted from its leading edge, so reversing within
 accepted results does not refetch them. At the cap, the footer reports the result
 limit. Four consecutive pages that add no unique items pause automatic loading;
 explicit Load more resumes it. Failed pages keep the accepted prefix and expose
@@ -245,7 +268,7 @@ Playlist Play targets the collection boundary rather than an unrealized first ro
 Queue deliberately remains different: the provider returns a complete bounded
 observation, which [SpotifyIndexedQueue.cs](SpotifyIndexedQueue.cs) exposes as a
 finite indexed collection without continuation. Queue occurrence keys, playback
-suffix semantics and the two-row pinned Up Next projection remain unchanged.
+suffix semantics and the finite preview preserve repeated-track identity.
 
 Provider tests acquire actual SDK ranges and route leased actions. They cover
 prefix growth, sparse/failed pages, metadata caps, duplicate occurrences,
@@ -293,6 +316,15 @@ Playback EME, and account/device behavior remain manual verification.
 
 
 ## Saved songs and local suggestions
+
+[Liked Songs](SpotifyWidget.LikedSongs.cs) reads `GET /v1/me/tracks` with
+`user-library-read`. Its account-scoped query is separate from the playlist
+cache. Track URIs identify rows and suppress overlaps. Offsets advance by
+the provider page size even when a saved track is unavailable. Back, refresh,
+account changes and confirmed library writes retire the old query. Playback
+requests a fresh page from the selected offset and verifies the track URI
+before starting a bounded list. If the song moved out of that page the user
+can refresh and select it again.
 
 The current unified `/v1/me/library` and `/v1/me/library/contains` endpoints
 require `user-library-read` and `user-library-modify`. Existing connections

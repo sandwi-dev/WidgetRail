@@ -64,9 +64,55 @@ internal static class AudioMixerPresentation
                 ToastTone.Danger, "audio.spatial.toast").Classes("audio-toast"));
         return view with
         {
+            PinnedLayouts = [Panel(state, true), Panel(state, false)],
             Root = UI.Stack("audio.shell", children.ToArray())
                 .InputScope("audio-mixer").Classes("audio-shell"),
         };
+    }
+
+    // Projections only read the model and target the same device/session
+    // commands as the main mixer. They never create another audio reader.
+    private static PinnedPresentationLayout Panel(AudioMixerPresentationState state, bool sessions)
+    {
+        var id = sessions ? "mixer.levels" : "mixer.output";
+        var rows = new List<WidgetElement>();
+        var master = id + ".master";
+        string? initial = null;
+        if (state.Output is { } output && state.ViewState is AudioMixerViewState.Ready or AudioMixerViewState.Empty)
+        {
+            initial = master + ".slider";
+            if (state.Devices.Any(d => d.Direction == WidgetAudioDeviceDirection.Output))
+                rows.Add(DeviceSelector(state, WidgetAudioDeviceDirection.Output, "Output", null, initial));
+            rows.Add(Level(master, "Master volume", output.Volume, output.IsMuted, "output.volume.set", "output.mute.toggle"));
+            if (sessions)
+            {
+                foreach (var item in state.Sessions.OrderByDescending(s => s.Starred).ThenByDescending(s => s.Session.IsActive).Take(4))
+                    rows.Add(Level(item.Controls.Row, item.Session.DisplayName, item.Session.Volume,
+                        item.Session.IsMuted, item.Controls.VolumeSet, item.Controls.Mute));
+            }
+        }
+        else rows.Add(UI.Text(state.Status, id + ".status").Classes("audio-help"));
+
+        var content = UI.Stack(id + ".root", rows.ToArray()).InputScope(id).Classes("audio-dock-body");
+        return WidgetView.PinnedLayout(id, sessions ? "Mixer levels" : "Master output",
+            new() { PreferredWidth = 358, PreferredHeight = sessions ? 458 : 180,
+                MinimumWidth = 280, MinimumHeight = 180 }, content, initial, id)
+            with { IndependentSelection = true };
+
+        WidgetElement Level(string key, string label, double value, bool muted, string set, string toggle)
+        {
+            var percent = VolumePercent(value) + "%";
+            var mute = (muted ? "Unmute " : "Mute ") + label;
+            return UI.Stack(key + ".level",
+                UI.Text(label, key + ".name").Classes("audio-dock-name"),
+                UI.Row(key + ".controls",
+                    UI.Button("", toggle, key + ".mute").Icon(muted ? WidgetGlyph.Muted : WidgetGlyph.Volume, mute)
+                        .Busy(state.DeviceSwitchPending).Classes("audio-dock-mute") with { AccessibilityLabel = mute },
+                    UI.Slider(value, 0, 1, VolumeStep, set, key + ".slider", label, accessibilityValue: percent, activationAction: toggle)
+                        .Busy(state.DeviceSwitchPending).Classes("audio-volume-slider"),
+                    UI.Text(percent, key + ".percent").Classes("audio-volume-value")).Classes("audio-volume-control-row"))
+                .Classes("audio-dock-level");
+        }
     }
 
     private static WidgetView RenderContent(AudioMixerPresentationState state)
@@ -395,7 +441,7 @@ internal static class AudioMixerPresentation
     }
 
     private static WidgetElement DeviceSelector(AudioMixerPresentationState state,
-        WidgetAudioDeviceDirection direction, string label, string up, string? down)
+        WidgetAudioDeviceDirection direction, string label, string? up, string? down)
     {
         var suffix = direction == WidgetAudioDeviceDirection.Output ? "output" : "input";
         var devices = state.Devices.Where(device => device.Direction == direction).ToArray();

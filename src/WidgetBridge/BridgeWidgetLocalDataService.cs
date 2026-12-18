@@ -241,8 +241,7 @@ internal sealed class BridgeWidgetLocalDataService(
                 PackageId = manifest.Id,
                 PublisherId = InstalledWidgetAuthority.PublisherId(version),
                 Name = manifest.Name,
-                InstanceId = InstalledWidgetInstanceIdentity.Derive(
-                    manifest.Id, manifest.Version),
+                InstanceId = InstalledWidgetAuthority.InstanceId(version),
                 WorkerExecutable = Environment.ProcessPath!,
                 WorkerFingerprint = version.ContentDigest,
                 CatalogFingerprint = version.ContentDigest,

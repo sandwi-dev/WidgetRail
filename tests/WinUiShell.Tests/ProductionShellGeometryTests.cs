@@ -25,6 +25,21 @@ public sealed class ProductionShellGeometryTests
     }
 
     [TestMethod]
+    public void TopRailLensKeepsBadgeClearanceAndLiftsTowardContent()
+    {
+        foreach (var size in new[] { 50, 56, 64 })
+        foreach (var weight in new[] { 0d, .15, .3 })
+        {
+            var lower = ProductionShellGeometry.ArrangeIcon(size, 34, weight, 3, false, true);
+            var upper = lower.ForTopRail();
+            Assert.AreEqual(lower.Scale, upper.Scale);
+            Assert.AreEqual(lower.X, upper.X);
+            Assert.AreEqual(-lower.Y, upper.Y);
+            Assert.IsTrue(upper.Y >= 0 && upper.BadgeTop >= 7 && upper.BadgeBottom <= -1 && upper.DotY <= -1);
+        }
+    }
+
+    [TestMethod]
     public void WidthSettlesWithoutFollowingEveryUpdate()
     {
         var sizing = new ProductionShellGeometry.StableDockWidth();

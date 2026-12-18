@@ -80,7 +80,10 @@ foreach (var test in tests)
     }
     catch (Exception exception)
     {
-        failures.Add($"FAIL {test.Name}: {exception.Message}");
+        var detail = exception is ProtocolValidationException invalid
+            ? string.Join(", ", invalid.Errors.Select(error => $"{error.Path} {error.Code} {error.Message}"))
+            : exception.Message;
+        failures.Add($"FAIL {test.Name}: {detail}");
         Console.Error.WriteLine(failures[^1]);
     }
 }
@@ -384,6 +387,14 @@ static async Task ExplicitFocusGraph()
     var fake = new FakeCapabilityClient { Sessions = [Session("a", "Game", 0.5), Session("b", "Chat", 0.4)] };
     var widget = Create(fake);
     await ActivateReady(widget);
+    // Required session data can be ready before the independent device,
+    // spatial and microphone observations that make up this focus graph.
+    await WaitUntil(() =>
+    {
+        var ids = Nodes(Snapshot(widget, 1).Root).Select(node => node.Id).ToHashSet();
+        return ids.Contains("audio.input.volume.slider") && ids.Contains("audio.devices.input.select") &&
+            ids.Contains("audio.devices.output.select") && ids.Contains("audio.spatial.retry");
+    });
     var snapshot = Snapshot(widget, 1);
     var sliders = Sliders(snapshot.Root).ToDictionary(node => node.Id, StringComparer.Ordinal);
     var game = SessionPrefix(snapshot.Root, "Game");

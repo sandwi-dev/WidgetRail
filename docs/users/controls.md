@@ -5,6 +5,7 @@ current focus. A widget can provide its own shortcuts.
 
 | Input | Usual action |
 |---|---|
+| Shift + F1 | Show or hide the overlay on new profiles |
 | View + Menu | Show or hide the overlay; configurable to Guide in Settings |
 | D-pad / left stick | Move focus |
 | A | Activate the focused control |
@@ -18,14 +19,27 @@ On Playnite Home, scroll up to the top of Recent Activity, then scroll up
 again to return to Games. You can leave the pointer over the activity cards.
 Use the D-pad, left stick or arrow keys to resume moving between items.
 
-With a keyboard, use arrows, Enter and Escape to navigate. Configure **Settings →
-Controllers → Overlay keyboard shortcut** to open and close the overlay from other
-applications. It is off by default. The editor can enable the shortcut, record a
-key with optional Ctrl/Alt/Shift/Windows modifiers, or reset the choice to F1.
-Save checks Windows availability; a conflict leaves your previous binding intact.
+With a keyboard, use arrows, Enter and Escape to navigate. **Shift + F1** opens
+and closes the overlay by default on new profiles. Existing profiles keep their
+saved settings. In **Settings → Controllers → Overlay keyboard shortcut**, you can
+disable the shortcut, record a different combination or reset the keys to
+**Shift + F1**. Resetting the keys leaves the enable checkbox unchanged.
+Save checks availability with Windows. A conflict leaves your previous binding intact.
 Windows-reserved combinations cannot be reassigned. A bare typing key is consumed
 globally while its shortcut is enabled.
 Text fields can use the built-in controller keyboard.
+
+## Inspect a widget on the rail
+
+Right-click a widget to see its available commands while keeping the current
+widget open. Press Escape or Back to dismiss the menu. Choose **Open** or
+left-click the icon to enter the widget.
+
+The menu can show background actions and pin layouts the widget has already
+published. For example, you can pause music without leaving your game library.
+A stopped widget offers **Start widget**. Open a widget to access controls that
+require its full interface. The controller's Commands menu and radial shortcuts
+remain available separately.
 
 ## Remap game controls
 
@@ -126,7 +140,9 @@ layout can temporarily restore original controls for the current app.
 When WidgetRail automatically switches layouts, a brief Controller Mapper
 banner shows the layout and application names. Switching to an app without a
 matching layout shows **Default controls restored** if a custom layout was
-in use. Reopening the overlay for the same app stays quiet. These banners
+in use. While Exclusive control waits for a controller, WidgetRail keeps
+the layout ready without announcing changes. Reconnecting does not replay
+those changes. Reopening the overlay for the same app stays quiet. These banners
 follow Controller Mapper’s notification preferences and leave no unread entry.
 
 Use **Test layout** to check one assignment at a time, then **Review changes**
@@ -250,8 +266,8 @@ are ignored. Settings still suspends when hidden.
 
 ## Task Switcher and Notifications
 
-Focus either icon beside the clock to show its panel immediately. **Up** enters
-the list. **B** returns to its icon without clearing notifications or opening the
+Focus either icon beside the clock to show its panel immediately. Enter the
+list with **Up** on the bottom rail or **Down** on the top rail. **B** returns to its icon without clearing notifications or opening the
 widget wheel; B again follows the usual radial-chooser Back behavior. Left/Right
 moves between the icons and rail.
 
@@ -360,9 +376,11 @@ preferences are retired without changing your other settings.
 
 - Press B at a widget's top level to open the wheel. Nested pages and menus still
   handle Back first.
-- Move down past the widget's bottom row to enter the rail. Left/right previews
-  widgets and enables their dashboard shortcuts. Press A or move up to enter.
-  B opens the radial chooser with the current widget selected.
+- Directional input stops at the edges of a widget, even when you hold the
+  stick or an arrow key. Use B at the root to switch widgets.
+- When the rail already has focus, Left/Right previews widgets and enables
+  their dashboard shortcuts. Enter with A or move toward the widget using
+  Up from the bottom rail or Down from the top rail. B opens the radial chooser.
 
 The wheel opens over retained widget content without changing its layout. Point
 the left stick toward a widget to preview it, then press A to enter. D-pad and

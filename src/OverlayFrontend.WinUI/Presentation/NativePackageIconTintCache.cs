@@ -133,7 +133,7 @@ internal sealed class NativePackageIconTintCache : IDisposable, IAsyncDisposable
         if (!owner.DispatcherQueue.HasThreadAccess) throw new InvalidOperationException("Prepare package icons on their native dispatcher.");
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellation.ThrowIfCancellationRequested();
-        pixels = Math.Clamp(pixels, 32, 512);
+        pixels = Math.Clamp(pixels, 16, 512);
         var key = (payload.NormalizedSha256, pixels);
         if (!entries.TryGetValue(key, out var entry))
         {

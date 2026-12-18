@@ -104,20 +104,97 @@ menu dismissal remain immediate.
 
 ## Arrange your tray
 
-Choose **Settings → General → Position** to place the overlay in the center,
-bottom left, or bottom right. Center is the default.
+Choose **Settings → Appearance → Rail position** to put the rail at the
+bottom (default) or top. The guide stays between the rail and the widget.
+Widgets resize away from the rail. New pins and notification banners prefer
+the opposite right corner. Existing pin positions are kept.
 
-Corner layouts keep the outside edge and bottom edge of the widget fixed as it
-resizes. The guide and rail stay in place. The open widget is the first visible
-rail icon at bottom left, or the last at bottom right; your saved widget order
-does not change. Guide hints align with the chosen corner and remain centered
-in Center mode. B opens the radial chooser from the rail or the root of a widget;
-directional navigation into the rail continues to use the rail.
+Choose **Settings → General → Horizontal alignment** for Left, Center (default)
+or Right. Left and Right keep the outside edge fixed during resizing and align
+the guide to the same side. Your saved widget order stays the same.
+Directional input stays inside the widget at either edge. Press B at the root
+to open the radial chooser.
 
 Open **Settings → Appearance → Widget dock → Customize…**. Floating uses
 desktop acrylic when available. Minimal leaves the background clear and
 Solid uses an opaque fill. Changing the background keeps your icon size.
 Adjust size, spacing, magnification and live icons independently.
+
+**Desktop dock (preview)** is in **Settings → Appearance**. Turn it on,
+close the overlay and pause the pointer anywhere on an exposed part of
+the selected edge for about a quarter second. If you approach beyond the
+centered dock, it opens near the pointer. With multiple
+monitors, **Display** lets you choose **Follow pointer** or **Primary
+only**. The dock stays on its current display through a press or an open
+menu. On stacked displays, moving across a shared edge does not trigger
+the dock. Continue to the outer edge of the other display to open it there.
+Hover leaves your app in front. Click a widget to open it in the overlay. Move away to hide the
+dock. A group stays together. Click its mosaic for a menu of members and
+available controls.
+
+Opening a menu or flyout explicitly can temporarily move keyboard focus to
+the dock. An app that pauses on focus loss may pause then. Click another
+app to dismiss the flyout and interact with that app. Hover and direct
+playback buttons leave the current app in front.
+
+If WidgetRail starts hidden, a dock you have enabled is available once
+the catalogue loads. You do not need to open the overlay first.
+
+The desktop dock grows automatically when a widget offers a taller card
+or inline controls. Ordinary icons then stack in pairs, top to bottom,
+then left to right. A divider or wide tile starts a new column. With only
+ordinary icons or short summaries, the dock uses one row. Short summaries
+stay one row high beside taller cards. If a change would
+move a control under your pointer, the new layout waits until the next reveal.
+The dock can use a compact layout at larger text sizes or when space is
+limited. Right-click a widget for its available actions and panels.
+The overlay always uses one row. With animations enabled, tiles
+move between the two layouts. Clicking the active widget on its main page
+can return to the desktop dock when the edge is free. If the app underneath
+covers the display in fullscreen, clicking that tile closes the overlay directly
+so the dock does not briefly appear over the game.
+
+- Widget order, groups and dividers always follow the overlay rail. Reorder
+  widgets there to change both surfaces. A divider separates whole columns
+  even when icons are stacked. The dock stays as wide as its contents.
+- **Tile formats** lets you override individual desktop tiles. Choose
+  **Interactive** to reserve space for available controls, **Wide** for
+  details, **Compact** for smaller live icons or **Widget icon** for ordinary
+  artwork. Automatic details can collapse on smaller displays.
+- Click a playback control or **Save replay** directly when available.
+  Right-click for more actions. **Extra widget controls** adds shortcuts
+  to the widget’s card. Click the body to open the widget or a control to
+  open its panel. On smaller displays the arrow beside the icon opens
+  a panel or a list of panels. A shortcut explains when its view is already
+  pinned. Opening a panel leaves saved pins alone.
+- Grouped widgets keep their place in the group. A widget with a live icon
+  or a configured shortcut gets one additional card next to the group on
+  the desktop dock. Choose **Always** to keep the shortcut available or
+  **During activity** to show it while the widget publishes that panel.
+  **Off** removes the shortcut. Choose **Widget icon** in Tile formats to
+  suppress the temporary live card. Changes to card positions take effect
+  on the next reveal so controls stay under the pointer.
+
+Right-click a tile or group and choose **Desktop dock settings…** to open
+the same settings directly. With keyboard access, use Shift+F10.
+
+To stop edge hover in one app, bring the app to the front, open the
+overlay and go to **Settings → Appearance → Desktop dock → Excluded apps**.
+Choose **Exclude** beside the app. Return here and choose **Remove** to
+allow edge hover again. You can still open the dock with its shortcut.
+WidgetRail stores the app's display name and a hash of its identity.
+
+The dock shows WidgetRail widgets and their controls. Use the Games & Apps widget to launch programs and Task Switcher to change windows.
+
+If the Windows taskbar or another dock owns that edge, choose a free
+**Rail position** or turn on **Keyboard access** in Desktop dock.
+Ctrl+Alt+F8 requests focus, the arrow keys select a tile, Enter opens
+it and Escape dismisses the dock. The shortcut is optional and subject to
+Windows availability. Shift+F1 still opens the normal overlay.
+
+Right-click WidgetRail in the Windows notification area to pause, resume
+or turn off the desktop dock. Desktop dock and its shortcut are off by
+default. Pausing lasts until you resume or restart WidgetRail.
 
 **Keep selection centered** is on by default. A scrolling dock tries to
 center keyboard and controller focus and the widget opened from the radial
@@ -184,7 +261,8 @@ regular icon visible even when the widget supplies live content. Choose
 **Live icons** in dock settings disables live content for all widgets
 and preserves individual choices. Host status badges remain visible.
 
-Press Up on a group to enter the widget already on screen. Use Enter, Space,
+With a group focused, press Up from the bottom rail or Down from the top rail
+to enter the widget already on screen. Use Enter, Space,
 controller A or a click to open the group and choose a member. Back returns
 to the group. With a group open, click another group to switch directly, click its own icon
 to close it, or click a widget to open it. The radial chooser still
@@ -206,6 +284,7 @@ returns to the selected widget and restores it into view.
 
 - **Install** opens the overlay file chooser for a `.wrwidget` package. Use the controller, keyboard or mouse to choose a file and review its permissions before installation. Fresh installs start enabled and ask for permissions when features need them.
 - **Update:** use **Catalogue → Updates** for catalogue add-ons, or **Update from file** in widget details for a local package. Updates preserve enabled/disabled and stopped state, permissions and saved data; new permissions are not granted automatically.
+- **Permission cleanup** runs automatically for the profile's widget catalogue. WidgetRail keeps permissions for installed versions, including disabled widgets and rollback copies. When preparing a package, and on startup if the permission store is near its limit, WidgetRail can remove grants for older builds that are gone. It keeps denials. Reinstalling a retired build may ask you for permission again.
 - **Revert:** disable the widget, open **Technical details**, and choose **Revert to previous version**. Ordinary updates keep one backup and clean older versions automatically. Use the normal update action to return to the newer version.
 - **Uninstall:** remove an optional widget from its details, including one preinstalled by Production. If it is enabled, confirm **Disable and uninstall**. Its host-owned saved state, configuration and browser data are removed as part of that confirmation.
 - **Clear local data:** reset the selected widget's saved state, configuration and browser data, then restart it. This includes website sign-ins, bookmarks/history and profile-specific extension settings. Downloads, externally owned provider data and separately stored integration credentials are kept.

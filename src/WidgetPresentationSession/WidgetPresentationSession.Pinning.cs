@@ -67,14 +67,53 @@ public sealed partial class WidgetPresentationSession
             if (current.Authority.SnapshotSequence != projection.Frame.Authority.SnapshotSequence ||
                 _indexedHiddenWidgets.Contains(current.Authority.WidgetId))
                 throw PinnedStale("Selection requires the current visible widget frame.");
-            ValidatePinnedClock(sequence, monotonicTimestampMicroseconds);
-            var widget = current.Authority.WidgetId;
-            if (!_pinnedSelectionPending.Add(widget)) throw PinnedStale("A pinned selection change is pending.");
-            selected = new(this, projection);
-            if (_pinnedSelections.TryGetValue(selected.Slot, out var prior))
-            { prior.Active = false; RetirePinnedIndexedLocked(widget, prior.LayoutId); }
-            _pinnedSelections[selected.Slot] = selected;
+            selected = ReservePinnedSelectionLocked(projection, sequence, monotonicTimestampMicroseconds);
         }
+        return await NotifyPinnedSelectionAsync(projection, selected, sequence, monotonicTimestampMicroseconds, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // A flyout requests a layout, not a control on an already displayed
+    // frame. Follow newer data only within the same layout epoch. Atomically
+    // check the slot and reserve it, never replacing another selection.
+    public async Task<WidgetPinnedSelection?> TrySelectAvailablePinnedLayoutAsync(WidgetPinnedProjection projection,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(projection);
+        cancellationToken.ThrowIfCancellationRequested();
+        WidgetPinnedSelection selected;
+        using (_gate.Enter())
+        {
+            var current = DemandPinnedProjectionLocked(projection);
+            var widget = current.Authority.WidgetId;
+            if (_indexedHiddenWidgets.Contains(widget) || _pinnedSelectionPending.Contains(widget)) return null;
+            if (!ReferenceEquals(current, projection.Frame))
+                projection = ResolvePinnedProjection(current, projection.LayoutId);
+            var independent = current.Snapshot.PinnedLayouts.Any(l => l.Id == projection.LayoutId && l.IndependentSelection);
+            if (!projection.SupportsOrdinaryInput || _pinnedSelections.ContainsKey((widget, projection.LayoutId)) ||
+                !independent && _pinnedSelections.ContainsKey((widget, string.Empty))) return null;
+            selected = ReservePinnedSelectionLocked(projection, 0, 0);
+            selected.IsDockPanel = projection.Dock != null;
+        }
+        return await NotifyPinnedSelectionAsync(projection, selected, 0, 0, cancellationToken).ConfigureAwait(false);
+    }
+
+    private WidgetPinnedSelection ReservePinnedSelectionLocked(WidgetPinnedProjection projection,
+        long sequence, long monotonicTimestampMicroseconds)
+    {
+        ValidatePinnedClock(sequence, monotonicTimestampMicroseconds);
+        var widget = projection.Frame.Authority.WidgetId;
+        if (!_pinnedSelectionPending.Add(widget)) throw PinnedStale("A pinned selection change is pending.");
+        var selected = new WidgetPinnedSelection(this, projection);
+        if (_pinnedSelections.TryGetValue(selected.Slot, out var prior))
+        { prior.Active = false; RetirePinnedIndexedLocked(widget, prior.LayoutId); }
+        _pinnedSelections[selected.Slot] = selected;
+        return selected;
+    }
+
+    private async Task<WidgetPinnedSelection> NotifyPinnedSelectionAsync(WidgetPinnedProjection projection,
+        WidgetPinnedSelection selected, long sequence, long monotonicTimestampMicroseconds, CancellationToken cancellationToken)
+    {
         try
         {
             using var dispatch = await AcquirePinnedDispatchAsync(cancellationToken).ConfigureAwait(false);
@@ -92,7 +131,7 @@ public sealed partial class WidgetPresentationSession
                 ControllerInputContext.PinnedLayoutSelection, Sequence: sequence,
                 MonotonicTimestampMicroseconds: monotonicTimestampMicroseconds,
                 SnapshotSequence: projection.Frame.Authority.SnapshotSequence)
-            { PinnedLayoutId = full ? null : projection.LayoutId, IsPinnedLayoutSelected = !full,
+            { PinnedLayoutId = full ? null : projection.LayoutId, IsPinnedLayoutSelected = !full, IsDockPanel = selected.IsDockPanel,
                 PinnedSelectionId = selected.Independent ? selected.SelectionId : null };
             var acknowledged = await SendPinnedWireAsync(projection.Frame, input, null, null, dispatch, cancellationToken).ConfigureAwait(false);
             using (_gate.Enter())
@@ -152,6 +191,22 @@ public sealed partial class WidgetPresentationSession
         finally { using (_gate.Enter()) _pinnedSelectionPending.Remove(selection.WidgetId); }
     }
 
+    /// <summary>Revalidate an already resolved projection after a dispatcher hop.
+    /// Unlike input admission, presentation also permits passive layouts.</summary>
+    public void ValidatePinnedBinding(WidgetPinnedSelection selection, WidgetPinnedProjection projection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(projection);
+        using (_gate.Enter())
+        {
+            DemandPinnedProjectionLocked(projection);
+            if (!IsPinnedSelectionCurrent(selection) || selection.WidgetId != projection.Frame.Authority.WidgetId ||
+                selection.LayoutId != projection.LayoutId || selection.IsDockPanel != (projection.Dock?.Active == true) ||
+                !ReferenceEquals(selection.Epoch, projection.Epoch))
+                throw PinnedStale("The pinned presentation selection retired.");
+        }
+    }
+
     public bool IsPinnedSelectionCurrent(WidgetPinnedSelection selection)
     {
         ArgumentNullException.ThrowIfNull(selection);
@@ -181,7 +236,9 @@ public sealed partial class WidgetPresentationSession
     {
         var current = DemandPinnedProjectionLocked(projection);
         if (!IsPinnedSelectionCurrent(selection) || selection.WidgetId != current.Authority.WidgetId || selection.LayoutId != projection.LayoutId ||
-            !ReferenceEquals(selection.Epoch, projection.Epoch) || !projection.SupportsOrdinaryInput)
+            !ReferenceEquals(selection.Epoch, projection.Epoch) || !projection.SupportsOrdinaryInput ||
+            selection.IsDockPanel != (projection.Dock?.Active == true) ||
+            selection.IsDockPanel != current.Snapshot.PinnedLayouts.Any(l => l.Id == selection.LayoutId && l.Dock?.Active == true))
             throw PinnedStale("Pinned input requires the selected layout and its supported input scope.");
         return PinnedSnapshot(current, projection.LayoutId).Snapshot;
     }

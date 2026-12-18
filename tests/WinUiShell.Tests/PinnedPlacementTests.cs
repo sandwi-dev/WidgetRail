@@ -33,6 +33,20 @@ public sealed class PinnedPlacementTests
         finally{if(Directory.Exists(path))Directory.Delete(path,true);}
     }
     [TestMethod]
+    public void TopRailPrefersLowerRightOnTheInvokingMonitorAndPreservesSavedAnchors()
+    {
+        var primary = new PinnedMonitor("main", new(0, 0, 1920, 1050), 1, true);
+        var other = new PinnedMonitor("left", new(-1920, -200, 1920, 1040), 1.25);
+        var fresh = PinnedPlacementPolicy.Resolve([primary, other], null, Limits, railAtTop: true, preferredMonitor: "left")!;
+        Assert.AreEqual(new PinnedBounds(-620, 482, 600, 338), fresh.Bounds);
+        var saved = PinnedPlacementPolicy.Capture(fresh.Bounds, other, Limits, "pin", 80);
+        var restored = PinnedPlacementPolicy.Resolve([primary, other], saved, Limits, preferredMonitor: "main")!;
+        Assert.AreEqual(fresh.Bounds, restored.Bounds);
+        var upper = saved with { AnchorY = 0 };
+        Assert.AreEqual(-200, PinnedPlacementPolicy.Resolve([primary, other], upper, Limits, railAtTop: true)!.Bounds.Y);
+    }
+
+    [TestMethod]
     public void DefaultUsesDipsAndTopRightMarginWithinWorkArea()
     {
         var monitor = new PinnedMonitor("left", new(-1920, -200, 1920, 1040), 1.25, true);

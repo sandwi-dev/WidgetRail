@@ -13,6 +13,9 @@ internal sealed class WidgetSettingsTransfer(string stateRoot, ConsentStore cons
         if (previous.Id != replacement.Id || previous.Manifest.Publisher != replacement.Manifest.Publisher ||
             WidgetManifestTrust.Resolve(previous.Manifest) != WidgetManifestTrust.Resolve(replacement.Manifest))
             throw new WidgetPackageException("settings_identity_changed", "The update no longer matches this widget.");
+        if (previous.SignerFingerprint != replacement.SignerFingerprint)
+            throw new WidgetPackageException("widget_owner_changed", "Widget settings cannot cross signing identities.");
+        if (previous.SignerFingerprint != null) return;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         try
@@ -35,6 +38,11 @@ internal sealed class WidgetSettingsTransfer(string stateRoot, ConsentStore cons
         {
             throw new WidgetPackageException("settings_transfer_busy",
                 "Widget update data is busy. The current version is still selected. Try again shortly.", exception);
+        }
+        catch (BrokerException exception) when (exception.Code == "consent_too_large")
+        {
+            throw new WidgetPackageException("permission_store_full",
+                "The permission store is full. The current version remains selected. Review widget permissions in Settings.", exception);
         }
         catch (Exception exception) when (exception is BrokerException or IOException or UnauthorizedAccessException)
         {

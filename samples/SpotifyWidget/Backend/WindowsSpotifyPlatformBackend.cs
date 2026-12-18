@@ -483,6 +483,10 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
                 identity, cancellationToken).ConfigureAwait(false);
         });
 
+    public Task<SpotifyPlaylistItemsPageSummary> GetSpotifyLikedSongsAsync(SpotifyIntegrationIdentity identity,
+        int offset, int limit, string? expectedAccount, CancellationToken cancellationToken) =>
+        ApplicationCallAsync(() => _libraryApi.GetLikedSongsAsync(identity, offset, limit, expectedAccount, cancellationToken));
+
     public Task<IReadOnlyList<bool>> GetSpotifySavedItemsAsync(
         SpotifyIntegrationIdentity identity, IReadOnlyList<string> uris,
         CancellationToken cancellationToken) => ApplicationCallAsync(() =>
@@ -525,7 +529,7 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
                 providerIdentity, request.DeviceId, cancellationToken).ConfigureAwait(false);
             await _playbackApi.StartPlaybackAsync(
                 providerIdentity, deviceId, request.ContextUri, request.ItemUris,
-                request.Offset, request.OffsetUri, cancellationToken).ConfigureAwait(false);
+                request.Offset, request.OffsetUri, cancellationToken, request.ExpectedAccount).ConfigureAwait(false);
             if (routingGeneration != 0)
                 _localPlayback.CompleteRoutingDecision(
                     providerIdentity, routingGeneration, requestedLocalHost);

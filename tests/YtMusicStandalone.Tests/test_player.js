@@ -14,7 +14,8 @@ class Audio {
 }
 const html = fs.readFileSync(path.resolve(__dirname, '../../samples/YtMusicWidget/web/player.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-vm.runInNewContext(script, { Audio, navigator: {}, chrome: { webview: { postMessage: value => messages.push(value) } },
+vm.runInNewContext(script, { Audio, navigator: {}, window: { addEventListener() {} },
+  chrome: { webview: { addEventListener() {}, postMessage: value => messages.push(value) } },
   WidgetRailWebSession: { handle: (method, handler) => handlers.set(method, handler) } });
 const call = (method, parameters) => handlers.get(method)(parameters);
 const load = generation => call('load', { generation, trackId: 'song' + generation, volume: .5, url: 'http://127.0.0.1/fixture' });
@@ -37,3 +38,21 @@ call('stop', { generation: 4 });
 assert.equal(audio[1].paused, true);
 assert.equal(messages.at(-1).state.playing, false);
 console.log('PASS player removal generations, late load/stop and retired events');
+const resume = (generation, position) => {
+  call('load', {generation, position, trackId:'resume', volume:.5, url:'http://127.0.0.1/fixture'});
+  return audio.at(-1);
+};
+const retired = resume(5, 10);
+const current = resume(6, 42.5);
+retired.events.loadedmetadata();
+assert.equal(retired.currentTime, 0);
+current.events.loadedmetadata();
+assert.equal(current.currentTime, 42.5);
+const shorter = resume(7, 201);
+shorter.events.loadedmetadata();
+assert.equal(shorter.currentTime, 0);
+const live = resume(8, 12);
+Object.defineProperty(live, 'currentTime', {get:()=>0, set:()=>{throw Error('not seekable');}});
+live.events.loadedmetadata();
+assert.equal(live.paused, false);
+console.log('PASS restart position, shortened streams, stale metadata and non-seekable audio');

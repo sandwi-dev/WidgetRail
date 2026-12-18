@@ -18,6 +18,7 @@ public sealed class WidgetPinnedProjection
     public IReadOnlyDictionary<string, BridgeNodeRenderStyles> RenderStyles { get; }
     /// <summary>Legacy sizing-only layouts render their parent but have no pinned controller route.</summary>
     public bool SupportsOrdinaryInput { get; }
+    public DockPresentation? Dock => Frame.Snapshot.PinnedLayouts.FirstOrDefault(layout => layout.Id == LayoutId)?.Dock;
     public PinnedInteractionMode Interaction => Frame.Snapshot.PinnedLayouts
         .FirstOrDefault(layout => layout.Id == LayoutId)?.Interaction ?? PinnedInteractionMode.Interactive;
 }
@@ -36,6 +37,7 @@ public sealed class WidgetPinnedSelection
     internal bool Active { get; set; }
     public string SelectionId { get; } = Guid.NewGuid().ToString("N");
     public bool Independent { get; }
+    public bool IsDockPanel { get; internal set; }
     internal (string Widget,string Layout) Slot => (WidgetId,Independent?LayoutId:string.Empty);
     public string WidgetId => Authority.WidgetId;
     public string LayoutId { get; }

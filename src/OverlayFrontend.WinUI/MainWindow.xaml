@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:shell="using:WidgetRail.OverlayFrontend.WinUI.Shell"
     Title="WidgetRail — WinUI frontend">
+    <Grid>
     <Grid x:Name="ShellRoot" Background="Transparent">
         <Grid.Resources>
             <Style x:Key="ValidationShellCardStyle" TargetType="Border">
@@ -33,5 +34,8 @@
             </Grid>
         </Border>
         </shell:OverlayScaleRoot>
+    </Grid>
+    <!-- The rail handoff stays opaque while the ordinary shell fades. -->
+    <Canvas x:Name="DockTransferLayer" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
     </Grid>
 </Window>

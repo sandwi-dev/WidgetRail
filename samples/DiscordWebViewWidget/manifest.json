@@ -14,6 +14,7 @@
     "executable": "payload/DiscordWebViewWidget.exe"
   },
   "presentation": {
+    "dockPanels": [{"layoutId": "discord.call", "name": "Voice chat", "icon": "connection", "contextual": true, "packageIcon": {"assetId": "discord.person", "colorMode": "themeTint"}}, {"layoutId": "discord.people", "name": "Participants", "icon": "connection", "contextual": true, "packageIcon": {"assetId": "discord.person", "colorMode": "themeTint"}}],
     "packageIcon": {
       "assetId": "discord.mark",
       "colorMode": "originalColor"
@@ -28,8 +29,8 @@
     "system.apps.windows.capture.v1"
   ],
   "trayActions": [
-    { "id": "mute", "label": "Mute or unmute" },
-    { "id": "deafen", "label": "Deafen or undeafen" }
+    { "id": "mute", "label": "Mute or unmute", "dock": {"glyph": "microphone", "order": 0, "packageIcon": {"assetId": "discord.microphone", "colorMode": "themeTint"}, "selectedGlyph": "muted", "selectedPackageIcon": {"assetId": "discord.muted", "colorMode": "themeTint"}} },
+    { "id": "deafen", "label": "Deafen or undeafen", "dock": {"glyph": "headphones", "order": 1, "packageIcon": {"assetId": "discord.voice", "colorMode": "themeTint"}, "selectedGlyph": "muted", "selectedPackageIcon": {"assetId": "discord.deafened", "colorMode": "themeTint"}} }
   ],
   "residencyPolicy": {
     "schemaVersion": 1,
@@ -75,6 +76,9 @@
     },
     "discord.muted": {
       "path": "assets/icons/muted.svg"
+    },
+    "discord.deafened": {
+      "path": "assets/icons/deafened.svg"
     },
     "discord.voice": {
       "path": "assets/icons/voice.svg"

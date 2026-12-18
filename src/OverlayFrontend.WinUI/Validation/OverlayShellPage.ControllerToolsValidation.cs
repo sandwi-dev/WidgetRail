@@ -99,6 +99,120 @@ internal sealed partial class OverlayShellPage
             {
                 if (startup is not null) await startup;
                 await Until(() => visible && foreground && !switching);
+                if (Environment.GetCommandLineArgs().Contains("--rail-context"))
+                {
+                    await Focus("category.appearance");
+                    await Task.Delay(750);
+                    var target = catalogItems.Single(t => t.Id == "audio-mixer");
+                    var item = (Control)Tray.ContainerFromItem(target);
+                    long version = selectionVersion;
+                    double offset = trayScroll!.HorizontalOffset;
+                    void Check(bool pass, string message)
+                    {
+                        if (!pass) throw new InvalidOperationException($"{message}, active={activeWidget}, focus={Focused()}, selection={selectionVersion}, offset={trayScroll.HorizontalOffset}");
+                        checks.Add(message);
+                    }
+                    string[] Items() => trayMenu!.Items.Select(i => AutomationProperties.GetAutomationId(i)).ToArray();
+                    async Task OpenMenu()
+                    {
+                        step = "right-click Mixer";
+                        await Validation.NativeContextProbeInput.HoverAsync(item, () => Validation.NativeContextProbeInput.RightClickAsync(item));
+                        await Until(() => trayMenu?.Items[0].IsLoaded == true);
+                        Check(trayMenu!.Owner == target && Items()[0] == "Overlay.TrayCommand.Widget.Open" &&
+                            !Items().Any(i => i.Contains(".Shell.") || i.EndsWith(".Browser.Notifications")), "Menu targets Mixer without shell commands");
+                    }
+                    Check(owner!.Session.GetState(target.Id)?.LastGood == null, "Mixer starts cold");
+                    await OpenMenu();
+                    Check(activeWidget == "settings" && interactive && selectionVersion == version &&
+                        !Items().Any(i => i.Contains(".Pin.") || i.Contains(".Offer.") || i.EndsWith(".Restart")), "Cold menu preserves Settings and omits runtime commands");
+                    var stale = trayMenu!.Items[0].Command!;
+                    Validation.NativeContextProbeInput.Escape();
+                    await Until(() => trayMenu == null);
+                    await Task.Delay(300);
+                    stale.Execute(null);
+                    Check(Focused() == "Widget.category.appearance" && selectionVersion == version &&
+                        Math.Abs(offset - trayScroll.HorizontalOffset) < 1 && owner.Session.GetState(target.Id)?.LastGood == null,
+                        "Dismissal and stale Open preserve focus, scroll and the cold worker");
+                    await OpenMenu();
+                    await Command(ControllerButton.A);
+                    step = "explicit Open Mixer";
+                    await Until(() => activeWidget == target.Id && MainFocusEnabled && !switching);
+                    checks.Add("Explicit Open enters Mixer");
+                    await SelectAsync("settings", enterWidget:false);
+                    radialRequested = false;
+                    RefreshRadialChooser();
+                    FocusTray();
+                    step = "focus Settings tile";
+                    await Until(() => FocusedTrayWidget()?.Id == "settings");
+                    version = selectionVersion;
+                    offset = trayScroll.HorizontalOffset;
+                    await OpenMenu();
+                    Check(selectionVersion == version && activeWidget == "settings" && Items().Any(i=>i.EndsWith(".Pin.mixer.levels")),
+                        "Running Mixer exposes published layouts without switching");
+                    await Command(ControllerButton.B);
+                    await Until(() => trayMenu == null);
+                    await Task.Delay(250);
+                    Check(FocusedTrayWidget()?.Id == "settings" && Math.Abs(offset - trayScroll.HorizontalOffset)<1 &&
+                        selectionVersion == version, "Back restores the selected rail item without a scroll");
+                    await Validation.NativeContextProbeInput.LeftClickAsync(item, new(item.ActualWidth/2, item.ActualHeight/2));
+                    step = "left-click Mixer";
+                    await Until(() => activeWidget == target.Id && !switching && interactive);
+                    checks.Add("Left click still enters Mixer");
+                    if (catalogItems.SingleOrDefault(i=>i.Id=="widgetrail.tests.discord-ui") is { } voice)
+                    {
+                        await SelectAsync(voice.Id);
+                        step = "fixture voice call";
+                        string? MuteLabel() => owner.Session.GetState(voice.Id)?.LastGood?.Snapshot.QuickActions
+                            .FirstOrDefault(a=>a.TrayOffer?.Id=="mute")?.Label;
+                        await Until(() => MuteLabel() != null);
+                        await SelectAsync("settings");
+                        await Focus("category.appearance");
+                        await Task.Delay(250);
+                        var label = MuteLabel();
+                        version = selectionVersion;
+                        step = "voice menu";
+                        var voiceItem = (Control)Tray.ContainerFromItem(voice);
+                        await Validation.NativeContextProbeInput.HoverAsync(voiceItem, () => Validation.NativeContextProbeInput.RightClickAsync(voiceItem));
+                        await Until(() => trayMenu?.Items[0].IsLoaded == true);
+                        var offer = trayMenu!.Items.Single(i=>AutomationProperties.GetAutomationId(i)=="Overlay.TrayCommand.Offer.mute");
+                        Check(offer.Text == label,"Menu label comes from current voice offer");
+                        offer.Command!.Execute(null);
+                        step = "background voice change";
+                        await Until(() => MuteLabel()!=null && MuteLabel()!=label);
+                        Check(activeWidget=="settings" && interactive && selectionVersion==version, "Background mute preserves current selection");
+
+                        async Task VoiceCommand(string id)
+                        {
+                            step = "voice command " + id;
+                            var descriptor = catalogItems.Single(t=>t.Id==voice.Id);
+                            await Until(() => Tray.ContainerFromItem(descriptor) is Control { IsLoaded:true, ActualWidth:>0, ActualHeight:>0 });
+                            var tile = (Control)Tray.ContainerFromItem(descriptor);
+                            await Validation.NativeContextProbeInput.HoverAsync(tile, () => Validation.NativeContextProbeInput.RightClickAsync(tile));
+                            await Until(() => trayMenu?.Items[0].IsLoaded == true);
+                            var entry = trayMenu!.Items.Single(i=>AutomationProperties.GetAutomationId(i)=="Overlay.TrayCommand."+id);
+                            if (id == "Restart")
+                                Check(entry.Text == "Start widget" && !Items().Any(i=>i.Contains(".Pin.") || i.Contains(".Offer.") || i.EndsWith(".Widget.Open")),
+                                    "Stopped menu offers Start without playback or pin commands");
+                            entry.Command!.Execute(null);
+                        }
+                        await VoiceCommand("Pin.discord.people");
+                        await Until(() => pins.Any(p=>p.WidgetId==voice.Id && p.LayoutId=="discord.people" && p.IsCurrent));
+                        Check(activeWidget=="settings" && selectionVersion==version, "Pin background participants from Settings");
+                        await VoiceCommand("Pin.Remove");
+                        await Until(() => pins.All(p=>p.WidgetId!=voice.Id));
+                        Check(activeWidget=="settings" && selectionVersion==version, "Unpin only the target widget");
+                        if (voice.CanStop)
+                        {
+                            await ChangeWidgetStoppedAsync(voice.Id, true);
+                            await Until(() => catalogItems.Any(t=>t.Id==voice.Id && t.IsStopped));
+                            await VoiceCommand("Restart");
+                            await Until(() => catalogItems.Any(t=>t.Id==voice.Id && !t.IsStopped));
+                            Check(activeWidget=="settings" && selectionVersion==version, "Starting the stopped target preserves Settings");
+                        }
+                    }
+                    File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks }));
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--cold-appearance"))
                 {
                     await Focus("category.appearance");

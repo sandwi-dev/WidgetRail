@@ -9,7 +9,7 @@ using WidgetRail.WidgetProtocol;
 namespace WidgetRail.WidgetCatalog;
 
 /// <summary>
-/// Host-owned integrity metadata for an extracted unsigned widget package.
+/// Host-owned integrity metadata for an extracted widget package.
 /// The metadata file is never accepted from a package and is excluded from
 /// the content-tree digest it records.
 /// </summary>
@@ -30,7 +30,8 @@ internal static class InstalledPackageIntegrity
     internal static string Seal(
         string catalogRoot,
         string packageRoot,
-        WidgetCatalogOptions options)
+        WidgetCatalogOptions options,
+        byte[]? signature = null)
     {
         var digest = Compute(
             catalogRoot, packageRoot, options,
@@ -41,8 +42,10 @@ internal static class InstalledPackageIntegrity
             throw new WidgetPackageException(
                 "reserved_path", "Package contains a host-reserved integrity path.");
 
+        // Bind the signature to the bytes that actually reached staging.
+        if (signature != null) WidgetPackageSignature.Verify(signature, digest);
         var payload = JsonSerializer.SerializeToUtf8Bytes(
-            new IntegrityDocument(1, Algorithm, digest), JsonOptions);
+            new IntegrityDocument(signature == null ? 1 : 2, Algorithm, digest, signature), JsonOptions);
         using var output = new FileStream(
             path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             4 * 1024, FileOptions.WriteThrough);
@@ -100,7 +103,9 @@ internal static class InstalledPackageIntegrity
                 $"Installed widget integrity metadata is invalid: {packageRoot}", exception);
         }
 
-        if (document.SchemaVersion != 1 ||
+        var signed = manifest.SignatureFormat is WidgetManifest.SignatureV1 or WidgetManifest.SignatureV2;
+        if (document.SchemaVersion != (signed ? 2 : 1) || signed != (document.Signature != null) ||
+            manifest.SignatureFormat != null && !signed ||
             !string.Equals(document.Algorithm, Algorithm, StringComparison.Ordinal) ||
             !TryDecodeDigest(document.ContentDigest, out var expected))
             throw new WidgetPackageException(
@@ -126,7 +131,29 @@ internal static class InstalledPackageIntegrity
             wrssDigests.ToFrozenDictionary(StringComparer.Ordinal),
             verifiedFiles.ToFrozenDictionary(StringComparer.Ordinal),
             checked(entryCount + 1),
-            checked(totalBytes + MaximumMetadataBytes));
+            checked(totalBytes + MaximumMetadataBytes))
+        {
+            Signing = document.Signature == null ? null : SigningDelegation.Resolve(manifest,
+                WidgetPackageSignature.Verify(document.Signature, actualText)),
+        };
+    }
+
+    internal static IncrementalHash StartDigest()
+    {
+        var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(StrictUtf8.GetBytes(Algorithm));
+        return hash;
+    }
+
+    internal static void AppendFileHeader(IncrementalHash hash, string path, long length)
+    {
+        var pathBytes = StrictUtf8.GetBytes(path);
+        Span<byte> integer = stackalloc byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64BigEndian(integer, pathBytes.Length);
+        hash.AppendData(integer);
+        hash.AppendData(pathBytes);
+        BinaryPrimitives.WriteInt64BigEndian(integer, length);
+        hash.AppendData(integer);
     }
 
     private static string Compute(
@@ -167,9 +194,7 @@ internal static class InstalledPackageIntegrity
             files.Select(file => file.RelativePath));
         entryCount = files.Length;
 
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(StrictUtf8.GetBytes(Algorithm));
-        Span<byte> integer = stackalloc byte[sizeof(long)];
+        using var hash = StartDigest();
         var buffer = new byte[64 * 1024];
         totalBytes = 0;
         try
@@ -182,11 +207,6 @@ internal static class InstalledPackageIntegrity
                     file.RelativePath != file.RelativePath.Normalize(NormalizationForm.FormC))
                     throw new WidgetPackageException(
                         "invalid_path", "Installed widget contains an invalid content path.");
-                var pathBytes = StrictUtf8.GetBytes(file.RelativePath);
-                BinaryPrimitives.WriteInt64BigEndian(integer, pathBytes.Length);
-                hash.AppendData(integer);
-                hash.AppendData(pathBytes);
-
                 var useCapturedManifest = capturedManifestBytes is not null && string.Equals(
                     file.RelativePath, "manifest.json", StringComparison.Ordinal);
                 using var input = useCapturedManifest
@@ -204,8 +224,7 @@ internal static class InstalledPackageIntegrity
                 if (totalBytes > options.MaximumTotalBytes)
                     throw new WidgetPackageException(
                         "integrity_limit", "Installed widget exceeds package limits.");
-                BinaryPrimitives.WriteInt64BigEndian(integer, expectedLength);
-                hash.AppendData(integer);
+                AppendFileHeader(hash, file.RelativePath, expectedLength);
                 if (useCapturedManifest)
                 {
                     hash.AppendData(capturedManifestBytes!);
@@ -317,7 +336,8 @@ internal static class InstalledPackageIntegrity
     private sealed record IntegrityDocument(
         [property: JsonRequired] int SchemaVersion,
         [property: JsonRequired] string Algorithm,
-        [property: JsonRequired] string ContentDigest);
+        [property: JsonRequired] string ContentDigest,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? Signature);
 }
 
 internal sealed record InstalledPackageVerification(
@@ -326,7 +346,10 @@ internal sealed record InstalledPackageVerification(
     IReadOnlyDictionary<string, string> WrssDigests,
     IReadOnlyDictionary<string, VerifiedPackageFile> VerifiedFiles,
     int EntryCount,
-    long TotalBytes);
+    long TotalBytes)
+{
+    internal SigningIdentity? Signing { get; init; }
+}
 
 internal sealed record VerifiedPackageFile(
     string RelativePath,

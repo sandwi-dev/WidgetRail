@@ -83,10 +83,14 @@ internal sealed partial class OverlayShellPage
         {
             WindowActivationDiagnostic?.Invoke($"Utility icon focus kind={kind} visible={visible} switching={switching} radial={RadialOpen} entered={utilityEntered} directional={directionalFocus} state={icon.FocusState}");
             if (retired || !visible || !foreground || fullscreenLayer.IsOpen || fullscreenLayer.IsRestoringFocus || HostChoiceActive || switching || utilityClosing || icon.FocusState == FocusState.Unfocused) return;
-            // Native reactivation can restore the old icon after Up has already
+            // Native reactivation can restore the old icon after navigation has already
             // entered the list. Only a user transfer or Back may leave that scope.
             if (utilityEntered && shownUtility == kind && !directionalFocus && icon.FocusState != FocusState.Pointer)
             { utilityPanel?.RestoreEntryFocus(); return; }
+            // WinUI can choose the bell as fallback when a window reactivates
+            // or a presenter disappears. Focus recovery is not an open request.
+            // Click and explicit controller navigation call FocusUtility.
+            if (!directionalFocus && utilityPanel == null) return;
             utilityEntered = false;
             // Removing a panel can schedule fallback focus after Back has already
             // opened the wheel. That is not a fresh request to reopen the panel.
@@ -97,7 +101,7 @@ internal sealed partial class OverlayShellPage
         icon.Click += (_, _) => FocusUtility(kind);
         icon.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Windows.System.VirtualKey.Up) { EnterUtility(); e.Handled = true; }
+            if (e.Key == IntoContentKey) { EnterUtility(); e.Handled = true; }
             else if (e.Key is Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right)
             { NavigateNotificationBell(e.Key == Windows.System.VirtualKey.Left ? FocusNavigationDirection.Left : FocusNavigationDirection.Right); e.Handled = true; }
             else if (e.Key == Windows.System.VirtualKey.Escape)
@@ -204,17 +208,19 @@ internal sealed partial class OverlayShellPage
         utilityPlacement = placement;
         // This layer is already inside OverlayScaleRoot; do not apply interface zoom twice.
         var width = Math.Min(440, Math.Max(1, ShellOverlayLayer.ActualWidth - 32));
-        var bottom = Math.Min(anchor.Y - 12, ShellOverlayLayer.ActualHeight);
-        var height = Math.Max(160, bottom - 16);
+        var top = Appearance.RailAtTop;
+        var inset = Math.Max(0, top ? anchor.Y + UtilityIcon.ActualHeight + 12 : ShellOverlayLayer.ActualHeight - anchor.Y + 12);
+        var height = Math.Max(160, ShellOverlayLayer.ActualHeight - inset - 16);
         var palette = ShellChromePalette.Resolve(ShellPalette, Appearance);
         panel.Apply(palette, PreviewFrameStyle.Resolve(ShellPalette, palette, Appearance), Appearance.TextScale, height);
         panel.Width = width;
         panel.MaxHeight = height;
         var left = Appearance.OverlayPosition == OverlayPosition.BottomLeft;
         var x = Math.Clamp(left ? anchor.X : anchor.X + UtilityIcon.ActualWidth - width, 16, Math.Max(16, ShellOverlayLayer.ActualWidth - width - 16));
-        // Native bottom alignment measures content once. Position must not depend
+        panel.VerticalAlignment = ContentAnchor;
+        // Native alignment measures content once. Position must not depend
         // on DesiredSize (which includes Margin), or layout feeds back on itself.
-        var margin = new Thickness(x, 16, 0, Math.Max(0, ShellOverlayLayer.ActualHeight - bottom));
+        var margin = top ? new Thickness(x, inset, 0, 16) : new Thickness(x, 16, 0, inset);
         if (panel.Margin != margin) panel.Margin = margin;
     }
     private void RefreshUtilityNotifications()

@@ -1,7 +1,7 @@
 # Current platform status
 
 The source tree targets WidgetRail `0.1.0-preview.49`, SDK and CLI `0.4.14-dev`
-and presentation protocol 151. Check [versioning](versioning.md) for the
+and presentation protocol 154. Check [versioning](versioning.md) for the
 authoritative files and [GitHub releases](https://github.com/sandwi-dev/WidgetRail/releases)
 for available downloads. Widget packages version independently.
 These guides describe the checkout, including changes since the release.
@@ -36,6 +36,12 @@ admission, without granting capabilities. Existing selections and later removal
 are preserved. Only Settings and Catalogue remain sealed built-in widgets; their
 host-managed permission defaults preserve explicit user denials. Other packages
 use the same review, consent, update and uninstall flow regardless of publisher.
+
+Signing-capable builds use a public `WidgetRailReleaseKey` fingerprint at
+build time and a fresh `signed-widgets` catalogue. Development builds without
+a configured release key continue to use `widgets`. No unsigned installation,
+secret or authority is imported. See the [signing plan](widget-signing-plan.md)
+and [author commands](../developers/widget-signing.md) before staging packages.
 
 ## Implemented behavior and contracts
 

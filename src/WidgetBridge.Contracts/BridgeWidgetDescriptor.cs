@@ -46,6 +46,8 @@ public sealed record BridgeWidgetDescriptor
     public WidgetPackageIcon? PackageIcon { get; init; }
     public required string PackageContentDigest { get; init; }
     public IReadOnlyList<BridgePackageIconAssetDescriptor> IconAssets { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<WidgetDockPanel>? DockPanels { get; init; }
     public bool PinningSupported { get; init; }
     public bool FullWidgetPinningSupported { get; init; }
     /// <summary>

@@ -30,6 +30,7 @@ internal sealed partial class OverlayShellPage
         // Closing focused switcher chrome can synchronously give XAML focus to
         // the preview's first control. Capture/revoke before that happens so a
         // native fallback cannot replace the widget's remembered user target.
+        StopDesktopReveal();
         switching = true;
         surface?.SetPresentationInputEnabled(false);
         surface?.SetAutomaticFocusEnabled(false);
@@ -173,12 +174,15 @@ internal sealed partial class OverlayShellPage
                     previous?.Presenter.SettleWidgetResize();
                     // Freeze loading chrome in its presented position before
                     // the incoming extent changes. Its fade does not gate input.
-                    openingIndicator?.Complete(version);
+                    var fromDesktop = awaitingDesktopSurface;
+                    openingIndicator?.Complete(version, quickDismiss: fromDesktop);
                     CommitPreparedSurface(incoming);
-                    if (previousId != id && previousSize is { X: > 0, Y: > 0 } extent)
+                    awaitingDesktopSurface = false;
+                    if (!fromDesktop && previousId != id && previousSize is { X: > 0, Y: > 0 } extent)
                         incoming.Presenter.ResizeWidgetContent(extent, WidgetSurface);
                     Mark("committed");
                     ShowPresentationStatus(incoming.Descriptor.Name);
+                    if (fromDesktop && !RecoveryVisible) _ = RevealDesktopSurfaceAsync();
                     var slot = RailRepresentative(id);
                     Tray.SelectedItem = slot;
                     if (enteringFromRadial && slot != null) RevealDockSlot(slot);
@@ -333,7 +337,7 @@ internal sealed partial class OverlayShellPage
         presenter.SetSurfaceCornerRadius(OverlaySurfacePaint.CornerRadius(ShellPalette));
         presenter.Width = extent.Width;
         presenter.Height = extent.Height;
-        presenter.VerticalAlignment = VerticalAlignment.Bottom;
+        presenter.VerticalAlignment = ContentAnchor;
         presenter.HorizontalAlignment = Appearance.OverlayPosition switch
         {
             OverlayPosition.BottomLeft => HorizontalAlignment.Left,

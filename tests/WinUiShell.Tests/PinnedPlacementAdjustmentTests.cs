@@ -35,6 +35,29 @@ public sealed class PinnedPlacementAdjustmentTests
         }
     }
     [TestMethod]
+    public void ToolbarClearsGuideEvenWhenSnappedPinIsShorterThanReservedBands()
+    {
+        foreach (var top in new[] { true, false })
+        foreach (var dpi in new[] { 1d, 1.25, 1.5, 2.25 })
+        foreach (var zoom in new[] { 1d, .8, 1.25 })
+        {
+            int Pixels(double dip) => (int)Math.Round(dip * dpi);
+            var reserved = Pixels(14 + ProductionShellGeometry.ReservedHeight * zoom);
+            var screen = new PinnedBounds(-Pixels(1920), -200, Pixels(1920), Pixels(1080));
+            var content = screen with { Y = screen.Y + (top ? reserved : 0), Height = screen.Height - reserved };
+            var gap = (int)Math.Ceiling(8 * zoom * dpi);
+            foreach (var height in new[] { 135, 150, 170, 270, 480 })
+            {
+                var pin = new PinnedBounds(screen.X + Pixels(760), top ? screen.Y : screen.Y + screen.Height - Pixels(height),
+                    Pixels(400), Pixels(height));
+                var toolbar = PinnedAdjustmentToolbarPlacement.Choose(pin, content, Pixels(380 * zoom), Pixels(140 * zoom), gap);
+                Assert.IsTrue(toolbar.Y >= content.Y + gap && toolbar.Y + toolbar.Height <= content.Y + content.Height - gap);
+                Assert.IsFalse(NotificationPlacement.Overlaps(pin, toolbar));
+            }
+        }
+    }
+
+    [TestMethod]
     public void PointerResizeKeepsOppositeEdgesAtLimitsAndCancelBaseline()
     {
         var monitor=new PinnedMonitor("main",new(-1200,-100,1200,900),1);

@@ -148,6 +148,7 @@ public sealed partial class SpotifyWidget : Widget
                 RouteScopeIds = new Dictionary<SpotifyRoute, string>
                 {
                     [SpotifyRoute.PlaylistDetail] = "spotify.playlist.detail",
+                    [SpotifyRoute.LikedSongs] = "spotify.liked",
                     [SpotifyRoute.Setup] = "spotify.setup",
                 },
             });
@@ -180,6 +181,8 @@ public sealed partial class SpotifyWidget : Widget
                     "spotify.queue.empty.shared"),
             ],
         });
+        _likedSongs = CreateDiscoveredCollection("spotify.liked.tracks", _likedQuery,
+            SpotifyDiscoveredCollections.LikedSongs(_spotify, HandleLikedSongAsync, SpotifyResourceError));
         _playlists = CreateDiscoveredCollection<SpotifyLibraryQuery, SpotifyPlaylistCollectionItem>("spotify.playlists", new(0),
             SpotifyDiscoveredCollections.Library(_spotify, collectionPageSize, maximumDiscoveredItems, HandleDiscoveredPlaylistActionAsync, SpotifyResourceError, (query, names) => { lock (_gate) if (query.Generation == _libraryGeneration) RememberLoadedNames(names); }));
         _playlistItems = CreateDiscoveredCollection("spotify.playlist.items", _detailQuery,
@@ -277,7 +280,10 @@ public sealed partial class SpotifyWidget : Widget
         _toastExpiry.Cancel();
         lock (_gate)
         {
-            ClearOptimisticReconciliationLocked();
+            // A completed toggle can still have the old device restrictions.
+            // Keep that observation boundary while the dock owns playback.
+            if (_optimisticReconciliation?.Operation is not (SpotifyPlaybackOperation.Play or SpotifyPlaybackOperation.Pause))
+                ClearOptimisticReconciliationLocked();
             _actionToast = null;
             _requestedVolume = null;
             _playbackSettlementReads = 0;
@@ -471,6 +477,13 @@ public sealed partial class SpotifyWidget : Widget
             case SpotifyActionKind.PlaylistTrack:
                 // Collection actions require their captured indexed lease.
                 break;
+            case SpotifyActionKind.LikedSongsOpen:
+                OpenLikedSongs(action);
+                break;
+            case SpotifyActionKind.LikedSongsPlay:
+                await RunCommandOperationAsync(token => PlayLikedSongsAsync(_likedQuery, null, token), cancellationToken)
+                    .ConfigureAwait(false);
+                break;
             case SpotifyActionKind.PlaylistPlay:
                 await RunCommandOperationAsync(PlayPlaylistAsync, cancellationToken)
                     .ConfigureAwait(false);
@@ -645,6 +658,10 @@ public sealed partial class SpotifyWidget : Widget
             _queue.Refresh();
         else if (route.RootRoute == SpotifyRoute.Search && _searchQuery.Length > 0)
             ResetSearch(null, null);
+        else if (route.Route == SpotifyRoute.LikedSongs)
+        {
+            lock (_gate) ResetLikedSongsLocked();
+        }
         else if (route.RootRoute == SpotifyRoute.Playlists)
         {
             if (detail)
@@ -1087,11 +1104,12 @@ public sealed partial class SpotifyWidget : Widget
             // the opposite toggle available. Keep that control busy/focusable,
             // rather than pairing an optimistic state with stale restrictions.
             // Genuine provider restrictions and command admission stay unchanged.
-            if (presentationPending is null && _optimisticReconciliation is
-                { Operation: SpotifyPlaybackOperation.Play or SpotifyPlaybackOperation.Pause } reconciliation &&
-                _timeProvider.GetUtcNow() < reconciliation.ExpiresAt &&
+            var reconciliation = _optimisticReconciliation;
+            bool recheckToggle = presentationPending is null &&
+                reconciliation?.Operation is SpotifyPlaybackOperation.Play or SpotifyPlaybackOperation.Pause &&
                 _playback is { IsAvailable: true } pendingPlayback &&
-                (pendingPlayback.IsPlaying ? pendingPlayback.DisallowedActions.Pausing : pendingPlayback.DisallowedActions.Resuming))
+                (pendingPlayback.IsPlaying ? pendingPlayback.DisallowedActions.Pausing : pendingPlayback.DisallowedActions.Resuming);
+            if (recheckToggle && _timeProvider.GetUtcNow() < reconciliation!.ExpiresAt)
                 presentationPending = reconciliation.Operation;
             var playlists = new SpotifyDiscoveredPresentation(UI.CollectionGrid(PlaylistsScrollId, _playlists, 280, 82,
                 "Spotify playlists", 3).Classes("spotify-page-scroll", "spotify-playlist-grid"));
@@ -1131,14 +1149,17 @@ public sealed partial class SpotifyWidget : Widget
             if (navigation.CollectionReturnFocus is { } returnFocus &&
                 ReturnCollectionSource(navigation.Route, returnFocus.Item.CollectionId) is { } returnSource)
                 result = result with { CollectionEntry = returnFocus.Resolve(returnFocus.Item.CollectionId, returnSource) };
-            return result with { PlaybackAccount = _savedAccountPartition, SavedSong = _playback?.Item is { Uri: not null } current
+            if (navigation.Route == SpotifyRoute.LikedSongs)
+                result = result with { LikedSongs = new(UI.CollectionList(LikedScrollId, _likedSongs, 82,
+                    "Liked Songs").Classes("spotify-page-scroll")) };
+            return result with { PlaybackAccount = _savedAccountPartition, RecheckTrayToggle = recheckToggle, SavedSong = _playback?.Item is { Uri: not null } current
                 ? new(_savedLibrary.Get(current.Uri), _savedBusy.Contains(current.Uri)) : null };
         }
     }
 
     private bool TryHandleNavigationBack(WidgetActionEvent action)
     {
-        var detail = _navigation.Value.Route == SpotifyRoute.PlaylistDetail;
+        var detail = _navigation.Value.Route is SpotifyRoute.PlaylistDetail or SpotifyRoute.LikedSongs;
         if (!_navigation.TryHandleBack(action, action.FocusedElementId)) return false;
         if (detail) FinishPlaylistBack();
         return true;
@@ -1146,7 +1167,7 @@ public sealed partial class SpotifyWidget : Widget
 
     private void BackFromPlaylist(string sourceElementId)
     {
-        if (_navigation.Value.Route == SpotifyRoute.PlaylistDetail &&
+        if (_navigation.Value.Route is SpotifyRoute.PlaylistDetail or SpotifyRoute.LikedSongs &&
             _navigation.Back(sourceElementId) == WidgetNavigationResult.Changed) FinishPlaylistBack();
     }
 
@@ -1335,6 +1356,7 @@ public sealed partial class SpotifyWidget : Widget
 
     private void ClearPlaylistSelectionLocked()
     {
+        if (_likedQuery.Open) ResetLikedSongsLocked(open: false);
         _playlistSelection = null;
         ReplaceDetailQueryLocked();
     }
@@ -1568,12 +1590,8 @@ public sealed partial class SpotifyWidget : Widget
         _queue.SelectAnchor(key, invalidate: false);
         if (index == 0)
         {
-            await _spotify.ControlPlaybackAsync(new(SpotifyPlaybackOperation.Next), cancellationToken)
+            await PlayNextQueuedTrackAsync(items[index].Value.Uri, new(SpotifyPlaybackOperation.Next), cancellationToken)
                 .ConfigureAwait(false);
-            var refreshed = await RefreshPlaybackAsync(Volatile.Read(ref _activeGeneration),
-                cancellationToken, refreshDemandedQueueOnPlaybackChange: false).ConfigureAwait(false);
-            if (refreshed) InvalidateQueueCollection();
-            ReconcilePlaybackAfterStart(items[index].Value.Uri);
             return;
         }
         // The API cannot seek to a queued occurrence. Preserve the bounded
@@ -1583,6 +1601,15 @@ public sealed partial class SpotifyWidget : Widget
             .Select(candidate => candidate.Value.Uri).ToArray();
         await StartPlaybackAsync(new(null, uris, DeviceId: PlaybackDeviceId()),
             "Playing from here · using the loaded queue", cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task PlayNextQueuedTrackAsync(string uri, SpotifyPlaybackCommand command, CancellationToken cancellationToken)
+    {
+        await _spotify.ControlPlaybackAsync(command, cancellationToken).ConfigureAwait(false);
+        var refreshed = await RefreshPlaybackAsync(Volatile.Read(ref _activeGeneration),
+            cancellationToken, refreshDemandedQueueOnPlaybackChange: false).ConfigureAwait(false);
+        if (refreshed) InvalidateQueueCollection();
+        ReconcilePlaybackAfterStart(uri);
     }
 
     private async Task PlayPlaylistAsync(CancellationToken cancellationToken)
@@ -1649,13 +1676,17 @@ public sealed partial class SpotifyWidget : Widget
     protected override async ValueTask<TrayActionResult> OnTrayActionAsync(TrayActionOffer offer, CancellationToken token)
     {
         if (offer.Id is not ("play-pause" or "next" or "previous")) return default;
+        var started = Stopwatch.GetTimestamp();
         await _commandGate.WaitAsync(token).ConfigureAwait(false);
-        try { return await ExecuteTrayCommandAsync(offer, token).ConfigureAwait(false); }
+        try { return await ExecuteTrayCommandAsync(offer, token, started).ConfigureAwait(false); }
         finally { _commandGate.Release(); }
     }
 
-    private async Task<TrayActionResult> ExecuteTrayCommandAsync(TrayActionOffer offer, CancellationToken token)
+    private async Task<TrayActionResult> ExecuteTrayCommandAsync(TrayActionOffer offer, CancellationToken token, long started)
     {
+        // The SDK checked the exact displayed offer. TrayOnly controls where
+        // it is shown, not the account/device identity checked on each read.
+        if (offer is { Id: "play-pause", TrayOnly: true }) offer = offer with { TrayOnly = false };
         // The background worker does not poll. Read the active device on demand and bind the write to it.
         string? account;
         long generation;
@@ -1666,11 +1697,14 @@ public sealed partial class SpotifyWidget : Widget
             if (_viewState != SpotifyWidgetViewState.Ready || _pendingOperation is not null) return default;
         }
         SpotifyPlaybackSummary now;
+        SpotifyPlaybackSummary? beforeWrite;
+        long reading;
         SpotifyPlaybackCommand? command;
         await _refreshGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var sequence = Interlocked.Increment(ref _playbackObservationSequence);
+            reading = Stopwatch.GetTimestamp();
             now = await _spotify.GetPlaybackAsync(token).ConfigureAwait(false);
             lock (_gate)
                 if (generation != _activeGeneration || account != _savedAccountPartition) return default;
@@ -1690,8 +1724,12 @@ public sealed partial class SpotifyWidget : Widget
         }
         finally { _refreshGate.Release(); }
         lock (_gate)
+        {
             if (generation != _activeGeneration || _viewState != SpotifyWidgetViewState.Ready || _pendingOperation is not null ||
                 SpotifyPlaybackPolicy.TrayOffer(_playback, offer.Id, _savedAccountPartition) != offer) return default;
+            beforeWrite = _playback;
+        }
+        var writing = Stopwatch.GetTimestamp();
         try
         {
             await _spotify.ControlPlaybackAsync(command with { DeviceId = now.DeviceId, ExpectedAccount = account }, token).ConfigureAwait(false);
@@ -1701,8 +1739,49 @@ public sealed partial class SpotifyWidget : Widget
             await RefreshCoreAsync(generation, token, loading: false).ConfigureAwait(false);
             return TrayActionResult.Unavailable("Spotify playback changed. Try again with the current device.");
         }
-        await RefreshPlaybackAsync(generation, token).ConfigureAwait(false);
+        var acceptedAt = Stopwatch.GetTimestamp();
+        // Connect acknowledges transport writes without a representation. Reading
+        // again immediately can return the old state. Use the same observation
+        // boundary as the player. The next click still checks the live device.
+        if (command.Operation is SpotifyPlaybackOperation.Play or SpotifyPlaybackOperation.Pause)
+        {
+            bool changedTrack;
+            lock (_gate)
+            {
+                if (generation != _activeGeneration || account != _savedAccountPartition ||
+                    _viewState != SpotifyWidgetViewState.Ready || _playback?.DeviceId != now.DeviceId ||
+                    _pendingOperation != null) return TrayActionResult.Success;
+                // If another observation arrived during the write, preserve
+                // its track, volume and other independent device fields.
+                var latest = _playback is { IsAvailable: true } update && !ReferenceEquals(update, beforeWrite) ? update : now;
+                var accepted = SpotifyPlaybackPolicy.ApplyOptimistic(latest, command, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds());
+                changedTrack = PlaybackQueueIdentity(_playback) != PlaybackQueueIdentity(accepted);
+                _playback = accepted;
+                _optimisticReconciliation = new(++_playbackOperationSequence, command.Operation, accepted,
+                    Volatile.Read(ref _playbackObservationSequence), _timeProvider.GetUtcNow() + OptimisticReconciliationLifetime);
+                _status = "Updated in Spotify";
+                _refreshWarning = null;
+                _consecutiveRefreshFailures = 0;
+            }
+            ObservePlaybackEffects();
+            Invalidate();
+            if (changedTrack && IsActive) { ObserveSavedSong(); InvalidateQueueCollection(); }
+        }
+        else await RefreshPlaybackAsync(generation, token).ConfigureAwait(false);
+        // Use the existing bounded, metadata-free diagnostics only for slow
+        // commands. Keep filesystem work out of the preflight and control path.
+        if (ElapsedMilliseconds(started) >= 500)
+        {
+            RecordStage("admission", started, reading);
+            RecordStage("read", reading, writing);
+            RecordStage("write", writing, acceptedAt);
+            RecordStage("settle", acceptedAt, Stopwatch.GetTimestamp());
+        }
         return TrayActionResult.Success;
+
+        void RecordStage(string code, long from, long to) =>
+            _runtimeDiagnostics.Record("tray-control", code, elapsedMilliseconds:
+                (long)Stopwatch.GetElapsedTime(from, to).TotalMilliseconds);
     }
 
     private void ChangeVolume(WidgetActionEvent action, int percent)
@@ -2152,14 +2231,10 @@ public sealed partial class SpotifyWidget : Widget
         if (!item.Value.IsPlayable) return;
         if (action.ActionId == "spotify.search.enqueue." + item.Key.Value && item.Value.Kind == SpotifySearchKind.Track)
             await AddCapturedToQueueAsync(item.Value.Uri, () => CurrentSearch(query), token).ConfigureAwait(false);
-        else if (action.ActionId == "spotify.search.play." + item.Key.Value)
-            await RunCommandOperationAsync(async cancellation =>
-            {
-                lock (_gate) if (!CurrentSearch(query)) return;
-                await StartPlaybackAsync(item.Value.Kind == SpotifySearchKind.Track
-                    ? new(null, [item.Value.Uri], DeviceId: PlaybackDeviceId())
-                    : new(item.Value.Uri, null, DeviceId: PlaybackDeviceId()), "Playing " + item.Value.Title, cancellation).ConfigureAwait(false);
-            }, token).ConfigureAwait(false);
+        else if (action.ActionId == "spotify.search.play." + item.Key.Value ||
+            item.Value.Kind == SpotifySearchKind.Track && action.ActionId == "spotify.search.replace." + item.Key.Value)
+            await RunCommandOperationAsync(cancellation => PlaySearchResultAsync(query, item.Value,
+                replaceQueue: action.ActionId == "spotify.search.replace." + item.Key.Value, cancellation), token).ConfigureAwait(false);
     }
 
     private void PublishDetailMetadata(SpotifyDetailQuery query, SpotifyPlaylistSummary metadata, CancellationToken token)
@@ -2225,6 +2300,7 @@ public sealed partial class SpotifyWidget : Widget
     private IndexedCollectionDescriptor? ReturnCollectionSource(SpotifyRoute route, string collectionId) =>
         (route, collectionId) switch
         {
+            (SpotifyRoute.LikedSongs, LikedScrollId) => _likedSongs.Descriptor,
             (SpotifyRoute.Playlists, PlaylistsScrollId) => _playlists.Descriptor,
             (SpotifyRoute.PlaylistDetail, DetailScrollId) => _playlistItems.Descriptor,
             (SpotifyRoute.Search, SearchScrollId) => _search.Descriptor,

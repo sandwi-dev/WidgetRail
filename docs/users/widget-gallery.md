@@ -118,6 +118,9 @@ Sleep, restart and shutdown controls; no power action was performed.
 ## Spotify
 
 A public soundtrack search and its playback controls, including the pinned player.
+Load a track to make the Spotify pins and the Up next dock panel available.
+Pausing keeps the player and queue available. Signing out or unloading the
+track retires them.
 
 ![Spotify in WidgetRail](../images/widgets/spotify.png)
 

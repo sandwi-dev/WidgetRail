@@ -5,6 +5,8 @@ public static class MarketplaceValidation
 {
     public static string? CommandError(MarketplaceCommand command)
     {
+        if (command?.ApprovedPublisherKey is { } key && (command.Action != "install" || !PublisherKey(key)))
+            return "invalid_marketplace_command";
         if (command?.Action == "themes")
             return command.ThemeQuery is { Page: >= 0 and < 125, Search: { Length: <= 128 } search } &&
                 !search.Any(char.IsControl) && command == new MarketplaceCommand("themes", ForceRefresh: command.ForceRefresh, ThemeQuery: command.ThemeQuery)
@@ -76,6 +78,8 @@ public static class MarketplaceValidation
     }
     private static string? ReviewError(MarketplaceReview review, string? packageId)
     {
+        if (review.PublisherKeyToApprove is { } key && (review.InstalledVersion != null || !PublisherKey(key)))
+            return "invalid_marketplace_review";
         if (review.PackageId != packageId || !Hex(review.Token,64) || !Token(review.PackageId,128) ||
             !Text(review.Name,120) || !Text(review.Version,64) || review.InstalledVersion is not null && !Text(review.InstalledVersion,64) ||
             !Text(review.Compatibility,512) || !Permissions(review.RequiredPermissions) || !Permissions(review.OptionalPermissions) ||
@@ -93,6 +97,7 @@ public static class MarketplaceValidation
     private static bool Text(string? value,int max) => !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl);
     private static bool ValidDetails(IReadOnlyList<CatalogueDetail>? details) => details is null ||
         details.Count <= 8 && details.All(d => d is not null && Text(d.Section, 48) && Text(d.Label, 80) && Text(d.Value, 240));
+    private static bool PublisherKey(string key) => Hex(key, 64) && !key.Any(char.IsAsciiLetterUpper);
     private static bool Hex(string? value,int length) => value is not null && value.Length == length && value.All(char.IsAsciiHexDigit);
     private static bool Permissions(IReadOnlyList<string>? values) => values is not null && values.Count <= 64 && values.All(v => Text(v,160));
 }

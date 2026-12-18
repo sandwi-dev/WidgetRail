@@ -91,6 +91,24 @@ public sealed partial class MainWindow
                 if (count != 4 || !backend.GameplayMap.SequenceEqual(layout.Compile()))
                     throw new InvalidOperationException("Failed output consumed the next success");
                 checks.Add("Manual selection and failed map are silent, confirmed retry notifies");
+                stage = "waiting controller";
+                backend.ControlState = PlatformControllerControlState.WaitingForController;
+                var waitingDoc = await store.SaveAsync(saved.Revision, profile with { Automatic = false });
+                await RefreshProfilesAsync(page, false);
+                if (backend.GameplayMap.Length != 0 || count != 4)
+                    throw new InvalidOperationException("Default reset announced while waiting");
+                saved = await store.SaveAsync(waitingDoc.Revision, profile);
+                await RefreshProfilesAsync(page, false);
+                if (!backend.GameplayMap.SequenceEqual(layout.Compile()) || count != 4)
+                    throw new InvalidOperationException("Waiting profile announced or failed to stage");
+                var read = mappingRead;
+                backend.ControlState = PlatformControllerControlState.Active;
+                backend.ReportControllerEvent(PlatformEventKind.ExclusiveControlActivated);
+                await Until(() => mappingRead > read);
+                await RefreshProfilesAsync(page, false);
+                if (!backend.GameplayMap.SequenceEqual(layout.Compile()) || count != 4)
+                    throw new InvalidOperationException("Reconnect replayed a waiting change or lost its map");
+                checks.Add("Waiting suppresses default and profile banners. Reconnect preserves the pending map silently");
                 await notices.Preferences.SetAsync("controller-mapper", Notifications.NotificationPresentation.Off, default);
                 var manualOnly = await store.SaveAsync(saved.Revision, profile with { Automatic = false });
                 await RefreshProfilesAsync(page, false);

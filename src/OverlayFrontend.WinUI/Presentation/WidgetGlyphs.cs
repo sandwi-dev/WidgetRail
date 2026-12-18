@@ -58,6 +58,7 @@ internal static class WidgetGlyphs
                 WidgetGlyph.Warning => (int)Symbol.Important, WidgetGlyph.Check => (int)Symbol.Accept,
                 WidgetGlyph.Connection => (int)Symbol.Link, WidgetGlyph.Volume => (int)Symbol.Volume,
                 WidgetGlyph.Muted => (int)Symbol.Mute, WidgetGlyph.Microphone => (int)Symbol.Microphone,
+                WidgetGlyph.Headphones => 0xE7F6,
                 WidgetGlyph.Wifi => 0xE701, WidgetGlyph.Ethernet => 0xE839,
                 WidgetGlyph.Rewind => 0xEB9E, WidgetGlyph.FastForward => 0xEB9D,
                 WidgetGlyph.Fullscreen => (int)Symbol.FullScreen,

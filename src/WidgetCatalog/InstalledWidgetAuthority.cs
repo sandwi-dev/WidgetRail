@@ -1,12 +1,9 @@
 namespace WidgetRail.WidgetCatalog;
 
 /// <summary>
-/// Derives the host-side authority identity for one exact unsigned installed
-/// package content tree. This is intentionally distinct from the publisher
-/// label a manifest asserts. Rollback to the exact verified bytes may regain
-/// prior consent. Reviewed updates explicitly copy matching consent decisions;
-/// replacement bytes never inherit consent by manifest identity alone, or secrets.
-/// A future signed-package path can return a verified signer authority instead.
+/// Signed installs use the verified signing key and package ID. A manifest's
+/// publisher label alone is never proof of ownership. Executable integrity
+/// and live authority remain tied to the exact build and worker generation.
 /// </summary>
 public static class InstalledWidgetAuthority
 {
@@ -16,8 +13,11 @@ public static class InstalledWidgetAuthority
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{packageId}@{version}"));
         return $"installed.{Convert.ToHexString(hash.AsSpan(0, 16)).ToLowerInvariant()}";
     }
+    public static string InstanceId(InstalledWidgetVersion version) =>
+        InstanceId(version.Id, version.SignerFingerprint is null ? version.Version.ToString() : PublisherId(version));
+
     internal static WidgetRail.PlatformBroker.BrokerWidgetIdentity Identity(InstalledWidgetVersion version) =>
-        new(version.Id, PublisherId(version), InstanceId(version.Id, version.Version.ToString()));
+        new(version.Id, PublisherId(version), InstanceId(version));
     public static string PublisherId(InstalledWidgetVersion installedVersion)
     {
         ArgumentNullException.ThrowIfNull(installedVersion);
@@ -25,6 +25,8 @@ public static class InstalledWidgetAuthority
             !installedVersion.ContentDigest.All(Uri.IsHexDigit))
             throw new ArgumentException(
                 "A verified package content digest is required.", nameof(installedVersion));
-        return $"unsigned.{installedVersion.ContentDigest.ToLowerInvariant()}";
+        return installedVersion.SignerFingerprint is { } fingerprint
+            ? $"signed.{fingerprint}"
+            : $"unsigned.{installedVersion.ContentDigest.ToLowerInvariant()}";
     }
 }

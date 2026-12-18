@@ -19,7 +19,7 @@ public sealed partial class CaptureLibraryStore
     internal long Reconciliations { get; private set; }
     internal Func<long>? AvailableFreeBytes { get; init; }
 
-    private IDisposable Own()
+    private IDisposable Own(CancellationToken startupToken = default)
     {
         PlainPath(root); Directory.CreateDirectory(root);
         if (captureDirectory.Length == 0) throw Error("capture_library_folder_unavailable");
@@ -47,12 +47,20 @@ public sealed partial class CaptureLibraryStore
             if (!initialized)
             {
                 metadataWatcher ??= Watch(root); mediaWatcher ??= Watch(captureDirectory);
-                Reconcile(); initialized = true;
+                Reconcile(startupToken: startupToken);
+                initialized = true;
             }
             else if (Interlocked.Exchange(ref rescan, 0) != 0) Reconcile(forceMetadata: true);
             DrainChanges();
             foreach (var path in pendingDeletes.ToArray())
                 TryFinishDelete(path);
+            // A failed initial open leaves recovery pending for the first
+            // successful retry. No library operation can bypass this gate.
+            if (startupRecoveryPending)
+            {
+                RecoverPendingEditsOwned();
+                startupRecoveryPending = false;
+            }
             return new Lease(this, ownership);
         }
         catch { database?.Dispose(); database = null; ownership.Dispose(); throw; }
@@ -190,15 +198,25 @@ public sealed partial class CaptureLibraryStore
         }
         if (!changes.IsEmpty || !renames.IsEmpty) NotifyChanged();
     }
-    private void Reconcile(bool forceMetadata = false)
+    private void Reconcile(bool forceMetadata = false, CancellationToken startupToken = default)
     {
         ++Reconciliations;
+        // Stop the background scan between records, never halfway through
+        // publishing or retiring an individual capture.
         foreach (var marker in Directory.EnumerateFiles(root,"*.recycled"))
-        { var id = Path.GetFileNameWithoutExtension(marker); if (CaptureLimits.ValidToken(id)) RefreshRecycled(id); }
+        {
+            startupToken.ThrowIfCancellationRequested();
+            var id = Path.GetFileNameWithoutExtension(marker);
+            if (CaptureLimits.ValidToken(id)) RefreshRecycled(id);
+        }
         foreach (var path in Directory.EnumerateFiles(root,"*.deleted"))
+        {
+            startupToken.ThrowIfCancellationRequested();
             TryFinishDelete(path);
+        }
         foreach (var path in Directory.EnumerateFiles(root,"*.json.pending"))
         {
+            startupToken.ThrowIfCancellationRequested();
             var id = Path.GetFileName(path)[..^13]; if (!CaptureLimits.ValidToken(id)) continue;
             if (!File.Exists(MetadataPath(id)))
             {
@@ -211,9 +229,13 @@ public sealed partial class CaptureLibraryStore
         var ids = Directory.EnumerateFiles(root,"*.json").Select(Path.GetFileNameWithoutExtension)
             .Where(CaptureLimits.ValidToken).Select(id => id!).ToHashSet(StringComparer.Ordinal);
         foreach (var saved in IndexRows("")) ids.Add(saved.Item.Id);
-        foreach(var id in ids) if (!File.Exists(Path.Combine(root,id+".recycled"))) RefreshEntry(id, forceMetadata);
+        foreach (var id in ids)
+        {
+            startupToken.ThrowIfCancellationRequested();
+            if (!File.Exists(Path.Combine(root, id + ".recycled"))) RefreshEntry(id, forceMetadata);
+        }
         RestoreHiddenIndex();
-        ReconcileAssociations();
+        ReconcileAssociations(startupToken);
     }
     private void RefreshEntry(string id, bool forceMetadata = false)
     {

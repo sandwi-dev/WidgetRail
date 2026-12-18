@@ -54,6 +54,42 @@ internal static class ControllerProfileTests
             var app = new ControllerApplication(new string('A', 64), "Avowed");
             var rails = new RailPreferencesStore(paths);
             Check((await rails.LoadAsync()).CenterSelection, "New docks should center the selection");
+            var defaults = await rails.LoadAsync();
+            Check(!defaults.DesktopDock && !defaults.DesktopShortcut, "Desktop integration must be opt-in");
+            await rails.SaveAsync(defaults with { DesktopDock = true, DesktopShortcut = true });
+            Check(await new RailPreferencesStore(paths).LoadAsync() is { DesktopDock: true, DesktopShortcut: true },
+                "Desktop mode and keyboard shortcut must survive restart");
+            await rails.SaveAsync(defaults with { DesktopDock = true,
+                DesktopPrimaryOnly = true, Gap = 6, Dividers = ["chat"],
+                DesktopModes = new() { ["chat"] = "Interactive" },
+                DesktopPanels = [new("chat","package","publisher","call",true)] });
+            var priorRail = await rails.LoadAsync();
+            var call = priorRail.DesktopPanels!.Single();
+            var people = call with { LayoutId = "people", DuringActivity = false };
+            await rails.SaveAsync(priorRail with { DesktopPanels = [call, people] });
+            var twoPanels = await new RailPreferencesStore(paths).LoadAsync();
+            Check(twoPanels.DesktopPanels!.SequenceEqual([call, people]), "Two controls from one package keep their own activation modes");
+            await rails.SaveAsync(twoPanels with { DesktopPanels = twoPanels.DesktopPanels!.Where(panel => panel != people).ToArray() });
+            Check((await new RailPreferencesStore(paths).LoadAsync()).DesktopPanels!.Single() == call,
+                "Removing one shortcut preserves the other across restart");
+            var key = new string('B', 64);
+            var excludedRail = priorRail.WithDesktopExclusion(key, "Game");
+            await rails.SaveAsync(excludedRail);
+            Check((await rails.LoadAsync()).DesktopExclusions?[key] == "Game", "Excluded app must survive restart");
+            await rails.SaveAsync(excludedRail.WithDesktopExclusion(key, null));
+            Check((await rails.LoadAsync()).DesktopExclusions == null, "Last removal clears the exclusion set");
+            var layoutPath = Path.Combine(root.FullName, "rail-layout.json");
+            var savedLayout = await File.ReadAllTextAsync(layoutPath);
+            const string obsolete = "\"standardDesktop\":true,\"singleRow\":true,\"desktopOrder\":[\"player\",\"chat\"],\"desktopSections\":{\"player\":2},\"followOverlay\":false,";
+            await File.WriteAllTextAsync(layoutPath, savedLayout.Insert(savedLayout.IndexOf('{') + 1, obsolete));
+            var restored = await rails.LoadAsync();
+            Check(restored.DesktopPrimaryOnly && restored.DesktopDock && restored.Gap == 6 && restored.Dividers.Single() == "chat"
+                && restored.DesktopMode("chat") == "Interactive" && restored.DesktopPanels![0].DuringActivity,
+                "Retired desktop ordering and size choices do not reset other preferences");
+            await rails.SaveAsync(restored);
+            Check(await File.ReadAllTextAsync(layoutPath) == savedLayout, "Saving drops only retired desktop ordering");
+            await rails.SaveAsync(defaults);
+            Check(await rails.LoadAsync() is { DesktopDock: false, DesktopShortcut: false }, "Disabling must persist");
             var custom = new RailPreferences { Style = "Solid", Size = 48, CenterSelection = false,
                 StaticIcons = ["youtube"], Magnification = 30, Dividers = ["spotify"] }
                 .Assign("youtube", "Music").Assign("spotify", "Music").Assign("power", "Tools").WithIconWidth("music", "Wide").WithIconWidth("power", "Compact");

@@ -5,6 +5,10 @@ All catalog commands below use `scratch/catalog`, a separate test catalog.
 They do not change the widgets in your normal installation. To try the widget
 in the ordinary overlay, install its package through Settings instead.
 
+Use the [signing workflow](../developers/widget-signing.md) for encrypted
+key generation, delegated batch signing, key rotation, recovery, verification
+and first-install approval of the publisher root.
+
 ## Find the installed CLI
 
 The installer includes `wrail.cmd` but does not add it to PATH. In PowerShell:

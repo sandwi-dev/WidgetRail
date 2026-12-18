@@ -44,7 +44,7 @@ internal static class DuplicateTests
         Check(File.ReadAllBytes(f.MediaPath(copy.Id)).SequenceEqual(f.Bytes) && File.ReadAllBytes(f.MediaPath(original.Id)).SequenceEqual(f.Bytes), "Copy modified original bytes");
         Check(copy.Title == "Boss fight (copy)" && !copy.IsFavorite && copy.ContextCount == 1, "Copy lost its title or related context");
         Check((await f.Store.QueryAsync(new(new()), default)).TotalCount == 3, "Saved copies were not indexed");
-        await f.Store.RecoverPendingEditsAsync(default);
+        await f.Store.RecoverEditsAsync(default);
         Check((await f.Store.GetMetadataAsync(copy.Id, default)).ContextCount == 1, "Recovery lost a committed copy");
         var changed = await f.Store.UpdateMetadataAsync(new(original.Id, original.MetadataRevision, "Changed", true), default);
         try { await f.Store.SaveCopyAsync(reference, Fixture.Identity, default); throw new Exception("Stale copy accepted"); }

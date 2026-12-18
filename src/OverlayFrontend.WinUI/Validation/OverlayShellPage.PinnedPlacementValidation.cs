@@ -31,11 +31,29 @@ internal sealed partial class OverlayShellPage
                     await PinAsync(activeWidget!, layout);
                     var pin = pinned ?? throw new InvalidOperationException("Pin creation failed.");
                     var start = pin.Window.Bounds;
+                    if (Environment.GetCommandLineArgs().Contains("--verify-new-pin-edge"))
+                    {
+                        var work = pin.Monitor.WorkArea;
+                        var gap = (int)Math.Round(16 * pin.Monitor.Scale, MidpointRounding.AwayFromZero);
+                        Check(start.X == work.X + work.Width - start.Width - gap &&
+                            start.Y == (Appearance.RailAtTop ? work.Y + work.Height - start.Height - gap : work.Y + gap),
+                            "Fresh pin starts opposite the rail before adjustment");
+                    }
                     await BeginPinnedAdjustmentAsync();
                     void Tap(ushort direction) { Receive(Sample(direction, pressed: direction)); Receive(Sample()); }
                     Tap(4); Tap(1); Tap(1);
                     var area = pin.Monitor.WorkArea;
                     var left = pin.Window.Bounds;
+                    void VerifyToolbar()
+                    {
+                        if (!Environment.GetCommandLineArgs().Contains("--verify-new-pin-edge")) return;
+                        var toolbar = pinAdjustmentToolbar ?? throw new InvalidOperationException("Missing adjustment toolbar");
+                        var bounds = toolbar.Window.Bounds;
+                        Check(toolbar.ContentArea is { } band && bounds.Y >= band.Y &&
+                            bounds.Y + bounds.Height <= band.Y + band.Height,
+                            "Adjustment toolbar stays in the content area at the snapped edge");
+                    }
+                    VerifyToolbar();
                     Check(left.X == area.X && left.Y == area.Y, "D-pad reaches the upper left");
                     var timer = System.Diagnostics.Stopwatch.StartNew();
                     int moves = 0, last = left.X;
@@ -57,6 +75,7 @@ internal sealed partial class OverlayShellPage
                     Check(pin.Window.Bounds.Y == area.Y + (area.Height-left.Height)/2, "D-pad selects middle right");
                     Tap(2);
                     Check(pin.Window.Bounds.Y == area.Y + area.Height-left.Height, "D-pad selects bottom right");
+                    VerifyToolbar();
                     Tap(4);
                     Check(pin.Window.Bounds == left with { Y = area.Y + area.Height-left.Height }, "Left preserves the bottom row");
                     Tap(1);

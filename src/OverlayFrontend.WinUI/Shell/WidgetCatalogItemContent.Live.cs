@@ -12,6 +12,9 @@ internal sealed partial class WidgetCatalogItemContent
 {
     internal Browser.BrowserOwner? AnimationBrowser { get; set; }
     private WidgetPresentationActivity? lastReport;
+    private bool tallFragment;
+    private bool artworkBackground;
+    private double CoverSize => tallFragment && wideImage ? Math.Clamp(DesktopBody - 18, iconSize, 56) : iconSize;
     private WidgetViewPresenter? decoration;
     private Border? clip;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? clock;
@@ -21,7 +24,7 @@ internal sealed partial class WidgetCatalogItemContent
 
     internal void SetReplayRing(double? ready)
     {
-        if (!ready.HasValue || iconSize < 24 || !IsLoaded || disposed || railPalette == null)
+        if (!ready.HasValue || iconSize < 24 || !CanPaintIcon || railPalette == null)
         {
             if (replayRing is null) return;
             art.Children.Remove(replayRing);
@@ -64,12 +67,23 @@ internal sealed partial class WidgetCatalogItemContent
     private void SetBrand(bool overArtwork)
     {
         var size = (float)iconSize;
+        if (artworkBackground)
+        {
+            // Keep the app mark away from captions at the bottom of a cover.
+            panel.HorizontalAlignment = HorizontalAlignment.Center;
+            panel.Margin = new(0);
+            panel.CenterPoint = new(size / 2, size / 2, 0);
+            panel.Scale = new(22 / size, 22 / size, 1);
+            panel.Translation = new(20 - (float)slotWidth / 2, 20 - (float)DesktopBody / 2, 0);
+            panel.Visibility = Visibility.Visible;
+            return;
+        }
         var side = IsWide && (wideImage || !wideFragment);
         panel.HorizontalAlignment = side ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-        panel.Margin = side ? new(9, 0, 0, 0) : new(0);
+        panel.Margin = side ? new(9 + (overArtwork ? (CoverSize - iconSize) / 2 : 0), 0, 0, 0) : new(0);
         var scale = overArtwork ? .34f : replayRing is null ? 1f : .69f;
         panel.CenterPoint = new(size / 2, size / 2, 0);
-        panel.Translation = overArtwork ? new(-.27f * size, .19f * size, 0) : default;
+        panel.Translation = overArtwork ? new(-.27f * (float)CoverSize, .19f * (float)CoverSize, 0) : default;
         panel.Scale = new(scale, scale, 1);
         panel.Visibility = mosaic != null || (IsWide && replayRing != null) || (decoration != null && !overArtwork && !wideImage) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -90,7 +104,7 @@ internal sealed partial class WidgetCatalogItemContent
     }
     internal bool SetLiveIcon(WidgetPresentationActivity? report, ImageSource? artwork, AppearanceSettings appearance, bool animations)
     {
-        if (disposed || !IsLoaded || report?.Activity.Icon is not { } content || report.IconStyles is null ||
+        if (!CanPaintIcon || report?.Activity.Icon is not { } content || report.IconStyles is null ||
             report.WorkerRun is null || item is null || item.Id != report.Authority.WidgetId ||
             item.InstanceId != report.Authority.WidgetInstanceId || item.RuntimeGeneration != report.Authority.RuntimeGeneration)
         {
@@ -117,16 +131,22 @@ internal sealed partial class WidgetCatalogItemContent
             decoration.AnimationBrowser = AnimationBrowser;
             decoration.SuspendElementMotion(false);
             var wide = IsWide && content.WideRoot != null;
-            var changed = wideFragment != wide;
+            var tall = DesktopCard && wide && content.TallRoot != null && DesktopBody >= content.MinimumHeight + 16;
+            var background = tall && content.TallArtworkBackground;
+            var changed = wideFragment != wide || tallFragment != tall || background != artworkBackground;
+            tallFragment = tall;
+            artworkBackground = background;
             wideFragment = wide;
-            wideImage = wide && content.ImageNode() != null;
-            var inset = DockDetailInset(wideImage, iconSize);
-            clip!.Height = wide ? 42 : iconSize;
+            wideImage = wide && !background && content.ImageNode() != null;
+            var inset = DockDetailInset(wideImage, CoverSize);
+            clip!.Height = tall ? Math.Min(DesktopBody - 16, content.PreferredHeight) : wide ? 42 : iconSize;
             clip.Width = wide ? slotWidth - inset - 9 : iconSize;
             clip.HorizontalAlignment = wide ? HorizontalAlignment.Left : HorizontalAlignment.Center;
             clip.Margin = wide ? new(inset, 0, 0, 0) : new(0);
             clip.CornerRadius = wide ? new(0) : new(Math.Min(iconSize / 3, Math.Max(6, (railPalette?.DockRadius ?? 12) - 3)));
-            ShowWideImage(wideImage ? artwork : null);
+            clip.VerticalAlignment = background ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+            if (background) clip.Margin = new(inset, 0, 0, 8);
+            ShowWideImage(wideImage || background ? artwork : null, background);
             decoration.ApplyInheritedAppearance(appearance, animations);
             if (!changed && ReferenceEquals(report, lastReport) && ReferenceEquals(artwork, decoration.DockArtwork))
             {
@@ -136,7 +156,7 @@ internal sealed partial class WidgetCatalogItemContent
                 return true;
             }
             decoration.DockArtwork = artwork;
-            decoration.ApplyDockFragment(item, report, wide ? content.WideRoot! : content.Root);
+            decoration.ApplyDockFragment(item, report, tall ? content.TallRoot! : wide ? content.WideRoot! : content.Root);
             SetBrand(artwork != null);
             lastReport = report;
             if (content.ProgressTimestamp is long start && decoration.AdvanceDockProgress(start))
@@ -165,7 +185,7 @@ internal sealed partial class WidgetCatalogItemContent
     {
         if (decoration is null) return;
         StopClock();
-        wideFragment = wideImage = false;
+        artworkBackground = tallFragment = wideFragment = wideImage = false;
         ShowWideImage(null);
         lastReport = null;
         art.Children.Remove(clip!);

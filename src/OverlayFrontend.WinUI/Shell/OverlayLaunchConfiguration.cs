@@ -33,7 +33,7 @@ internal static class OverlayLaunchConfiguration
         var profile = Absolute(settings ?? defaultSettingsRoot);
         if (widget is not null && !ShellPreferences.ValidId(widget))
             throw new InvalidDataException("The initial widget identifier is invalid.");
-        return new(root, profile, Absolute(catalog ?? Path.Combine(profile, "widgets")), widget);
+        return new(root, profile, Absolute(catalog ?? Path.Combine(profile, global::WidgetRail.WidgetProtocol.WidgetPackagePolicy.CatalogFolder)), widget);
     }
 
     internal static bool HasInstallationFiles(OverlayShellOptions options, Func<string, bool>? fileExists = null)

@@ -1,8 +1,31 @@
+using System.Text.Json.Serialization;
+
 namespace WidgetRail.WidgetProtocol;
+
+/// <summary>Optional desktop presentation of a declared tray command. A glyph
+/// never grants authority. The current action offer still owns the target.</summary>
+public sealed record DockActionPresentation(WidgetGlyph Glyph, int Order)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetPackageIcon? PackageIcon { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetPackageIcon? PlayingPackageIcon { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetGlyph? PlayingGlyph { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetGlyph? SelectedGlyph { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetPackageIcon? SelectedPackageIcon { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Caption { get; init; }
+}
 
 /// <summary>Assignable even when the widget has no running worker. IDs are local to this package.</summary>
 public sealed record TrayActionDefinition(string Id, string Label, string? FallbackId = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DockActionPresentation? Dock { get; init; }
+
     /// <summary>An explicit press may prepare this action in a background worker.
     /// Assignment, hint rendering and availability checks never start a worker.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -90,9 +113,16 @@ public static class TrayActionContract
     public static bool ValidDefinitions(IReadOnlyList<TrayActionDefinition>? items)
     {
         if (items is null || items.Count > MaximumDefinitions) return false;
+        var positions = new HashSet<int>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in items)
             if (item is null || !ValidId(item.Id) || !ids.Add(item.Id) ||
+                item.Dock is { } dock && (dock.Order is < 0 or > 2 || !positions.Add(dock.Order) ||
+                    dock.PlayingPackageIcon != null && dock.PlayingGlyph == null ||
+                    dock.SelectedPackageIcon != null && dock.SelectedGlyph == null ||
+                    dock.SelectedGlyph is { } selected && !Enum.IsDefined(selected) ||
+                    !Enum.IsDefined(dock.Glyph) || dock.PlayingGlyph is { } playing && !Enum.IsDefined(playing) ||
+                    dock.Caption != null && (string.IsNullOrWhiteSpace(dock.Caption) || dock.Caption.Length > 12 || dock.Caption.Any(char.IsControl))) ||
                 item.StatusOperation is not null && (!item.WakeOnInvoke || item.StatusOperation is not
                     ("capture.replay.start" or "capture.replay.save" or "capture.replay.stop")) ||
                 string.IsNullOrWhiteSpace(item.Label) || item.Label.Length > 80 || item.Label.Any(char.IsControl))

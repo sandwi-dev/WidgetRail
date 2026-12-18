@@ -645,6 +645,37 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(instances[1].closed)
         self.assertEqual(1, instances[2].calls)
 
+    def test_playback_survives_restart_without_preserving_expired_audio(self):
+        song = {"id": "AAAAAAAAAAA", "title": "Last song"}
+        playback = {"songs": [song], "index": 0, "position": 42.5}
+        self.service.handle("save_playback", {"accountGeneration": 0, "revision": 2, "playback": playback})
+        self.service.handle("save_playback", {"accountGeneration": 0, "revision": 1, "playback": None})
+        self.assertNotIn(b"Last song", self.service.playback_path.read_bytes())
+        cache = self.service.url_cache
+        cache.entries[song["id"]] = {"url": "https://fixture.googlevideo.com/audio?expire=1", "headers": {}, "expires": 1}
+        cache.save()
+        self.service.close()
+        self.service = music.MusicService(self.directory.name)
+        with patch.object(music, "make_downloader", return_value=FakeDownloader({})) as create:
+            self.assertEqual(playback, self.service.status({"restorePlayback": True})["playback"])
+            create.assert_not_called()
+            self.service.resolve({"videoId": song["id"]})
+            create.assert_called_once()
+        self.service.disconnect({})
+        self.service.save_playback({"accountGeneration": 0, "revision": 3, "playback": playback})
+        self.assertFalse(self.service.playback_path.exists())
+
+    def test_bad_playback_data_cannot_break_status_or_cross_accounts(self):
+        path = self.service.playback_path
+        for blob in (b"corrupt", b"x" * (music.MAX_LINE + 1), music.protected(b"[]")):
+            path.write_bytes(blob)
+            self.assertIsNone(self.service.status({"restorePlayback": True})["playback"])
+        for account, song in (("wrong", {"id": "AAAAAAAAAAA"}), (self.service.url_cache.account, {"title": ["nested"]})):
+            music.write_protected_json(path, {"version": 1, "account": account, "playback": {"songs": [song]}}, music.MAX_LINE)
+            self.assertIsNone(self.service.status({"restorePlayback": True})["playback"])
+        self.service.save_playback({"accountGeneration": 0, "revision": 1, "playback": None})
+        self.assertFalse(path.exists())
+
     def test_restart_uses_cached_url_and_mints_a_new_proxy_handle(self):
         instances = []
         def create(auth):

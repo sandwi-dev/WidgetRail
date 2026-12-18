@@ -17,7 +17,16 @@ internal static class ProductionShellGeometry
     internal static double DockIconSize(double tile, double requested) =>
         Math.Max(1, Math.Min(requested, tile - MarkSpace - Edge - 2 * FocusPadding));
 
-    internal readonly record struct DockPose(float Scale, float X, float Y, float BadgeX, float BadgeTop, float BadgeBottom, float DotX, float DotY);
+    internal readonly record struct DockPose(float Scale, float X, float Y, float BadgeX, float BadgeTop, float BadgeBottom, float DotX, float DotY)
+    {
+        // The badges stay upright in their own corners. Mirror the free
+        // space around the icon and keep the recording dot at its lower edge.
+        internal DockPose ForTopRail() => this with
+        {
+            Y = -Y, BadgeTop = -BadgeBottom, BadgeBottom = -BadgeTop,
+            DotY = Math.Min(-(float)Edge, DotY - 2 * Y)
+        };
+    }
     internal static DockPose ArrangeIcon(double tile, double icon, double weight, double shift, bool pressed, bool framed)
     {
         var available = Math.Max(1, tile - Edge - MarkSpace);

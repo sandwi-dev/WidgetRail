@@ -7,12 +7,12 @@ meaningful actions for the currently active view.
 
 | Context | Behavior |
 |---|---|
-| Overlay hidden | View + Menu or Guide opens the overlay. Registered keyboard shortcuts can invoke eligible tray actions. |
+| Overlay hidden | Shift + F1 (new profiles), View + Menu or Guide opens the overlay. Registered keyboard shortcuts can invoke eligible tray actions. |
 | Tray | Navigation selects widgets; supported dashboard actions may be available |
 | Open widget | Focus, controls, scoped shortcuts, and Back operate within the widget |
 | Pin controls | Placement and size actions follow the pin-control guide |
 
-The desktop keyboard toggle is disabled by default. Configure it in
+The desktop keyboard toggle defaults to **Shift + F1** on new profiles. Configure it in
 **Settings → Controllers → Overlay keyboard shortcut**. The host records a Windows
 virtual key with optional Ctrl/Alt/Shift/Windows modifiers and persists
 `controllers.overlayShortcut`. Legacy `controllers.f1ShortcutEnabled` profiles

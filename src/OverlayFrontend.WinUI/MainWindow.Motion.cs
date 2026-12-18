@@ -62,7 +62,9 @@ public sealed partial class MainWindow
                     if (cleanupStarted || version != overlayVisibilityVersion || !overlayRequestedVisible) return;
                 }
                 overlayMotionRecipe = WidgetMotionPolicy.OverlayVisibility(page.Appearance, page.SystemAnimationsEnabled, opening);
+                var handoffPaint = RunDockTransferAsync(page, version, opening);
                 var outcome = await overlayMotion.Play(opening, page.Appearance, page.SystemAnimationsEnabled);
+                await handoffPaint;
                 if (outcome == WidgetMotionOutcome.Superseded) return;
             }
         }
@@ -92,6 +94,8 @@ public sealed partial class MainWindow
     private void HideOverlayImmediately()
     {
         if (DeferHideForChooser(immediate: true)) return;
+        desktopOrigin = desktopReturn = null;
+        EndDockTransfer();
         mouseSession?.End();
         nativeBrowserDialog?.SetHostVisibility(false);
         CancelTaskHandoff();
@@ -114,6 +118,8 @@ public sealed partial class MainWindow
         if (restoreForeground) ReturnForegroundBeforeHide();
         else foregroundReturnTarget = null;
         AppWindow.Hide();
+        if (RootFrame.Content is OverlayShellPage { DesktopDockEnabled: true } hiddenPage)
+            hiddenPage.PrepareDesktopEntrance(true);
         EndForegroundBackground();
         (RootFrame.Content as OverlayShellPage)?.CompleteExitPresentation();
     }

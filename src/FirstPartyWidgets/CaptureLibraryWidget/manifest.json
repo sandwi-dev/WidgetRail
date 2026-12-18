@@ -7,7 +7,7 @@
   "trayActions": [
     { "id": "screenshot", "label": "Take screenshot", "wakeOnInvoke": true },
     { "id": "record-clip", "label": "Record clip", "wakeOnInvoke": true },
-    { "id": "save-replay", "label": "Save replay", "wakeOnInvoke": true, "statusOperation": "capture.replay.save", "fallbackId": "start-replay" },
+    { "id": "save-replay", "label": "Save replay", "wakeOnInvoke": true, "statusOperation": "capture.replay.save", "fallbackId": "start-replay", "dock": {"glyph": "save", "order": 0, "caption": "Save replay"} },
     { "id": "start-replay", "label": "Start replay", "wakeOnInvoke": true, "statusOperation": "capture.replay.start" },
     { "id": "stop-replay", "label": "Stop replay", "wakeOnInvoke": true, "statusOperation": "capture.replay.stop" }
   ],

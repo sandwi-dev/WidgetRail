@@ -55,11 +55,17 @@ internal static class SettingsPolicyScenarios
             "Text preference was not admitted.");
         Require(SettingsPreferencePolicy.TryCreate("overlay-position.cycle", out var position),
             "Overlay position preference was not admitted.");
+        Require(SettingsPreferencePolicy.TryCreate("rail.position.top", out var top), "Top rail choice missing.");
+        Require(SettingsPreferencePolicy.TryCreate("rail.position.bottom", out var bottom), "Bottom rail choice missing.");
         var positioned = PlatformSettingsDocument.Default;
+        Require(!positioned.Appearance.RailAtTop, "Existing configurations should default to bottom.");
+        positioned = top.Apply(positioned);
         foreach (var expected in new[] { OverlayPosition.BottomLeft, OverlayPosition.BottomRight, OverlayPosition.Center })
         {
             positioned = position.Apply(positioned);
             Equal(expected, positioned.Appearance.OverlayPosition, "Overlay position did not cycle correctly.");
+            Require(positioned.Appearance.RailAtTop && !bottom.Apply(positioned).Appearance.RailAtTop &&
+                bottom.Apply(positioned).Appearance.OverlayPosition == expected, "Rail edge and alignment must be independent.");
         }
         var maximum = PlatformSettingsDocument.Default with
         {

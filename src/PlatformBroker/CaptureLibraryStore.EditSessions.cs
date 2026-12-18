@@ -94,12 +94,6 @@ public sealed partial class CaptureLibraryStore
         RefreshEntry(id, forceMetadata: true); ReconcileAssociations(); DeleteOwned(EditJournalPath(id));
         return ItemView(saved);
     }
-    internal async Task RecoverPendingEditsAsync(CancellationToken token)
-    {
-        if (!Directory.Exists(EditDirectory)) return;
-        try { await RecoverEditsAsync(token).ConfigureAwait(false); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or BrokerException) { /* Recovery cannot prevent ordinary library/host startup. */ }
-    }
     private void PruneEditReceipts()
     {
         var cutoff = DateTime.UtcNow.AddDays(-7); var retained = 0;

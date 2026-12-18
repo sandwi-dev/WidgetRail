@@ -68,7 +68,37 @@ source. Clearing one of several audio sources leaves audio active. Concurrent
 instances of an operation should use distinct source IDs and clear their own ID
 in `finally`; clearing one instance must not erase another.
 
-The SDK atomically combines contributions into one immutable boolean snapshot.
+### Publish status and the live icon together
+
+If a state change determines both the status and the icon, use one publisher
+for that update. The same method works with compact, adaptive and tall icons.
+
+```csharp
+var job = HostServices.Rail.WithActivity("capture", new WidgetActivity(Recording: true));
+await job.SetIconAsync(UI.Text("00:51", "elapsed"), "Recording", token);
+
+// Clear the worker's icon and this source in one publication.
+await HostServices.Rail.WithActivity("capture", new WidgetActivity())
+    .ClearIconAsync(cleanupToken);
+```
+
+Creating the publisher sends nothing. Each call on it commits the supplied
+status and the widget-wide icon together. Create a fresh publisher when the
+status changes. Use the ordinary activity or rail service for independent
+changes. Another source's contributions remain intact. The same validation,
+cancellation, backpressure and older-host fallback apply to paired reports.
+
+The host uses the published labels and available text, graphs and actions
+immediately. For an admitted image load it can hold fallback visuals for up
+to 180 ms. Replacing pending artwork in the same worker does not reset that
+deadline. Failure restores fallback immediately. A late image must still
+match the current source. Notifications, warnings, recording, remote
+playback and accessibility remain independent. A browser or native playback
+event can arrive before a widget report and is handled independently.
+
+### Delivery
+
+The SDK atomically combines contributions into one immutable snapshot.
 Source IDs never leave the SDK. Identical state shares delivery; bursts coalesce
 with at most one in-flight request and one replaceable pending aggregate, spaced
 by at least 100 ms. A superseded pending aggregate completes with
@@ -145,9 +175,59 @@ Pause by publishing the current position without this option, or clear the
 visual. Use a stable accessible name. Host status and focus stay on the
 widget button.
 
-Each layout allows 10 nodes. Together they allow 14 nodes, 32 KiB and 48 graph points.
+### Optional desktop card
+
+Use `SetDockIconAsync` to add a passive desktop layout to the same report.
+Use a different ID for each node across all three layouts. For example, with
+the compact and wide fragments above, a transfer widget can offer a larger
+progress display.
+
+```csharp
+var card = UI.Grid("download.card",
+    [GridTrack.Auto(), GridTrack.Star(), GridTrack.Pixel(8)], [GridTrack.Star()],
+    UI.Text("Downloading", "download.state"),
+    UI.Text("42%", "download.percent").InGrid(1),
+    UI.Progress(42, 100, "download.progress", "Completed").InGrid(2));
+await HostServices.Rail.SetDockIconAsync(icon, wide, card,
+    "Downloading, 42 percent", null, preferredWidth: 160,
+    minimumHeight: 64, preferredHeight: 88, cancellationToken: token);
+```
+
+The minimum and preferred heights describe the card body in logical pixels
+from 44 to 132, excluding padding and the optional command row. The host
+chooses the final rectangle. Use flexible grid tracks and a short summary
+that works alone. Keep the single cover in the compact fragment. Define
+[desktop commands](../developers/tray-quick-actions.md#desktop-dock-controls)
+separately. The host owns the buttons, their authorization and their lifecycle.
+Older hosts can fall back to the wide or compact variant. A visible dock may
+hold its current layout until dismissal while continuing to refresh values.
+
+For a cover with overlaid captions, supply a single image in the compact
+fragment and set `useArtworkBackground: true` on the desktop overload.
+The host reuses that image, crops it to fill the card and darkens the lower
+portion. Use light caption text and bottom-aligned rows. Keep the wide
+fragment readable on its own for the overlay and constrained docks.
+The host rejects the background option without both an image and a tall
+fragment. A short wide summary keeps its one-row height when a neighboring
+card expands.
+
+```csharp
+var caption = UI.Grid("book.caption",
+    [GridTrack.Star(), GridTrack.Auto(), GridTrack.Auto()], [GridTrack.Star()],
+    UI.Text(title, "book.title").Classes("cover-title").InGrid(1),
+    UI.Text(progress, "book.progress").Classes("cover-detail").InGrid(2));
+await HostServices.Rail.SetDockIconAsync(cover, wide, caption, title, null,
+    useArtworkBackground: true, preferredWidth: 182, minimumHeight: 92,
+    preferredHeight: 112, cancellationToken: token);
+```
+
+### Limits
+
+Each layout allows 10 nodes. The compact and wide layouts together allow
+14 nodes and 48 graph points. The optional desktop body has up to 48 graph
+points of its own. The entire report still shares one 32 KiB icon budget.
 Each can be four levels deep. Text nodes allow 24 characters in the compact
-fragment and 96 in the wide fragment. The accessible name and optional
+fragment and 96 in each expanded fragment. The accessible name and optional
 `toolTip` each allow 512 characters within the same 32 KiB budget. Supply
 single-line values without the app name. For example, pass
 `accessibleName: "Night Drive by After Hours", toolTip: "Night Drive — After Hours"`

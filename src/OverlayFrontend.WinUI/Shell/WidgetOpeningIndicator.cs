@@ -117,7 +117,7 @@ internal sealed partial class WidgetOpeningIndicator : ContentControl, IDisposab
         FrameworkElementAutomationPeer.FromElement(this)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    internal void Complete(long version)
+    internal void Complete(long version, bool quickDismiss = false)
     {
         if (disposed || version != selection || !pending) return;
         pending = false; delay.Stop();
@@ -127,7 +127,7 @@ internal sealed partial class WidgetOpeningIndicator : ContentControl, IDisposab
         AutomationProperties.SetName(this, name.Text + " ready");
         FrameworkElementAutomationPeer.FromElement(this)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         SettleHalo();
-        StartFade(new(WidgetMotionPose.Identity, WidgetMotionPose.Identity with { Opacity = 0 }, motion.Duration(500)), retire: true);
+        StartFade(new(WidgetMotionPose.Identity, WidgetMotionPose.Identity with { Opacity = 0 }, motion.Duration(quickDismiss ? 110 : 500)), retire: true);
     }
 
     private void StartFade(WidgetMotionRecipe recipe, bool retire)

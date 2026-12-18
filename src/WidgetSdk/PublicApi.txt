@@ -751,6 +751,7 @@ method WidgetRail.WidgetSdk.PickerOption.GetHashCode() -> int
 method WidgetRail.WidgetSdk.PickerOption.ToString() -> string
 method WidgetRail.WidgetSdk.PinnedLayoutHandle.Present(WidgetRail.WidgetSdk.WidgetElement? root) -> WidgetRail.WidgetProtocol.PinnedPresentationLayout
 method WidgetRail.WidgetSdk.PinnedLayoutHandle.Present(WidgetRail.WidgetSdk.WidgetElement? root, string? initialFocusId) -> WidgetRail.WidgetProtocol.PinnedPresentationLayout
+method WidgetRail.WidgetSdk.PinnedLayoutHandle.PresentWithDock(System.Func<WidgetRail.WidgetSdk.WidgetElement> pinnedBody, System.Func<WidgetRail.WidgetSdk.WidgetElement> dockBody, WidgetRail.WidgetProtocol.DockPresentation dock, string? initialFocusId = null) -> WidgetRail.WidgetProtocol.PinnedPresentationLayout
 method WidgetRail.WidgetSdk.ProgressElement.Equals(WidgetRail.WidgetSdk.WidgetElement? other) -> bool
 method WidgetRail.WidgetSdk.ProgressElement.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.ProgressElement.GetHashCode() -> int
@@ -1831,7 +1832,10 @@ method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.ToString()
 method WidgetRail.WidgetSdk.WidgetRailService.ClearIconAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetRailService.SetAdaptiveIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, string accessibleName, int preferredWidth = 160, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetRailService.SetAdaptiveIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, string accessibleName, string? toolTip, int preferredWidth = 160, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetRailService.SetDockIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, WidgetRail.WidgetSdk.WidgetElement tall, string accessibleName, string? toolTip, bool useArtworkBackground, int preferredWidth, int minimumHeight, int preferredHeight, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetRailService.SetDockIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, WidgetRail.WidgetSdk.WidgetElement tall, string accessibleName, string? toolTip, int preferredWidth, int minimumHeight, int preferredHeight, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetRailService.SetIconAsync(WidgetRail.WidgetSdk.WidgetElement content, string accessibleName, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetRailService.WithActivity(string source, WidgetRail.WidgetProtocol.WidgetActivity status) -> WidgetRail.WidgetSdk.WidgetRailService
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.<Clone>$() -> WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.Deconstruct(out System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetRecentActivity> Activities) -> void
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.Equals(object? obj) -> bool
@@ -2030,6 +2034,10 @@ method static WidgetRail.WidgetSdk.ControllerGlyphElement.op_Equality(WidgetRail
 method static WidgetRail.WidgetSdk.ControllerGlyphElement.op_Inequality(WidgetRail.WidgetSdk.ControllerGlyphElement? left, WidgetRail.WidgetSdk.ControllerGlyphElement? right) -> bool
 method static WidgetRail.WidgetSdk.ControllerInputEvent.op_Equality(WidgetRail.WidgetSdk.ControllerInputEvent? left, WidgetRail.WidgetSdk.ControllerInputEvent? right) -> bool
 method static WidgetRail.WidgetSdk.ControllerInputEvent.op_Inequality(WidgetRail.WidgetSdk.ControllerInputEvent? left, WidgetRail.WidgetSdk.ControllerInputEvent? right) -> bool
+method static WidgetRail.WidgetSdk.DockIconExtensions.WithIcon(WidgetRail.WidgetProtocol.DockActionPresentation action, WidgetRail.WidgetSdk.WidgetIcon icon) -> WidgetRail.WidgetProtocol.DockActionPresentation
+method static WidgetRail.WidgetSdk.DockIconExtensions.WithIcon(WidgetRail.WidgetProtocol.WidgetDockPanel panel, WidgetRail.WidgetSdk.WidgetIcon icon) -> WidgetRail.WidgetProtocol.WidgetDockPanel
+method static WidgetRail.WidgetSdk.DockIconExtensions.WithPlayingIcon(WidgetRail.WidgetProtocol.DockActionPresentation action, WidgetRail.WidgetSdk.WidgetIcon icon) -> WidgetRail.WidgetProtocol.DockActionPresentation
+method static WidgetRail.WidgetSdk.DockIconExtensions.WithSelectedIcon(WidgetRail.WidgetProtocol.DockActionPresentation action, WidgetRail.WidgetSdk.WidgetIcon icon) -> WidgetRail.WidgetProtocol.DockActionPresentation
 method static WidgetRail.WidgetSdk.FocusBackgroundElement.op_Equality(WidgetRail.WidgetSdk.FocusBackgroundElement? left, WidgetRail.WidgetSdk.FocusBackgroundElement? right) -> bool
 method static WidgetRail.WidgetSdk.FocusBackgroundElement.op_Inequality(WidgetRail.WidgetSdk.FocusBackgroundElement? left, WidgetRail.WidgetSdk.FocusBackgroundElement? right) -> bool
 method static WidgetRail.WidgetSdk.FocusPresentationElement.op_Equality(WidgetRail.WidgetSdk.FocusPresentationElement? left, WidgetRail.WidgetSdk.FocusPresentationElement? right) -> bool
@@ -3236,6 +3244,7 @@ property bool WidgetRail.WidgetSdk.ActionSurfaceElement.IsReadingGroup { get; se
 property bool WidgetRail.WidgetSdk.ActionSurfaceElement.NativeContextMenuOnly { get; set; }
 property bool WidgetRail.WidgetSdk.BackgroundSurfaceElement.RetainLastPresentation { get; set; }
 property bool WidgetRail.WidgetSdk.BackgroundSurfaceElement.UsesFocusedDescendantArtwork { get; set; }
+property bool WidgetRail.WidgetSdk.ControllerInputEvent.IsDockPanel { get; set; }
 property bool WidgetRail.WidgetSdk.ControllerInputEvent.TrackTrayWork { get; set; }
 property bool WidgetRail.WidgetSdk.FocusPresentationSurfaceElement.RetainLastPresentation { get; set; }
 property bool WidgetRail.WidgetSdk.IWidgetCapabilityClient.IsAvailable { get; }
@@ -4276,6 +4285,7 @@ type sealed class WidgetRail.WidgetSdk.WidgetWifiRadioChanged : System.IEquatabl
 type sealed class WidgetRail.WidgetSdk.WidgetWindowChoice : System.IEquatable<WidgetRail.WidgetSdk.WidgetWindowChoice>
 type sealed class WidgetRail.WidgetSdk.WidgetWindowChoiceRequest : System.IEquatable<WidgetRail.WidgetSdk.WidgetWindowChoiceRequest>
 type sealed class WidgetRail.WidgetSdk.WindowPreviewElement : System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, System.IEquatable<WidgetRail.WidgetSdk.WindowPreviewElement>, WidgetRail.WidgetSdk.WidgetElement
+type static class WidgetRail.WidgetSdk.DockIconExtensions
 type static class WidgetRail.WidgetSdk.GridTrack
 type static class WidgetRail.WidgetSdk.SliderMath
 type static class WidgetRail.WidgetSdk.StyleExtensions

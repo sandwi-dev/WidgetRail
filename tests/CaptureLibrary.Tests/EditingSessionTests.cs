@@ -41,7 +41,10 @@ internal static class EditingSessionTests
         catch (IOException) { }
         Check(File.Exists(Path.Combine(f.Library, session.ResultId + ".json")), "Fixture did not interrupt after output commit");
         Directory.Delete(receipt);
-        using var reopened = Store(f); await reopened.RecoverPendingEditsAsync(default);
+        using var reopened = Store(f);
+        reopened.StartSources();
+        await reopened.QueryAsync(new(new()), default);
+        Check(File.Exists(receipt), "First query completed before startup recovered the receipt");
         var recovered = await reopened.RecoverEditResultAsync(session.ResultId, Fixture.Identity, default);
         Check(recovered?.Id == session.ResultId && (await reopened.QueryAsync(new(new()), default)).TotalCount == 2,
             "Recovery lost committed output or generated a duplicate");

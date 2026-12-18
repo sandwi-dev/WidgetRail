@@ -152,9 +152,11 @@ internal sealed partial class OverlayShellPage
 
     private void ShowPresentationStatus(string widgetName)
     {
-        if (BridgeDisconnected) return;
+        // The previous worker can publish again during failure cleanup.
+        // It cannot dismiss a different selection's error or restore its panel.
+        if (BridgeDisconnected || requestedWidget != activeWidget && RecoveryVisible) return;
         showingStoppedWidget = false;
-        WidgetSurface.Visibility = Visibility.Visible;
+        if (!awaitingDesktopSurface) WidgetSurface.Visibility = Visibility.Visible;
         Retry.Content = "Retry";
         if (retired) return;
         var code = activeWidget is { } id ? mediaOwner?.GetFailure(id) : null;
@@ -187,10 +189,14 @@ internal sealed partial class OverlayShellPage
             stopped = false;
             canRetry = true;
         }
+        StopDesktopReveal();
+        // A stopped widget or failed desktop launch has no visible presenter
+        // behind the recovery card. Do not resurrect the old empty panel.
+        var standalone = stopped || awaitingDesktopSurface ||
+            requestedWidget != activeWidget && surface?.Visibility == Visibility.Collapsed;
+        awaitingDesktopSurface = false;
         showingStoppedWidget = stopped;
-        // The stopped card is the whole presentation. There is no widget
-        // content behind it to justify a second, larger themed panel.
-        WidgetSurface.Visibility = stopped ? Visibility.Collapsed : Visibility.Visible;
+        WidgetSurface.Visibility = standalone ? Visibility.Collapsed : Visibility.Visible;
         Retry.Content = bridgeDisconnected ? "Restart WidgetRail" : stopped ? "Reload" : "Retry";
         CompleteStartupPresentation(failed: !stopped);
         var changed = !RecoveryVisible || Status.Text != message;

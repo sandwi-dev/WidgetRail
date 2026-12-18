@@ -118,7 +118,13 @@ Publish 'tools/ReleaseVerifier/ReleaseVerifier.csproj' (Join-Path $output 'verif
 if($LASTEXITCODE -ne 0){throw "Published frontend cleanup verification failed. See $logs/frontend-cleanup-verification.txt"}
 $seal=Join-Path $output 'seal/BundledWidgetPackageSeal.exe'
 function Seal([string]$Root,[string]$Package,[string]$Name){
-    & $seal $Root $Package *> (Join-Path $logs "$Name-seal.txt")
+    $signature = @()
+    if ($env:WidgetRailReleaseKey -and $Name -notin @('settings','marketplace')) {
+        $id = (Get-Content -LiteralPath (Join-Path $Package 'manifest.json') -Raw | ConvertFrom-Json).id
+        if (!$env:WidgetRailSignedPackages) { throw 'Supply the offline signed archives in WidgetRailSignedPackages.' }
+        $signature = @(Assert-ReleasePath (Join-Path $env:WidgetRailSignedPackages "$id.wrwidget") -Within $env:WidgetRailSignedPackages)
+    }
+    & $seal $Root $Package @signature *> (Join-Path $logs "$Name-seal.txt")
     if($LASTEXITCODE -ne 0){throw "Package sealing failed: $Name"}
 }
 $settings=Join-Path $build 'runtime/Settings'

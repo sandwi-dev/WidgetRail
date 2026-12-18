@@ -8,6 +8,46 @@ Use this checklist for the exact commit and artifacts being offered to users.
 The project has accepted local installers, version stamping, and initial
 branding. Publishing those artifacts is a separate step.
 
+## Signed widget cutover
+
+Build and test the entire signed distribution with the same publisher root.
+Use disposable keys in public examples and test reports. Keep operator
+names, machine paths, backup locations, cloud account identifiers, signing
+endpoints and issuance records in a separate, access-controlled runbook.
+Check screenshots, logs and release attachments for these details before
+sharing them.
+
+1. Run `scripts/Test-WidgetSigning.ps1` and `scripts/Test-WidgetKeyRotation.ps1`
+   under PowerShell 7 with disposable test fixtures. Review the
+   [signing plan](widget-signing-plan.md) gates.
+2. Set the public MSBuild property `WidgetRailReleaseKey` to the lowercase
+   64-hex SHA-256 fingerprint of the **offline root** SPKI. Keep the release
+   key separate. Supply the root fingerprint consistently
+   to every build process, including the host, bridge, Settings, CLI and
+   verifier. A missing property produces a development build. Do not
+   distribute it as the signed release.
+3. Build and independently review the exact payload directories. Before
+   host sealing, send only the payloads to the protected signing environment.
+   Use [delegated batch signing](../developers/widget-signing.md) with the
+   current grants and no host integrity metadata. Verify expected IDs,
+   root, release key, generations and rollback floors against the protected
+   issuance record. Test backup restoration before the first release.
+   Return the signed archives
+   as `<package-id>.wrwidget`. Never give the build environment a private
+   key or passphrase. Do not rebuild or modify signed files between stages.
+4. Set `WidgetRailSignedPackages` to the absolute directory containing the
+   returned archives. The release sealer and CLI extract only the signature
+   and manifest signing fields. They verify the actual build against it. An altered build, missing archive,
+   wrong ID or unexpected signer must abort packaging. Keep the host-owned
+   Settings and Catalogue packages on their existing trusted path. Verify
+   every initial package and catalogue asset against the official fingerprint.
+5. Test both editions, new and previous-preview profiles, failed installs,
+   a changed signer, recovery, offline operation and new capability requests.
+   Confirm an old shortcut cannot invoke a freshly installed widget. Explain
+   reinstallation, sign-in and reassigning shortcuts before users update.
+   Do not publish until trust provisioning and the remaining gates in the
+   plan have been reviewed.
+
 ## Prepare the public repository
 
 - Review the README, user guides, and product screenshots in `docs/images`.

@@ -54,8 +54,8 @@ internal sealed partial class OverlayShellPage
     }
     private bool NavigateNotificationBell(FocusNavigationDirection direction)
     {
-        if (direction == FocusNavigationDirection.Up && utilityPanel is not null)
-            WindowActivationDiagnostic?.Invoke($"Utility Up rail={RailStatusHost.Visibility} listFocus={UtilityListFocused} iconFocus={UtilityIconFocused} rows={utilityWindows.Count}");
+        if (direction == IntoContent && utilityPanel is not null)
+            WindowActivationDiagnostic?.Invoke($"Utility entry rail={RailStatusHost.Visibility} listFocus={UtilityListFocused} iconFocus={UtilityIconFocused} rows={utilityWindows.Count}");
         if (RailStatusHost.Visibility != Visibility.Visible) return false;
         var left = Appearance.OverlayPosition == OverlayPosition.BottomLeft;
         if (UtilityListFocused)
@@ -66,7 +66,7 @@ internal sealed partial class OverlayShellPage
         }
         if (UtilityIconFocused)
         {
-            if (direction == FocusNavigationDirection.Up) EnterUtility();
+            if (direction == IntoContent) EnterUtility();
             else if (direction is FocusNavigationDirection.Left or FocusNavigationDirection.Right)
             {
                 var next = taskSwitcherButton.FocusState != FocusState.Unfocused ?
@@ -80,7 +80,7 @@ internal sealed partial class OverlayShellPage
         }
         if (direction == (left ? FocusNavigationDirection.Left : FocusNavigationDirection.Right) &&
             FocusedTrayWidget() is { } widget && RailItems.IndexOf(widget) == (left ? 0 : RailItems.Count - 1))
-        { (left ? taskSwitcherButton : notificationBell).Focus(FocusState.Keyboard); return true; }
+        { FocusUtility(left ? ShellUtility.Tasks : ShellUtility.Notifications); return true; }
         return false;
     }
 }

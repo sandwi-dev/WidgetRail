@@ -2,86 +2,86 @@
 
 # WidgetRail
 
-**Your PC, ready for a controller.**
+WidgetRail is a free, open-source **overlay framework for Windows**. Its dock
+opens over games and desktop apps. Use a mouse, keyboard or controller to
+adjust audio, switch windows, control music or save a replay.
 
-WidgetRail brings controller-friendly controls to your existing Windows setup,
-working alongside your desktop and games without entering a separate fullscreen
-launcher. Control your PC's audio, applications, windows, connectivity and power.
-Bring your services through native widgets, websites and personal webapps. Stay
-in your activity with pinned content, connected widget actions and quiet notifications.
+WidgetRail includes a set of native widgets. Install more from the Catalogue
+or [write a widget in C#](#build-a-widget).
 
-Start WidgetRail once, or enable startup at sign-in. Press **View + Menu** whenever
-you need it, then hide the overlay to carry on. Keyboard and mouse work too.
+**[Download for Windows](https://github.com/sandwi-dev/WidgetRail/releases/latest)** · [Quick start](#quick-start) · [Widget gallery](docs/users/widget-gallery.md) · [Documentation](docs/README.md)
 
-Free and open source, with a C# framework for building additional widgets.
+![Capture Library previews a screenshot while recording Hollow Knight: Silksong. The dock shows the running game, replay buffer and Spotify track.](docs/images/widgets/capture-library-replay.png)
 
-[Download](https://github.com/sandwi-dev/WidgetRail/releases) · [Installation](docs/users/getting-started.md) · [Documentation](docs/README.md) · [Build a widget](docs/developers/widget-quickstart.md)
-
-![WidgetRail Audio Mixer over Hollow Knight Silksong, with starred game volume and controller hints](docs/images/widgets/audio-mixer.png)
-
-*Adjust game audio, then return to play. [Explore the widget gallery](docs/users/widget-gallery.md).*
+*While you browse screenshots, Capture Library keeps recording. Here, the last 30 seconds of Silksong are ready to save.*
 
 ## Quick start
 
-Requires **Windows 10 build 19041 or newer, or Windows 11, x64**. WidgetRail is
-preview software. This README describes the source version; check the release
-notes for what is available in each download.
+WidgetRail is in preview for **Windows 10 (build 19041 or later) and Windows 11, x64**.
 
-1. **Install and launch WidgetRail.** Get the **Production** installer from
-   [GitHub Releases](https://github.com/sandwi-dev/WidgetRail/releases), run setup,
-   then open WidgetRail from Start.
-2. **Open the overlay.** Press **View + Menu** together. Navigate with the D-pad or
-   left stick and select with A; follow the on-screen button hints.
-3. **Adjust an app's volume.** Select **Audio Mixer**, choose an application that
-   is playing audio, and adjust its volume. Approve access if prompted.
-4. **Carry on.** Press **View + Menu** again to hide WidgetRail and return to your
-   game or desktop.
+[Download the installer](https://github.com/sandwi-dev/WidgetRail/releases/latest),
+run it and open **WidgetRail** from Start. **Production** includes
+nine starter widgets. **Bare** starts with Settings and Catalogue.
 
-**Bare** starts with Settings and Catalogue; install Audio Mixer from Catalogue
-before following the volume example above. Both bundles support the same widgets.
+| Input | Open the overlay | Navigate |
+| --- | --- | --- |
+| Mouse | Click the WidgetRail icon in the Windows notification area. | Click a dock icon to open a widget. Scroll lists and poster shelves with the wheel. |
+| Keyboard | Press **Shift + F1** on a new profile. Change or disable it in **Settings → Controllers → Overlay keyboard shortcut**. | Use the arrow keys, **Enter** and **Esc**. Press your shortcut again to hide the overlay. |
+| Controller | Press **View + Menu** together. You can also choose **Guide / PS** in Settings. | Navigate with the D-pad or left stick. Follow the button hints for the current selection. |
 
-To make it available each session, select **Start WidgetRail when I sign in**
-during setup. It starts quietly; the shortcut opens it when you need it. Windows
-**Settings → Apps → Startup** can enable or disable an existing startup entry.
+Use **Audio Mixer** to lower the game volume while keeping voice chat at
+the same level. On Bare, install Audio Mixer from Catalogue first.
 
-Guide/PS can be selected as an alternative shortcut in **Settings → Controllers**.
-For display size, use **Settings → Appearance → Interface size**; text size is
-under **Accessibility**. More setup can wait until after your first useful action.
+[Installation and startup](docs/users/getting-started.md) · [Controls and shortcuts](docs/users/controls.md) · [See Audio Mixer](docs/images/widgets/audio-mixer.png)
 
-[Installation and Windows setup](docs/users/getting-started.md) · [Controller and keyboard controls](docs/users/controls.md) · [Customization](docs/users/customization.md)
+## Live dock icons
 
-## Everyday uses
+The dock can show the current track, the length of the replay buffer and the
+active controller profile. Live icons have three width options. **Compact**
+keeps a square icon, **Wide** shows live details when available, and
+**Automatic** expands the icon when there’s room.
 
-| What you want to do | Where to go |
+![Spotify’s Queue tab over Silksong, with playback and volume controls beside the upcoming tracks and a live music tile in the dock.](docs/images/widgets/spotify-queue.png)
+
+*Spotify’s dock icon shows the track and album art even when another widget is open.*
+
+[Dock layout, groups and dividers](docs/users/customization.md#arrange-your-tray)
+
+## Playnite in-game activity
+
+[Playnite Library](samples/PlayniteLibraryWidget/README.md) groups captures,
+playtime and achievements by game. Open the overlay during a session to see
+your latest screenshot alongside recent unlocks and upcoming achievements.
+
+![Playnite Library over the Silksong title screen, showing the latest screenshot, a recent achievement and the next activity.](docs/images/widgets/playnite-playing-now.png)
+
+[About these screenshots](docs/images/widgets/README.md#widgetrail-in-use)
+
+## Widgets and tools
+
+| Task | Widget or tool |
 | --- | --- |
-| Turn down a loud app or change audio devices | Audio Mixer |
-| Launch a game or application | Games & Apps |
-| Switch to another window | Task Switcher beside the notification bell |
+| Save recent gameplay, trim a clip or take a screenshot | [Capture Library](docs/reference/capture-library.md) |
+| Check frame rate and system usage | [Performance Monitor](docs/reference/performance-monitor.md) |
+| Change audio devices or adjust volume per app | Audio Mixer |
+| Launch an app or switch windows | Games & Apps or Task Switcher |
 | Pause or skip media reported by Windows | Now Playing |
-| Adjust network connections or put the PC to sleep | Network Controls or Power |
-| Browse a page, or keep supported content visible while playing | Browser and widget pinning |
-| Take a screenshot, record a clip or save a recent replay | [Capture Library](docs/reference/capture-library.md) |
+| Change network connections or put the PC to sleep | Network Controls or Power |
+| Map a stick to the mouse or assign a keyboard shortcut to a button | [Controller Mapper](docs/users/controls.md#remap-game-controls) |
+| Browse a guide or add a site to the dock | [Browser](docs/users/browsing.md), [extensions](docs/users/extensions.md) and [personal webapps](docs/users/webapps.md) |
 
-Pin a supported video or compact widget, then hide the main overlay. Move, resize
-and adjust the pin with the controller. Available pinned views depend on the
-widget. [Pinning guide](docs/users/pinning.md).
+## Pins, shortcuts and notifications
 
-![A YouTube trailer pinned beside Hollow Knight Silksong while the main overlay is hidden](docs/images/widgets/youtube-pinned.png)
+- **Pins** keep a video, performance graph or compact player visible when
+  you close the overlay. To use the pin directly with your mouse and keyboard, open **Adjust
+  pin**, turn **Click-through** off and save. [Pinning guide](docs/users/pinning.md) · [See a pinned video](docs/images/widgets/youtube-pinned.png)
+- **Global shortcuts** can skip a track or save a replay while the overlay
+  is closed. If an action needs permission or a choice, WidgetRail asks you
+  to open the overlay. [Configure quick actions](docs/users/controls.md#run-a-quick-action-without-opening-the-overlay)
+- **Notifications** can appear as banners, go directly to the notification
+  list or stay silent. [Manage notifications](docs/users/notifications.md)
 
-*Keep a video visible while the main overlay is hidden. Captured from a local development candidate; [capture details and credits](docs/images/widgets/README.md).*
-
-## More than quick controls
-
-| Capability | What you can do |
-| --- | --- |
-| [Connected widgets](docs/users/connected-widgets.md) | Open supported content and actions in another widget or an eligible existing pin. |
-| [Controller-ready browser](docs/users/browsing.md) | Navigate webpage controls, point, scroll, drag, zoom and type. |
-| [Personal webapps](docs/users/webapps.md) | Add websites to the rail with their own persistent sign-ins and preferences. |
-| [Notifications](docs/users/notifications.md) | Receive supported updates without losing controller focus; choose banners, list entries or silence. |
-| [Live pinned surfaces](docs/users/pinning.md) | Keep supported pages, video and compact controls visible while using something else. |
-| [Browser extensions](docs/users/extensions.md) | Enable supported extensions only in the profiles where you want them. |
-
-[Try the everyday workflows](docs/users/everyday-workflows.md) · [What keeps running and what is saved](docs/users/lifecycle.md)
+[Everyday workflows](docs/users/everyday-workflows.md) · [Connected widgets](docs/users/connected-widgets.md) · [What keeps running](docs/users/lifecycle.md)
 
 ## Add widgets
 
@@ -107,9 +107,9 @@ account's permissions. Read the widget's requirements before installing.
 See [integration setup and recovery](docs/users/integrations.md) for verification,
 reconnection and credential cleanup.
 
-**Updates:** automatic app-update checks can notify you, but downloading and
-installing remain your choice. Open **Settings → About & troubleshooting → App
-updates** for the app, or **Catalogue → Updates** for widgets. See the
+WidgetRail can notify you when updates are available. You choose when to install
+them. Open **Settings → About & troubleshooting → App updates** for the app or
+**Catalogue → Updates** for widgets. See the
 [app update guide](docs/reference/app-updates.md) for the current installer flow.
 
 ## Compatibility
@@ -120,17 +120,18 @@ updates** for the app, or **Catalogue → Updates** for widgets. See the
   experience. Exclusive fullscreen can hide desktop overlays.
 - Windows foreground restrictions and other controller shortcuts can interfere.
   WidgetRail does not automatically change Game Bar or Windows shortcut settings.
-- Optional Exclusive control requires additional drivers. Hardware, service
-  accounts and provider permissions determine which features are available.
+- Controller Mapper requires [Exclusive control](docs/users/known-limitations.md#games-and-controller-input).
+  Release builds use HidHide and ViGEmBus. You can use the overlay without these drivers.
 
 [Compatibility and limitations](docs/users/known-limitations.md) · [Recommended Windows settings](docs/users/getting-started.md#recommended-windows-settings) · [Troubleshooting](docs/users/troubleshooting.md)
 
 ## Build a widget
 
 Use the **C# SDK** to describe your interface and actions. WidgetRail provides
-native rendering, responsive layout, controller navigation, shared text entry,
-themes and widget lifecycle support. You do not need to build the native host to
-write an ordinary widget.
+native WinUI rendering, responsive layout, mouse and keyboard input, controller
+navigation, text entry, themes and widget lifecycle support. A single widget
+can provide a full view, a compact pin and a live dock icon. You can develop
+and preview it without building the host.
 
 The CLI includes templates, validation, previews and packaging. Explore
 [SDK Gallery](samples/SdkGalleryWidget/README.md), a buildable source example, for

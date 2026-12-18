@@ -735,7 +735,7 @@ internal sealed partial class OverlayShellPage
                     throw new InvalidOperationException($"Wrong grouped reveal. Expected {center}, got {scroll.HorizontalOffset + scroll.ViewportWidth / 2}");
                 checks.Add("Radial activation centers the group slot and enters its selected child");
                 foreach (var key in new[] { "filler8", "filler12", settings.Id, "filler31" })
-                    hostDockDetails[key] = ("Live detail", "Running");
+                    hostDockDetails[key] = new("Live detail", "Running");
                 dock = original.WithIconWidth("filler8", "Wide").WithIconWidth("filler12", "Wide")
                     .WithIconWidth(settings.Id, "Wide").WithIconWidth("filler31", "Wide") with { CenterSelection = true };
                 ConfigureRail(950);

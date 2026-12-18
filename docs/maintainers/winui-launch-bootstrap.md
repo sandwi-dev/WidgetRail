@@ -39,9 +39,11 @@ provisioning and rollback separately from publication/inventory checks.
 
 `--hidden` does not activate then hide a window. It starts the existing Guide
 adapter with visible navigation polling disabled. Both overlay/backdrop stay
-hidden, and no Bridge, widget initialization or profile writes occur until Show.
-WinUI may load a hidden tree, so worker initialization is guarded by presentation
-visibility independently of `Loaded`. A failed Guide adapter surfaces recovery
+hidden. The host reads the saved dock preference. With the desktop dock
+off, the bridge waits for Show or an explicit quick action. With the dock
+on, the same startup task prepares the catalogue and desktop peer, including
+its optional shortcut. It defers opening the home widget until Show. WinUI
+can load a hidden tree, so `Loaded` alone never starts a widget. A failed Guide adapter surfaces recovery
 instead of leaving an unreachable resident. Missing/invalid installation still
 shows recovery even when hidden startup was requested.
 

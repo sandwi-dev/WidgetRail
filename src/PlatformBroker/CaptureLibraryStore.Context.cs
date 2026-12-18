@@ -422,13 +422,17 @@ public sealed partial class CaptureLibraryStore
         catch (Exception error) when (error is IOException or JsonException or BrokerException)
         { RemoveAssociationIndex(hash); } // Unreadable context never authorizes changing a media file.
     }
-    private void ReconcileAssociations()
+    private void ReconcileAssociations(CancellationToken startupToken = default)
     {
         foreach (var path in Directory.EnumerateFiles(root, "association-*.json*"))
+        {
+            startupToken.ThrowIfCancellationRequested();
             if (AssociationHash(Path.GetFileName(path)) is { } hash) RefreshAssociation(hash);
+        }
         var after = "";
         while (true)
         {
+            startupToken.ThrowIfCancellationRequested();
             using var command = Command("SELECT key_hash FROM capture_associations WHERE key_hash>$after ORDER BY key_hash LIMIT 128", ("$after", after));
             using var reader = command.ExecuteReader(); var batch = new List<string>(128);
             while (reader.Read()) batch.Add(reader.GetString(0)); reader.Close();

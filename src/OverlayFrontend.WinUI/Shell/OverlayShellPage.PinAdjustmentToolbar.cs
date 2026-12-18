@@ -37,6 +37,7 @@ internal sealed partial class OverlayShellPage
     {
         if(pinAdjustmentToolbar is not {} toolbar||pinnedAdjustment is not {} adjustment)return;
         var appearance=AppearanceForDisplay(adjustment.Surface.DisplayId);
+        toolbar.ContentArea = RailContentArea(adjustment.Placement.Monitor.WorkArea);
         toolbar.Update(adjustment.Placement.Current,adjustment.Placement.Monitor,adjustment.Placement.OpacityPercent,
             appearance,ShellChromePalette.Resolve(ShellPalette,appearance),ShellPalette);
         OverlayWindowFrame.EnsureAbove(toolbar.Window.Handle,adjustment.Surface.Window.Handle);

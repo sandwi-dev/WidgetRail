@@ -21,6 +21,7 @@ public sealed partial class WidgetPresentationSession
 
     public const string EditKeyboardShortcutAction = "controllers.keyboard-shortcut.edit";
     public const string EditReplayShortcutAction = "controllers.replay-shortcut.edit";
+    public const string DesktopDockAction = "appearance.desktop-dock.edit";
     public const string DockPreferencesAction = "appearance.dock.edit";
     public const string ResetTypingModesAction = "controllers.typing.reset";
     public const string EditTrayFavoritesAction = "controllers.tray-actions.edit";
@@ -31,9 +32,9 @@ public sealed partial class WidgetPresentationSession
         using (_gate.Enter())
         {
             var current = ValidateDisplayedOrdinaryFrameLocked(displayed, action.InputScopeId);
-            var expectedElement=action.ActionId switch { DockPreferencesAction=>"appearance.dock",EditKeyboardShortcutAction=>"controllers.keyboard-shortcut",EditReplayShortcutAction=>"controllers.replay-shortcut",EditTrayFavoritesAction=>"controllers.tray-actions",ResetTypingModesAction=>"controllers.typing",_=>null };
+            var expectedElement=action.ActionId switch { DesktopDockAction=>"appearance.desktop-dock",DockPreferencesAction=>"appearance.dock",EditKeyboardShortcutAction=>"controllers.keyboard-shortcut",EditReplayShortcutAction=>"controllers.replay-shortcut",EditTrayFavoritesAction=>"controllers.tray-actions",ResetTypingModesAction=>"controllers.typing",_=>null };
             if (displayed.Authority.WidgetId != "settings" || expectedElement is null ||
-                action.SourceElementId != expectedElement || action.InputScopeId != (action.ActionId == DockPreferencesAction ? "appearance.page" : "controllers.page") ||
+                action.SourceElementId != expectedElement || action.InputScopeId != (action.ActionId is DockPreferencesAction or DesktopDockAction ? "appearance.page" : "controllers.page") ||
                 action.Phase != ControllerEventPhase.Pressed || action.RequestedValue is not null || action.CommittedText is not null ||
                 ResolveDisplayedAction(displayed.Snapshot, action) is not { } declared || declared != ResolveDisplayedAction(current.Snapshot, action))
                 throw OrdinaryInputStale("Keyboard shortcut editing requires the current Settings command.");

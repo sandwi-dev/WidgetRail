@@ -3,7 +3,10 @@ param(
     [Parameter(Mandatory)][string]$BridgeInstallation,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateRange(0,1000)][int]$SoakCycles = 0,
-    [ValidateRange(0,1800)][int]$SoakSeconds = 0
+    [ValidateRange(0,1800)][int]$SoakSeconds = 0,
+    [switch]$FromDesktop,
+    [switch]$RailAtTop,
+    [switch]$ReducedMotion
 )
 $ErrorActionPreference = 'Stop'
 if (Get-Process -Name OverlayFrontend.WinUI -ErrorAction SilentlyContinue) { throw 'Close the candidate before isolated switching qualification.' }
@@ -14,9 +17,19 @@ $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $configuration = & (Join-Path $PSScriptRoot 'New-WinUiSwitchFixture.ps1') `
     -BridgeInstallation $BridgeInstallation -OutputDirectory $OutputDirectory
 $resultPath = Join-Path $OutputDirectory 'result.json'
+$extra = ''
+if ($FromDesktop) {
+    $extra = ' --switch-from-desktop'
+    $null = New-Item -ItemType Directory -Path "$OutputDirectory/settings" -Force
+    @{schemaVersion=3; appearance=@{
+        themeId='widgetrail.builtin.mono-ink'; themeVersion='1.0.0'; interfaceScale=1
+        textScale=1; backdropOpacity=0.64; animateWidgetSwitching=$true
+        railAtTop=$RailAtTop.IsPresent; motion=$(if ($ReducedMotion) {'reduced'} else {'system'})
+    }} | ConvertTo-Json -Depth 4 | Set-Content "$OutputDirectory/settings/platform-settings.json"
+}
 $launch = & winapp run (Join-Path $root 'src/OverlayFrontend.WinUI/OverlayFrontend.WinUI.csproj') `
     --no-build --arch x64 -p Platform=x64 --detach --json `
-    --args "--shell-no-controller --shell-config=`"$configuration`" --validate-widget-switches=`"$resultPath`" --switch-soak-cycles=$SoakCycles --switch-soak-seconds=$SoakSeconds" | ConvertFrom-Json
+    --args "--shell-no-controller --shell-config=`"$configuration`" --validate-widget-switches=`"$resultPath`" --switch-soak-cycles=$SoakCycles --switch-soak-seconds=$SoakSeconds$extra" | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $launch.ProcessId -le 0) { throw 'Switch fixture did not launch.' }
 $ownedProcess = [int]$launch.ProcessId
 $launch | ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'launch.json')

@@ -55,7 +55,10 @@ internal sealed partial class OverlayShellPage
         // Reduced motion or hidden windows must not retain compositor work.
         if (!visible || WidgetMotionOptions.From(Appearance, systemUi.AnimationsEnabled).Reduced ||
             ShellChromePalette.Resolve(ShellPalette, Appearance).HighContrast)
+        {
+            StopDesktopReveal();
             StopStartupReveal();
+        }
     }
 
     private void CompleteStartupPresentation(bool failed = false)

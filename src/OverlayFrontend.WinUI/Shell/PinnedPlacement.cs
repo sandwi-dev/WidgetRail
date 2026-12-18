@@ -53,13 +53,17 @@ internal static class PinnedPlacementPolicy
     }
 
     internal static ResolvedPinnedPlacement? Resolve(IReadOnlyList<PinnedMonitor> monitors, PinnedPlacement? saved,
-        PinnedPlacementLimits limits, double initialWidth = 480, double initialHeight = 270)
+        PinnedPlacementLimits limits, double initialWidth = 480, double initialHeight = 270,
+        bool railAtTop = false, string? preferredMonitor = null)
     {
         if (!limits.IsValid) throw new ArgumentException("Invalid pinned placement limits.", nameof(limits));
         var available = monitors.Where(ValidMonitor).ToArray();
         var valid = saved?.IsValid == true;
         var exact = valid ? available.FirstOrDefault(monitor => monitor.Id == saved!.MonitorId) : null;
-        var monitor = exact ?? available.FirstOrDefault(monitor => monitor.Primary) ?? available.FirstOrDefault();
+        var preferred = !valid ? available.FirstOrDefault(monitor => monitor.Id == preferredMonitor &&
+            monitor.WorkArea.Width >= Pixels(limits.MinWidth, monitor.Scale) &&
+            monitor.WorkArea.Height >= Pixels(limits.MinHeight, monitor.Scale)) : null;
+        var monitor = exact ?? preferred ?? available.FirstOrDefault(monitor => monitor.Primary) ?? available.FirstOrDefault();
         if (monitor is null) return null;
         var area = monitor.WorkArea;
         if (area.Width < Pixels(limits.MinWidth, monitor.Scale) || area.Height < Pixels(limits.MinHeight, monitor.Scale)) return null;
@@ -69,7 +73,8 @@ internal static class PinnedPlacementPolicy
             limits.MinHeight, limits.MaxHeight), monitor.Scale));
         var travelX = area.Width - width; var travelY = area.Height - height;
         var x = valid ? (int)Math.Round(saved!.AnchorX * travelX) : Math.Max(0, travelX - Pixels(16, monitor.Scale));
-        var y = valid ? (int)Math.Round(saved!.AnchorY * travelY) : Math.Min(travelY, Pixels(16, monitor.Scale));
+        var inset = Math.Min(travelY, Pixels(16, monitor.Scale));
+        var y = valid ? (int)Math.Round(saved!.AnchorY * travelY) : railAtTop ? travelY - inset : inset;
         return new(monitor, new(area.X + x, area.Y + y, width, height), saved is not null && (!valid || exact is null));
     }
 

@@ -128,10 +128,36 @@ public sealed class ConsentStore
                 entry.PublisherId == source.PublisherId && missing.Contains(entry.CapabilityId))
                 .Select(entry => entry with { PublisherId = destination.PublisherId }).ToArray();
             if (additions.Length == 0) return;
+            if (current.Entries.Count + additions.Length > MaximumEntries)
+                throw new BrokerException("consent_too_large", "Consent entries exceed their bound.");
             var entries = current.Entries.Concat(additions).ToList();
             entries.Sort(CompareEntries);
             var updated = ValidateAndMigrate(new ConsentDocument(1, checked(current.Revision + 1), entries));
             await SaveAtomicAsync(updated, cancellationToken).ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
+    }
+
+    // Only the catalog decides which exact unsigned package authorities are retired.
+    // Re-read under the same lock as grants and revocations so an intervening
+    // denial cannot be removed or replaced by an older snapshot.
+    internal async Task<int> RemoveRetiredGrantsAsync(
+        IReadOnlySet<(string PackageId, string PublisherId)> retired, CancellationToken cancellationToken)
+    {
+        if (retired.Count == 0 || !File.Exists(_documentFile)) return 0;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            EnsureSafeExistingPath(_root);
+            await using var crossProcess = await AcquireLockAsync(cancellationToken).ConfigureAwait(false);
+            var current = await LoadAsync(cancellationToken).ConfigureAwait(false);
+            var kept = current.Entries.Where(entry => entry.Decision != ConsentDecision.Grant ||
+                !retired.Contains((entry.PackageId, entry.PublisherId))).ToArray();
+            int removed = current.Entries.Count - kept.Length;
+            if (removed == 0) return 0;
+            await SaveAtomicAsync(current with { Entries = kept, Revision = checked(current.Revision + 1) },
+                cancellationToken).ConfigureAwait(false);
+            return removed;
         }
         finally { _gate.Release(); }
     }

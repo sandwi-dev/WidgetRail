@@ -148,18 +148,25 @@ internal sealed class BridgeLocalWidgetPackageImportService : IAsyncDisposable
             var inspection = await _catalog.CreateInstaller().ValidateAsync(package, active.Cancellation.Token).ConfigureAwait(false);
             var trustApproval = WidgetPackageTrustApproval.None;
             var updating = !string.IsNullOrEmpty(active.Request.Origin.UpdateTargetHash);
-            var reviewedSource = updating
+            var previousSelection = updating || inspection.SignerFingerprint != null
                 ? (await _catalog.DiscoverAsync(active.Cancellation.Token).ConfigureAwait(false)).Widgets
-                    .SingleOrDefault(item => item.Id == inspection.Id)?.ActiveVersion.ContentDigest
+                    .SingleOrDefault(item => item.Id == inspection.Id)?.ActiveVersion
                 : null;
+            WidgetRail.WidgetCatalog.WidgetCatalog.CheckReviewedSigner(previousSelection, inspection);
+            var reviewedSource = previousSelection?.ContentDigest;
+            var needsSigner = await _catalog.NeedsSignerApprovalAsync(inspection, active.Cancellation.Token).ConfigureAwait(false);
+            var firstSigner = !updating && needsSigner ? inspection.SignerFingerprint : null;
             var fullTrust = WidgetManifestTrust.Resolve(inspection.Manifest) == WidgetExecutionTrust.FullTrustCurrentUser;
-            if (fullTrust || updating)
+            if (fullTrust || updating || firstSigner != null)
             {
                 using (_admit(active.Request.Origin)) { }
                 var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 lock (_gate) active.Approval = decision;
                 await _completed(new(active.Request.OperationId, "approval-required", inspection.Id,
                     inspection.Version.ToString(),
+                    (WidgetRail.WidgetCatalog.WidgetCatalog.SigningChangeNotice(previousSelection, inspection) is { } notice ? notice + "\n\n" : "") +
+                    (firstSigner == null ? "" :
+                        $"First install. Compare this publisher key with the author's published fingerprint before trusting future updates.\n{firstSigner}\n\n") +
                     (fullTrust ? "This widget can access your files, network, and other apps with your Windows account’s permissions. It is not sandboxed, and its publisher is not verified. Only continue if you trust where you downloaded it." : "This widget runs in WidgetRail’s sandbox.") +
                     (updating ? "\n\nYour widget settings will be kept. Existing permission decisions are kept for matching permissions; new permissions need approval." : "\n\nNew widgets will be enabled. Permissions are requested when needed."))).ConfigureAwait(false);
                 bool approved;
@@ -183,7 +190,7 @@ internal sealed class BridgeLocalWidgetPackageImportService : IAsyncDisposable
             }
             var installed = updating
                 ? await _catalog.UpdateFromFileAsync(package, active.Request.Origin.UpdateTargetHash!, trustApproval, AdmitUpdate, active.Cancellation.Token, KeepReviewedSettings, settings.CompleteAsync).ConfigureAwait(false)
-                : await _catalog.InstallReviewedAsync(package, AdmitUpdate, active.Cancellation.Token, trustApproval).ConfigureAwait(false);
+                : await _catalog.InstallReviewedAsync(package, AdmitUpdate, active.Cancellation.Token, trustApproval, firstSigner).ConfigureAwait(false);
             // Publication is the operation's linearization point. Once the
             // catalog commit returns, a late overlay/session cancellation may
             // not relabel the durable install as cancelled.
@@ -263,6 +270,14 @@ internal sealed class BridgeLocalWidgetPackageImportService : IAsyncDisposable
             operationId, "failed", "", "",
             safeCode switch
             {
+                "invalid_delegation" => "The publisher authorization is invalid. Get a fresh package from the original publisher.",
+                "retired_signer" => "This release key has been retired. Get the latest update from the original publisher.",
+                "signer_update_required" => "Use Update from file on the installed widget to review the replacement key.",
+                "widget_signer_changed" => "This package uses a different signing key. Keep your current version and ask the original publisher for a matching file.",
+                "widget_owner_changed" => "The installed widget is unsigned. Install the signed version separately with fresh settings.",
+                "unsigned_widget" => "This widget is unsigned. Ask the original publisher for a signed package.",
+                "invalid_signature" => "The widget signature is missing or invalid. Get a fresh copy from the original publisher.",
+                "official_signer_required" => "This package requires a trusted WidgetRail release key. Check for a WidgetRail update.",
                 "invalid_archive" => "This file is not a valid widget package. Download the .wrwidget file again and retry.",
                 "source_unavailable" => "The selected file is no longer available or cannot be read. Choose it again.",
                 "approval_expired" => "Widget review expired. Choose the package again. Nothing was installed.",
@@ -272,6 +287,7 @@ internal sealed class BridgeLocalWidgetPackageImportService : IAsyncDisposable
                 "update_review_changed" => "The installed widget changed. Review the update again. Nothing was installed.",
                 "update_publisher_changed" or "update_trust_changed" => "This update changes the publisher or execution permissions. It was not installed.",
                 "update_incompatible" => "This update needs a different WidgetRail version. Your current widget is unchanged.",
+                "permission_store_full" => "The permission store is full. The previous version remains selected. Review widget permissions in Settings.",
                 "settings_transfer_failed" or "settings_transfer_busy" => "Widget settings could not be kept. The current version is still selected. Try again, or check local-data diagnostics.",
                 "update_selection_failed" => "The new version was saved, but could not be selected. The previous version remains selected. Check storage access, then retry the update.",
                 "install_activation_failed" => "The widget was saved, but could not be enabled. Open Widgets in Settings to finish installation.",

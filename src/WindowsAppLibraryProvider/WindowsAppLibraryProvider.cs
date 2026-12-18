@@ -281,7 +281,7 @@ public sealed partial class WindowsAppLibraryProvider :
         if (string.IsNullOrWhiteSpace(localData))
             throw new BrokerException(
                 "platform_unavailable", "Portable app registration storage is unavailable.");
-        return Path.Combine(localData, "WidgetRail", "widgets");
+        return Path.Combine(localData, "WidgetRail", global::WidgetRail.WidgetProtocol.WidgetPackagePolicy.CatalogFolder);
     }
 
     public async Task<RunningAppBackendObservationPage> ObserveRunningAppsAsync(

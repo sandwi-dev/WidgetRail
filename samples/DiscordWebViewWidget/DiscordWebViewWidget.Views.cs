@@ -182,9 +182,11 @@ public sealed partial class DiscordWebViewWidget
             Surface:new(){PreferredWidth=1040,PreferredHeight=680,MinimumWidth=420,MinimumHeight=360,Appearance=WidgetSurfaceAppearance.DesktopAcrylic})
         {FocusGroupEntryRequest=messageFocus??collectionFocus??route.FocusGroupEntryRequest,ScrollRevealRequest=messageReveal,PinnedLayouts=[
             ..watches.Where(slot=>slot.State.Value is {StreamKey:not null,Closed:false,Ended:false,OfferPin:true}).Select(StreamLayout),
-            ..(ready&&data!.ChannelId is not null?new[]{callPin.Present(VoicePin(data,busy),
+            ..(ready&&data!.ChannelId is not null?new[]{callPin.PresentWithDock(
+                ()=>VoicePin(data,busy), ()=>VoicePin(data,busy,dock:true), new(380,310,HideHeading:true),
                 data.Capabilities.Mute?"discord.pin.mute":data.Capabilities.Deafen?"discord.pin.deafen":"discord.pin.leave") with {IndependentSelection=true,RestoreWhenAvailable=true},
-            peoplePin.Present(ParticipantOverlay(data)) with {IndependentSelection=true,RestoreWhenAvailable=true}}:[])]};
+            peoplePin.PresentWithDock(()=>ParticipantOverlay(data), ()=>ParticipantOverlay(data,dock:true),
+                new(300,HideHeading:true)) with {IndependentSelection=true,RestoreWhenAvailable=true}}:[])]};
         var presented = ApplyCallNotificationFocus(ApplyMessageMedia(ApplyConnectionDetails(ApplyVoiceDialog(result,data),data)),data);
         var reason = !ready ? "Connect to Discord to use voice controls."
             : data!.ChannelId is null ? "Join a voice call to use Discord voice controls."
@@ -197,13 +199,13 @@ public sealed partial class DiscordWebViewWidget
     {
         if(busy || data is not {Ready:true,ChannelId:not null} || client?.Reference is not {} session)return [];
         var actions=new List<WidgetQuickAction>();
-        void Add(string id, ControllerButton button, string label)
+        void Add(string id, ControllerButton button, string label, bool selected)
         {
             var command = CallAction(id, data, session);
-            actions.Add(new(button, command, label) { TrayOffer = new(id, command) });
+            actions.Add(new(button, command, label) { TrayOffer = new(id, command), DockSelected = selected });
         }
-        if(data.Capabilities.Deafen) Add("deafen", ControllerButton.LeftBumper, data.Deafened ? "Undeafen" : "Deafen");
-        if(data.Capabilities.Mute) Add("mute", ControllerButton.X, data.Muted ? "Unmute" : "Mute");
+        if(data.Capabilities.Deafen) Add("deafen", ControllerButton.LeftBumper, data.Deafened ? "Undeafen" : "Deafen", data.Deafened);
+        if(data.Capabilities.Mute) Add("mute", ControllerButton.X, data.Muted ? "Unmute" : "Mute", data.Muted);
         actions.Add(new(ControllerButton.RightBumper,CallAction("leave",data,session),"Leave call"));
         return actions;
     }
@@ -266,7 +268,7 @@ public sealed partial class DiscordWebViewWidget
                 UI.ResponsiveGrid("discord.main.actions",132,4,
                 UI.Button(data.Muted?"Unmute":"Mute",CallAction("mute",data),"discord.main.mute").Icon(data.Muted?DiscordIcons.Muted:DiscordIcons.Microphone)
                     .Disabled(!data.Capabilities.Mute).Selected(data.Muted).FocusDown("discord.people.pin").Classes("discord-control","discord-call-toggle"),
-                UI.Button(data.Deafened?"Undeafen":"Deafen",CallAction("deafen",data),"discord.main.deafen").Icon(DiscordIcons.Voice)
+                UI.Button(data.Deafened?"Undeafen":"Deafen",CallAction("deafen",data),"discord.main.deafen").Icon(data.Deafened?DiscordIcons.Deafened:DiscordIcons.Voice)
                     .Disabled(!data.Capabilities.Deafen).Selected(data.Deafened).FocusDown("discord.people.pin").Classes("discord-control","discord-call-toggle"),
                 ShareButton(data).FocusDown("discord.people.pin"),
                 UI.Button("Leave",CallAction("leave",data),"discord.main.leave").Icon(DiscordIcons.Leave).FocusDown("discord.people.pin").Classes("discord-control","discord-leave"))
@@ -379,26 +381,33 @@ public sealed partial class DiscordWebViewWidget
             .AddClasses("discord-overlay-avatar-image").InGrid().AlignInGrid(GridCellAlignment.Center,GridCellAlignment.Center))
         .Classes("discord-voice-avatar-frame",person.Speaking&&!person.Muted&&!person.Deafened?"discord-voice-speaking":"discord-voice-listening");
 
-    private StackElement ParticipantOverlay(DiscordState? data,string id="discord.people")
+    private StackElement ParticipantOverlay(DiscordState? data,string id="discord.people",bool dock=false)
     {
         var rows=new List<WidgetElement>();
         if(data is {Ready:true,ChannelId:not null})
         {
-            foreach(var person in data.Participants.Take(4))
+            foreach(var person in data.Participants.Take(dock?12:4))
             {
                 var stream=data.Streams.FirstOrDefault(stream=>stream.UserId==person.Id);
                 var live=stream is not null || person.Id==data.Account && data.Sharing;
                 var watching=data.Sharing&&data.OutgoingViewers?.UserIds.Contains(person.Id)==true;
-                var content=new List<WidgetElement>{UI.Text(person.Name,id+".name."+person.Id).Classes("discord-overlay-name")};
+                var content=new List<WidgetElement>{UI.Text(person.Name,id+".name."+person.Id).Classes(dock?"discord-dock-name":"discord-overlay-name")};
                 if(person.Muted || person.Audio is {Available:true,Muted:true})
-                    content.Add(UI.Icon(DiscordIcons.Muted,id+".muted."+person.Id,"Muted").Classes("discord-overlay-status"));
+                    content.Add(UI.Icon(DiscordIcons.Muted,id+".muted."+person.Id,"Muted").Classes(dock?"discord-dock-status":"discord-overlay-status"));
                 if(person.Deafened)
-                    content.Add(UI.Icon(DiscordIcons.Voice,id+".deafened."+person.Id,"Deafened").Classes("discord-overlay-status"));
+                    content.Add(UI.Icon(DiscordIcons.Deafened,id+".deafened."+person.Id,"Deafened").Classes(dock?"discord-dock-status":"discord-overlay-status"));
                 if(live)content.Add(UI.Stack(id+".live."+person.Id,
                     UI.Text("LIVE",id+".live.label."+person.Id).Classes("discord-overlay-live-label")).Classes("discord-overlay-live"));
                 if(watching)content.Add(UI.Icon(DiscordIcons.Watching,id+".watching."+person.Id,"Watching your stream")
-                    .Classes("discord-overlay-watching"));
-                rows.Add(UI.Row(id+".row."+person.Id,VoiceAvatar(id,person).AddClasses("discord-overlay-avatar"),
+                    .Classes(dock?"discord-dock-status":"discord-overlay-watching"));
+                var avatar=VoiceAvatar(id,person).AddClasses("discord-overlay-avatar");
+                if(dock)
+                {
+                    if(person.Speaking&&!person.Muted&&!person.Deafened)
+                        content.Add(UI.Text("Speaking",id+".speaking."+person.Id).Classes("discord-dock-speaking"));
+                    rows.Add(UI.Row(id+".row."+person.Id,[avatar,..content]).Classes("discord-dock-person"));
+                }
+                else rows.Add(UI.Row(id+".row."+person.Id,avatar,
                     UI.Row(id+".label."+person.Id,content.ToArray()).Classes("discord-overlay-label")).Classes("discord-overlay-person"));
             }
             if(data.Participants.Length>rows.Count)
@@ -406,10 +415,13 @@ public sealed partial class DiscordWebViewWidget
         }
         if(rows.Count==0)
             rows.Add(UI.Text(data is {Ready:true,ChannelId:not null}?"No participants":"Not in voice",id+".status").Classes("discord-secondary"));
-        return UI.Stack(id+".overlay",rows.ToArray()).Classes("discord-people-overlay");
+        if(dock && id=="discord.people")
+            rows.Insert(0,UI.Row(id+".heading",UI.Text("Participants",id+".title").Classes("discord-voice-title","discord-copy"),
+                UI.Text((data?.Participants.Length??0).ToString(),id+".count").Classes("discord-voice-count")).Classes("discord-voice-heading"));
+        return UI.Stack(id+".overlay",rows.ToArray()).Classes(dock?"discord-dock-list":"discord-people-overlay");
     }
 
-    private StackElement VoicePin(DiscordState? data,bool busy)
+    private StackElement VoicePin(DiscordState? data,bool busy,bool dock=false)
     {
         const string id="discord.pin";var inCall=data?.Ready==true&&data.ChannelId is not null;
         var guild=inCall?data!.Channels.FirstOrDefault(channel=>channel.Id==data.ChannelId)?.Guild:null;
@@ -424,7 +436,7 @@ public sealed partial class DiscordWebViewWidget
         {
             // Keep provider order stable while speaking changes. Only the small
             // visible set requests artwork; decorative people are not focus stops.
-            summary.Add(ParticipantOverlay(data,id).AddClasses("discord-voice-list"));
+            summary.Add(ParticipantOverlay(data,id,dock).AddClasses("discord-voice-list"));
             controls=UI.Grid(id+".actions",[],[GridTrack.Star(),GridTrack.Star(),GridTrack.Star()],
                 UI.Button(data!.Muted?"Unmute":"Mute",CallAction("mute",data),id+".mute").Disabled(!data.Capabilities.Mute).Selected(data.Muted).Classes("discord-control","discord-voice-button","discord-voice-toggle"),
                 UI.Button(data.Deafened?"Undeafen":"Deafen",CallAction("deafen",data),id+".deafen").Disabled(!data.Capabilities.Deafen).Selected(data.Deafened).Classes("discord-control","discord-voice-button","discord-voice-toggle").InGrid(column:1),
@@ -432,7 +444,7 @@ public sealed partial class DiscordWebViewWidget
                 .Spacing(0,8).Classes("discord-voice-actions");
         }
         else controls=UI.Text("Open Discord to join a channel.",id+".idle").Classes("discord-secondary");
-        return UI.Stack(id+".controls",UI.Stack(id+".summary",summary.ToArray()).Classes("discord-voice-summary"),controls).Classes("discord-voice-pin");
+        return UI.Stack(id+".controls",UI.Stack(id+".summary",summary.ToArray()).Classes("discord-voice-summary"),controls).Classes(dock?"discord-dock-call":"discord-voice-pin");
     }
 
     private static string ActivityDescription(DiscordFriendActivity activity)

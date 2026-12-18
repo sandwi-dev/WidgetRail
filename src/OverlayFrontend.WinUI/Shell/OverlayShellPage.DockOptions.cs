@@ -36,6 +36,7 @@ internal sealed partial class OverlayShellPage
         Tray.SelectedItem = RailRepresentative(requestedWidget);
         if (shellViewport.Width > 0) ConfigureRail(Math.Max(1, shellViewport.Width - 48 / Appearance.InterfaceScale));
         QueueWidgetStatusRefresh();
+        DesktopDockChanged?.Invoke();
     }
 
     private void CommitRailOrder()
@@ -60,6 +61,8 @@ internal sealed partial class OverlayShellPage
             await new RailPreferencesStore(new(options.SettingsRoot)).SaveAsync(next, lifetime.Token);
             if (retired) return;
             focus ??= FocusedTrayWidget()?.Id;
+            if (dock.DesktopShortcut != next.DesktopShortcut || dock.DesktopDock != next.DesktopDock)
+                DesktopDockStatus = null;
             dock = next;
             ProjectDock();
             if (!HostChoiceActive && !interactive && !RadialOpen && focus != null && RailRepresentative(focus) is { } item) RequestTrayFocus(item);

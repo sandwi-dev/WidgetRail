@@ -9,6 +9,8 @@ using WidgetRail.PlatformSettings;
 
 var allTests = new (string Name, Func<Task> Run)[]
 {
+    ("Root-authorized rotation, recovery, offline jumps and rollback fencing", RotatingReleaseKeys),
+    ("Signature verification, key pinning, owner continuity and downgrade protection", SignedUpdates),
     ("Initial bundle seeds ordinary enabled widgets once and respects removals", InitialBundleLifecycle),
     ("Initial bundle preserves existing selections and rejects wrong identities", InitialBundleSafety),
     ("Host utilities retire only replaced packages and cannot be seeded again", RetiredHostUtilities),
@@ -25,6 +27,9 @@ var allTests = new (string Name, Func<Task> Run)[]
     ("Reviewed updates preserve permission decisions and app-library identities", ReviewedPermissionContinuity),
     ("Reviewed replay owner transfer commits after selection and preserves revocation and Stop", ReviewedReplayContinuity),
     ("Update continuity preserves destination decisions and isolates other packages", UpdateContinuitySafety),
+    ("Update continuity recovers a full consent store before transfer", ConsentUpdateCapacity),
+    ("Permission maintenance protects retained, unrelated and denied identities", ConsentMaintenance),
+    ("Permission maintenance leaves unverified profiles untouched", ConsentMaintenanceSafety),
     ("Settings transfer preserves existing values and clear markers and fails closed", SettingsTransferSafety),
     ("Install and discovery are deterministic across IDs and versions", InstallAndDiscover),
     ("Enable and order state persists atomically", StatePersists),
@@ -66,6 +71,12 @@ var allTests = new (string Name, Func<Task> Run)[]
     ("Bounded reads reject bytes beyond a reported length", BoundedReadsRejectMisreportedLengths),
     ("Integrity hashing rejects early EOF and trailing bytes", IntegrityHashingRequiresExactLength),
 };
+
+if (args is ["--profile-signed-admission"])
+{
+    await ProfileSignedAdmission();
+    return 0;
+}
 
 var tests = args.Contains("--initial-bundle-only", StringComparer.Ordinal)
     ? allTests.Where(test => test.Name.StartsWith("Initial bundle", StringComparison.Ordinal)).ToArray()
@@ -179,6 +190,368 @@ static async Task<InstalledWidgetVersion> RetentionUpdate(WidgetCatalog catalog,
     var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("dev.test.retention")));
     return await catalog.UpdateFromFileAsync(input, hash, WidgetPackageTrustApproval.None,
         (_, _) => Task.CompletedTask, token, transfer ?? ((_, _, _) => Task.CompletedTask));
+}
+
+static async Task ProfileSignedAdmission()
+{
+    using var temp = new TemporaryDirectory();
+    using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var fingerprint = WidgetPackageSignature.Fingerprint(key);
+    const int count = 17;
+    var payload = RandomNumberGenerator.GetBytes(1024 * 1024);
+    var options = new WidgetCatalogOptions();
+    async Task<WidgetCatalog> CreateFixture(bool signed)
+    {
+        string folder = Path.Combine(temp.Path, signed ? "signed" : "legacy");
+        var state = new CatalogStateEntry[count];
+        for (var i = 0; i < count; ++i)
+        {
+            string id = $"dev.bench.widget{i}";
+            state[i] = new() { Id = id, Enabled = true, Order = i, ActiveVersion = "1.0.0" };
+            var manifest = new WidgetManifest
+            {
+                Id = id, Publisher = "dev.bench", Name = "Signature fixture", Version = "1.0.0",
+                HostApi = new HostApiRange("1.0", 1),
+                SignatureFormat = signed ? WidgetManifest.SignatureV1 : null,
+                Entrypoint = new WidgetEntrypoint("dotnet-worker", "Widget.dll", "Fixture.Widget"),
+            };
+            var path = Path.Combine(folder, "packages", id, manifest.Version);
+            Directory.CreateDirectory(path);
+            var json = ManifestJson.Serialize(manifest);
+            File.WriteAllBytes(Path.Combine(path, "manifest.json"), json);
+            File.WriteAllBytes(Path.Combine(path, "Widget.dll"), payload);
+            var signature = signed ? WidgetPackageSignature.Sign(key,
+                [("manifest.json", json), ("Widget.dll", payload)]) : null;
+            InstalledPackageIntegrity.Seal(folder, path, options, signature);
+        }
+        await new CatalogStateStore(folder).MutateAsync(s => s with
+        {
+            Widgets = state, SignerPins = signed ? state.ToDictionary(entry => entry.Id, _ => fingerprint) : null,
+        }, default);
+        return new WidgetCatalog(folder, options);
+    }
+    var baseline = await CreateFixture(false);
+    var candidate = await CreateFixture(true);
+    static async Task<double> Run(WidgetCatalog catalog)
+    {
+        var clock = Stopwatch.StartNew();
+        var admitted = 0;
+        await foreach (var _ in catalog.DiscoverEnabledAsync()) admitted++;
+        Assert.Equal(count, admitted);
+        return clock.Elapsed.TotalMilliseconds;
+    }
+    var before = new List<double>();
+    var after = new List<double>();
+    for (int i = -4; i < 41; ++i)
+    {
+        bool first = i % 2 == 0;
+        var a = await Run(first ? baseline : candidate);
+        var b = await Run(first ? candidate : baseline);
+        if (i < 0) continue;
+        before.Add(first ? a : b);
+        after.Add(first ? b : a);
+    }
+    before.Sort();
+    after.Sort();
+    Console.WriteLine($"17 packages of 1 MiB each, 41 paired passes, median/p95 ms. Unsigned {before[20]:F2}/{before[38]:F2}, signed {after[20]:F2}/{after[38]:F2}");
+}
+
+static async Task RotatingReleaseKeys()
+{
+    const string id = "dev.test.retention";
+    using var temp = new TemporaryDirectory();
+    using var root = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var first = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var second = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var emergency = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var later = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var owner = WidgetPackageSignature.Fingerprint(root);
+    byte[] Issue(ECDsa release, byte[]? prior, bool recover = false) =>
+        SigningDelegation.Issue(id, root, release.ExportSubjectPublicKeyInfo(),
+            prior == null ? null : SigningDelegation.Verify(id, prior), recover);
+    var one = Issue(first, null);
+    var two = Issue(second, one);
+    var revoked = Issue(emergency, two, true);
+    var four = Issue(later, revoked);
+    Assert.Equal(3, SigningDelegation.Verify(id, four).Floor);
+    Assert.Throws<WidgetPackageException>(() => Issue(first, one));
+    Assert.Throws<WidgetPackageException>(() => Issue(root, null));
+    Assert.Throws<WidgetPackageException>(() => SigningDelegation.Verify("dev.test.neighbor", one));
+    Assert.Throws<WidgetPackageException>(() => SigningDelegation.Issue(id, emergency,
+        later.ExportSubjectPublicKeyInfo(), SigningDelegation.Verify(id, two), true));
+
+    string Package(string version, ECDsa release, byte[]? grant)
+    {
+        var manifest = new WidgetManifest
+        {
+            Id = id, Name = "Voice", Publisher = "dev.test", Version = version,
+            HostApi = new HostApiRange("1.0", 1),
+            Entrypoint = new WidgetEntrypoint("dotnet-worker", "Widget.dll", "Fixture.Widget"),
+            SignatureFormat = grant == null ? WidgetManifest.SignatureV1 : WidgetManifest.SignatureV2,
+            SigningDelegation = grant == null ? null : Convert.ToBase64String(grant),
+        };
+        var path = Path.Combine(temp.Path, Guid.NewGuid().ToString("N") + ".wrwidget");
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+        (string Name, byte[] Bytes)[] files = [("manifest.json", ManifestJson.Serialize(manifest)), ("Widget.dll", [1, 2])];
+        foreach (var (name, bytes) in files)
+        {
+            using var stream = archive.CreateEntry(name).Open();
+            stream.Write(bytes);
+        }
+        using var envelope = archive.CreateEntry(WidgetPackageSignature.EntryName).Open();
+        envelope.Write(WidgetPackageSignature.Sign(release, files));
+        return path;
+    }
+
+    var catalogRoot = Path.Combine(temp.Path, "widgets");
+    var catalog = new WidgetCatalog(catalogRoot);
+    async Task Install(string archive)
+    {
+        using var source = File.OpenRead(archive);
+        await catalog.InstallAsync(source, WidgetPackageTrustApproval.None, default, owner);
+    }
+    async Task Reject(Func<Task> action, string code = "retired_signer") =>
+        Assert.Equal(code, (await Assert.ThrowsAsync<WidgetPackageException>(action)).Code);
+
+    var tampered = one.ToArray();
+    tampered[^1] ^= 1;
+    await Reject(() => Install(Package("1.0.0", first, tampered)), "invalid_delegation");
+    await Reject(() => Install(Package("1.0.0", second, one)), "invalid_delegation");
+    await Install(Package("1.0.0", first, one));
+    var initial = (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion;
+    var identity = InstalledWidgetAuthority.Identity(initial);
+    Assert.Equal("signed." + owner, identity.PublisherId);
+    Assert.Equal(WidgetPackageSignature.Fingerprint(first), initial.ReleaseKeyFingerprint);
+    var preferences = new RailPreferencesStore(new(temp.Path));
+    var shortcut = new DesktopPanelChoice(id, initial.Id, identity.PublisherId, "voice.call", DuringActivity: true);
+    await preferences.SaveAsync(new RailPreferences { DesktopPanels = [shortcut] });
+    var railFile = Path.Combine(temp.Path, "rail-layout.json");
+    var railBytes = await File.ReadAllBytesAsync(railFile);
+    var consent = new ConsentStore(Path.Combine(temp.Path, "consent"));
+    await consent.SetDecisionAsync(identity, PlatformCapabilities.AppLibraryReadV1, ConsentDecision.Grant);
+    await consent.SetDecisionAsync(identity, PlatformCapabilities.AppLibraryLaunchV1, ConsentDecision.Deny);
+    var state = new PrivateStateStore(Path.Combine(temp.Path, "widget-state"));
+    var saved = Convert.ToBase64String("{\"remember\":true}"u8);
+    await state.WriteAsync(identity, new(saved, 0), default);
+
+    async Task CheckContinuity(InstalledWidgetVersion selected)
+    {
+        var owner = InstalledWidgetAuthority.Identity(selected);
+        Assert.Equal(identity, owner);
+        Assert.Equal(saved, (await state.ReadAsync(owner, default)).CanonicalJsonBase64);
+        Assert.Equal<ConsentDecision?>(ConsentDecision.Grant, await consent.GetDecisionAsync(owner, PlatformCapabilities.AppLibraryReadV1));
+        Assert.Equal<ConsentDecision?>(ConsentDecision.Deny, await consent.GetDecisionAsync(owner, PlatformCapabilities.AppLibraryLaunchV1));
+        Assert.Equal<ConsentDecision?>(null, await consent.GetDecisionAsync(owner, PlatformCapabilities.AppRunningReadV1));
+        Assert.SequenceEqual(railBytes, await File.ReadAllBytesAsync(railFile));
+        Assert.Equal(shortcut with { Publisher = owner.PublisherId }, (await preferences.LoadAsync()).DesktopPanels!.Single());
+    }
+
+    var planned = Package("2.0.0", second, two);
+    await Reject(() => Install(planned), "signer_update_required");
+    await Assert.ThrowsAsync<IOException>(() => RetentionUpdate(catalog, planned, (_, _, _) => throw new IOException("interrupted")));
+    Assert.Equal(1, (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.SigningGeneration);
+    var updated = await RetentionUpdate(catalog, planned);
+    await CheckContinuity(updated);
+    await catalog.RollbackAsync(id);
+    Assert.Equal(1, (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.SigningGeneration);
+    await Reject(() => RetentionUpdate(catalog, Package("3.0.0", first, one)));
+    await catalog.SetActiveVersionAsync(id, updated.Version);
+    await Reject(() => RetentionUpdate(catalog, Package("3.0.0", later, Issue(later, one))));
+    await Reject(() => RetentionUpdate(catalog, Package("3.0.0", root, null)));
+    await catalog.SetEnabledAsync(id, true);
+    var recovered = await RetentionUpdate(catalog, Package("3.0.0", emergency, revoked));
+    await CheckContinuity(recovered);
+    catalog = new WidgetCatalog(catalogRoot);
+    var seen = false;
+    await foreach (var active in catalog.DiscoverEnabledAsync())
+    {
+        Assert.Equal(3, active.ActiveVersion.SigningGeneration);
+        seen = true;
+    }
+    Assert.True(seen, "Recovery lost enabled state");
+    await catalog.SetEnabledAsync(id, false);
+    await Reject(() => catalog.RollbackAsync(id));
+    await Reject(() => catalog.SetActiveVersionAsync(id, updated.Version));
+    await Reject(() => RetentionUpdate(catalog, Package("4.0.0", second, two)));
+    await Reject(() => RetentionUpdate(catalog, Package("4.0.0", later, Issue(later, Issue(first, two)))));
+    await catalog.UninstallAsync(id);
+    await Reject(() => Install(Package("5.0.0", second, two)));
+    await Install(Package("5.0.0", later, four));
+    Assert.Equal(identity, InstalledWidgetAuthority.Identity((await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion));
+
+    // Offline installations may miss an entire rotation and a recovery.
+    catalog = new WidgetCatalog(Path.Combine(temp.Path, "offline"));
+    await Install(Package("1.0.0", first, one));
+    await RetentionUpdate(catalog, Package("5.0.0", later, four));
+    await Reject(() => catalog.RollbackAsync(id));
+    Assert.Equal(4, (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.SigningGeneration);
+
+    // A publisher that originally signed directly can delegate under the same
+    // root. Even a fresh direct signature cannot bypass the new key history.
+    catalog = new WidgetCatalog(Path.Combine(temp.Path, "direct"));
+    await Install(Package("1.0.0", root, null));
+    var direct = (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion;
+    var delegated = await RetentionUpdate(catalog, planned);
+    Assert.Equal(InstalledWidgetAuthority.Identity(direct), InstalledWidgetAuthority.Identity(delegated));
+    await Reject(() => RetentionUpdate(catalog, Package("3.0.0", root, null)));
+    await Reject(() => RetentionUpdate(catalog, Package("3.0.0", later, Issue(later, one))));
+    await catalog.SetEnabledAsync(id, false);
+    await catalog.RollbackAsync(id);
+    await RetentionUpdate(catalog, Package("4.0.0", emergency, revoked));
+    await Reject(() => catalog.RollbackAsync(id));
+}
+
+static async Task SignedUpdates()
+{
+    using var temp = new TemporaryDirectory();
+    var root = Path.Combine(temp.Path, "catalog");
+    var catalog = new WidgetCatalog(root);
+    using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    const string id = "dev.test.retention";
+    var fingerprint = WidgetPackageSignature.Fingerprint(key);
+
+    string Pack(ECDsa signer, string version, string? corruption = null, string packageId = id)
+    {
+        var manifest = new WidgetManifest
+        {
+            Id = packageId, Publisher = packageId == id ? "dev.test" : "widgetrail.samples", Name = "Signing test", Version = version,
+            PinningSupported = true,
+            Presentation = new WidgetPresentation { DockPanels = [new("voice.call", "Voice chat", WidgetGlyph.Connection)] },
+            Permissions = [PlatformCapabilities.AppLibraryReadV1, PlatformCapabilities.AppLibraryLaunchV1],
+            HostApi = new HostApiRange("1.0", 1), SignatureFormat = WidgetManifest.SignatureV1,
+            Entrypoint = new WidgetEntrypoint("dotnet-worker", "payload/Widget.dll", "Example.Widget"),
+        };
+        var files = new Dictionary<string, byte[]>
+        {
+            ["styles/default.wrss"] = "body {}"u8.ToArray(),
+            ["manifest.json"] = ManifestJson.Serialize(manifest),
+            ["payload/Widget.dll"] = "test fixture"u8.ToArray(),
+        };
+        byte[] envelope = WidgetPackageSignature.Sign(signer, files.Select(pair => (pair.Key, pair.Value)));
+        switch (corruption)
+        {
+            case "signature": envelope[^1] ^= 1; break;
+            case "wrong curve": envelope[18] ^= 1; break;
+            case "trailing": envelope = [..envelope, 0]; break;
+            case "version": files["manifest.json"] = ManifestJson.Serialize(manifest with { Version = "3.2.1" }); break;
+            case "removed": files.Remove("styles/default.wrss"); break;
+            case "added": files.Add("unknown", []); break;
+            case "renamed": files.Add("style.wrss", files["styles/default.wrss"]); files.Remove("styles/default.wrss"); break;
+            case "payload": files["payload/Widget.dll"][0] ^= 1; break;
+        }
+        if (corruption != "missing") files.Add(WidgetPackageSignature.EntryName, envelope);
+        var path = Path.Combine(temp.Path, $"{Guid.NewGuid():N}.wrwidget");
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+        foreach (var file in files.Reverse())
+        {
+            using var target = archive.CreateEntry(file.Key).Open();
+            target.Write(file.Value);
+        }
+        return path;
+    }
+
+    foreach (var damage in new[] { "signature", "wrong curve", "trailing", "missing", "version", "removed", "added", "renamed", "payload" })
+    {
+        var bad = Pack(key, "1.0.0", damage);
+        var error = await Assert.ThrowsAsync<WidgetPackageException>(() => catalog.CreateInstaller().ValidateAsync(bad));
+        Assert.Equal("invalid_signature", error.Code);
+    }
+    var path = Pack(key, "1.0.0");
+    Assert.Equal(fingerprint, (await catalog.CreateInstaller().ValidateAsync(path)).SignerFingerprint);
+    Assert.Equal("widget_signer_approval_required", (await Assert.ThrowsAsync<WidgetPackageException>(() => catalog.InstallAsync(path))).Code);
+    async Task<InstalledWidgetVersion> Install(string package, string expected)
+    {
+        await using var stream = File.OpenRead(package);
+        return await catalog.InstallAsync(stream, WidgetPackageTrustApproval.None, default, expected);
+    }
+    Assert.Equal("widget_signer_changed", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+        Install(path, WidgetPackageSignature.Fingerprint(stranger)))).Code);
+    var first = await Install(path, fingerprint);
+    var owner = InstalledWidgetAuthority.Identity(first);
+    Assert.Equal("signed." + fingerprint, owner.PublisherId);
+    var rail = new RailPreferencesStore(new(temp.Path));
+    var choice = new DesktopPanelChoice(id, first.Id, owner.PublisherId, "voice.call", DuringActivity: true);
+    await rail.SaveAsync(new RailPreferences { DesktopPanels = [choice] });
+    var originalRail = await File.ReadAllBytesAsync(Path.Combine(temp.Path, "rail-layout.json"));
+    var consent = new ConsentStore(Path.Combine(temp.Path, "consent"));
+    var state = new PrivateStateStore(Path.Combine(temp.Path, "widget-state"));
+    var json = Convert.ToBase64String("{\"remember\":true}"u8);
+    await state.WriteAsync(owner, new(json, 0), default);
+    await consent.SetDecisionAsync(owner, PlatformCapabilities.AppLibraryReadV1, ConsentDecision.Grant);
+    await consent.SetDecisionAsync(owner, PlatformCapabilities.AppLibraryLaunchV1, ConsentDecision.Deny);
+    await catalog.SetEnabledAsync(id, true);
+    bool guarded = false;
+    var untouched = Path.Combine(temp.Path, "untouched");
+    var second = await RetentionUpdate(catalog, Pack(key, "2.0.0"), async (prior, next, token) =>
+    {
+        guarded = true;
+        var settings = new WidgetSettingsTransfer(Path.Combine(untouched, "widget-state"),
+            new ConsentStore(Path.Combine(untouched, "consent")));
+        await settings.CopyAsync(prior, next, token);
+    });
+    Assert.True(guarded && !Directory.Exists(untouched), "Signed updates must run admission without copying state");
+    Assert.Equal(owner, InstalledWidgetAuthority.Identity(second));
+    Assert.True(first.ContentDigest != second.ContentDigest, "Build digest did not change");
+    catalog = new WidgetCatalog(root);
+    var current = InstalledWidgetAuthority.Identity((await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion);
+    Assert.Equal(json, (await state.ReadAsync(current, default)).CanonicalJsonBase64);
+    var savedPanel = (await rail.LoadAsync()).DesktopPanels!.Single();
+    Assert.Equal(new DesktopPanelChoice(id, second.Id, current.PublisherId,
+        second.Manifest.Presentation.DockPanels!.Single().LayoutId, true), savedPanel);
+    Assert.SequenceEqual(originalRail, await File.ReadAllBytesAsync(Path.Combine(temp.Path, "rail-layout.json")));
+    Assert.Equal<ConsentDecision?>(ConsentDecision.Grant, await consent.GetDecisionAsync(current, PlatformCapabilities.AppLibraryReadV1));
+    Assert.Equal<ConsentDecision?>(ConsentDecision.Deny, await consent.GetDecisionAsync(current, PlatformCapabilities.AppLibraryLaunchV1));
+    Assert.Equal<ConsentDecision?>(null, await consent.GetDecisionAsync(current, PlatformCapabilities.AppRunningReadV1));
+    Assert.True(!(await state.ReadAsync(owner with { PublisherId = "unsigned." + first.ContentDigest }, default)).Exists,
+        "Signed state escaped its owner");
+    var other = Pack(stranger, "3.0.0");
+    var unsigned = CreatePackage(temp.Path, id, "dev.test", "3.0.0");
+    foreach (var replacement in new[] { other, unsigned })
+    {
+        Assert.Equal("widget_signer_changed", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+            RetentionUpdate(catalog, replacement))).Code);
+        Assert.Equal("widget_signer_changed", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+            catalog.InstallAsync(replacement))).Code);
+        Assert.Equal(second.Version, (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.Version);
+    }
+    await catalog.SetEnabledAsync(id, false);
+    await catalog.RollbackAsync(id);
+    await catalog.SetEnabledAsync(id, true);
+    var admitted = 0;
+    await foreach (var widget in catalog.DiscoverEnabledAsync())
+    {
+        Assert.Equal(owner, InstalledWidgetAuthority.Identity(widget.ActiveVersion));
+        Assert.Equal(first.Version, widget.ActiveVersion.Version);
+        admitted++;
+    }
+    Assert.Equal(1, admitted);
+    var marker = Path.Combine(first.InstallPath, ".wrail-integrity.json");
+    var original = await File.ReadAllTextAsync(marker);
+    var metadata = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+    metadata["signature"] = Convert.ToBase64String(new byte[WidgetPackageSignature.EnvelopeSize]);
+    await File.WriteAllTextAsync(marker, metadata.ToJsonString());
+    Assert.Equal("invalid_signature", (await Assert.ThrowsAsync<WidgetPackageException>(() => catalog.DiscoverAsync())).Code);
+    await File.WriteAllTextAsync(marker, original);
+    await catalog.SetEnabledAsync(id, false);
+    await catalog.UninstallAsync(id);
+    Assert.Equal("widget_signer_changed", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+        Install(other, WidgetPackageSignature.Fingerprint(stranger)))).Code);
+    var signedOnly = new WidgetCatalog(Path.Combine(temp.Path, "signed-widgets"),
+        new WidgetCatalogOptions { ReleaseFingerprint = fingerprint });
+    Assert.Equal("unsigned_widget", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+        signedOnly.InstallAsync(unsigned))).Code);
+    const string official = "widgetrail.samples.signing-test";
+    Assert.Equal("official_signer_required", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+        signedOnly.InstallAsync(Pack(stranger, "1.0.0", packageId: official)))).Code);
+    await using (var seed = File.OpenRead(Pack(key, "1.0.0", packageId: official)))
+        Assert.True(await signedOnly.SeedInitialPackageAsync(seed, official), "Seed was rejected");
+    var seeded = (await signedOnly.DiscoverAsync()).Widgets.Single();
+    Assert.True(seeded.Enabled && seeded.ActiveVersion.SignerFingerprint == fingerprint, "Signed seed not enrolled");
+    var legacy = new WidgetCatalog(Path.Combine(temp.Path, "unsigned"));
+    await legacy.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "1.0.0"));
+    Assert.Equal("widget_owner_changed", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+        RetentionUpdate(legacy, Pack(key, "2.0.0")))).Code);
 }
 
 static async Task RetainedUpdateReuse()
@@ -564,6 +937,138 @@ static async Task ReviewedPermissionContinuity()
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id))), WidgetPackageTrustApproval.None,
         (_, _) => Task.CompletedTask, default, transfer.CopyAsync));
     Assert.Equal(previous.Version, (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.Version);
+}
+
+static async Task<int> FillConsentStore(ConsentStore store, string id)
+{
+    var document = await store.LoadAsync();
+    var entries = document.Entries.ToList();
+    byte[] Encode() => System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+        document with { Entries = entries }, BrokerJson.StrictOptions);
+    int initial = entries.Count;
+    int length = Encode().Length;
+    for (int n = 1; ; n++)
+    {
+        var entry = new ConsentEntry(id, "unsigned." + n.ToString("x64"),
+            PlatformCapabilities.AppLibraryReadV1, ConsentDecision.Grant);
+        length += System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entry, BrokerJson.StrictOptions).Length + 1;
+        if (length > ConsentStore.MaximumDocumentBytes) break;
+        entries.Add(entry);
+    }
+    var bytes = Encode();
+    Assert.True(ConsentStore.MaximumDocumentBytes - bytes.Length < 220, "Fixture must be within one grant of capacity.");
+    await File.WriteAllBytesAsync(store.DocumentFile, bytes);
+    return entries.Count - initial;
+}
+
+static async Task ConsentUpdateCapacity()
+{
+    using var temp = new TemporaryDirectory();
+    var catalog = new WidgetCatalog(Path.Combine(temp.Path, "widgets"));
+    var store = new ConsentStore(Path.Combine(temp.Path, "consent"));
+    const string id = "dev.test.retention";
+    string[] capabilities = [PlatformCapabilities.AppLibraryReadV1, PlatformCapabilities.AppLibraryLaunchV1];
+    var first = await catalog.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "1.0.0", permissions: capabilities));
+    await catalog.SetActiveVersionAsync(id, first.Version);
+    var old = InstalledWidgetAuthority.Identity(first);
+    await store.SetDecisionsAsync(old, capabilities, ConsentDecision.Grant);
+    await FillConsentStore(store, id);
+    var problem = await Assert.ThrowsAsync<BrokerException>(() => store.CopyUpdateDecisionsAsync(old,
+        old with { PublisherId = "unsigned." + new string('f', 64) }, capabilities, default));
+    Assert.Equal("consent_too_large", problem.Code);
+    var transfer = new WidgetSettingsTransfer(Path.Combine(temp.Path, "widget-state"), store);
+    for (var major = 2; major <= 6; major++)
+    {
+        var replacement = await RetentionUpdate(catalog,
+            CreatePackage(temp.Path, id, "dev.test", $"{major}.0.0", permissions: capabilities), transfer.CopyAsync);
+        var current = (await catalog.DiscoverAsync()).Widgets.Single();
+        Assert.Equal(replacement.Version, current.ActiveVersion.Version);
+        var after = await store.LoadAsync();
+        Assert.True(after.Entries.Count <= 6, "Superseded grants accumulated across updates.");
+        foreach (var version in current.Versions)
+            foreach (var capability in capabilities)
+                Assert.Equal<ConsentDecision?>(ConsentDecision.Grant,
+                    await store.GetDecisionAsync(InstalledWidgetAuthority.Identity(version), capability));
+    }
+    // A file containing only retained or out-of-scope decisions cannot be
+    // made smaller by dropping somebody else's permissions.
+    var saved = await store.LoadAsync();
+    var installed = (await catalog.DiscoverAsync()).Widgets.Single().Versions.Select(InstalledWidgetAuthority.PublisherId).ToHashSet();
+    var protectedOnly = saved.Entries.Where(entry => installed.Contains(entry.PublisherId)).ToArray();
+    await File.WriteAllBytesAsync(store.DocumentFile, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+        saved with { Entries = protectedOnly }, BrokerJson.StrictOptions));
+    await FillConsentStore(store, "dev.test.unrelated");
+    var unchanged = await File.ReadAllBytesAsync(store.DocumentFile);
+    var failed = await Assert.ThrowsAsync<WidgetPackageException>(() => RetentionUpdate(catalog,
+        CreatePackage(temp.Path, id, "dev.test", "7.0.0", permissions: capabilities), transfer.CopyAsync));
+    Assert.Equal("permission_store_full", failed.Code);
+    Assert.SequenceEqual(unchanged, await File.ReadAllBytesAsync(store.DocumentFile));
+    Assert.Equal(new Version(6, 0, 0), (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.Version);
+}
+
+static async Task ConsentMaintenance()
+{
+    using var temp = new TemporaryDirectory();
+    var catalog = new WidgetCatalog(Path.Combine(temp.Path, "widgets"));
+    var store = new ConsentStore(Path.Combine(temp.Path, "consent"));
+    const string id = "dev.test.retention";
+    var read = PlatformCapabilities.AppLibraryReadV1;
+    var one = await catalog.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "1.0.0"));
+    var two = await catalog.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "2.0.0"));
+    var identity = InstalledWidgetAuthority.Identity(one);
+    await catalog.SetActiveVersionAsync(id, one.Version);
+    await catalog.SetEnabledAsync(id, false);
+    foreach (var authority in new[] { identity, InstalledWidgetAuthority.Identity(two),
+        identity with { PublisherId = "dev.test" },
+        identity with { PackageId = "dev.test.uninstalled", PublisherId = "unsigned." + new string('d', 64) } })
+        await store.SetDecisionAsync(authority, read, ConsentDecision.Grant);
+    var denied = identity with { PublisherId = "unsigned." + new string('c', 64) };
+    await store.SetDecisionAsync(denied, read, ConsentDecision.Deny);
+    var original = await store.LoadAsync();
+    int count = await FillConsentStore(store, id);
+    var warnings = new List<string>();
+    var results = await Task.WhenAll(catalog.RecoverConsentCapacityAsync(warnings.Add, default),
+        new WidgetCatalog(catalog.Root).RecoverConsentCapacityAsync(warnings.Add, default));
+    Assert.Equal(count, results.Sum());
+    var after = await store.LoadAsync();
+    Assert.SequenceEqual(original.Entries, after.Entries);
+    Assert.Equal(original.Revision + 1, after.Revision);
+    Assert.Equal(0, await catalog.RecoverConsentCapacityAsync(warnings.Add, default));
+    Assert.Equal(0, warnings.Count);
+    Assert.Equal(after.Revision, (await store.LoadAsync()).Revision);
+    // A decision changed after enumeration must win over the obsolete grant list.
+    Assert.Equal(0, await store.RemoveRetiredGrantsAsync(
+        new HashSet<(string, string)> { (id, denied.PublisherId) }, default));
+    Assert.Equal<ConsentDecision?>(ConsentDecision.Deny, await store.GetDecisionAsync(denied, read));
+}
+
+static async Task ConsentMaintenanceSafety()
+{
+    using var temp = new TemporaryDirectory();
+    var catalog = new WidgetCatalog(Path.Combine(temp.Path, "widgets"));
+    var store = new ConsentStore(Path.Combine(temp.Path, "consent"));
+    const string id = "dev.test.retention";
+    var version = await catalog.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "1.0.0"));
+    await store.SetDecisionAsync(InstalledWidgetAuthority.Identity(version), PlatformCapabilities.AppLibraryReadV1,
+        ConsentDecision.Grant);
+    await FillConsentStore(store, id);
+    var warnings = new List<string>();
+    var full = await File.ReadAllBytesAsync(store.DocumentFile);
+    var unrelated = new WidgetCatalog(Path.Combine(temp.Path, "custom"));
+    await unrelated.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "2.0.0"));
+    Assert.Equal(0, await unrelated.RecoverConsentCapacityAsync(warnings.Add, default));
+    Assert.SequenceEqual(full, await File.ReadAllBytesAsync(store.DocumentFile));
+    using var cts = new CancellationTokenSource();
+    cts.Cancel();
+    await Assert.ThrowsAsync<OperationCanceledException>(() => catalog.RecoverConsentCapacityAsync(warnings.Add, cts.Token));
+    File.Delete(Path.Combine(version.InstallPath, "manifest.json"));
+    Assert.Equal(0, await catalog.RecoverConsentCapacityAsync(warnings.Add, default));
+    Assert.SequenceEqual(full, await File.ReadAllBytesAsync(store.DocumentFile));
+    Assert.Equal(1, warnings.Count);
+    await File.WriteAllTextAsync(store.DocumentFile, "{invalid");
+    Assert.Equal(0, await catalog.RecoverConsentCapacityAsync(warnings.Add, default));
+    Assert.Equal("{invalid", await File.ReadAllTextAsync(store.DocumentFile));
+    Assert.Equal(2, warnings.Count);
 }
 
 static async Task UpdateContinuitySafety()

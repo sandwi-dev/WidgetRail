@@ -49,6 +49,8 @@ try
             throw new InvalidOperationException("Initial widget archive hash mismatch.");
         archive.Position = 0;
         var inspection = await installer.ValidateAsync(archive);
+        if (inspection.SignerFingerprint != WidgetPackagePolicy.ReleaseFingerprint)
+            throw new InvalidOperationException("Initial widget signer does not match the release host.");
         if (inspection.Id != id || WidgetManifestTrust.Resolve(inspection.Manifest) != WidgetExecutionTrust.Sandboxed ||
             !WidgetHostCompatibility.Evaluate(inspection.Manifest).IsSupported)
             throw new InvalidOperationException("Initial widget must be compatible, sandboxed, and match its identity.");

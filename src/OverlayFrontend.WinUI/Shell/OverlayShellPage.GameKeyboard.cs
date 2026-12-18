@@ -11,7 +11,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 internal sealed partial class OverlayShellPage
 {
     internal Func<bool, Task>? GameKeyboardRequested { get; set; }
-    internal Func<ControllerApplicationIdentity?>? GameKeyboardTarget { get; set; }
+    internal Func<ControllerApplicationIdentity?>? ForegroundApplication { get; set; }
     private GameKeyboardPreferences KeyboardPreferences => new(new(options.SettingsRoot));
     private string keyboardDescription = KeyboardDefault;
     private const string KeyboardDefault = "Type in the app behind WidgetRail";
@@ -31,11 +31,11 @@ internal sealed partial class OverlayShellPage
 
     private async Task LoadKeyboardDescriptionAsync(ShellUtilityPanel panel, CancellationToken token)
     {
-        if (GameKeyboardTarget?.Invoke() is not { } target) return;
+        if (ForegroundApplication?.Invoke() is not { } target) return;
         try
         {
             var saved = await KeyboardPreferences.GetAsync(target.Key, token);
-            if (!token.IsCancellationRequested && ReferenceEquals(panel, utilityPanel) && target == GameKeyboardTarget?.Invoke())
+            if (!token.IsCancellationRequested && ReferenceEquals(panel, utilityPanel) && target == ForegroundApplication?.Invoke())
                 keyboardDescription = (saved is null ? "Choose typing mode" : ModeName(saved)) + "  ·  " + target.DisplayName;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

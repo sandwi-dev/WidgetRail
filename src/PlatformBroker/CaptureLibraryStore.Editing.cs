@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using WidgetRail.WidgetProtocol;
@@ -189,6 +190,44 @@ public sealed partial class CaptureLibraryStore
             !CaptureContextLimits.Timestamp(journal.SavedAt) || Path.GetFileName(path) != journal.Id + ".json") throw Error("capture_library_edit_invalid_journal");
         return journal;
     }
+    private void RecoverPendingEditsOwned()
+    {
+        var started = Stopwatch.GetTimestamp();
+        var phase = "capture-recovery-skipped";
+        try
+        {
+            if (!HasPendingEdits()) return;
+            using var active = AcquireEditLock();
+            RecoverEditsOwned();
+            phase = "capture-recovery-checked";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or BrokerException)
+        {
+            // As before, a busy editor or inaccessible staging area cannot
+            // disable library reads. Writers check again under the edit lock.
+            phase = "capture-recovery-deferred";
+        }
+        finally { StartupPhase?.Invoke(phase, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds); }
+    }
+
+    private bool HasPendingEdits()
+    {
+        // A profile that has never edited a capture has no ownership of
+        // staged files in a potentially shared Pictures directory.
+        if (!Directory.Exists(EditDirectory)) return false;
+        PlainPath(EditDirectory);
+        // Completed receipt-<id>.json files are not edit journals.
+        if (Directory.EnumerateFiles(EditDirectory).Any(path =>
+            Path.GetExtension(path) is ".json" or ".lock" &&
+            CaptureLimits.ValidToken(Path.GetFileNameWithoutExtension(path)))) return true;
+        var staging = Path.Combine(captureDirectory, ".widgetrail-edits");
+        PlainPath(staging);
+        return Directory.Exists(staging) && Directory.EnumerateFiles(staging).Take(1024).Any(IsStagedEdit);
+    }
+
+    private static bool IsStagedEdit(string path) => Path.GetExtension(path) is ".png" or ".mp4" &&
+        CaptureLimits.ValidToken(Path.GetFileNameWithoutExtension(path));
+
     private void RecoverEditsOwned()
     {
         if (!Directory.Exists(EditDirectory)) return; PlainPath(EditDirectory);
@@ -227,7 +266,7 @@ public sealed partial class CaptureLibraryStore
         var staging=Path.Combine(captureDirectory,".widgetrail-edits");PlainPath(staging);
         if(Directory.Exists(staging))
             foreach(var path in Directory.EnumerateFiles(staging).Take(1024))
-                if(CaptureLimits.ValidToken(Path.GetFileNameWithoutExtension(path)) && Path.GetExtension(path) is ".png" or ".mp4" &&
+                if(IsStagedEdit(path) &&
                     !File.Exists(EditJournalPath(Path.GetFileNameWithoutExtension(path))))DeleteOwned(path);
         foreach(var path in Directory.EnumerateFiles(EditDirectory,"*.lock").Take(1024))
         {

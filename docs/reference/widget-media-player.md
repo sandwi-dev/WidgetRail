@@ -70,9 +70,10 @@ collapses for that declaration. Opening another gallery restores its media area.
 
 Pass `inlineCarousel: true` to the `UI.MediaGallery` overload to use the spare
 width around the selected media for adjacent stills (protocol 142). Give the
-player a bounded height for a predictable preview area. The first item aligns
-left, interior items center, and the last aligns right. A single item uses the
-ordinary centered player. The thumbnail strip owns keyboard and controller
+player a bounded height for a predictable preview area. When both items in a
+two-item gallery fit, the pair stays centered as selection changes. Otherwise
+the first and last items align toward their respective edges and interior items
+are centered. A single item uses the ordinary centered player. The thumbnail strip owns keyboard and controller
 navigation. Clicking a neighboring still selects its thumbnail.
 
 Use `.FocusLeft("previous")` and `.FocusRight("actions")` to leave the strip at

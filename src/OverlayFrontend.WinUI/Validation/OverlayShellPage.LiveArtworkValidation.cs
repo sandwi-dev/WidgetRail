@@ -6,8 +6,16 @@ using WidgetRail.OverlayFrontend.WinUI.Presentation;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
+internal sealed partial class WidgetStatusBadges
+{
+    internal WidgetStatus CurrentPaint => rendered?.Status ?? default;
+}
+
 internal sealed partial class WidgetCatalogItemContent
 {
+    internal Task? ValidationCoverGate;
+    internal long FallbackDeadline => cover?.FallbackAt ?? 0;
+    internal WidgetStatus BadgePaint => badges.CurrentPaint;
     internal ImageSource? CoverForValidation => decoration?.DockArtwork;
     internal bool IsWideForValidation => wideFragment && clip is { ActualWidth: > 30 } && coverFrame?.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
     internal bool BadgeHasRoom => clip != null && clip.ActualWidth + clip.Margin.Left + badges.TrailingInset() <= slotWidth + 1;
@@ -96,6 +104,51 @@ internal sealed partial class OverlayShellPage
             ReceiveWidgetActivity(this, new(new(effect, new WidgetActivity(LocalAudio: wide && !leadingSymbol && !graph) { Icon = icon })
                 { WorkerRun = run, Sequence = ++sequence, IconStyles = new Dictionary<string, BridgeNodeRenderStyles>(styles), CanLoadPublicIcon = trusted }));
         }
+        async Task ValidateHandoffAsync()
+        {
+            var palette = ShellChromePalette.Resolve(ShellPalette, Appearance);
+            var tile = Tile()!;
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tile.ValidationCoverGate = gate.Task;
+            try
+            {
+                Publish("https://example.org/slow", wide: true);
+                await Until(() => tile.AwaitingLiveVisual, "Admitted cover begins one bounded handoff");
+                var deadline = tile.FallbackDeadline;
+                if (tile.BadgePaint.Audio || !StatusFor(item).Audio)
+                    throw new InvalidOperationException("Audio state was delayed or redundant badge was painted");
+                tile.SetStatus(new(Pending: 5, Recording: true, Audio: true), palette, true);
+                if (tile.BadgePaint is not { Pending: 5, Recording: true, Audio: false })
+                    throw new InvalidOperationException("Notification or recording delayed");
+                tile.SetStatus(new(RemotePlayback: true), palette);
+                if (!tile.BadgePaint.RemotePlayback) throw new InvalidOperationException("Remote status delayed");
+                Publish("https://example.org/replaced", wide: true);
+                await Until(() => reportedActivities[label].Activity.Icon?.ImageNode()?.ImageSource?.EndsWith("/replaced") == true,
+                    "Rapid replacement delivered");
+                if (tile.FallbackDeadline != 0 && tile.FallbackDeadline != deadline)
+                    throw new InvalidOperationException("Replacement extended grace");
+                await Until(() => !tile.AwaitingLiveVisual && tile.BadgePaint.Audio, "Slow cover falls back without another publication");
+                gate.SetResult();
+                await Until(() => tile.CoverForValidation != null && !tile.BadgePaint.Audio, "Late cover replaces fallback");
+                Publish(null);
+                await Until(() => !tile.HasLiveFragment && !tile.BadgePaint.Audio && dockRun == null, "Atomic pause clears the visual");
+                tile.ValidationCoverGate = null;
+                Publish("https://example.org/failed", wide: true);
+                await Until(() => reads.Contains("/failed") && tile.BadgePaint.Audio, "Failed cover restores fallback");
+                Publish(null);
+                await Until(() => !tile.HasLiveFragment && !tile.BadgePaint.Audio && dockRun == null, "Failed publication retired");
+                tile.ValidationCoverGate = new TaskCompletionSource().Task;
+                Publish("https://example.org/canceled", wide: true);
+                await Until(() => tile.AwaitingLiveVisual, "New handoff after failure");
+                Publish(null);
+                await Until(() => !tile.AwaitingLiveVisual && !tile.HasLiveFragment, "Clear cancels handoff");
+                await Task.Delay(230);
+                if (tile.BadgePaint.Audio || tile.HasLiveFragment || reads.Contains("/canceled"))
+                    throw new InvalidOperationException("A retired handoff resurfaced");
+                await Until(() => dockRun == null && !reportedActivities.ContainsKey(label), "Visual retirement settled");
+            }
+            finally { tile.ValidationCoverGate = null; gate.TrySetResult(); }
+        }
         NativeArtworkStream.ValidationPublicImage = uri =>
         {
             reads.Add(uri.AbsolutePath);
@@ -104,6 +157,8 @@ internal sealed partial class OverlayShellPage
         };
         try
         {
+            await ValidateHandoffAsync();
+            reads.Clear();
             Publish("https://example.org/denied", false);
             await Task.Delay(200);
             if (reads.Count != 0 || Tile()!.HasLiveFragment) throw new InvalidOperationException("Unapproved network access");

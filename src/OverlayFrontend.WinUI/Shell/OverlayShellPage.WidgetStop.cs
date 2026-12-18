@@ -8,16 +8,16 @@ internal sealed partial class OverlayShellPage
 {
     private bool showingStoppedWidget;
 
-    private async Task StopWidgetAsync(BridgeWidgetDescriptor widget)
+    private async Task StopWidgetAsync(BridgeWidgetDescriptor widget, Func<bool>? admission = null)
     {
-        if (owner is null || !widget.CanStop || widget.IsStopped) return;
+        if (owner is null || admission?.Invoke() == false || !widget.CanStop || widget.IsStopped) return;
         if (await ShowHostChoiceAsync("Stop widget?",
             $"{widget.Name}\n\nThis ends its activity, playback, calls and pinned content. It stays stopped until you reload it, including after restarting WidgetRail. Saved data and sign-ins are kept.",
             (HostDialogChoice[])[new("stop", "Stop widget")], lifetime.Token, directDecisionButtons:true) != "stop") return;
-        await ChangeWidgetStoppedAsync(widget.Id, stopped: true);
+        await ChangeWidgetStoppedAsync(widget.Id, stopped: true, admission: admission);
     }
 
-    private async Task ChangeWidgetStoppedAsync(string id, bool stopped)
+    private async Task ChangeWidgetStoppedAsync(string id, bool stopped, Func<bool>? admission = null)
     {
         if (owner is null || retired) return;
         var requestOwner = owner;
@@ -29,7 +29,7 @@ internal sealed partial class OverlayShellPage
             await transitions.WaitAsync(lifetime.Token);
             try
             {
-                if (retired || !ReferenceEquals(owner, requestOwner)) return;
+                if (retired || !ReferenceEquals(owner, requestOwner) || admission?.Invoke() == false) return;
                 if (activeWidget == id) interactionAdmission.Invalidate();
                 var target = requestOwner.Session.GetTarget(id);
                 if (stopped) await requestOwner.Session.StopWidgetAsync(target, lifetime.Token);

@@ -141,7 +141,7 @@ public sealed partial class SettingsWidget : Widget
         _catalog = catalog ?? new ThemeCatalog(paths);
         _themeMutations = new ThemeCatalogMutationPolicy(_store, _catalog);
         _widgetCatalog = widgetCatalog ?? new CatalogService(
-            Path.Combine(paths.RootDirectory, "widgets"));
+            Path.Combine(paths.RootDirectory, global::WidgetRail.WidgetProtocol.WidgetPackagePolicy.CatalogFolder));
         _consentStore = consentStore ?? new ConsentStore(
             Path.Combine(paths.RootDirectory, "consent"));
         _diagnosticsService = diagnostics ?? UnavailablePlatformDiagnosticsService.Instance;
@@ -997,7 +997,7 @@ public sealed partial class SettingsWidget : Widget
             // deliberately. Keep theme, reset, scaling and toggle behavior intact.
             if (valid && mutation.Kind is (SettingsPreferenceKind.FocusAnimation or SettingsPreferenceKind.SectionAnimation
                 or SettingsPreferenceKind.PageAnimation or SettingsPreferenceKind.ModalAnimation or SettingsPreferenceKind.MotionChoice
-                or SettingsPreferenceKind.ContrastChoice or SettingsPreferenceKind.PositionChoice) &&
+                or SettingsPreferenceKind.ContrastChoice or SettingsPreferenceKind.PositionChoice or SettingsPreferenceKind.RailPositionChoice) &&
                 mutation.Apply(fallback) == fallback)
             {
                 var current = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);

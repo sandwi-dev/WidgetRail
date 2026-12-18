@@ -26,6 +26,7 @@ var tests = new (string Name,Func<Task> Run)[] {
     ("Reopening checks releases without changing preview identity or the update shortcut", RefreshOnOpening),
     ("Preview sources ignore transport and operation changes but follow changed listing metadata", PreviewSnapshotStability),
     ("Downloads retain focus and installation requires the exact open full-trust review", Review),
+    ("First-time publisher approval requires the visible key and an intentional install", () => PublisherReview(null)),
     ("Retained older release availability is labelled in browse and details", RetainedAvailability),
     ("Retained newer versions remain available through normal update actions", RetainedUpdate),
     ("Individual updates are reviewed and installed without leaving the Updates page", UpdateFromList),
@@ -92,6 +93,7 @@ static async Task ExportNative(string directory)
     await fixture.Act("marketplace.batch.install");
     await Until(() => Node(fixture,"marketplace.batch.review.cancel") is null && fixture.Commands.Any(command => command.Action == "install-updates"));
     await Write("completed");
+    await PublisherReview(directory);
     await ExportEdgeStates(directory);
     await ScreenshotNavigation(directory);
     var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "fixture"), "default.wrss");
@@ -530,6 +532,46 @@ static async Task Navigation()
     await f.Act("marketplace.back");Check(f.View().InitialFocusId==card.Id,"Back did not restore selected card");
     Check(ViewSnapshotValidator.Validate(f.View()).Count==0 && WinUiPresentationContract.Validate(f.View()).Count==0,"Catalog snapshot invalid");
 }
+static async Task PublisherReview(string? directory)
+{
+    const string root = "1234567890abcdefabcde01234567890fedcba09876543211234567890abcdef";
+    foreach (var full in new[] { false, true })
+    {
+        await using var f = new Fixture();
+        f.Snapshot = f.Snapshot with { Items = [new(Fixture.Id,"Example player","Music player.",[],"1.0.0")] };
+        await f.Start();
+        await Until(() => Node(f,"marketplace.refresh") is { IsBusy: not true });
+        await f.Act(Walk(f.View().Root).First(n => n.Kind == ViewNodeKind.ActionSurface).ActionId!);
+        await f.Act("marketplace.download");
+        await Until(() => Node(f,"marketplace.primary")?.IsBusy == true);
+        var review = new MarketplaceReview(new string('b',64),Fixture.Id,"Example player","1.0.0",null,full,true,
+            "Compatible with this WidgetRail host and architecture.",["system.audio.output.read.v1"],[],[],new string('c',64))
+            { PublisherKeyToApprove = root };
+        f.Snapshot = f.Snapshot with { Revision = 3, Operation = new(new string('a',32),"download","review",Fixture.Id,Review:review) };
+        await Until(() => Node(f,"marketplace.primary")?.Text == "Review installation");
+        await f.Act("marketplace.trust-install");
+        await f.Act("marketplace.review.open");
+        var view = f.View();
+        Check(view.InitialFocusId == "marketplace.review.cancel" && ViewSnapshotValidator.Validate(view).Count == 0, "Bad publisher review");
+        Check(Node(f,"marketplace.review.key")?.Text?.Replace("\n","").Replace(" ","") == root &&
+            Node(f,"marketplace.review.key.help")?.Text?.Contains(Fixture.Id) == true, "Fingerprint or scope missing");
+        var button = Node(f,"marketplace.review.install")!;
+        Check(button.ActionId == "marketplace.trust-install" && button.Text!.Contains("full access") == full, "Consent action ambiguous");
+        if (directory != null)
+            await File.WriteAllBytesAsync(Path.Combine(directory, (full ? "publisher-full" : "publisher") + ".snapshot.json"), SnapshotJson.Serialize(view));
+        await f.Act("marketplace.install");
+        await f.Act("marketplace.review.cancel");
+        await f.Act("marketplace.trust-install");
+        Check(!f.Commands.Any(c => c.Action=="install"), "Hidden, plain or cancelled action trusted a key");
+        await f.Act("marketplace.review.open");
+        await f.Act(button.ActionId!);
+        await Until(() => f.Commands.Any(c => c.Action=="install"));
+        var command = f.Commands.Single(c => c.Action=="install");
+        Check(command.ApprovedPublisherKey == root && command.ApproveFullTrust == full && command.ReviewToken == review.Token,
+            "Wrong key or full access decision");
+    }
+}
+
 static async Task Review()
 {
     await using var f=new Fixture();await f.Start();
@@ -552,7 +594,7 @@ static async Task Review()
     await f.Act("marketplace.review.open");await f.Act("marketplace.install");
     await Until(()=>f.Commands.Any(c=>c.Action=="install"));
     var install=f.Commands.Single(c=>c.Action=="install");
-    Check(install.ReviewToken==review.Token && install.OperationId==new string('a',32) && install.ApproveFullTrust,"Exact review or full-access acknowledgement lost");
+    Check(install.ReviewToken==review.Token && install.OperationId==new string('a',32) && install.ApproveFullTrust && install.ApprovedPublisherKey == null,"Exact review or full-access acknowledgement lost");
     await Until(()=>Node(f,"marketplace.primary")?.Intent is not null);
     Check(Node(f,"marketplace.primary")!.Intent!.Payload.GetProperty("packageId").GetString()==Fixture.Id,"Completion did not offer exact widget management");
 }

@@ -58,6 +58,7 @@ internal sealed partial class OverlayShellPage
     private void RegisterPin(PinnedSurface current)
     {
         pins.Add(current);
+        if (dock.DesktopDock) QueueWidgetStatusRefresh();
         AttachPinnedKeyboardReturn(current);
         AttachPinnedForeground(current);
         if(!PinnedInteractionRequested && pinnedAdjustment is null)pinned=current;
@@ -65,6 +66,7 @@ internal sealed partial class OverlayShellPage
     private void ForgetPin(PinnedSurface current)
     {
         pins.Remove(current);
+        if (dock.DesktopDock) QueueWidgetStatusRefresh();
         if(ReferenceEquals(current,pinned))pinned=pins.LastOrDefault();
     }
     private string? pendingPinWidget;
@@ -92,12 +94,13 @@ internal sealed partial class OverlayShellPage
     }
     private bool PinnedInteractionRequested => pinned?.Window.Interactive == true;
     private bool MainFocusEnabled => visible && interactive && foreground && !switching && activeWidget == requestedWidget &&
-        !PinnedInteractionRequested && !PinnedAdjustmentActive && webAppEditor is null && !LocalInstallActive && !SystemFilePickerOpen && !HostChoiceActive;
+        trayMenu?.ContextCurrent == null && !PinnedInteractionRequested && !PinnedAdjustmentActive && webAppEditor is null && !LocalInstallActive && !SystemFilePickerOpen && !HostChoiceActive;
 
     private WidgetLifecycleState LifecycleFor(string id)
     {
         var main = !retired && visible && (id == activeWidget || switching && preparingSurface?.Descriptor.Id == id);
-        var pin = !retired && pins.Any(current=>current.Window.IsVisible && current.WidgetId==id);
+        var pin = !retired && (pins.Any(current=>current.Window.IsVisible && current.WidgetId==id) ||
+            desktopPanel is { } panel && panel.Item.Id == id && PanelCurrent(panel));
         if (!retired && !PresentationVisible && pins.Any(current => current.WidgetId == id && current.Window.DesktopInput &&
             current.HasForeground && AllowsDesktopInput(current))) return WidgetLifecycleState.Interactive;
         if (main && id == activeWidget && !switching && interactive && (foreground || SystemFilePickerOpen) && !PinnedInputActive || pin && PinnedInputActive && pinned?.WidgetId==id)
@@ -136,25 +139,41 @@ internal sealed partial class OverlayShellPage
         return choices;
     }
 
-    private void AddPinnedCommands(BridgeWidgetDescriptor descriptor, Action<string, string, Func<Task>> add)
+    private void AddPinnedCommands(BridgeWidgetDescriptor descriptor, Action<string, string, Func<Task>> add, Func<bool>? contextCurrent = null)
     {
+        if (contextCurrent?.Invoke() == false) return;
         var choices = GetPinChoices(descriptor);
-        if (pinned is { } current)
+        foreach (var choice in choices)
         {
-            foreach(var choice in choices.Where(choice=>!pins.Any(pin=>pin.WidgetId==descriptor.Id && pin.LayoutId==choice.LayoutId &&
-                (!choice.Popup || ReferenceEquals(pin.Popup?.Child,choice.PopupSource)))))
-                add(choice.Label,choice.AutomationId,()=>ExecutePinChoiceAsync(descriptor.Id,choice));
-            if (choices.Any(choice => current.WidgetId != descriptor.Id || choice.LayoutId != current.LayoutId || choice.Popup))
-                add("Replace pin", "Pin.Replace", () => ChoosePinAsync("Replace pin", target => ReplacePinAsync(descriptor, target)));
-            add(pins.Count>1 || current.Popup is null ? "Unpin widget" : "Return page to widget", "Pin.Remove",
-                ()=>ChoosePinAsync("Unpin widget",pin=>UnpinAsync(save:true,pin),selectTarget:false));
-            add("Adjust pin — position, size & opacity", "Pin.Adjust", ()=>ChoosePinAsync("Adjust pin",_=>BeginPinnedAdjustmentAsync()));
-            if (HasInteractivePins)
-                add("Interact with pinned widget", "Pin.Interact", ()=>ChoosePinAsync("Interact with pinned widget",_=>EnterPinnedAsync(),interactionOnly:true));
+            // Popups and video require the main surface. Ordinary layouts
+            // can use the clicked widget's own published frame.
+            if (contextCurrent != null && (choice.Media || choice.Popup) && activeWidget != descriptor.Id) continue;
+            if (pins.Any(pin => pin.WidgetId == descriptor.Id && pin.LayoutId == choice.LayoutId &&
+                (!choice.Popup || ReferenceEquals(pin.Popup?.Child, choice.PopupSource)))) continue;
+            add(choice.Label, choice.AutomationId, () =>
+            {
+                if (contextCurrent == null) return ExecutePinChoiceAsync(descriptor.Id, choice);
+                bool Current() => contextCurrent() && GetPinChoices(descriptor).Contains(choice);
+                if (!Current()) return Task.CompletedTask;
+                return choice.Media || choice.Popup ? ExecutePinChoiceAsync(descriptor.Id, choice)
+                    : PinAsync(descriptor.Id, choice.LayoutId, admission: Current);
+            });
         }
-        else
-            foreach (var choice in choices)
-                add(choice.Label, choice.AutomationId, () => ExecutePinChoiceAsync(descriptor.Id, choice));
+        if (pinned is not { } current) return;
+        // The controller Commands menu manages all pins. A context menu
+        // must never adjust or remove a different widget's pin.
+        bool Eligible(PinnedSurface pin) => contextCurrent == null || pin.WidgetId == descriptor.Id && contextCurrent();
+        var targets = pins.Where(Eligible).ToArray();
+        if (targets.Length == 0) return;
+        if (contextCurrent == null && choices.Any(choice => current.WidgetId != descriptor.Id || choice.LayoutId != current.LayoutId || choice.Popup))
+            add("Replace pin", "Pin.Replace", () => ChoosePinAsync("Replace pin", target => ReplacePinAsync(descriptor, target)));
+        add(targets.Length > 1 || targets[0].Popup == null ? "Unpin widget" : "Return page to widget", "Pin.Remove",
+            () => ChoosePinAsync("Unpin widget", pin => UnpinAsync(save:true, pin), selectTarget:false, eligible:Eligible));
+        add("Adjust pin — position, size & opacity", "Pin.Adjust", () =>
+            ChoosePinAsync("Adjust pin", _ => BeginPinnedAdjustmentAsync(), eligible:Eligible));
+        if (contextCurrent == null ? HasInteractivePins : targets.Any(CanInteractWithPin))
+            add("Interact with pinned widget", "Pin.Interact", () =>
+                ChoosePinAsync("Interact with pinned widget", _ => EnterPinnedAsync(), interactionOnly:true, eligible:Eligible));
     }
 
     private void ReportPinCapacity(Func<PinnedSurface,Task> replace)
@@ -358,6 +377,14 @@ internal sealed partial class OverlayShellPage
                         if (owner.Session.GetState(widgetId)?.LastGood is { } last)
                             await RevokePinSelectionAsync(selection, last);
                         return;
+                    }
+                    // A dock dismissal can precede its invalidation. A real pin
+                    // must never mount a flyout body from that earlier selection.
+                    if (projection.Dock?.Active == true)
+                    {
+                        var fresh = await owner.Session.RefreshAsync(projection.Frame.Authority, lifetime.Token);
+                        projection = owner.Session.ResolvePinnedProjection(fresh, layoutId);
+                        owner.Session.ValidatePinnedBinding(selection, projection);
                     }
                     var hints = projection.Snapshot.Surface;
                     var saved = pinnedPreferences.Find(widgetId, layoutId);

@@ -11,12 +11,16 @@ internal sealed partial class WidgetCatalogItemContent
 {
     // Only one decoded thumbnail per visible tile. A seek or a change in
     // playback status can reuse an in-flight load for the same worker and URL.
+    // Bound fallback paint to a real image request. A replacement arriving
+    // during the same handoff inherits its deadline, even on rapid skips.
+    private const int HandoffMilliseconds = 180;
     private sealed class Cover(WidgetPresentationActivity report, ViewNode image)
     {
         internal readonly WidgetPresentationActivity Owner = report;
         internal readonly ViewNode Image = image;
         internal CancellationTokenSource? Pending;
         internal ImageSource? Pixels;
+        internal long FallbackAt;
         internal bool HoldPrevious;
         internal long RetryAfter;
 
@@ -27,11 +31,27 @@ internal sealed partial class WidgetCatalogItemContent
     }
 
     private Cover? cover;
+    internal bool AwaitingLiveVisual => cover is { Pending: not null, Pixels: null, FallbackAt: > 0 };
+    internal ImageSource? BorrowLiveCover(WidgetPresentationActivity report) =>
+        // A progress update can replace the report during the handoff.
+        // Only reuse pixels belonging to the current source and worker.
+        report.Activity.Icon?.ImageNode() is { } image && cover != null &&
+        cover.Owner.CanLoadPublicIcon == report.CanLoadPublicIcon && cover.Matches(report, image)
+            ? cover.Pixels : null;
+
     private void ReleaseCover()
     {
         var previous = cover;
         cover = null;
         previous?.Pending?.Cancel();
+    }
+
+    internal void RetireDesktopDecoration()
+    {
+        ReleaseCover();
+        ClearLiveIcon();
+        SetReplayRing(null);
+        AnimationBrowser = null;
     }
 
     internal void SuspendCover()
@@ -46,7 +66,7 @@ internal sealed partial class WidgetCatalogItemContent
     {
         var image = report?.Activity.Icon?.ImageNode();
         if (report?.WorkerRun is null || report.IconStyles is null || report.Activity.Icon is null ||
-            disposed || !IsLoaded || item is null || report.Authority.WidgetId != item.Id ||
+            !CanPaintIcon || item is null || report.Authority.WidgetId != item.Id ||
             report.Authority.WidgetInstanceId != item.InstanceId || report.Authority.RuntimeGeneration != item.RuntimeGeneration)
         {
             ReleaseCover();
@@ -60,10 +80,15 @@ internal sealed partial class WidgetCatalogItemContent
             return SetLiveIcon(image is null || borrowed != null ? report : null, borrowed, appearance, animations);
         }
 
+        var deadline = cover is { Pending: not null } loading && loading.Owner.Authority == report.Authority &&
+            loading.Owner.WorkerRun == report.WorkerRun ? loading.FallbackAt : Environment.TickCount64 + HandoffMilliseconds;
         if (cover is not null && !cover.Matches(report, image)) ReleaseCover();
         if (borrowed != null && cover?.Pixels is null)
         {
             ReleaseCover();
+            // Retain the same immutable pixels after the outgoing rail retires.
+            // A later status repaint must not replace them with a pending icon.
+            cover = new(report, image) { Pixels = borrowed };
             return SetLiveIcon(report, borrowed, appearance, animations);
         }
         if (cover is null || cover.RetryAfter > 0 && Environment.TickCount64 >= cover.RetryAfter &&
@@ -72,19 +97,23 @@ internal sealed partial class WidgetCatalogItemContent
             var previous = lastReport;
             cover = new(report, image)
             {
+                FallbackAt = deadline,
                 HoldPrevious = decoration?.DockArtwork != null && previous?.WorkerRun == report.WorkerRun &&
                     previous?.Authority == report.Authority
             };
             _ = LoadCoverAsync(cover, refresh, session);
         }
         if (cover.Pixels is { } pixels) return SetLiveIcon(report, pixels, appearance, animations);
-        if (cover.HoldPrevious && cover.Pending != null) return true;
+        if (cover.HoldPrevious && AwaitingLiveVisual) return true;
         return SetLiveIcon(IsWide && report.Activity.Icon.WideRoot != null ? report : null, null, appearance, animations);
     }
 
-    private static async Task<NativeArtworkDecode?> DecodeCoverAsync(Cover request, Session? session, CancellationToken token)
+    private async Task<NativeArtworkDecode?> DecodeCoverAsync(Cover request, Session? session, CancellationToken token)
     {
         await Task.Delay(80, token);
+#if ENABLE_WIDGET_VALIDATION
+        if (ValidationCoverGate != null) await ValidationCoverGate.WaitAsync(token);
+#endif
         var node = request.Image;
         var remote = node.ImageSource is { } source && MediaPlayerSource.IsPublicMediaLocation(source);
         // Public media already acquires this budget in NativeArtworkDecoder.
@@ -100,6 +129,8 @@ internal sealed partial class WidgetCatalogItemContent
             payload = new(ReadOnlyMemory<byte>.Empty, new Uri(node.ImageSource!, UriKind.Absolute), IsPublicMedia: true);
         else
             payload = new(await Task.Run(() => WidgetViewPresenter.DecodeInlineArtwork(node.ImageSource!), token));
+        if (DesktopCard && request.Owner.Activity.Icon?.TallArtworkBackground == true)
+            return await NativeArtworkDecoder.DecodeAsync(payload, new(448, 288), ImageFit.Cover, token, autoPlay: false);
         return await NativeArtworkDecoder.DecodeAsync(payload, new(192, 192), ImageFit.Contain, token, autoPlay: false);
     }
 
@@ -113,10 +144,14 @@ internal sealed partial class WidgetCatalogItemContent
             // Let a simultaneous main-view decode win, and avoid downloading
             // art for slots crossed briefly while scrolling.
             var load = DecodeCoverAsync(request, session, token);
-            if (request.HoldPrevious && !load.IsCompleted &&
-                await Task.WhenAny(load, Task.Delay(400, token)) != load && ReferenceEquals(request, cover))
+            int remaining = (int)Math.Clamp(request.FallbackAt - Environment.TickCount64, 0, HandoffMilliseconds);
+            if (remaining == 0) request.FallbackAt = 0;
+            else if (!load.IsCompleted && await Task.WhenAny(load, Task.Delay(remaining, token)) != load &&
+                ReferenceEquals(request, cover) && !load.IsCompleted)
             {
-                request.HoldPrevious = false;
+                // Reveal ordinary fallback now, but let a slow valid image
+                // complete. The normal refresh rechecks current authority.
+                request.FallbackAt = 0;
                 refresh();
             }
             var decoded = await load;

@@ -23,7 +23,9 @@ internal sealed partial class WidgetViewPresenter
             _ => FocusNavigationDirection.None,
         };
         if (direction == FocusNavigationDirection.None) return;
-        // Tunnel before a native control can perform a second spatial move.
+        // Always consume arrow travel, including a fresh press at the first or
+        // last control. Letting WinUI continue outside the widget here would
+        // accidentally focus the rail. This matches the controller policy.
         args.Handled = true;
         if (!MoveKeyboardSlider(direction)) MoveFocus(direction, args.KeyStatus.WasKeyDown);
     }
@@ -219,8 +221,46 @@ internal sealed partial class WidgetViewPresenter
                 break;
             }
             if (!FocusBinding(target, direction, focusOrigin)) return;
-            target.Element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            RevealDirectionalTarget(target, direction);
         }
+    }
+
+    private void RevealDirectionalTarget(Binding target, FocusNavigationDirection direction)
+    {
+        // A compact responsive row (including a SettingsField) has one outer
+        // border. Keep the native control focused, but reveal the entire row,
+        // including its caption when narrow layouts stack the columns.
+        if (!Horizontal(direction) && target.Element is Control and not WidgetIndexedCollectionView &&
+            declarations.TryGetValue(target.Identity.Id, out var node))
+        {
+            FrameworkElement? row = null;
+            while (node.ParentId is { } parent && declarations.TryGetValue(parent, out node) &&
+                node.Identity.Scope == activeScope)
+            {
+                var element = bindings[parent].Element;
+                if (element is ScrollViewer viewport)
+                {
+                    if (row is null || !viewport.IsLoaded || viewport.VerticalScrollMode == ScrollMode.Disabled ||
+                        node.Node.DirectionalAnchor is not null) break;
+                    var extent = WidgetScrollViewport.ContentBounds(viewport).Height;
+                    if (row.ActualHeight <= 0 || row.ActualHeight > extent) break;
+                    var gap = Math.Min(6, (extent - row.ActualHeight) / 2);
+                    row.StartBringIntoView(new BringIntoViewOptions
+                    {
+                        AnimationDesired = false,
+                        TargetRect = new Windows.Foundation.Rect(0, -gap, row.ActualWidth, row.ActualHeight + 2 * gap)
+                    });
+                    return;
+                }
+                if (element is WidgetIndexedCollectionView or WidgetFocusRevealGrid) break;
+                if (element is WidgetResponsiveGrid grid)
+                {
+                    if (node.Node.GridMaximumColumns is not { } columns || node.Node.Children.Count > columns) break;
+                    row ??= grid;
+                }
+            }
+        }
+        target.Element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
     }
 
     private void FocusAnchoredTarget(ScrollViewer viewport, Binding target, DirectionalScrollAnchor anchor,

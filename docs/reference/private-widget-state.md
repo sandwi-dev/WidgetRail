@@ -132,6 +132,11 @@ into the new namespace without reusing the old security authority.
 
 ### Keep widget settings during an update
 
+Signed packages use a stable owner for the same verified signing key and
+package ID. They read existing storage directly. The first signed install
+does not inherit an unsigned store. The following copy behavior applies
+only to unsigned development updates.
+
 The update review explains that widget settings will be kept. Approving the
 update also approves this bounded preference transfer; there is no additional
 permission prompt and no new SDK API for widget authors.

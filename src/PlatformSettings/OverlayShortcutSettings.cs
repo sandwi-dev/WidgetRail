@@ -19,7 +19,7 @@ public sealed record OverlayShortcutSettings
     public bool Enabled { get; init; }
     public int Key { get; init; } = 0x70;
     public OverlayShortcutModifiers Modifiers { get; init; }
-    public static OverlayShortcutSettings Default { get; } = new();
+    public static OverlayShortcutSettings Default { get; } = new() { Enabled = true, Modifiers = OverlayShortcutModifiers.Shift };
     public static OverlayShortcutSettings ReplayDefault { get; } = new() { Key=0x79, Modifiers=OverlayShortcutModifiers.Control|OverlayShortcutModifiers.Shift };
 
     public static OverlayShortcutSettings DefaultFor(HostKeyboardShortcutKind kind) => kind switch

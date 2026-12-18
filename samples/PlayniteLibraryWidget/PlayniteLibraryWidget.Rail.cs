@@ -38,8 +38,12 @@ public sealed partial class PlayniteLibraryWidget
         }
         var play = UI.Icon(WidgetGlyph.Play, "game.play", "Playing");
         WidgetElement compact = cover == null ? play : UI.Artwork(new(cover), "game.cover", "Game cover", ImageFit.Cover);
+        var caption = cover == null ? null : UI.Grid("game.card",
+            [GridTrack.Star(), GridTrack.Auto(), GridTrack.Auto()], [GridTrack.Star()],
+            UI.Text(LiveRailTile.Line(title), "game.title").Classes("game-card-title").InGrid(1, 0),
+            UI.Text(detail, "game.time").Classes("game-card-time").InGrid(2, 0)).Classes("game-card");
         _ = LiveRailTile.UpdateAsync(HostServices, compact, title, detail, cover == null
-            ? UI.Icon(WidgetGlyph.Play, "game.symbol", "Playing") : null);
+            ? UI.Icon(WidgetGlyph.Play, "game.symbol", "Playing") : null, coverCaption: caption);
     }
 
     // The SDK drains the active listener before entering Background, then

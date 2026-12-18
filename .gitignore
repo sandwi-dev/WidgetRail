@@ -39,3 +39,6 @@ docs/cursor-resource-redesign.md
 # Python build/test caches
 __pycache__/
 *.py[cod]
+
+# Encrypted widget signing keys and backups
+*.wrkey

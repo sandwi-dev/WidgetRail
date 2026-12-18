@@ -385,6 +385,13 @@ foreach (var sony in new[] {false, true})
     Check(View("identify").InitialFocusId == "dialog.choose.B", "Fresh B did not open B assignments");
     await Act("dismiss");
     var editor = View("loaded");
+    foreach (var key in ControllerLayout.Inputs)
+    {
+        var row = Nodes(editor.Root).Single(n => n.Id == "row." + key);
+        Check(row.Children.Single(n => n.Id == row.Id + ".arrow").Glyph == WidgetGlyph.Forward &&
+            row.Children.Single(n => n.Id == row.Id + ".status").Glyph == null &&
+            row.Children.All(n => n.Glyph != WidgetGlyph.ChevronRight), "Redundant arrow on " + key);
+    }
     var figure = Nodes(editor.Root).Single(n=>n.Id == "row.B").FocusPresentation!;
     Check(Nodes(editor.Root).Single(n => n.Id == "mapper.art").PackageIcon?.AssetId == (sony ? "sony-body" : "xbox-body"),
         "wrong stable controller body");
@@ -408,6 +415,8 @@ foreach (var sony in new[] {false, true})
     await Act("send.RightStick");
     var review = await Act("both");
     Check(Nodes(review.Root).Any(n=>n.Id == "mapper.review"), "Review not offered");
+    Check(Nodes(review.Root).Single(n => n.Id == "row.B.status").Glyph == WidgetGlyph.Edit,
+        "Unsaved mapping lost its edit marker");
     Check(Nodes((await Act("review")).Root).Any(n=>n.Id == "review.missing"), "Missing output not disclosed");
     await Act("dismiss");
     await Act("undo");

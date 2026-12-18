@@ -49,7 +49,11 @@ public sealed partial class PerformanceMonitorWidget : Widget
         if (!HostServices.Capabilities.IsAvailable) return;
         try
         {
-            if (gpu is not (>= 0 and <= 100) || history == null)
+            var hasGpu = gpu is >= 0 and <= 100 && history != null;
+            var primary = hasGpu ? gpu : cpu;
+            var primaryHistory = hasGpu ? history : cpuHistory;
+            var metric = hasGpu ? "GPU" : "CPU";
+            if (primary is not (>= 0 and <= 100) || primaryHistory == null)
             {
                 await HostServices.Rail.ClearIconAsync(token).ConfigureAwait(false);
                 return;
@@ -58,15 +62,21 @@ public sealed partial class PerformanceMonitorWidget : Widget
             {
                 Points = source.Points.Where(p => p.X >= -16).TakeLast(16).ToArray(), XMinimum = -16
             };
-            var graph = Recent(history);
+            var graph = Recent(primaryHistory);
             if (!graph.IsWellFormed()) return;
             var content = UI.Grid("perf.rail", [GridTrack.Star(), GridTrack.Star()], [GridTrack.Star()],
-                UI.Text($"{gpu:0}%", "perf.reading").Classes("rail-reading")
+                UI.Text($"{primary:0}%", "perf.reading").Classes("rail-reading")
                     .AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Center),
-                UI.LineGraph("GPU", graph, "perf.plot").Classes("rail-plot").InGrid(1)).Classes("rail-sample");
-            if (cpu is not (>= 0 and <= 100) || cpuHistory == null || Recent(cpuHistory) is not { } processor || !processor.IsWellFormed())
+                UI.LineGraph(metric, graph, "perf.plot").Classes("rail-plot").InGrid(1)).Classes("rail-sample");
+            if (!hasGpu || cpu is not (>= 0 and <= 100) || cpuHistory == null || Recent(cpuHistory) is not { } processor || !processor.IsWellFormed())
             {
-                await HostServices.Rail.SetIconAsync(content, "GPU usage", token).ConfigureAwait(false);
+                var single = UI.Grid("perf.single", [GridTrack.Pixel(22), GridTrack.Star()], [GridTrack.Star()],
+                    UI.Text($"{metric} {primary:0}%", "perf.single.value").Classes("rail-reading"),
+                    UI.LineGraph(metric, graph, "perf.single.plot").Classes("rail-plot").InGrid(1)).Classes("rail-wide");
+                var expanded = UI.Grid("perf.large", [GridTrack.Pixel(26), GridTrack.Star()], [GridTrack.Star()],
+                    UI.Text($"{metric} {primary:0}%", "perf.large.value").Classes("rail-metric"),
+                    UI.LineGraph(metric, graph, "perf.large.plot").Classes("rail-plot").InGrid(1)).Classes("rail-wide");
+                await HostServices.Rail.SetDockIconAsync(content, single, expanded, $"{metric} {primary:0}%", null, 152, 66, 88, token).ConfigureAwait(false);
                 return;
             }
             var wide = UI.Grid("perf.wide", [GridTrack.Star(), GridTrack.Star()], [GridTrack.Pixel(68), GridTrack.Star()],
@@ -75,7 +85,17 @@ public sealed partial class PerformanceMonitorWidget : Widget
                 UI.LineGraph("GPU", graph, "perf.gpu.plot").Classes("rail-plot").InGrid(0, 1),
                 UI.LineGraph("CPU", processor, "perf.cpu.plot").Classes("rail-plot", "rail-cpu").InGrid(1, 1))
                 .Classes("rail-wide");
-            await HostServices.Rail.SetAdaptiveIconAsync(content, wide, $"GPU {gpu:0}%, CPU {cpu:0}%", 152, token).ConfigureAwait(false);
+            var tall = UI.Grid("perf.card",
+                [GridTrack.Pixel(24), GridTrack.Star(), GridTrack.Pixel(8), GridTrack.Pixel(24), GridTrack.Star()],
+                [GridTrack.Star(), GridTrack.Auto()],
+                UI.Text("GPU", "card.gpu").Classes("rail-label"),
+                UI.Text($"{gpu:0}%", "card.gpu.value").Classes("rail-metric").InGrid(0, 1),
+                UI.LineGraph("GPU", graph, "card.gpu.plot").Classes("rail-plot").InGrid(1, columnSpan: 2),
+                UI.Text("CPU", "card.cpu").Classes("rail-label").InGrid(3),
+                UI.Text($"{cpu:0}%", "card.cpu.value").Classes("rail-metric").InGrid(3, 1),
+                UI.LineGraph("CPU", processor, "card.cpu.plot").Classes("rail-plot", "rail-cpu").InGrid(4, columnSpan: 2))
+                .Classes("rail-wide");
+            await HostServices.Rail.SetDockIconAsync(content, wide, tall, $"GPU {gpu:0}%, CPU {cpu:0}%", null, 152, 96, 116, token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or OperationCanceledException) { }
     }

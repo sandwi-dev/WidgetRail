@@ -67,9 +67,15 @@ and content digests. Installed versions are retained as exact package versions.
 HTTPS acquisition and expected hashes can pin bytes.
 
 An unsigned package's publisher name is still a claim. A digest does not prove
-who wrote the package or that its behavior is benign. Publisher signing,
-key rotation and revocation are not implemented. Full-trust approval and
-capability consent do not provide publisher authentication either.
+who wrote the package or that its behavior is benign. Signed packages
+bind verified content to a public key. The host must separately check
+that key against the package owner. The [delegated format](../reference/widget-packaging.md)
+pins the publisher root and accepts package-specific release keys. Recovery
+takes effect on acceptance of a signed update. There is no remote revocation
+feed or automatic root replacement. Full-trust approval and capability consent
+remain separate.
+The [widget signing plan](widget-signing-plan.md) covers the preview
+cutover, isolation and remaining release gates.
 
 Only run code from a source you trust. Verify expected hashes through an
 independent authenticated source. Do not describe the current package system

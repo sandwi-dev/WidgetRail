@@ -6,6 +6,27 @@ thumbnails. There is deliberately no migration of the former private library;
 its files are left untouched. Files copied arbitrarily into Pictures are not
 automatically imported as trusted saved captures.
 
+## Bridge startup and recovery
+
+The bridge starts the existing capture source worker before serving requests.
+The worker queues on the store gate synchronously, then yields before opening
+SQLite. This gives library operations a consistent first view while other
+widgets can connect during reconciliation. Stopping the worker cancels the
+initial scan between records. A failed first open leaves recovery pending
+for the next successful open.
+
+An empty edits directory or completed receipts alone do not require the edit
+lock. Generated journals, draft locks and abandoned staging files trigger the
+existing locked recovery pass. It finalizes receipts for committed results
+and removes abandoned outputs. It does not resume encoding or read the
+contents of a video. A live job keeps its lock. A busy editor defers cleanup
+until a writer can safely check again.
+
+The profile log reports appearance, platform backend and control plane timings.
+The installed-catalog-pending time is cumulative from trusted catalog startup.
+Capture library readiness is measured independently in the background and
+includes the recovery check. Its time must not be added to bridge startup.
+
 ## Index and data ownership
 
 - `captures` has indexes for date/ID ordering, content hash and filename. The

@@ -5,7 +5,11 @@ Home recommendations in square artwork grids under YouTube Music’s section hea
 Search, your Library, a local Queue, and a compact pinned player.
 **Mixed for you** appears first when available.
 Collections scroll continuously as you browse.
-Your selected playback volume is remembered across widget and application restarts.
+After a restart, press **Play** or **X** to resume your last song. The player
+restores your position, queue, shuffle, repeat and volume. It waits for you
+to press Play before loading audio. A sudden interruption can lose roughly
+the last 30 seconds of progress. If the stream cannot seek, playback starts
+at the beginning of the song.
 
 From the tray menu, choose **Assign quick action**, pick a direction, then expand
 **YouTube Music**. Play or pause controls the current song. Previous song and
@@ -86,7 +90,7 @@ service is unavailable or has no suggestions.
 After signing in, open **Library** to verify personal access, then play one song.
 Public search working by itself does not verify your saved account session.
 Use **Y → Settings** to sign in again or **Disconnect** to remove the saved session
-and stream-URL cache. This is local disconnection, not deletion of your Google account.
+along with the saved queue and stream-URL cache. Your Google account is unchanged.
 
 Disabling keeps settings and credentials. Uninstalling removes host-owned widget
 state/browser data, but the full-access widget owns separate encrypted files under

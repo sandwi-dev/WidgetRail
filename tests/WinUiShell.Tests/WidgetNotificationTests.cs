@@ -64,6 +64,21 @@ public sealed class WidgetNotificationTests
         Assert.IsNull(NotificationPlacement.Choose(area, 420, 120, [area]));
     }
     [TestMethod]
+    public void TopRailStackGrowsUpwardAndAvoidsPinsAndMenus()
+    {
+        var area = new PinnedBounds(-1200, -200, 1200, 800);
+        var first = NotificationPlacement.Choose(area, 420, 100, [], preferBottom: true)!.Value;
+        Assert.AreEqual(new PinnedBounds(-436, 484, 420, 100), first);
+        var taller = NotificationPlacement.Choose(area, 420, 225, [], first, true)!.Value;
+        Assert.AreEqual(first.Y + first.Height, taller.Y + taller.Height);
+        var moved = NotificationPlacement.Choose(area, 420, 225, [first], taller, true)!.Value;
+        Assert.AreEqual(-1184, moved.X);
+        Assert.AreEqual(taller.Y, moved.Y);
+        Assert.AreEqual(moved, NotificationPlacement.Choose(area, 420, 225, [], moved, true));
+        Assert.IsNull(NotificationPlacement.Choose(area, 420, 120, [area], moved, true));
+    }
+
+    [TestMethod]
     public void BannerFitsBetweenSixPinsAndRetainsItsPosition()
     {
         var area = new PinnedBounds(-1200, 100, 1200, 800);

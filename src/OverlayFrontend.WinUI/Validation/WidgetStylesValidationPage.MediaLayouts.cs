@@ -72,7 +72,13 @@ internal sealed partial class WidgetStylesValidationPage
     private async Task RunNativeMediaLayoutsAsync(string directory)
     {
         var files = Directory.GetFiles(directory, "*.renderer.json");
-        if (files.Length != 4) throw new InvalidDataException("Provide the four main/compact music renderer fixtures.");
+        var spotifyPins = Environment.GetCommandLineArgs().Contains("--spotify-pins-only");
+        if (spotifyPins)
+        {
+            files = new[] { "Spotify-Compact-Pin", "Spotify-UpNext-Pin" }
+                .Select(name => Path.Combine(directory, name + ".renderer.json")).ToArray();
+        }
+        else if (files.Length != 4) throw new InvalidDataException("Provide the four main/compact music renderer fixtures.");
         var scale = XamlRoot.RasterizationScale;
         App.Window.AppWindow.Resize(new((int)(1040 * scale), (int)(840 * scale)));
         presenter.ApplyAppearance(AppearanceSettings.Default with { Motion = MotionPreference.Reduced }, false);
@@ -160,7 +166,8 @@ internal sealed partial class WidgetStylesValidationPage
                     name + " avoids horizontal scrolling at its authored viewport and text scale");
                 if (fixtureName.StartsWith("Spotify-", StringComparison.Ordinal))
                 {
-                    var prefix = fixtureName.Contains("Pin", StringComparison.Ordinal) ? "spotify.player.pinned-compact" : "spotify";
+                    var prefix = fixtureName == "Spotify-UpNext-Pin" ? "spotify.player.pinned-up-next" :
+                        fixtureName.Contains("Pin", StringComparison.Ordinal) ? "spotify.player.pinned-compact" : "spotify";
                     var titleId = Walk(snapshot.Root).Single(node => node.StyleClasses.Contains("spotify-track-title")).Id;
                     var title = Find<TextBlock>("Widget." + titleId)!;
                     var heading = Find<FrameworkElement>("Widget." + prefix + ".track-heading")!;
@@ -247,7 +254,7 @@ internal sealed partial class WidgetStylesValidationPage
                 presenter.WriteLayoutDiagnostics(Path.Combine(directory, name + ".layout.json"));
                 // Keep the original four captures; one main player per additional theme
                 // supplies representative visual inspection without eight redundant images.
-                if (themeCase != "original" && fixtureName != "Spotify-Player") continue;
+                if (!spotifyPins && themeCase != "original" && fixtureName != "Spotify-Player") continue;
                 var raster = new RenderTargetBitmap();
                 await raster.RenderAsync(presenter);
                 var output = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));

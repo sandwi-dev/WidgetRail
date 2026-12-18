@@ -3,7 +3,7 @@ using WidgetRail.WidgetProtocol;
 namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 
 internal sealed record TextSuggestionView(long Revision, string Text, IReadOnlyList<TextSuggestion> Items,
-    bool Loading = false, bool Unavailable = false, bool Queried = false, bool Stale = false)
+    bool Loading = false, bool Unavailable = false, bool Queried = false, bool Stale = false, bool Pending = false)
 {
     internal bool Selectable => Queried && !Loading && !Unavailable && !Stale;
 }
@@ -53,7 +53,8 @@ internal sealed class TextSuggestionController : IDisposable
             ++revision;
             pending = text.Length >= source.MinimumLength && text.Length <= Math.Min(maximumLength, TextSuggestionContract.MaximumQueryLength)
                 ? new(revision, text, Environment.TickCount64) : null;
-            state = view = new(revision, text, pending is null ? [] : retained, Stale: pending is not null && retained.Count > 0);
+            state = view = new(revision, text, pending is null ? [] : retained,
+                Stale: pending is not null && retained.Count > 0, Pending: pending is not null);
             RetireDeadline();
             if (pending is not null)
             {

@@ -208,8 +208,12 @@ internal sealed partial class BrowserOwner : IAsyncDisposable
                                 !session.IsWebBrowserSessionCurrent(chosen.Authority, chosen.Document.Id)) { dirty = true; continue; }
                         }
                         BrowserLibraryStore? library = null;
-                        var ownedProfile = await profileLifecycle.RegisterAsync(group.Key.Widget, BrowserProfileIdentity.Name(group.Key.Widget, chosen.Document),
-                            chosen.Document.ProviderDocument is null ? BrowserProfileIdentity.LibraryFileName(group.Key.Widget, chosen.Document) : null, lifetime.Token);
+                        var descriptor = session.GetState(group.Key.Widget)?.LastGood?.Descriptor;
+                        if (descriptor == null || descriptor.InstanceId != chosen.Authority.WidgetInstanceId ||
+                            descriptor.RuntimeGeneration != chosen.Authority.RuntimeGeneration) continue;
+                        var owner = BrowserProfileIdentity.Owner(group.Key.Widget, descriptor.PublisherId);
+                        var ownedProfile = await profileLifecycle.RegisterAsync(group.Key.Widget, BrowserProfileIdentity.Name(owner, chosen.Document),
+                            chosen.Document.ProviderDocument is null ? BrowserProfileIdentity.LibraryFileName(owner, chosen.Document) : null, lifetime.Token);
                         if (ownedProfile is null) { chosen.Slot.SetMessage("This widget was removed."); continue; }
                         var profileName = ownedProfile.Name;
                         if (changingProfiles.Contains(profileName)) continue;

@@ -168,8 +168,15 @@ internal sealed class PinnedAdjustmentToolbar:IDisposable
         if(!Window.IsVisible)Window.Show();
         if(styleChanged)QueueLayout();
     }
-    internal void Follow(PinnedBounds pin, PinnedMonitor monitor) =>
-        Window.Place(PinnedAdjustmentToolbarPlacement.Choose(pin, monitor.WorkArea, widthPixels, heightPixels, gapPixels));
+    internal PinnedBounds? ContentArea { get; set; }
+    internal void Follow(PinnedBounds pin, PinnedMonitor monitor)
+    {
+        var work = monitor.WorkArea;
+        var area = ContentArea is { } band && band.X == work.X && band.Y >= work.Y &&
+            band.Y + band.Height <= work.Y + work.Height && band.Height >= heightPixels + 2 * gapPixels
+            ? band : work;
+        Window.Place(PinnedAdjustmentToolbarPlacement.Choose(pin, area, widthPixels, heightPixels, gapPixels));
+    }
     private void QueueLayout()
     {
         if(disposed||layoutQueued)return;

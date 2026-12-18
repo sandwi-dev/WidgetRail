@@ -27,9 +27,7 @@ internal sealed class WidgetPresentationBinding
     {
         ArgumentNullException.ThrowIfNull(session); ArgumentNullException.ThrowIfNull(selection); ArgumentNullException.ThrowIfNull(projection);
         // Session provenance and layout epoch must survive the UI dispatcher hop.
-        _ = session.ResolvePinnedProjection(projection.Frame, projection.LayoutId);
-        if (!session.IsPinnedSelectionCurrent(selection) || selection.WidgetId != projection.Frame.Authority.WidgetId || selection.LayoutId != projection.LayoutId)
-            throw new WidgetPresentationSessionException("pinned_input_stale", "The pinned presentation selection retired.");
+        session.ValidatePinnedBinding(selection, projection);
         return new(projection.Frame, projection, selection);
     }
     internal WidgetPresentationBinding WithStyles(IReadOnlyDictionary<string, BridgeNodeRenderStyles> styles) =>

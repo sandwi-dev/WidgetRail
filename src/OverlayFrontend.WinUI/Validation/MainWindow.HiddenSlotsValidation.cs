@@ -273,6 +273,8 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
         }
 
         internal bool FocusFixtureWidget() => interactive && MainFocusEnabled && surface?.FocusHostTarget("approval.enable") == true;
+        internal long FixtureEntered => long.TryParse(owner?.Session.GetState("replay-approval")?.LastGood?.Snapshot.Root.Children
+            .FirstOrDefault(node => node.Id == "approval.timing")?.Text, out var value) ? value : 0;
         internal bool FixtureMarked(int count) => owner?.Session.GetState("replay-approval")?.LastGood?.Snapshot.Root.Children.Any(node => node.Text == "Marked " + count) == true;
         internal bool HiddenFixtureRunning => runningFavorites.ContainsKey(TrayDirection.Up);
         internal bool HiddenFixtureIdle => runningFavorites.Count == 0;

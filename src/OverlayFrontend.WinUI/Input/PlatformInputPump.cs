@@ -148,10 +148,14 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
         return confirmed;
     }
 
+    // Exclusive control can be enabled and accept a map while waiting for
+    // a pad. The controller's actual routing state is independent of visibility.
+    internal bool HasActiveExclusiveController => !closed && !controllerRecoveryBlocked &&
+        session?.ControllerControlState == PlatformControllerControlState.Active;
+
     // Keep native interaction contained until the keyboard closes. Delivery is
     // exclusively to the host keyboard. Do not claim foreground for widgets.
-    internal bool CanTypeInGame => IsActive && !controllerRecoveryBlocked &&
-        session?.ControllerControlState == PlatformControllerControlState.Active;
+    internal bool CanTypeInGame => IsActive && HasActiveExclusiveController;
     internal Action<ControllerFrame>? GameKeyboardInput { get; set; }
 
     private void Read()

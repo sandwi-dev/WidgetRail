@@ -193,25 +193,29 @@ class StreamUrlCache:
     def save(self):
         if not self.safe_path():
             return
-        temporary = None
-        try:
-            import tempfile
-            data = json.dumps({"version": 1, "account": self.account, "entries": self.entries}, separators=(",", ":")).encode("utf-8")
-            if len(data) > self.MAX_BYTES:
-                return
-            encrypted = protected(data)
-            if len(encrypted) > self.MAX_BYTES:
-                return
-            with tempfile.NamedTemporaryFile(dir=self.root, prefix=".stream-cache-", suffix=".tmp", delete=False) as file:
-                temporary = Path(file.name)
-                file.write(encrypted)
-            os.replace(temporary, self.path)
-        except OSError:
-            pass  # Cache IO cannot prevent playback.
-        finally:
-            if temporary is not None:
-                try: temporary.unlink(missing_ok=True)
-                except OSError: pass
+        write_protected_json(self.path, {"version": 1, "account": self.account, "entries": self.entries}, self.MAX_BYTES)
+
+
+def write_protected_json(path, document, limit):
+    import tempfile
+    temporary = None
+    try:
+        data = json.dumps(document, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if len(data) > limit:
+            return
+        encrypted = protected(data)
+        if len(encrypted) > limit:
+            return
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".music-cache-", suffix=".tmp", delete=False) as file:
+            temporary = Path(file.name)
+            file.write(encrypted)
+        os.replace(temporary, path)
+    except (OSError, ValueError):
+        pass  # Optional cache IO cannot prevent playback.
+    finally:
+        if temporary is not None:
+            try: temporary.unlink(missing_ok=True)
+            except OSError: pass
 
 
 def artwork(item):
@@ -350,6 +354,8 @@ class MusicService:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.auth_path = self.root / "session.dpapi"
+        self.playback_path = self.root / "playback.dpapi"
+        self.playback_revision = 0
         self.auth = {}
         if self.auth_path.exists():
             try:
@@ -394,9 +400,67 @@ class MusicService:
             auth = dict(self.auth)
         return make_client(auth)
 
-    def status(self, _):
+    def status(self, args):
         with self.lock:
-            return {"connected": bool(self.auth), "accountGeneration": self.generation}
+            result = {"connected": bool(self.auth), "accountGeneration": self.generation}
+            if args.get("restorePlayback"):
+                result["playback"] = self.read_playback()
+            return result
+
+    def safe_playback_path(self):
+        return not any(p.is_symlink() or p.is_junction() for p in (self.root, self.playback_path))
+
+    def read_playback(self):
+        try:
+            if not self.safe_playback_path():
+                return None
+            with self.playback_path.open("rb") as file:
+                blob = file.read(MAX_LINE + 1)
+            if len(blob) > MAX_LINE:
+                return None
+            record = json.loads(protected(blob, decrypt=True))
+            if record.get("version") != 1 or record.get("account") != self.url_cache.account:
+                return None
+            value = record.get("playback")
+            # A bad checkpoint must never make the startup status reply invalid.
+            if not isinstance(value, dict) or set(value) - {"songs", "index", "position", "duration", "repeat", "originalOrder"}:
+                return None
+            songs = value.get("songs")
+            order = value.get("originalOrder")
+            if (not isinstance(songs, list) or not 0 < len(songs) <= MAX_ITEMS
+                    or any(not isinstance(song, dict) or set(song) - {"id", "title", "subtitle", "artwork"}
+                           or any(not isinstance(field, str) for field in song.values()) for song in songs)
+                    or (order is not None and (not isinstance(order, list) or len(order) > MAX_ITEMS
+                                               or not all(type(i) is int for i in order)))
+                    or any(isinstance(value.get(key), (dict, list)) for key in ("index", "position", "duration", "repeat"))):
+                return None
+            if len(json.dumps(value, allow_nan=False, separators=(",", ":"))) < MAX_LINE - 4096:
+                return value
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            pass
+        return None
+
+    def clear_playback(self):
+        try:
+            if self.safe_playback_path():
+                self.playback_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def save_playback(self, args):
+        with self.lock:
+            revision = args["revision"]
+            if (args["accountGeneration"] != self.generation or revision <= self.playback_revision
+                    or self.stopping.is_set() or not self.safe_playback_path()):
+                return {}
+            self.playback_revision = revision
+            value = args.get("playback")
+            if value is None:
+                self.clear_playback()
+            elif isinstance(value, dict) and 0 < len(value["songs"]) <= MAX_ITEMS:
+                write_protected_json(self.playback_path,
+                    {"version": 1, "account": self.url_cache.account, "playback": value}, MAX_LINE)
+        return {}
 
     def disconnect(self, _):
         self.auth_cancel.set()
@@ -413,6 +477,7 @@ class MusicService:
                 self.streams.clear()
                 self.stream_keys.clear()
                 self.url_cache.reset(self.auth)
+                self.clear_playback()
                 self.auth_path.unlink(missing_ok=True)
                 generation = self.generation
             self.retire_resolvers(generation)
@@ -494,6 +559,7 @@ class MusicService:
                         self.streams.clear()
                         self.stream_keys.clear()
                         self.url_cache.reset(self.auth)
+                        self.clear_playback()
                         generation = self.generation
                     self.retire_resolvers(generation)
                     return {"connected": True, "accountGeneration": generation}
@@ -854,7 +920,7 @@ class MusicService:
                     if self.prefetch_work is None or self.prefetch_work.done():
                         self.prefetch_work = self.prefetch.submit(self.drain_prefetch)
             return {}
-        if method not in {"status", "signin", "cancel_signin", "disconnect", "browse", "resolve", "song_like", "search_suggestions"}:
+        if method not in {"status", "save_playback", "signin", "cancel_signin", "disconnect", "browse", "resolve", "song_like", "search_suggestions"}:
             raise ValueError("unknown_method")
         return getattr(self, method)(args)
 

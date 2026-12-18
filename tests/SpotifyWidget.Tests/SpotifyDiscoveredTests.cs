@@ -4,6 +4,128 @@ using WidgetRail.WidgetSdk;
 
 internal static class SpotifyDiscoveredTests
 {
+    private const string Likes = "spotify.liked.scroll";
+
+    private static async Task OpenLikes(Scene scene)
+    {
+        var open = Find(scene.Host.CurrentSnapshot.Root, "spotify.liked.open");
+        await scene.Widget.OnActionAsync(new(open.ActionId!, open.Id) { FocusedElementId = open.Id });
+        scene.Host.PublishSnapshot();
+        Equal("spotify.liked", scene.Host.CurrentSnapshot.ActiveInputScopeId);
+        Equal(0, WidgetTestHost.ValidateWinUiPresentation(scene.Host.CurrentSnapshot).Count);
+    }
+
+    internal static async Task LikedSongs()
+    {
+        var provider = SpotifyHarness.Ready();
+        provider.AccountPartition = Guid.NewGuid().ToString("N");
+        await using var scene = await Scene.Create(provider);
+        var library = scene.Source(Scene.Library);
+        await OpenLikes(scene);
+        Equal(0, provider.LikedRequests.Count);
+        await scene.Demand(Likes);
+        Equal(50, scene.Source(Likes).Count);
+        Equal((0, 50, provider.AccountPartition), provider.LikedRequests.Single());
+        Equal(0, WidgetTestHost.ValidateWinUiPresentation(scene.Host.CurrentSnapshot).Count);
+        await scene.Demand(Likes);
+        Equal(75, scene.Source(Likes).Count);
+        True(!scene.Source(Likes).Discovery!.HasMore);
+        Equal(50, provider.LikedRequests[1].Offset);
+        Equal(0, provider.PlaylistDetailCalls);
+        await scene.Widget.OnActionAsync(new("spotify.liked.play", "spotify.liked.play"));
+        Equal(50, provider.StartedPlayback.Single().ItemUris!.Count);
+        Equal("spotify:track:liked0", provider.StartedPlayback.Single().ItemUris![0]);
+        using var row = await scene.Host.AcquireAsync(Likes, 53, 1);
+        var item = row.Range.Items.Single();
+        Equal<WidgetOperationAdmission?>(WidgetOperationAdmission.Enqueued, row.RouteAction(item.Key, ControllerButton.A));
+        await Until(() => provider.StartedPlayback.Count == 2);
+        var request = provider.StartedPlayback.Last();
+        Equal(provider.AccountPartition, request.ExpectedAccount);
+        Equal("spotify:track:liked53", request.ItemUris![0]);
+        Equal("spotify:track:liked74", request.ItemUris.Last());
+        var enqueue = item.Root.ContextActions.Single(a => a.ActionId.StartsWith("spotify.liked.enqueue.", StringComparison.Ordinal));
+        Equal<WidgetOperationAdmission?>(WidgetOperationAdmission.Enqueued, row.RouteAction(item.Key, ControllerButton.A,
+            contextActionOwnerId: item.Root.Id, contextActionId: enqueue.ActionId));
+        await Until(() => provider.QueuedUris.Count == 1);
+        Equal("spotify:track:liked53", provider.QueuedUris.Single());
+        Equal<WidgetOperationAdmission?>(WidgetOperationAdmission.Enqueued, row.RouteAction(item.Key, ControllerButton.A,
+            contextActionOwnerId: item.Root.Id, contextActionId: "spotify.library.remove"));
+        await Until(() => provider.SavedWrites.Count == 1);
+        Equal(("spotify:track:liked53", false), provider.SavedWrites.Single());
+        await Until(() => { scene.Host.PublishSnapshot(); return scene.Source(Likes).Count == 0; });
+        Equal<WidgetOperationAdmission?>(null, row.RouteAction(item.Key, ControllerButton.A));
+        await scene.Back();
+        Equal("spotify.liked.open", scene.Host.CurrentSnapshot.InitialFocusId);
+        Equal(library.QueryGeneration, scene.Source(Scene.Library).QueryGeneration);
+        Equal(1, provider.PlaylistCalls);
+    }
+
+    internal static async Task LikedSongsRecovery()
+    {
+        var provider = SpotifyHarness.Ready();
+        await using var scene = await Scene.Create(provider, load: false);
+        await OpenLikes(scene);
+        provider.LikedHandler = (_, _, _) => throw new SpotifyApplicationException("authorization_scope_required", "Reconnect");
+        await scene.Demand(Likes);
+        Equal(DiscoveredCollectionStatus.Failed, scene.Source(Likes).Discovery!.Status);
+        provider.LikedHandler = (offset, limit, _) => ValueTask.FromResult(new SpotifyPlaylistItemsPageSummary([], offset, limit, 0));
+        await scene.Demand(Likes, retry: true);
+        True(Find(scene.Host.CurrentSnapshot.Root, "spotify.liked.empty").Text!.Contains("like on Spotify", StringComparison.Ordinal));
+        Equal(0, WidgetTestHost.ValidateWinUiPresentation(scene.Host.CurrentSnapshot).Count);
+        await scene.Back();
+        await OpenLikes(scene);
+        var pending = new TaskCompletionSource<SpotifyPlaylistItemsPageSummary>(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.LikedHandler = (_, _, _) => new(pending.Task);
+        var load = scene.Host.ContinueAsync(Likes).AsTask();
+        await Until(() => provider.LikedRequests.Count == 3);
+        await scene.Back();
+        pending.SetResult(provider.PlaylistDetail);
+        try { await load; } catch (Exception error) when (error is ArgumentException or OperationCanceledException) { }
+        await OpenLikes(scene);
+        Equal(0, scene.Source(Likes).Count);
+        await scene.Widget.OnActionAsync(new("spotify.nav.previous-section", "spotify.root"));
+        scene.Host.PublishSnapshot();
+        Equal(SpotifyDestination.Queue, scene.Widget.Destination);
+    }
+
+    internal static async Task LikedSongsPlaybackChanges()
+    {
+        var provider = SpotifyHarness.Ready();
+        provider.AccountPartition = Guid.NewGuid().ToString("N");
+        await using var scene = await Scene.Create(provider, load: false);
+        await OpenLikes(scene);
+        await scene.Demand(Likes);
+        using var row = await scene.Host.AcquireAsync(Likes, 2, 1);
+        provider.LikedHandler = (offset, limit, _) => ValueTask.FromResult(new SpotifyPlaylistItemsPageSummary(
+            [provider.Queue.Items[0]], offset, limit, 3));
+        Equal<WidgetOperationAdmission?>(WidgetOperationAdmission.Enqueued,
+            row.RouteAction(row.Range.Items.Single().Key, ControllerButton.A));
+        await Until(() => Descendants(scene.Widget.RenderSnapshot("spotify.discovered-scene", 90).Root)
+            .Any(n => n.Id == "spotify.action-toast"));
+        Equal(0, provider.StartedPlayback.Count);
+
+        var pending = new TaskCompletionSource<SpotifyPlaylistItemsPageSummary>(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.LikedHandler = (_, _, _) => new(pending.Task);
+        var play = scene.Widget.OnActionAsync(new("spotify.liked.play", "spotify.liked.play"));
+        await Until(() => provider.LikedRequests.Count == 3);
+        await scene.Back();
+        pending.SetResult(provider.PlaylistDetail);
+        await play;
+        Equal(0, provider.StartedPlayback.Count);
+
+        provider.LikedHandler = null;
+        await OpenLikes(scene);
+        await scene.Demand(Likes);
+        var original = scene.Source(Likes);
+        provider.AccountPartition = Guid.NewGuid().ToString("N");
+        await scene.Widget.OnActionAsync(new("spotify.refresh", "spotify.liked.refresh.shared"));
+        scene.Host.PublishSnapshot();
+        True(scene.Source(Likes).QueryGeneration != original.QueryGeneration);
+        Equal(0, scene.Source(Likes).Count);
+        await scene.Demand(Likes);
+        Equal(provider.AccountPartition, provider.LikedRequests.Last().Account);
+    }
+
     internal static async Task PrefixAndReturn()
     {
         var provider = SpotifyHarness.Ready();
@@ -70,6 +192,124 @@ internal static class SpotifyDiscoveredTests
             Equal(0, Find(host.CurrentSnapshot.Root, "spotify.search.scroll").IndexedCollection!.Count);
         }
         finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
+    private static async Task SelectSearchTrack(SpotifyHarness provider, Func<SpotifyWidget, Func<Task>, Task> verify)
+    {
+        var widget = await Start(provider, "spotify.nav.search");
+        try
+        {
+            await widget.OnActionAsync(new WidgetActionEvent("spotify.search.query", "spotify.search.query") { CommittedText = "night" });
+            using var host = WidgetTestHost.CreateIndexedCollectionHost(widget, "spotify.search.playback");
+            await host.ContinueAsync("spotify.search.scroll"); host.PublishSnapshot();
+            using var row = await host.AcquireAsync("spotify.search.scroll", 0, 1);
+            var item = row.Range.Items[0];
+            var replace = item.Root.ContextActions.Single(a => a.ActionId.StartsWith("spotify.search.replace.", StringComparison.Ordinal));
+            Equal<WidgetOperationAdmission?>(WidgetOperationAdmission.Enqueued, row.RouteAction(item.Key, ControllerButton.A));
+            await verify(widget, async () =>
+            {
+                host.PublishSnapshot();
+                using var current = await host.AcquireAsync("spotify.search.scroll", 0, 1);
+                Equal<WidgetOperationAdmission?>(WidgetOperationAdmission.Enqueued, current.RouteAction(item.Key,
+                    ControllerButton.A, contextActionOwnerId: item.Root.Id, contextActionId: replace.ActionId));
+            });
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
+    internal static async Task SearchQueue()
+    {
+        const string selection = "spotify:track:result0";
+        var provider = SpotifyHarness.Ready();
+        provider.AccountPartition = Guid.NewGuid().ToString("N");
+        var song = provider.Queue.Items[0];
+        provider.Queue = provider.Queue with { Items = [song, song with { Uri = "spotify:track:other" }, song] };
+        await SelectSearchTrack(provider, async (_, _) =>
+        {
+            await Until(() => provider.StartedPlayback.Count == 1);
+            var start = provider.StartedPlayback.Single();
+            True(start.ItemUris!.SequenceEqual(new[] { selection, song.Uri, "spotify:track:other", song.Uri }));
+            Equal(provider.AccountPartition, start.ExpectedAccount);
+            Equal(1, provider.QueueCalls);
+            Equal(0, provider.QueuedUris.Count);
+        });
+        provider = SpotifyHarness.Ready();
+        provider.AccountPartition = Guid.NewGuid().ToString("N");
+        provider.Playback = provider.Playback with { DeviceId = "remote-device" };
+        provider.Queue = new(song with { Uri = provider.Playback.Item!.Uri! }, [song with { Uri = selection }, song], false);
+        await SelectSearchTrack(provider, async (_, _) =>
+        {
+            await Until(() => provider.Commands.Count == 1);
+            Equal(SpotifyPlaybackOperation.Next, provider.Commands.Single().Operation);
+            Equal("remote-device", provider.Commands.Single().DeviceId);
+            Equal(provider.AccountPartition, provider.Commands.Single().ExpectedAccount);
+            Equal(0, provider.StartedPlayback.Count);
+        });
+        provider = SpotifyHarness.Ready();
+        provider.Playback = provider.Playback with { IsPlaying = false, DeviceId = "remote-device" };
+        provider.Transport = new(provider.Playback);
+        provider.Queue = new(song with { Uri = provider.Playback.Item!.Uri! },
+            [song with { Uri = selection }, song with { Uri = selection }, song], false);
+        await SelectSearchTrack(provider, async (_, _) =>
+        {
+            await Until(() => provider.StartedPlayback.Count == 1);
+            True(provider.StartedPlayback.Single().ItemUris!.SequenceEqual(new[] { selection, selection, song.Uri }));
+            Equal(0, provider.Commands.Count);
+        });
+        provider = SpotifyHarness.Ready();
+        provider.Queue = new(null, [], false);
+        await SelectSearchTrack(provider, async (_, _) =>
+        {
+            await Until(() => provider.StartedPlayback.Count == 1);
+            Equal(selection, provider.StartedPlayback.Single().ItemUris!.Single());
+        });
+    }
+
+    internal static async Task SearchQueueProtection()
+    {
+        foreach (var scenario in new[] { "failed", "episode", "truncated", "full", "unavailable" })
+        {
+            var provider = SpotifyHarness.Ready();
+            var song = provider.Queue.Items[0];
+            if (scenario == "failed") provider.QueueError = new SpotifyApplicationException("rate_limited", "Try later");
+            if (scenario == "episode") provider.Queue = new(null, [song with { ItemType = SpotifyPlaybackItemType.Episode, Uri = "spotify:episode:test" }], false);
+            if (scenario == "truncated") provider.Queue = provider.Queue with { IsTruncated = true };
+            if (scenario == "full") provider.Queue = new(null, Enumerable.Repeat(song, SpotifyApplicationContract.MaximumQueueItems).ToArray(), false);
+            if (scenario == "unavailable") provider.Queue = new(null, [song with { IsPlayable = false }], false);
+            await SelectSearchTrack(provider, async (widget, replace) =>
+            {
+                await Until(() => Descendants(widget.RenderSnapshot("spotify.search.playback", 100).Root).Any(n => n.Id == "spotify.action-toast"));
+                Equal(0, provider.StartedPlayback.Count);
+                Equal(0, provider.Commands.Count);
+                await replace();
+                await Until(() => provider.StartedPlayback.Count == 1);
+                Equal("spotify:track:result0", provider.StartedPlayback.Single().ItemUris!.Single());
+                Equal(1, provider.QueueCalls);
+            });
+        }
+    }
+
+    internal static async Task SearchQueueLate()
+    {
+        foreach (var changeDevice in new[] { true, false })
+        {
+            var provider = SpotifyHarness.Ready();
+            var late = new TaskCompletionSource<SpotifyQueueSummary>(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.QueueHandler = _ => new(late.Task);
+            provider.Queue = provider.Queue with { CurrentlyPlaying = provider.Queue.CurrentlyPlaying! with { Uri = provider.Playback.Item!.Uri! } };
+            await SelectSearchTrack(provider, async (widget, _) =>
+            {
+                await Until(() => provider.QueueCalls == 1);
+                if (changeDevice)
+                    provider.PublishTransport(new(provider.Playback with { DeviceId = "other" }));
+                else
+                    await widget.OnActionAsync(new WidgetActionEvent("spotify.search.query", "spotify.search.query") { CommittedText = "changed" });
+                late.SetResult(provider.Queue);
+                if (changeDevice) await Until(() => widget.Status.StartsWith("Playback changed", StringComparison.Ordinal));
+            });
+            Equal(0, provider.StartedPlayback.Count);
+            Equal(0, provider.Commands.Count);
+        }
     }
 
     internal static async Task DetailRefreshAndOccurrences()
@@ -232,6 +472,7 @@ internal static class SpotifyDiscoveredTests
                     Equal(0, ViewSnapshotValidator.Validate(host.CurrentSnapshot).Count);
                 }
             Equal(1, provider.SearchCalls);
+            var readsBeforeContexts = provider.QueueCalls;
             foreach (var kind in new[] { SpotifySearchKind.Album, SpotifySearchKind.Artist, SpotifySearchKind.Playlist })
             {
                 await widget.OnActionAsync(new("spotify.search.type." + kind, "spotify.search.type")); host.PublishSnapshot();
@@ -242,6 +483,7 @@ internal static class SpotifyDiscoveredTests
                 Equal<WidgetOperationAdmission?>(WidgetOperationAdmission.Enqueued, context.RouteAction(context.Range.Items[0].Key, ControllerButton.A));
                 await Until(() => provider.StartedPlayback.Count == expected);
                 True(provider.StartedPlayback[^1].ContextUri!.StartsWith("spotify:" + kind.ToString().ToLowerInvariant() + ":", StringComparison.Ordinal));
+                Equal(readsBeforeContexts, provider.QueueCalls);
             }
         }
         finally { await WidgetTestHost.DestroyAsync(widget); }

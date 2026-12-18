@@ -44,8 +44,8 @@ internal sealed partial class OverlayShellPage
                 ? (ControllerGuideHint[])[.. (utilityPanel?.FocusedActionable == true || utilityPanel?.FocusedId is null ? new ControllerGuideHint[] { new(ControllerPrompt.A, utilityPanel?.FocusedId is null ? "Select" : shownUtility == ShellUtility.Tasks && !SystemTaskViewFocused ? "Switch" : "Open", ControllerButton.A) } : []),
                     .. (utilityPanel?.FocusedDismissLabel is { } dismissLabel ? new ControllerGuideHint[] { new(ControllerPrompt.X, dismissLabel, ControllerButton.X) } : []),
                     new(ControllerPrompt.B, "Back to icon", ControllerButton.B, Required: true), new(ControllerPrompt.RightStickMove, "Scroll")]
-                : (ControllerGuideHint[])[new(ControllerPrompt.DPadUp, "Enter list"), new(ControllerPrompt.B, "Back", ControllerButton.B, Required: true)];
-            shellContext = ("shell-utility", shownUtility, UtilityListFocused, SystemTaskViewFocused);
+                : (ControllerGuideHint[])[new(Appearance.RailAtTop ? ControllerPrompt.DPadDown : ControllerPrompt.DPadUp, "Enter list"), new(ControllerPrompt.B, "Back", ControllerButton.B, Required: true)];
+            shellContext = ("shell-utility", shownUtility, UtilityListFocused, SystemTaskViewFocused, Appearance.RailAtTop);
         }
         else if (SystemFilePickerOpen)
         { shell = fileBrowser?.Guide ?? Array.Empty<ControllerGuideHint>(); shellContext = (object?)fileBrowser ?? "system-file-picker"; }

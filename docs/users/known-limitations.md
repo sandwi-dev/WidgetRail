@@ -75,8 +75,10 @@ Read the [Discord guide](discord.md) before installing the full-access package.
 ## Distribution and trust
 
 App update checks can be automatic; download and installation are explicit.
-Catalogue provides widget discovery and explicit installation/updates. There is
-no publisher-signing service. A package checksum verifies bytes, not the publisher's identity.
+Catalogue provides widget discovery and explicit updates. Signing-capable
+builds check the widget key against the accepted publisher key. Compare
+a new community key with an independent source before approving it. There is
+no online key recovery or revocation service.
 Treat full-access widgets as you would any other Windows application.
 
 The project has locally tested installers. That does not imply certification on

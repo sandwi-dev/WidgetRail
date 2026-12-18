@@ -37,6 +37,12 @@ internal sealed partial class OverlayShellPage
                 if (startup is not null) await startup;
                 await SelectAsync("settings", true);
                 await Invoke("category.appearance");
+                if (Environment.GetCommandLineArgs().Contains("--verify-settings-rows"))
+                {
+                    phase = "wait for Appearance rows";
+                    await VerifySettingsRows();
+                    return;
+                }
                 await Wait(() => Ready("interface.stepper.increment") && activeDisplayId.Length > 0);
                 Check(WidgetSurface.HasDesktopAcrylic, "Settings uses desktop acrylic as its base");
                 await Change("appearance.acrylic-effects", value => !value.AcrylicEffects,
@@ -51,6 +57,18 @@ internal sealed partial class OverlayShellPage
                     Check(System.Text.Json.Nodes.JsonNode.DeepEquals(JsonSerializer.SerializeToNode((await store.LoadAsync()).Appearance),
                         JsonSerializer.SerializeToNode(original.Appearance)), "Acrylic roundtrip preserves every other appearance preference");
                     return;
+                }
+                foreach (var top in new[] { !original.Appearance.RailAtTop, original.Appearance.RailAtTop })
+                {
+                    await Choose("appearance.rail-position", top ? "top" : "bottom",
+                        value => value.RailAtTop == top, () => Appearance.RailAtTop == top);
+                    await Wait(() => Grid.GetRow(RailRegion) == (top ? 0 : 4) && !this.switching);
+                    await Task.Delay(150);
+                    var rail = RailRegion.TransformToVisual(ProductionRoot).TransformPoint(new(0, 0)).Y;
+                    var guide = GuideRegion.TransformToVisual(ProductionRoot).TransformPoint(new(0, 0)).Y;
+                    var widget = WidgetSurface.TransformToVisual(ProductionRoot).TransformPoint(new(0, 0)).Y;
+                    Check(top ? rail < guide && guide < widget : widget < guide && guide < rail,
+                        $"Layout order at {(top ? "top" : "bottom")} matches the selected edge");
                 }
                 var scale = Appearance.InterfaceScale;
                 var textScale = Appearance.TextScale;
@@ -151,6 +169,45 @@ internal sealed partial class OverlayShellPage
 
             void Check(bool condition, string message)
             { if (!condition) throw new InvalidOperationException(message); checks.Add(message); }
+            async Task VerifySettingsRows()
+            {
+                await Wait(() => Ready("appearance.acrylic-effects") && Ready("appearance.rail-position"));
+                var viewport = (ScrollViewer)Find("appearance.page")!;
+                var sequence = new[] { "appearance.acrylic-effects", "appearance.rail-position", "appearance.desktop-dock", "appearance.dock",
+                    "appearance.animate-overlay-visibility", "appearance.animate-widget-switching",
+                    "overlay.focus-animation", "overlay.section-animation" };
+                Check(((Control)Find(sequence[0])!).Focus(FocusState.Keyboard), "Start on the acrylic control");
+                await Task.Delay(300);
+                var clipped = new List<string>();
+                foreach (var down in new[] { true, false })
+                {
+                    foreach (var id in (down ? sequence.AsEnumerable() : sequence.Reverse()).Skip(1))
+                    {
+                        phase = "navigate to " + id;
+                        var input = WidgetRail.OverlayPlatformClient.ControllerFrame.Create();
+                        input.Connected = 1;
+                        input.DpadNavigation = new()
+                        {
+                            Direction = down ? WidgetRail.OverlayPlatformClient.NavigationDirection.Down : WidgetRail.OverlayPlatformClient.NavigationDirection.Up,
+                            Phase = WidgetRail.OverlayPlatformClient.NavigationPhase.Pressed
+                        };
+                        Receive(input);
+                        await Wait(() => ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), Find(id)));
+                        await Task.Delay(200);
+                        var field = Find(id + ".row")!;
+                        var rect = field.TransformToVisual(viewport).TransformBounds(new(0, 0, field.ActualWidth, field.ActualHeight));
+                        var visible = Presentation.WidgetScrollViewport.ContentBounds(viewport);
+                        var message = $"{id} {(down ? "down" : "up")} row {rect.Top:F1}..{rect.Bottom:F1} viewport {visible.Top:F1}..{visible.Bottom:F1}";
+                        if (rect.Height <= visible.Height && (rect.Top < visible.Top - 1 || rect.Bottom > visible.Bottom + 1))
+                            clipped.Add(message);
+                        else checks.Add(message);
+                        if (id == "appearance.rail-position" || id == "appearance.animate-widget-switching")
+                            await CapturePopupDecisionAsync(surface!, id + (down ? "-down" : "-up"), path);
+                    }
+                }
+                if (clipped.Count > 0) throw new InvalidOperationException("Clipped rows: " + string.Join(", ", clipped));
+                checks.Add("All focused rows fit inside the content viewport in both directions");
+            }
             async Task Change(string id, Func<AppearanceSettings, bool> saved, Func<bool> applied, string message)
             { await Invoke(id); await Settled(saved, applied); Check(true, message); }
             async Task Choose(string id, string option, Func<AppearanceSettings, bool> saved, Func<bool> applied)

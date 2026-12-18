@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using WidgetRail.PlatformBroker;
 using WidgetRail.WidgetBridge;
 using WidgetRail.WidgetCatalog;
 using WidgetRail.WidgetProtocol;
@@ -34,6 +35,27 @@ internal static class InitialBundleScenarios
             Check(optional.PublisherId.StartsWith("unsigned.", StringComparison.Ordinal) &&
                 !optional.GrantsBundledPermissionDefaults && !WidgetBridgeServer.IsTrustedSettings(optional) &&
                 !WidgetBridgeServer.IsTrustedMarketplace(optional), "Claimed first-party identity inherited trusted core privileges");
+            // Bare installs have no seed index. They still need the capacity
+            // recovery pass before a user attempts the first package update.
+            var profile = Path.Combine(root, "capacity-profile");
+            var installedRoot = Path.Combine(profile, "widgets");
+            var bare = Path.Combine(root, "bare");
+            Directory.CreateDirectory(bare);
+            var retained = await new Catalog(installedRoot).InstallAsync(archive);
+            var consent = new ConsentStore(Path.Combine(profile, "consent"));
+            var permission = PlatformCapabilities.AppLibraryReadV1;
+            var grant = new ConsentEntry(id, InstalledWidgetAuthority.PublisherId(retained), permission, ConsentDecision.Grant);
+            var entries = Enumerable.Range(1, 520).Select(n => grant with { PublisherId = "unsigned." + n.ToString("x64") })
+                .Append(grant).ToArray();
+            Directory.CreateDirectory(consent.RootDirectory);
+            await File.WriteAllBytesAsync(consent.DocumentFile, JsonSerializer.SerializeToUtf8Bytes(
+                new ConsentDocument(1, 5, entries), BrokerJson.StrictOptions));
+            await BridgeInitialWidgetSeeder.SeedAsync(bare, installedRoot, warnings.Add, default, profile);
+            var cleaned = await consent.LoadAsync();
+            Check(warnings.Count == 0 && cleaned.Revision == 6 && cleaned.Entries.Single() == grant,
+                "Deferred startup did not preserve just the retained grant in a near-full profile");
+            await BridgeInitialWidgetSeeder.SeedAsync(bare, installedRoot, warnings.Add, default, profile);
+            Check((await consent.LoadAsync()).Revision == 6, "Clean startup rewrote the consent file");
             await catalog.SetEnabledAsync(id, false);
             await catalog.UninstallAsync(id);
             File.Delete(archive);

@@ -1,6 +1,6 @@
 # Native drawing for WidgetRail
 
-**Deferred until after the next release.** This is a design proposal. No new widget capability is available yet.
+**Proposed after preview.49.** This is a design proposal. No new widget capability is available yet. The [desktop dock](desktop-dock-plan.md) can be prototyped independently.
 
 ## Goal and boundaries
 
@@ -28,6 +28,13 @@ Use a drawing in a fixed coordinate space with an explicit view box, uniform fit
 | Playnite | Playtime heatmap, achievement rings and session timeline | Use existing history and progress data. Distinguish missing data from zero activity. |
 | Dock, radial menu and focus cues | Custom progress arcs, silhouettes, contours and focus effects | Compare the existing cached RadialContourStage and Composition decorations. Reuse rendering internals only if warranted. Keep host input routing. |
 | SDK Gallery, templates and examples | A small accessible sample and an animated example | Add after the contract stabilizes. Existing widgets should continue to work unchanged. |
+
+## First implementation milestone
+
+1. Start with one static mapper highlight positioned on the existing controller SVG. Compare it at several sizes with the current marker. This needs no new input feed. Test scaling, clipping, contrast and the accessible native mapping row before adding paths to the public SDK.
+2. Prove updates with a Performance Monitor plot driven by existing samples. Exercise stationary labels, missing samples, threshold changes, worker restart and an independently visible pin. Compare against the current graph at equal sample rate. Keep the simpler control if the new renderer does not help.
+3. Only then publish an SDK Gallery example and try the same primitive in a music icon. Require explicit per-surface visibility and one shared data subscription. Test an overlay-to-desktop-dock handoff without double animation, duplicate subscriptions or resurrecting a stopped widget. Preserve the existing WRSS path as a fallback.
+4. Decide whether to expose the API based on two working consumers, renderer cost and authoring complexity. An internal drawing experiment alone does not commit the SDK to a new protocol node. Keep normal buttons, text, focus, accessibility and taskbar behavior independent of the renderer.
 
 ## Verification and decision
 

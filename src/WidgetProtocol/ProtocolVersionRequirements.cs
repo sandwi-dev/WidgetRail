@@ -98,6 +98,9 @@ internal sealed class ProtocolVersionRequirements
             snapshot.PinnedLayouts?.Any(layout => layout?.Surface?.Appearance == WidgetSurfaceAppearance.DesktopAcrylic) == true)
             Add("desktop-acrylic", ProtocolConstants.DesktopAcrylicVersion, "$.surface",
                 "Desktop acrylic requires protocol version 108 or later.");
+        if (snapshot.PinnedLayouts?.Any(layout => layout?.Dock != null) == true)
+            Add("dock-presentation", ProtocolConstants.DockPresentationVersion, "$.pinnedLayouts",
+                "Dock presentations require protocol version 153 or later.");
         if (snapshot.PinnedLayouts?.Any(layout => layout?.Interaction == PinnedInteractionMode.Passive) == true)
             Add("passive-pinned-layout", ProtocolConstants.PinnedInteractionVersion, "$.pinnedLayouts",
                 "Passive pin interaction policy requires protocol version 108 or later.");
@@ -143,6 +146,9 @@ internal sealed class ProtocolVersionRequirements
         var quickActions = snapshot.QuickActions ?? [];
         for (var index = 0; index < quickActions.Count; index++)
         {
+            if (quickActions[index]?.DockSelected is not null)
+                Add("dock-selection", ProtocolConstants.DockSelectionVersion, $"$.quickActions[{index}].dockSelected",
+                    $"Dock action state requires protocol version {ProtocolConstants.DockSelectionVersion} or later.");
             if (quickActions[index]?.TrayOffer is not null)
                 Add("tray-action-offer", ProtocolConstants.TrayActionOfferVersion, $"$.quickActions[{index}].trayOffer",
                     $"Tray action offers require protocol version {ProtocolConstants.TrayActionOfferVersion} or later.");
@@ -659,6 +665,9 @@ internal sealed class ProtocolVersionRequirements
                         ProtocolConstants.PackageSvgIconVersion,
                         $"{path}.selectOptions[{index}].packageIcon",
                         $"Package SVG icons require protocol version {ProtocolConstants.PackageSvgIconVersion} or later.");
+            if (node.Glyph == WidgetGlyph.Headphones)
+                Add("headphones-glyph", ProtocolConstants.HeadphonesGlyphVersion, $"{path}.glyph",
+                    "Headphones require protocol version 152 or later.");
             if (node.Glyph == WidgetGlyph.RepeatOne)
                 Add(
                     "repeat-one-glyph",
@@ -699,6 +708,10 @@ internal sealed class ProtocolVersionRequirements
                 if (selectOptions[index]?.Glyph is { } optionGlyph && optionGlyph >= WidgetGlyph.Back)
                     Add("common-action-glyph", ProtocolConstants.CommonActionGlyphVersion, $"{path}.selectOptions[{index}].glyph",
                         $"Common action icons require protocol version {ProtocolConstants.CommonActionGlyphVersion} or later.");
+            for (var index = 0; index < selectOptions.Count; index++)
+                if (selectOptions[index]?.Glyph == WidgetGlyph.Headphones)
+                    Add("headphones-glyph", ProtocolConstants.HeadphonesGlyphVersion, $"{path}.selectOptions[{index}].glyph",
+                        "Headphones require protocol version 152 or later.");
             for (var index = 0; index < selectOptions.Count; index++)
                 if (selectOptions[index]?.Glyph is WidgetGlyph.ChevronLeft or WidgetGlyph.ChevronRight)
                     Add("navigation-chevron-glyph", ProtocolConstants.TargetedCollectionPresentationVersion, $"{path}.selectOptions[{index}].glyph",

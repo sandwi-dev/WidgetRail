@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -27,19 +28,28 @@ public sealed partial class CaptureLibraryStore
     private readonly CancellationTokenSource sourceStop = new();
     private readonly Channel<bool> sourceWake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
         { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
+    private readonly object sourceLifetime = new();
     private Task? sourceTask;
-    private int sourcesStopped;
+    private bool sourcesStopped;
+    private bool startupRecoveryPending;
+    internal Action<string, long>? StartupPhase { get; init; }
     private const string ContextSuffix = ".widgetrail-context.json";
 
     /// <summary>Starts bounded discovery for persisted grants independently of widget residency.</summary>
     public void StartSources()
     {
-        if (sourceTask is not null) return;
-        sourceTask = Task.Run(SourceLoopAsync);
+        lock (sourceLifetime)
+        {
+            if (!sourcesStopped) sourceTask ??= SourceLoopAsync();
+        }
     }
     private void StopSources()
     {
-        if (Interlocked.Exchange(ref sourcesStopped, 1) != 0) return;
+        lock (sourceLifetime)
+        {
+            if (sourcesStopped) return;
+            sourcesStopped = true;
+        }
         sourceStop.Cancel();
         try { sourceTask?.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
         foreach (var watcher in sourceWatches.Values) watcher.Dispose();
@@ -314,9 +324,22 @@ public sealed partial class CaptureLibraryStore
         var token = sourceStop.Token;
         try
         {
-            await gate.WaitAsync(token).ConfigureAwait(false);
-            try { using var ownership = Own(); LoadSources(); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or BrokerException) { }
+            // Queue ahead of the first request, even when StartSources is called
+            // while adding a grant under this gate. Never run disk work inline.
+            await gate.WaitAsync(token).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                startupRecoveryPending = true;
+                using var ownership = Own(token);
+                LoadSources();
+                StartupPhase?.Invoke("capture-library-ready", (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or BrokerException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                StartupPhase?.Invoke("capture-library-unavailable", (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
             finally { gate.Release(); }
             while (!token.IsCancellationRequested)
             {

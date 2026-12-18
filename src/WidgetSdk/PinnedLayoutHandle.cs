@@ -12,6 +12,7 @@ public sealed class PinnedLayoutHandle
     private readonly object _gate = new();
     private CancellationToken _selectionToken = InactiveToken;
     private bool _isSelected;
+    private bool _dockSelected;
     private WidgetPinCloseRequest? _selection;
 
     internal PinnedLayoutHandle(
@@ -85,11 +86,26 @@ public sealed class PinnedLayoutHandle
     /// <summary>The current close target, or null when this host has supplied no selection identity.</summary>
     public WidgetPinCloseRequest? Selection { get { lock (_gate) return _selection; } }
 
-    internal void SetSelection(bool selected, CancellationToken token,string? selectionId=null)
+    /// <summary>Publish only the requested body. Both variants use this layout's
+    /// selection lifetime and interaction policy. The dock measures its own height.</summary>
+    public PinnedPresentationLayout PresentWithDock(Func<WidgetElement> pinnedBody,
+        Func<WidgetElement> dockBody, DockPresentation dock, string? initialFocusId = null)
+    {
+        ArgumentNullException.ThrowIfNull(pinnedBody);
+        ArgumentNullException.ThrowIfNull(dockBody);
+        ArgumentNullException.ThrowIfNull(dock);
+        bool active;
+        lock (_gate) active = _dockSelected;
+        var body = active ? dockBody() : pinnedBody();
+        return Present(body, initialFocusId ?? InitialFocusId) with { Dock = dock with { Active = active } };
+    }
+
+    internal void SetSelection(bool selected, CancellationToken token,string? selectionId=null, bool dock=false)
     {
         lock (_gate)
         {
             _isSelected = selected;
+            _dockSelected = selected && dock;
             _selection = selected && selectionId is not null ? new(Id,selectionId) : null;
             _selectionToken = selected ? token : InactiveToken;
         }

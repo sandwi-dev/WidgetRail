@@ -12,7 +12,14 @@ internal sealed partial class OverlayShellPage
     private readonly HashSet<WidgetCatalogItemContent> statusTiles = [];
     private Dictionary<string, int> pendingByWidget = new(StringComparer.Ordinal);
     private bool statusRefreshQueued;
-    private readonly Dictionary<string, (string Title, string Detail)> hostDockDetails = new(StringComparer.Ordinal);
+    private readonly record struct HostDockDetail(string Title, string Detail, bool OverlayOnly = false);
+    private readonly Dictionary<string, HostDockDetail> hostDockDetails = new(StringComparer.Ordinal);
+
+    private (string? Title, string? Detail) HostCaptionFor(string id, bool desktop)
+    {
+        var detail = hostDockDetails.GetValueOrDefault(id);
+        return desktop && detail.OverlayOnly ? default : (detail.Title, detail.Detail);
+    }
 
     internal void ShowControllerProfile(string? name, string? application)
     {
@@ -24,7 +31,9 @@ internal sealed partial class OverlayShellPage
         }
         else
         {
-            var details = (name, application ?? "All apps");
+            // This is the return layout preview. The desktop strip may be
+            // prepared before the overlay hides and clears that preview.
+            var details = new HostDockDetail(name, application ?? "All apps", OverlayOnly: true);
             if (hostDockDetails.GetValueOrDefault(id) == details) return;
             hostDockDetails[id] = details;
         }
@@ -34,7 +43,13 @@ internal sealed partial class OverlayShellPage
     private void ObserveWidgetStatusState(WidgetPresentationState state)
     {
         var changed = state.Failure is not null ? failedStatusWidgets.Add(state.WidgetId) : failedStatusWidgets.Remove(state.WidgetId);
-        if (changed || reportedActivities.TryGetValue(state.WidgetId, out var reported) && owner?.Session.IsHostEffectAuthorityCurrent(reported.Authority) != true)
+        // A fixed shortcut is manifest data. A meter/slider update in its
+        // open view must not remeasure and repaint the entire dock. Keep
+        // watching offers, contextual panels and potential shared pin slots.
+        bool dockProvider = !visible && dock.DesktopDock && state.LastGood?.Descriptor is { } provider &&
+            (provider.AvailableTrayActions.Count > 0 || provider.DockPanels is { Count: > 0 } panels &&
+                (panels.Any(panel => panel.Contextual) || pins.Any(pin => pin.WidgetId == state.WidgetId)));
+        if (changed || dockProvider || reportedActivities.TryGetValue(state.WidgetId, out var reported) && owner?.Session.IsHostEffectAuthorityCurrent(reported.Authority) != true)
             QueueWidgetStatusRefresh();
     }
     private void ReceiveWidgetActivity(object? sender, WidgetActivityEventArgs args) => DispatcherQueue.TryEnqueue(() =>
@@ -63,6 +78,72 @@ internal sealed partial class OverlayShellPage
                 browserOwner?.NeedsAttention(widget.Id) == true || mediaOwner?.GetFailure(widget.Id) is not null),
             Recording: !widget.IsStopped && (activity?.Recording == true || browserOwner?.Capturing(widget.Id) == true || nativeCaptureActivityWidget==widget.Id || ReplayFill(widget.Id).HasValue));
     }
+    private Presentation.WidgetPackageIconView? PreparedRailIcon(BridgeWidgetDescriptor item) =>
+        item.IsUserWebApp ? null : statusTiles.FirstOrDefault(tile =>
+            tile.IsLoaded && ReferenceEquals(tile.Descriptor, item))?.CatalogIcon;
+
+    private event Action? DesktopTilesChanged;
+
+    private void PaintRailTile(WidgetCatalogItemContent tile, ShellChromePalette palette, double peak,
+        Motion.WidgetMotionOptions motion, Button? desktopButton = null, bool individual = false)
+    {
+        bool desktop = desktopButton != null;
+        tile.SetDockQuality(peak, motion, desktop ? dock.Gap : dockLayout?.Gap ?? dock.Gap);
+        if (tile.Descriptor is not { } descriptor) return;
+        tile.SetRailPalette(palette, !desktop && dock.Dividers.Contains(descriptor.Id));
+        var status = StatusFor(descriptor);
+        var folder = individual ? null : dock.FolderFor(descriptor.Id);
+        if (folder is not null)
+        {
+            var members = catalogItems.Where(m => folder.Members.Contains(m.Id)).ToArray();
+            tile.SetFolder(members.Take(4).ToArray(), palette);
+            var states = members.Select(StatusFor).ToArray();
+            status = new(states.Sum(s => s.Pending), states.Any(s => s.Audio), states.Any(s => s.RemotePlayback),
+                states.All(s => s.Stopped), states.Any(s => s.Failed), states.Any(s => s.Recording));
+        }
+        else tile.SetFolder(null, palette);
+        var decorate = (desktop || visible && !IsMediaFullscreen) && folder == null && !status.Stopped && !status.Failed &&
+            dock.LiveIcons && !palette.HighContrast &&
+            (desktop && dock.DesktopMode(descriptor.Id) != "Inherit" ? dock.DesktopMode(descriptor.Id) != "App icon" :
+                !dock.StaticIcons.Contains(descriptor.Id)) && (desktop || DockSlotVisible(descriptor));
+        var ready = decorate ? ReplayFill(descriptor.Id) : null;
+        tile.SetReplayRing(ready);
+        var activity = decorate && ready is null
+            ? reportedActivities.GetValueOrDefault(descriptor.Id) : null;
+        var image = activity?.Activity.Icon?.ImageNode();
+        var borrowed = image != null && activity != null
+            ? retainedSurfaces.GetValueOrDefault(descriptor.Id)?.Presenter.BorrowDockArtwork(image, activity) : null;
+        if (desktop && borrowed == null && image != null && activity != null)
+            borrowed = statusTiles.FirstOrDefault(source => source.Descriptor?.Id == descriptor.Id)?.BorrowLiveCover(activity);
+        tile.AnimationBrowser = browserOwner;
+        var live = tile.PresentDockIcon(activity, borrowed, Appearance, systemUi.AnimationsEnabled,
+            QueueWidgetStatusRefresh, owner?.Session);
+        var name = folder == null ? descriptor.Name : folder.Name + " group";
+        var description = status.Describe(name);
+        // A complete report owns its labels and layout immediately. Only
+        // the fallback paint waits for the worker's admitted visual.
+        var icon = live || tile.AwaitingLiveVisual ? activity?.Activity.Icon : null;
+        if (icon != null) description += ". " + icon.AccessibleName;
+        var buffered = ready != null ? (int?)owner?.Session.ReplayStatus?.BufferedDurationSeconds : null;
+        var detail = decorate ? HostCaptionFor(descriptor.Id, desktop) : default;
+        tile.SetWideCaption(ready, buffered, palette, status, live, detail.Title, detail.Detail, icon?.AccessibleName);
+        if (detail.Title != null) description += $". {detail.Title}, {detail.Detail}";
+        if (ready != null && buffered.HasValue) description += $". {buffered}s ready";
+        tile.SetStatus(status, palette, activity?.Activity.LocalAudio == true);
+        if ((desktopButton ?? Tray.ContainerFromItem(descriptor) as Control) is { } target)
+        {
+            if (AutomationProperties.GetName(target) != description)
+                AutomationProperties.SetName(target, description);
+            // Width and trim state can change without an automation name change.
+            var hint = icon?.ToolTip ?? icon?.AccessibleName;
+            if (detail.Title != null) hint = $"{detail.Title} · {detail.Detail}";
+            if (buffered.HasValue) hint = $"Recording · {buffered}s ready";
+            var tooltip = hint == null ? status.Describe(name) :
+                tile.ShowsCompleteDetails ? name : $"{name} · {hint}";
+            Presentation.NativePopupTheme.SetToolTip(target, tooltip);
+        }
+    }
+
     private void QueueWidgetStatusRefresh()
     {
         if (retired || statusRefreshQueued) return;
@@ -88,55 +169,10 @@ internal sealed partial class OverlayShellPage
             var motion = DockMotion;
             foreach (var tile in statusTiles)
             {
-                tile.SetDockQuality(peak, motion, dockLayout?.Gap ?? dock.Gap);
-                if (tile.Descriptor is not { } descriptor) continue;
-                tile.SetRailPalette(palette, dock.Dividers.Contains(descriptor.Id));
-                var status = StatusFor(descriptor);
-                var folder = dock.FolderFor(descriptor.Id);
-                if (folder is not null)
-                {
-                    var members = catalogItems.Where(m => folder.Members.Contains(m.Id)).ToArray();
-                    tile.SetFolder(members.Take(4).ToArray(), palette);
-                    var states = members.Select(StatusFor).ToArray();
-                    status = new(states.Sum(s => s.Pending), states.Any(s => s.Audio), states.Any(s => s.RemotePlayback),
-                        states.All(s => s.Stopped), states.Any(s => s.Failed), states.Any(s => s.Recording));
-                }
-                else tile.SetFolder(null, palette);
-                var decorate = visible && !IsMediaFullscreen && folder == null && !status.Stopped && !status.Failed &&
-                    dock.LiveIcons && !palette.HighContrast && !dock.StaticIcons.Contains(descriptor.Id) && DockSlotVisible(descriptor);
-                var ready = decorate ? ReplayFill(descriptor.Id) : null;
-                tile.SetReplayRing(ready);
-                var activity = decorate && ready is null
-                    ? reportedActivities.GetValueOrDefault(descriptor.Id) : null;
-                var image = activity?.Activity.Icon?.ImageNode();
-                var borrowed = image != null && activity != null
-                    ? retainedSurfaces.GetValueOrDefault(descriptor.Id)?.Presenter.BorrowDockArtwork(image, activity) : null;
-                tile.AnimationBrowser = browserOwner;
-                var live = tile.PresentDockIcon(activity, borrowed, Appearance, systemUi.AnimationsEnabled,
-                    QueueWidgetStatusRefresh, owner?.Session);
-                var name = folder == null ? descriptor.Name : folder.Name + " group";
-                var description = status.Describe(name);
-                var icon = live ? activity?.Activity.Icon : null;
-                if (icon != null) description += ". " + icon.AccessibleName;
-                var buffered = ready != null ? (int?)owner?.Session.ReplayStatus?.BufferedDurationSeconds : null;
-                var detail = decorate ? hostDockDetails.GetValueOrDefault(descriptor.Id) : default;
-                tile.SetWideCaption(ready, buffered, palette, status, live, detail.Title, detail.Detail);
-                if (detail.Title != null) description += $". {detail.Title}, {detail.Detail}";
-                if (ready != null && buffered.HasValue) description += $". {buffered}s ready";
-                tile.SetStatus(status, palette);
-                if (Tray.ContainerFromItem(descriptor) is Control target)
-                {
-                    if (AutomationProperties.GetName(target) != description)
-                        AutomationProperties.SetName(target, description);
-                    // Width and trim state can change without an automation name change.
-                    var hint = icon?.ToolTip ?? icon?.AccessibleName;
-                    if (detail.Title != null) hint = $"{detail.Title} · {detail.Detail}";
-                    if (buffered.HasValue) hint = $"Recording · {buffered}s ready";
-                    var tooltip = hint == null ? status.Describe(name) :
-                        tile.ShowsCompleteDetails ? name : $"{name} · {hint}";
-                    Presentation.NativePopupTheme.SetToolTip(target, tooltip);
-                }
+                PaintRailTile(tile, palette, peak, motion);
             }
+            ObserveDesktopChanges();
+            DesktopTilesChanged?.Invoke();
             UpdateDockLens();
             radialView?.RefreshBadges();
         })) statusRefreshQueued = false;

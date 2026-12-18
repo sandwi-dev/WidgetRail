@@ -11,6 +11,7 @@ param(
     [switch]$SolidSurface,
     [switch]$Audio,
     [switch]$VoicePin,
+    [ValidateRange(1,100)][int]$DockPeople,
     [switch]$VoiceControls,
     [switch]$ParticipantSpeaking,
     [switch]$Messages,
@@ -31,6 +32,7 @@ if(!(Test-Path -LiteralPath "$payload/DiscordWebViewWidget.Fixture.exe")){throw 
 $package=Join-Path $output 'package'
 New-Item -ItemType Directory -Force $package,"$output/profile","$output/catalog","$output/logs"|Out-Null
 Copy-Item -LiteralPath $payload -Destination "$package/payload" -Recurse
+if($DockPeople){[IO.File]::WriteAllText("$package/payload/fixture-dock-people.txt","$DockPeople")}
 if($VoicePin){[IO.File]::WriteAllText("$package/payload/fixture-voice-pin.enabled",'Synthetic long channel and voice controls; no media or network.')}
 if($VoiceControls){[IO.File]::WriteAllText("$package/payload/fixture-voice-controls.enabled",'Synthetic participant and device controls; no media, devices or network.')}
 if($ParticipantSpeaking){

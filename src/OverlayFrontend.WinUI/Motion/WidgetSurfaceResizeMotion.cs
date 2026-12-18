@@ -59,7 +59,7 @@ internal sealed class WidgetSurfaceResizeMotion : IDisposable
         {
             var visual = ElementCompositionPreview.GetElementVisual(layer);
             targets.Add((visual, visual.Scale, visual.CenterPoint));
-            visual.CenterPoint = new(destination.X * anchor, destination.Y, 0);
+            visual.CenterPoint = new(destination.X * anchor, appearance.RailAtTop ? 0 : destination.Y, 0);
             visual.Scale *= recipe.From.Scale;
         }
         layoutReady = (_, _) =>

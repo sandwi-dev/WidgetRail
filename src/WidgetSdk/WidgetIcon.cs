@@ -45,6 +45,27 @@ public sealed record WidgetIcon
     }
 }
 
+/// <summary>Use the same package asset and semantic fallback for manifest dock controls as for widget content.</summary>
+public static class DockIconExtensions
+{
+    public static DockActionPresentation WithIcon(this DockActionPresentation action, WidgetIcon icon) =>
+        action with { Glyph = WidgetIconMaterializer.Glyph(icon), PackageIcon = LocalAsset(icon) };
+
+    public static DockActionPresentation WithSelectedIcon(this DockActionPresentation action, WidgetIcon icon) =>
+        action with { SelectedGlyph = WidgetIconMaterializer.Glyph(icon), SelectedPackageIcon = LocalAsset(icon) };
+
+    public static DockActionPresentation WithPlayingIcon(this DockActionPresentation action, WidgetIcon icon) =>
+        action with { PlayingGlyph = WidgetIconMaterializer.Glyph(icon), PlayingPackageIcon = LocalAsset(icon) };
+
+    public static WidgetDockPanel WithIcon(this WidgetDockPanel panel, WidgetIcon icon) =>
+        panel with { Icon = WidgetIconMaterializer.Glyph(icon), PackageIcon = LocalAsset(icon) };
+
+    private static WidgetPackageIcon? LocalAsset(WidgetIcon icon) =>
+        WidgetIconMaterializer.PackageIcon(icon) is { Catalog: not null }
+            ? throw new ArgumentException("Dock icons must belong to the declaring package.", nameof(icon))
+            : icon.PackageIcon;
+}
+
 internal static class WidgetIconMaterializer
 {
     internal static WidgetGlyph Glyph(WidgetIcon icon) =>

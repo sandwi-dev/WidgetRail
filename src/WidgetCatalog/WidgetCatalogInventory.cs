@@ -45,6 +45,8 @@ public sealed partial class WidgetCatalog
             if (!entry.Versions.Contains(entry.SelectedVersion))
                 throw new WidgetPackageException("active_version_missing", "An enabled widget's selected version is missing.");
             var verified = VerifyVersion(entry.Id, Path.Combine(_packagesRoot, entry.Id, entry.SelectedVersion.ToString()), CheckBudget);
+            CheckInstalledSigner(state, verified);
+            CheckSelection(state, verified);
             bytes = checked(bytes + verified.VerifiedTotalBytes); files = checked(files + verified.VerifiedEntryCount);
             if (bytes > _options.MaximumInstalledBytes || files > _options.MaximumInstalledEntries)
                 throw new WidgetPackageException("installed_catalog_limit", "Enabled widget content exceeds the catalog limits.");
@@ -75,7 +77,11 @@ public sealed partial class WidgetCatalog
     private async Task EnsureStateCurrentAsync(CatalogState expected, CancellationToken token)
     {
         var current = await _stateStore.LoadAsync(token).ConfigureAwait(false);
-        if (expected.Version != current.Version || !expected.Widgets.SequenceEqual(current.Widgets))
+        if (expected.Version != current.Version || !expected.Widgets.SequenceEqual(current.Widgets) ||
+            (expected.SignerPins?.Count ?? 0) != (current.SignerPins?.Count ?? 0) ||
+            expected.SignerPins?.Any(pair => current.SignerPins?.GetValueOrDefault(pair.Key) != pair.Value) == true ||
+            (expected.SigningHeads?.Count ?? 0) != (current.SigningHeads?.Count ?? 0) ||
+            expected.SigningHeads?.Any(pair => current.SigningHeads?.GetValueOrDefault(pair.Key) != pair.Value) == true)
             throw new WidgetPackageException("catalog_changed", "The installed selection changed during validation.");
     }
 

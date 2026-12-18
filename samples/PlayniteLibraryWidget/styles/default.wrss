@@ -629,6 +629,9 @@
 .playnite-compact-logo { width: 168px; height: 36px; }
 .playnite-details-logo { width: 260px; height: 58px; }
 
+.game-card { gap: 2px; padding: 0px 3px 2px; }
+.game-card-title { color: #ffffff; font-size: 15px; font-weight: 600; max-lines: 2; overflow-wrap: anywhere; }
+.game-card-time { color: #e8e8ed; font-size: 12px; font-weight: 500; max-lines: 1; }
 .live-details { gap: 0; }
 .live-title { color: var(--text); font-size: 13px; font-weight: 600; max-lines: 1; }
 .live-detail { color: var(--text-muted); font-size: 12px; max-lines: 1; }

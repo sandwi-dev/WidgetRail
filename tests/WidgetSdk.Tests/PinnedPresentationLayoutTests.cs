@@ -15,6 +15,7 @@ internal static class PinnedPresentationLayoutTests
         await SelectionDemandIsExplicitAndRevocable();
         await TypedHandleAndPublicTestHostOwnSelection();
         await IndependentHandleLifetimes();
+        await DockHandleLifetime();
         await SelectionSurvivesPublicationButNotRetiredLayout();
         await PinnedBackUsesOnlyTheSelectedProjection();
         await PinnedInputResolvesOnlyTheSelectedRoot();
@@ -657,6 +658,36 @@ internal static class PinnedPresentationLayoutTests
         }
     }
 
+    private static async Task DockHandleLifetime()
+    {
+        var widget = new HandleWidget { Dock = true };
+        WidgetTestHost.Attach(widget, new WidgetTestHostServicesBuilder().Build());
+        await WidgetTestHost.InitializeAsync(widget);
+        try
+        {
+            var snapshot = widget.RenderSnapshot("dock-handle", 1);
+            ControllerInputEvent Select(string? id, bool dock) => new(ControllerButton.View, ControllerEventPhase.Pressed,
+                ControllerInputContext.PinnedLayoutSelection, SnapshotSequence:snapshot.Sequence)
+                { PinnedLayoutId = id, IsPinnedLayoutSelected = id != null, IsDockPanel = dock };
+            True(widget.DockBodies == 0 && widget.PinBodies == 1, "Publishing an idle widget built the dock body.");
+            True(!await widget.OnControllerInputAsync(Select("details", true)), "Undeclared variant accepted.");
+            True(await widget.OnControllerInputAsync(Select("compact", true)), "Dock selection rejected.");
+            var token = widget.Compact.SelectionCancellationToken;
+            snapshot = widget.RenderSnapshot("dock-handle", 2);
+            True(widget.DockBodies == 1 && widget.PinBodies == 1 &&
+                snapshot.PinnedLayouts.First().Dock?.Active == true, "Selecting the dock must publish only its body.");
+            True(!await widget.OnControllerInputAsync(Select(null, true)), "Dock flag accepted on deselection.");
+            True(await widget.OnControllerInputAsync(Select(null, false)) && token.IsCancellationRequested,
+                "Dismissing a dock variant did not release its layout.");
+            snapshot = widget.RenderSnapshot("dock-handle", 3);
+            True(await widget.OnControllerInputAsync(Select("compact", false)), "Pin could not reclaim its slot.");
+            snapshot = widget.RenderSnapshot("dock-handle", 4);
+            True(widget.DockBodies == 1 && widget.PinBodies == 3 &&
+                snapshot.PinnedLayouts.First().Dock?.Active == false, "Ordinary pin inherited the dock variant.");
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
     private static async Task IndependentHandleLifetimes()
     {
         var widget=new HandleWidget{Independent=true};
@@ -708,6 +739,8 @@ internal static class PinnedPresentationLayoutTests
         internal PinnedLayoutHandle Details { get; }
         internal bool IncludeCompact { get; set; } = true;
         internal bool Independent { get; init; }
+        internal bool Dock { get; init; }
+        internal int DockBodies, PinBodies;
         internal List<SelectionObservation> SelectionObservations { get; } = [];
         internal TaskCompletionSource<WidgetActionEvent> Action { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -715,7 +748,12 @@ internal static class PinnedPresentationLayoutTests
         public override WidgetView Render()
         {
             var layouts = new List<PinnedPresentationLayout>();
-            if (IncludeCompact)
+            if (Dock)
+                layouts.Add(Compact.PresentWithDock(
+                    () => { PinBodies++; return UI.Stack("compact.root", UI.Button("Play", "compact.play", "compact.action")).InputScope("compact.scope"); },
+                    () => { DockBodies++; return UI.Row("compact.row", UI.Button("Play", "compact.play", "compact.action")).InputScope("compact.scope"); },
+                    new(300)));
+            else if (IncludeCompact)
                 layouts.Add(Compact.Present(
                     UI.Stack("compact.root",
                             UI.Button("Play", "compact.play", "compact.action"))

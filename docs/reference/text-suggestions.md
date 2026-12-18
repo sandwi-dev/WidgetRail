@@ -21,7 +21,8 @@ Suggestions use one horizontal row of content-sized buttons with capped label
 widths. The expanded keyboard shows an R3 glyph before the row. The mouse wheel scrolls overflow.
 The area collapses when idle or after accepting a result. Its top edge animates
 briefly while the editor and keys stay anchored; reduced motion skips animation.
-Loading, unavailable, and no-match states use compact feedback.
+Loading, unavailable, and no-match states share a compact row. It stays open
+between searches so consecutive empty results do not resize the keyboard.
 
 After text changes, previous results remain visible but inactive while the latest
 query runs. L3, A and queued mouse activation cannot accept them. A response

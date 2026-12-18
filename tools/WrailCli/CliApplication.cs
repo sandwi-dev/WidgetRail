@@ -42,6 +42,9 @@ public static class CliApplication
                 "preview" => await ScenarioPreviewCommand.RunAsync(args[1..], output, cancellationToken),
                 "render" => await RenderCommand.RunAsync(args[1..], output),
                 "replay" => await ReplayCommand.RunAsync(args[1..], output),
+                "key" => await SigningCommands.KeyAsync(args[1..], output, cancellationToken),
+                "sign-batch" => await SigningCommands.BatchAsync(args[1..], output, cancellationToken),
+                "verify" => await SigningCommands.VerifyAsync(args[1..], output, cancellationToken),
                 "pack" => await PackCommand.RunAsync(
                     args[1..], output, error, cancellationToken),
                 "install" => await InstallCommand.RunAsync(args[1..], output, remoteHttpHandler, cancellationToken),
@@ -119,8 +122,16 @@ public static class CliApplication
           wrail preview <widget-directory|widgetrail.scenarios.json> [--scenario <name>] [--pinned-layout <id|@all>] [--output <snapshot.json>] [--instance <id>]
           wrail render <snapshot.json> [--output <canonical-snapshot.json>]
           wrail replay <snapshot.json> <input-replay.json>
-          wrail pack <widget-directory|widget.csproj> [--output <file.wrwidget>] [--configuration <name>] [--build-timeout-seconds <10-600>]
-          wrail install <file.wrwidget|https-url|github:owner/repository@tag/asset.wrwidget> [--sha256 <64-hex>] [--catalog <root>] [--accept-full-trust]
+          wrail key generate --name <name>
+          wrail key export --name <name> --output <public.pem>
+          wrail key restore --name <new-name> --file <backup.wrkey> --fingerprint <known-sha256>
+          wrail key authorize --root <offline-key> --public <public.pem> --ids <id,id> --output <new-directory>
+          wrail key rotate|recover --root <offline-key> --public <public.pem> --previous <directory> --output <new-directory>
+          wrail key extract --file <signed.wrwidget> --output <new-directory>
+          wrail sign-batch <staged-widgets> --delegations <directory> (--sign <name> | --requests | --responses <directory>) --output <new-directory>
+          wrail verify <package.wrwidget> [--fingerprint <sha256>]
+          wrail pack <widget-directory|widget.csproj> [--sign <name>] [--output <file.wrwidget>] [--configuration <name>] [--build-timeout-seconds <10-600>]
+          wrail install <file.wrwidget|https-url|github:owner/repository@tag/asset.wrwidget> [--trust-key <fingerprint>] [--sha256 <64-hex>] [--catalog <root>] [--accept-full-trust]
           wrail uninstall <widget-id> [--catalog <root>]
           wrail repair list [--catalog <root>]
           wrail repair remove <widget-id> <version> [--catalog <root>]

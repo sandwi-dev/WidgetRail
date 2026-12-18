@@ -6,6 +6,43 @@ internal static class DashboardTests
 {
     internal static async Task RunAsync(Action<bool,string> check)
     {
+        var manifest = ManifestJson.Deserialize(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "discord-manifest.json")));
+        check(manifest.TrayActions.Single(action => action.Id == "deafen").Dock?.Glyph == WidgetGlyph.Headphones &&
+              manifest.TrayActions.Single(action => action.Id == "mute").Dock?.Glyph == WidgetGlyph.Microphone,
+            "Desktop call controls distinguish headphone output from microphone input");
+        var voice = WidgetIcon.PackageSvg("discord.voice", WidgetPackageIconColorMode.ThemeTint, WidgetGlyph.Headphones);
+        var microphone = WidgetIcon.PackageSvg("discord.microphone", WidgetPackageIconColorMode.ThemeTint, WidgetGlyph.Microphone);
+        var deafen = manifest.TrayActions.Single(action => action.Id == "deafen").Dock!;
+        var muteDock = manifest.TrayActions.Single(action => action.Id == "mute").Dock!;
+        var panels = manifest.Presentation.DockPanels!;
+        check(deafen == deafen.WithIcon(voice) && muteDock == muteDock.WithIcon(microphone) &&
+              panels.Count == 2 && panels.All(p => p.PackageIcon?.AssetId == "discord.person" && p.Icon == WidgetGlyph.Connection) &&
+              panels[0].Name != panels[1].Name && panels[0].LayoutId != panels[1].LayoutId,
+            "Discord dock commands and both flyouts reference the widget's own SVGs");
+        check(deafen == deafen.WithSelectedIcon(DiscordIcons.Deafened) && muteDock == muteDock.WithSelectedIcon(DiscordIcons.Muted),
+            "The selected microphone and headphones each have their own crossed-out icon");
+        var playing = deafen.WithPlayingIcon(microphone);
+        WidgetManifest WithDock(DockActionPresentation action) => manifest with
+        {
+            TrayActions = [new TrayActionDefinition("toggle", "Toggle") { Dock = action }]
+        };
+        var roundTrip = ManifestJson.Deserialize(ManifestJson.Serialize(WithDock(playing)));
+        check(WidgetManifestValidator.Validate(roundTrip).Count == 0 && roundTrip.TrayActions.Single().Dock == playing,
+            "Action SVGs and playing variants round-trip with separate fallback glyphs");
+        check(!TrayActionContract.ValidDefinitions(WithDock(playing with { PlayingGlyph = null }).TrayActions),
+            "A playing SVG cannot silently reuse the resting glyph");
+        check(!TrayActionContract.ValidDefinitions(WithDock(deafen with { SelectedGlyph = null }).TrayActions),
+            "A selected SVG requires its own fallback");
+        var unknown = new WidgetPackageIcon("discord.unknown", WidgetPackageIconColorMode.ThemeTint);
+        check(WidgetManifestValidator.Validate(WithDock(deafen with { PackageIcon = unknown })).Any(e => e.Code == "undeclared_icon_asset") &&
+              WidgetManifestValidator.Validate(WithDock(deafen with { SelectedPackageIcon = unknown })).Any(e => e.Code == "undeclared_icon_asset") &&
+              WidgetManifestValidator.Validate(WithDock(playing with { PlayingPackageIcon = unknown })).Any(e => e.Code == "undeclared_icon_asset") &&
+              WidgetManifestValidator.Validate(manifest with { Presentation = manifest.Presentation with {
+                  DockPanels = [panels[0] with { PackageIcon = unknown }] } }).Any(e => e.Code == "undeclared_icon_asset"),
+            "Dock controls reject undeclared icon IDs");
+        check(WidgetManifestValidator.Validate(WithDock(deafen with { PackageIcon = deafen.PackageIcon! with {
+            Catalog = new("other.widget", "1.0.0", false) } })).Any(e => e.Code == "catalog_icon_not_allowed"),
+            "A dock action cannot borrow another package's asset authority");
         var fake=new FakeSession();
         var widget=WidgetTestHost.Attach(new DiscordWebViewWidget(fake,refreshInterval:TimeSpan.FromHours(1)),new WidgetTestHostServicesBuilder().Build());
         try
@@ -19,6 +56,8 @@ internal static class DashboardTests
                 "Discord dashboard declares state-aware call controls through the shared quick-action contract");
             check(WidgetTestHost.ValidateWinUiPresentation(snapshot).Count==0,
                 "Discord dashboard actions satisfy protocol and native presentation admission");
+            check(snapshot.QuickActions.Select(action=>action.DockSelected).SequenceEqual(new bool?[]{false,true,null}),
+                "Each dock command follows its own state and Leave remains stateless");
             var stale=snapshot.QuickActions.Single(action=>action.Button==ControllerButton.X).ActionId;
 
             await WidgetTestHost.SetLifecycleStateAsync(widget,WidgetLifecycleState.Background);
@@ -44,6 +83,8 @@ internal static class DashboardTests
             snapshot=host.PublishSnapshot();
             check(snapshot.QuickActions.Select(action=>action.Label).SequenceEqual(new[]{"Undeafen","Mute","Leave call"}),
                 "Externally changed call state updates dashboard labels");
+            check(snapshot.QuickActions.Select(action=>action.DockSelected).SequenceEqual(new bool?[]{true,false,null}),
+                "External call changes update both dock toggles");
             await widget.OnActionAsync(new(stale,"dashboard-card"));
             check(fake.Commands.Count==1,"A delayed dashboard toggle cannot invert externally changed mute state");
             stale=snapshot.QuickActions.Single(action=>action.Button==ControllerButton.RightBumper).ActionId;

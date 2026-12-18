@@ -26,6 +26,19 @@ public sealed partial class WidgetCatalog
         var all = DiscoverInstalledVersions(token);
         var versions = all.Where(item => item.Id == incoming.Id).ToArray();
         var state = await _stateStore.LoadAsync(token).ConfigureAwait(false);
+        // Sweep only builds retired by earlier operations. The current operation
+        // can still fail, so keep every installed version and the sealed candidate.
+        if (ProfileConsent is { } store && File.Exists(store.DocumentFile) &&
+            state.Widgets.All(pin => pin.ActiveVersion == null || all.Any(version =>
+                version.Id == pin.Id && version.Version.ToString() == pin.ActiveVersion)))
+        {
+            try { await PruneRetiredGrantsAsync(store, all, incoming, token).ConfigureAwait(false); }
+            catch (Exception error) when (MaintenanceUnavailable(error))
+            {
+                // Optional housekeeping cannot bypass the required transfer.
+                // That path still validates consent and fails closed on errors.
+            }
+        }
         var saved = state.Widgets.SingleOrDefault(item => item.Id == incoming.Id)?.ActiveVersion;
         var selected = saved is null ? versions.OrderByDescending(item => item.Version).FirstOrDefault()?.Version : Version.Parse(saved);
         if (versions.Any(item => item.Version == incoming.Version))

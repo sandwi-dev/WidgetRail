@@ -31,6 +31,8 @@ internal static class ReplayUiFixture
         }
     }
 
+    private static readonly bool ContextPanel = File.Exists(Path.Combine(AppContext.BaseDirectory, "context-panel.marker"));
+
     internal static async Task ServeAsync(string pipe, string settingsRoot)
     {
         var paths = new PlatformSettingsPaths(Path.GetFullPath(settingsRoot));
@@ -57,7 +59,14 @@ internal static class ReplayUiFixture
             Intents = manifest.Intents, TrayActions = manifest.TrayActions
         };
         var widgets = new[] { capture, Widget("replay-approval", "replay-approval.instance", "Replay approval fixture") with
-            { TrayActions = [new("reject", "Fixture action"), new("mark", "Mark fixture") { WakeOnInvoke = true }] } };
+            { PinningSupported = ContextPanel,
+                DockPanels = ContextPanel ? [
+                    new("fixture.level", "Test level", WidgetGlyph.Volume) { Contextual = true },
+                    new("fixture.people", "Test participants", WidgetGlyph.Connection) { Contextual = true }
+                ] : null,
+                TrayActions = [new("reject", "Fixture action") { Dock = new(WidgetGlyph.Previous, 0) },
+                new("warm", "Warm fixture") { Dock = new(WidgetGlyph.Play, 2) },
+                new("mark", "Mark fixture") { WakeOnInvoke = true, Dock = new(WidgetGlyph.Next, 1) }] } };
         ConfiguredWidget Widget(string id, string instance, string name) => new()
         {
             Id = id, InstanceId = instance, PackageId = "example." + id, PublisherId = "example.fixture", Name = name,
@@ -95,13 +104,34 @@ internal static class ReplayUiFixture
     {
         private string result = "Ready";
         private int marks;
+        private long entered;
+        private int levelWrites;
+        private double level = 20;
         public override WidgetView Render() => new(UI.Stack("approval.root",
             UI.Button("Enable replay", "approval.enable", "approval.enable"),
             UI.Button("Disable replay", "approval.disable", "approval.disable"),
-            UI.Text(result, "approval.result")), ActiveInputScopeId: "approval.root",
-            QuickActions: [WidgetQuickAction.ForTray("Fixture action", new("reject", "fixture")), WidgetQuickAction.ForTray("Mark fixture", new("mark", "fixture"))]);
+            UI.Text(entered.ToString(), "approval.timing"), UI.Text(result, "approval.result")), ActiveInputScopeId: "approval.root",
+            QuickActions: [WidgetQuickAction.ForTray("Warm fixture", new("warm", "fixture")), WidgetQuickAction.ForTray("Fixture action", new("reject", "fixture")), WidgetQuickAction.ForTray("Mark fixture", new("mark", "fixture"))])
+        {
+            PinnedLayouts = ContextPanel && level != 60 ? [
+                WidgetView.PinnedLayout("fixture.people", "Participants",
+                    new() { PreferredWidth = 330, PreferredHeight = 180, MinimumWidth = 260, MinimumHeight = 180 },
+                    UI.Stack("fixture.people.root", UI.Text("Call active", "fixture.people.text")).InputScope("fixture.people"),
+                    null, "fixture.people") with { IndependentSelection = true, Interaction = PinnedInteractionMode.Passive },
+                WidgetView.PinnedLayout("fixture.level", "Test level",
+                new() { PreferredWidth = 760, PreferredHeight = 420, MinimumWidth = 640, MinimumHeight = 340 },
+                UI.Stack("fixture.root", UI.Text("Test volume", "fixture.title"),
+                    UI.Slider(level, 0, 100, 5, "fixture.volume", "fixture.slider", "Volume")).InputScope("fixture.level"),
+                "fixture.slider", "fixture.level") with { IndependentSelection = true }] : []
+        };
         protected override async ValueTask<TrayActionResult> OnTrayActionAsync(TrayActionOffer offer, CancellationToken token)
         {
+            entered = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (offer.Id == "warm")
+            {
+                Invalidate();
+                return TrayActionResult.Success;
+            }
             if (offer.Id != "mark") return TrayActionResult.Unavailable("The fixture player disconnected.");
             await Task.Delay(350, token);
             result = "Marked " + ++marks;
@@ -110,6 +140,14 @@ internal static class ReplayUiFixture
         }
         public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken token = default)
         {
+            if (ContextPanel && action is { ActionId: "fixture.volume", SourceElementId: "fixture.slider",
+                InputScopeId: "fixture.level", RequestedValue: { } requested })
+            {
+                level = requested;
+                result = $"Level {level} writes {++levelWrites}";
+                Invalidate();
+                return ValueTask.CompletedTask;
+            }
             if (action.ActionId is not ("approval.enable" or "approval.disable")) return ValueTask.CompletedTask;
             Operations.RunLatest("approval", async context =>
             {

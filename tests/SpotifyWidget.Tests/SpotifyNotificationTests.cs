@@ -27,6 +27,52 @@ internal static class SpotifyNotificationTests
         Check(SpotifyNotificationPolicy.Activity(playback with { IsPlaying = false }, null, null) == new WidgetActivity());
         return Task.CompletedTask;
     }
+    internal static async Task BackgroundConnect()
+    {
+        var harness = SpotifyHarness.Ready();
+        harness.AccountPartition = Guid.NewGuid().ToString("N");
+        harness.Playback = harness.Playback with { DeviceId = "remote", IsPlaying = true,
+            Item = harness.Playback.Item! with { ArtworkUrl = "https://example.org/remote.png" } };
+        var observed = new List<WidgetActivity>();
+        var widget = WidgetTestHost.Attach(new SpotifyWidget(harness), new WidgetTestHostServicesBuilder()
+            .WithHandler(WidgetActivityCapabilities.Report, (value, _) =>
+            { lock(observed) observed.Add(value); return ValueTask.FromResult(new WidgetActivityReceipt(true)); }).Build());
+        try
+        {
+            await WidgetTestHost.InitializeAsync(widget);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await WaitFor(true);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+            var reads = harness.PlaybackCalls;
+            for (int i = 0; i < 4; i++)
+            {
+                var frame = widget.RenderSnapshot("spotify.tray", i+1);
+                var toggle = frame.QuickActions.Single(action => action.TrayOffer?.Id == "play-pause");
+                Check((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, toggle)).Handled);
+                await WaitFor(i % 2 == 1);
+                Check(harness.PlaybackCalls == reads + i + 1);
+            }
+            lock (observed)
+            {
+                Check(observed.All(a => a.RemotePlayback == (a.Icon != null)));
+                Check(observed.Count(a => a.RemotePlayback) == 3);
+            }
+            async Task WaitFor(bool playing)
+            {
+                for (int i = 0; i < 200; i++)
+                {
+                    lock (observed)
+                        if (observed.LastOrDefault() is { LocalAudio: false } state && state.RemotePlayback == playing &&
+                            (playing ? state.Icon?.WideRoot?.Children.SelectMany(n => n.Children).Count(n => n.Graph != null) == 2 &&
+                                state.Icon.Root.Children.Any(n => n.ImageSource == "https://example.org/remote.png") : state.Icon == null)) return;
+                    await Task.Delay(20);
+                }
+                throw new TimeoutException($"Missing remote activity, playing={playing}");
+            }
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
     internal static async Task BackgroundPlayback()
     {
         var harness = SpotifyHarness.Ready();
@@ -64,6 +110,11 @@ internal static class SpotifyNotificationTests
             }
             harness.PublishTransport(new(next with { IsPlaying = false }));
             await Until(() => { lock(activity) return activity.Count > 0 && activity[^1] == new WidgetActivity(); });
+            lock (activity)
+            {
+                Check(activity.Any(a => a.LocalAudio && a.Icon?.TallRoot != null));
+                Check(activity.All(a => a.Icon == null || a.LocalAudio));
+            }
             await WidgetTestHost.DestroyAsync(widget);
             int before; lock(commands) before=commands.Count;
             harness.PublishTransport(new(next with { Item = next.Item! with { Uri = "spotify:track:retired" } }));

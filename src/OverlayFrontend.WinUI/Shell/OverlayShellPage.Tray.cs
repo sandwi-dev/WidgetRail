@@ -54,6 +54,7 @@ internal sealed partial class OverlayShellPage
         if (retired || !visible || fullscreenLayer.IsOpen || fullscreenLayer.IsRestoringFocus || FocusedTrayWidget() is not { } descriptor) return;
         // During light dismiss WinUI briefly focuses the old group before
         // routing the pointer to the clicked tile. It isn't a new selection.
+        if (trayMenu?.ContextCurrent != null || secondaryTrayPress != null) return;
         if (trayMenu is { GroupPicker: true } menu && menu.Owner.Id == descriptor.Id) return;
         if (utilityPanel is { } panel && !nativeTrayFocusTransferAllowed)
         {
@@ -90,7 +91,7 @@ internal sealed partial class OverlayShellPage
         // when a control unloads, a window activates, or a view is preparing.
         // Explicit host transfers set interactive=false first; pointer and
         // keyboard traversal remain valid user transfers.
-        nativeTrayFocusTransferAllowed = AllowsNativeShellFocusTransfer(args) &&
+        nativeTrayFocusTransferAllowed = secondaryTrayPress == null && AllowsNativeShellFocusTransfer(args) &&
             (utilityPanel is null || !switching && surface?.IsApplyingPresentation != true &&
                 (args.Direction != FocusNavigationDirection.None || args.FocusState == FocusState.Pointer));
         if (!retired && !nativeTrayFocusTransferAllowed) args.TryCancel();

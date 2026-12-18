@@ -41,7 +41,7 @@ public sealed partial class WidgetCatalog
             if (!WidgetHostCompatibility.Evaluate(inspection.Manifest).IsSupported)
                 throw new WidgetPackageException("package_incompatible", "Initial widget is incompatible with this host.");
             await PreparePackageInstallUnderLockAsync(inspection, WidgetPackageTrustApproval.None, token).ConfigureAwait(false);
-        }, cancellationToken, PrepareRetentionAsync).ConfigureAwait(false);
+        }, cancellationToken, PrepareInstallAsync).ConfigureAwait(false);
         // The package is committed. Record enablement and receipt together even
         // if shutdown was requested after publication, just like reviewed install.
         await _stateStore.MutateAsync(current => current with

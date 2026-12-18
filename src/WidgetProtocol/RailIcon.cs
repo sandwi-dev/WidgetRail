@@ -16,6 +16,18 @@ public sealed record RailIcon([property: JsonConverter(typeof(RailNodeJsonConver
     public ViewNode? WideRoot { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int WideWidth { get; init; }
+    // Optional passive desktop body. Heights exclude the host action row and padding.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(RailNodeJsonConverter))]
+    public ViewNode? TallRoot { get; init; }
+    // Reuse the compact image and its authority. The tall tree remains passive
+    // and cannot introduce a second image demand.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TallArtworkBackground { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int PreferredHeight { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int MinimumHeight { get; init; }
     /// <summary>Optional concise visual detail. The host supplies the app name and owns when to show it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ToolTip { get; init; }
@@ -34,7 +46,7 @@ public sealed record RailIcon([property: JsonConverter(typeof(RailNodeJsonConver
         Sequence = 1, WidgetInstanceId = "rail.host", ActiveInputScopeId = "rail.host",
         Root = new() { Kind = ViewNodeKind.FocusPresentationSurface, Id = "rail.host",
             DefaultFocusPresentation = WideRoot == null ? Root :
-                new() { Kind = ViewNodeKind.Stack, Id = "rail.variants", Children = [Root, WideRoot] }, Children = [new() { Kind = ViewNodeKind.Spacer, Id = "rail.slot" }] }
+                new() { Kind = ViewNodeKind.Stack, Id = "rail.variants", Children = TallRoot == null ? [Root, WideRoot] : [Root, WideRoot, TallRoot] }, Children = [new() { Kind = ViewNodeKind.Spacer, Id = "rail.slot" }] }
     };
 
     public ViewNode? ImageNode()
@@ -56,6 +68,8 @@ public sealed record RailIcon([property: JsonConverter(typeof(RailNodeJsonConver
                 ToolTip.Length > MaximumDescriptionLength || ToolTip.Any(char.IsControl))) return false;
         if (ProgressTimestamp is < 0 || ProgressTimestamp > Environment.TickCount64) return false;
         if (WideRoot == null ? WideWidth != 0 : WideWidth is < 128 or > 200) return false;
+        if (TallRoot == null ? MinimumHeight != 0 || PreferredHeight != 0 :
+            WideRoot == null || MinimumHeight < 44 || PreferredHeight < MinimumHeight || PreferredHeight > 132) return false;
         int nodes = 0, combined = 0, images = 0, points = 0;
         bool wide = false;
         bool Visit(ViewNode? node, int depth)
@@ -81,7 +95,12 @@ public sealed record RailIcon([property: JsonConverter(typeof(RailNodeJsonConver
         if (!Visit(Root, 1)) return false;
         nodes = 0;
         wide = true;
-        return (WideRoot == null || Visit(WideRoot, 1)) && ViewSnapshotValidator.Validate(ToSnapshot()).Count == 0;
+        if (WideRoot != null && !Visit(WideRoot, 1)) return false;
+        if (TallArtworkBackground && (TallRoot == null || images != 1)) return false;
+        // Keep the compact + wide budget intact. A third, mutually exclusive
+        // view has its own per-view limits and shares the same wire byte cap.
+        nodes = combined = points = 0;
+        return (TallRoot == null || Visit(TallRoot, 1)) && ViewSnapshotValidator.Validate(ToSnapshot()).Count == 0;
     }
 }
 

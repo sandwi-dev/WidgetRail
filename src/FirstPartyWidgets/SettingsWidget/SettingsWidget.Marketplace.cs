@@ -70,12 +70,11 @@ public sealed partial class SettingsWidget
         }
         else if (action.ActionId == "marketplace.review.cancel")
         { lock (_stateLock) _marketplaceState = state with { ReviewOpen = false }; }
-        else if (action.ActionId == "marketplace.install" && state.ReviewOpen &&
-            state.Snapshot.Operation is { State: "review", Review: { Compatible: true } approved } operation && approved.PackageId == state.SelectedId)
+        else if (state.ReviewOpen && state.Snapshot.Operation is { State: "review", Review: { Compatible: true } approved } operation &&
+            approved.PackageId == state.SelectedId && action.ActionId == WidgetRail.Internal.MarketplaceReviewPresentation.InstallAction(approved))
         {
             lock (_stateLock) _marketplaceState = state with { ReviewOpen = false };
-            await ReadMarketplaceAsync(new("install", OperationId: operation.Id, ReviewToken: approved.Token,
-                ApproveFullTrust: approved.FullTrust), token).ConfigureAwait(false);
+            await ReadMarketplaceAsync(WidgetRail.Internal.MarketplaceReviewPresentation.InstallCommand(operation, approved), token).ConfigureAwait(false);
         }
         else if (action.ActionId == "marketplace.cancel" && state.Snapshot.Operation is { } cancel)
             await ReadMarketplaceAsync(new("cancel", OperationId: cancel.Id), token).ConfigureAwait(false);
@@ -95,7 +94,9 @@ public sealed partial class SettingsWidget
             {
                 changed = snapshot.Revision != _marketplaceState.Snapshot.Revision || _marketplaceState.Error is not null;
                 _marketplaceState = _marketplaceState with { Snapshot = snapshot, Error = null,
-                    ReviewOpen = _marketplaceState.ReviewOpen && snapshot.Operation?.State == "review" };
+                    ReviewOpen = _marketplaceState.ReviewOpen && snapshot.Operation is { State: "review", Review: { } review } &&
+                        _marketplaceState.Snapshot.Operation?.Review?.Token == review.Token &&
+                        _marketplaceState.Snapshot.Operation.Id == snapshot.Operation.Id };
             }
             if (changed) PublishSettingsChanged();
         }

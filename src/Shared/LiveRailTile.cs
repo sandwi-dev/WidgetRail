@@ -16,7 +16,7 @@ internal static class LiveRailTile
 
     internal static async ValueTask UpdateAsync(WidgetHostServices host, WidgetElement? compact = null,
         string title = "", string detail = "", WidgetElement? symbol = null,
-        double elapsed = 0, double duration = 0, bool advance = false)
+        double elapsed = 0, double duration = 0, bool advance = false, WidgetElement? coverCaption = null)
     {
         if (!host.Capabilities.IsAvailable) return;
         try
@@ -41,6 +41,12 @@ internal static class LiveRailTile
                 timed ? [GridTrack.Star(), GridTrack.Star(), GridTrack.Pixel(5)] : [GridTrack.Star(), GridTrack.Star()],
                 symbol == null ? [GridTrack.Star()] : [GridTrack.Pixel(32), GridTrack.Star()],
                 children.ToArray()).Classes("live-details");
+            if (coverCaption != null)
+            {
+                await host.Rail.SetDockIconAsync(compact, wide, coverCaption, Line(title + " · " + detail), null,
+                    useArtworkBackground: true, preferredWidth: 182, minimumHeight: 92, preferredHeight: 112).ConfigureAwait(false);
+                return;
+            }
             await host.Rail.SetAdaptiveIconAsync(compact, wide, Line(title + " · " + detail), 182,
                 advanceProgressInSeconds: timed && advance).ConfigureAwait(false);
         }

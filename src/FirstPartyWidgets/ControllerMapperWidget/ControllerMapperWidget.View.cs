@@ -110,13 +110,15 @@ public sealed partial class ControllerMapperWidget
         var id = "row." + key;
         var output = draft.Layout.ControllerOutput(key);
         var changed = draft.Layout.ChangesFrom(draft.Base).Contains(key);
+        // Reserve the unsaved marker so editing doesn't shift the output column.
+        WidgetElement status = changed ? UI.Icon(WidgetGlyph.Edit, id + ".status", "Unsaved")
+            : UI.Spacer(id + ".status");
         var row = UI.ActionSurface("edit." + key, id,
             $"{Name(key, data)} sends {Destination(draft.Layout, key, data)}" + (changed ? ", unsaved" : ""),
             ActionSurfaceOrientation.Horizontal, Key(id + ".in", key, data),
             UI.Icon(WidgetGlyph.Forward, id + ".arrow", "sends").Classes("map-arrow"),
             Output(id + ".out", draft.Layout, key, data),
-            UI.Icon(changed ? WidgetGlyph.Edit : WidgetGlyph.ChevronRight, id + ".status", changed ? "Unsaved" : "Edit")
-                .Classes("map-trailing"));
+            status.Classes("map-trailing"));
         if (!test && output != key)
         {
             var pair = output is { } partner && draft.Layout.ControllerOutput(partner) == key;

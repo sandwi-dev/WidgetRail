@@ -35,6 +35,25 @@ public sealed class TextSuggestionControllerTests
     }
 
     [TestMethod]
+    public async Task EmptyRefreshDistinguishesPendingSearchFromClearingTheField()
+    {
+        var views = new ConcurrentQueue<TextSuggestionView>();
+        using var owner = new TextSuggestionController("search", new("catalog", MinimumLength: 2), 100,
+            (_, _) => Task.FromResult(TextSuggestionResult.Empty), views.Enqueue, 100, 1);
+        owner.Update("xx");
+        await Until(() => views.LastOrDefault()?.Queried == true);
+        Assert.IsFalse(views.Last().Pending);
+        owner.Update("xxx");
+        Assert.IsTrue(views.Last() is { Pending: true, Selectable: false, Items.Count: 0 });
+        owner.Update("xxxx");
+        Assert.IsTrue(views.Last().Pending);
+        owner.Update("x");
+        Assert.IsTrue(views.Last() is { Pending: false, Loading: false, Queried: false });
+        await owner.Completion.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.AreEqual("x", views.Last().Text);
+    }
+
+    [TestMethod]
     public async Task ShortInputAndEmptyReplyClearRetainedResults()
     {
         var views = new ConcurrentQueue<TextSuggestionView>();

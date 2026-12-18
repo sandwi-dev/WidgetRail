@@ -57,8 +57,10 @@ internal sealed record SpotifyPresentationState(
     SpotifySearchPresentation? Search = null,
     ToastElement? ActionToast = null)
 {
+    internal SpotifyDiscoveredPresentation? LikedSongs { get; init; }
     internal SpotifySavedPresentation? SavedSong { get; init; }
     internal string? PlaybackAccount { get; init; }
+    internal bool RecheckTrayToggle { get; init; }
     internal IndexedCollectionElement? IndexedQueue { get; init; }
     internal FocusGroupEntryRequest? CollectionEntry { get; init; }
 }

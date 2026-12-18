@@ -103,7 +103,11 @@ public sealed partial class MainWindow
     // selected return layout, never the unsaved profile open for editing.
     private void UpdateProfileTile(OverlayShellPage page)
     {
-        if (!mappingActive || !mappingOverlay) { page.ShowControllerProfile(null, null); return; }
+        if (!mappingActive || !mappingOverlay || input?.HasActiveExclusiveController != true)
+        {
+            page.ShowControllerProfile(null, null);
+            return;
+        }
         var selected = manualLayout?.Revision == layouts.Revision ? manualLayout : null;
         var desktop = selected?.DesktopSession;
         var manual = selected?.Ticket == mappingContext.Ticket ? selected?.ProfileId : null;
@@ -192,9 +196,13 @@ public sealed partial class MainWindow
         if (!ApplyLayout(profile) || confirmedProfile == profile?.Id) return;
         var selected = profile?.Id;
         confirmedProfile = selected;
-        if (manualId is null && mappingContext.Name is { } app)
+        // Keep the map and comparison baseline current during a disconnect.
+        // Never announce a waiting profile or replay it on reconnect. Recheck
+        // at delivery because notification preferences can load asynchronously.
+        if (manualId is null && mappingContext.Name is { } app && input?.HasActiveExclusiveController == true)
             page.NotifyAutomaticLayout(profile?.Name, app, () =>
-                !cleanupStarted && mappingActive && confirmedProfile == selected && appliedProfile == selected);
+                !cleanupStarted && mappingActive && confirmedProfile == selected && appliedProfile == selected &&
+                input?.HasActiveExclusiveController == true);
     }
 
     private async Task RecheckUncertainTargetAsync(OverlayShellPage page, long observation)
@@ -219,7 +227,7 @@ public sealed partial class MainWindow
     private void MappingFailed(OverlayShellPage page)
     {
         if (ApplyLayout(null)) confirmedProfile = null;
-        if (mappingWarning) return;
+        if (mappingWarning || input?.HasActiveExclusiveController != true) return;
         mappingWarning = true;
         page.MappingUnavailable(true);
     }

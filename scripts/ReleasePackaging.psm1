@@ -154,7 +154,21 @@ function Export-InitialWidgetPackage {
     $archive = [IO.Compression.ZipFile]::Open($target, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($relative in Get-ReleaseFiles $Source) {
-            if ($relative -ceq '.wrail-integrity.json') { continue }
+            if ($relative -ceq '.wrail-integrity.json') {
+                $seal = Get-Content -LiteralPath (Join-Path $Source $relative) -Raw | ConvertFrom-Json
+                if ($seal.schemaVersion -eq 2) {
+                    $signature = [Convert]::FromBase64String($seal.signature)
+                    if ($signature.Length -ne 155) { throw 'Invalid widget signature envelope.' }
+                    $sig = $archive.CreateEntry('.wrail-signature', [IO.Compression.CompressionLevel]::NoCompression)
+                    $sig.LastWriteTime = [DateTimeOffset]::new(1980,1,1,0,0,0,[TimeSpan]::Zero)
+                    $sig.ExternalAttributes = -2119958528
+                    $output = $sig.Open()
+                    try { $output.Write($signature,0,$signature.Length) } finally { $output.Dispose() }
+                } elseif ($seal.schemaVersion -ne 1 -or $env:WidgetRailReleaseKey) {
+                    throw 'The initial widget does not have the required release signature.'
+                }
+                continue
+            }
             $entry = $archive.CreateEntry($relative, [IO.Compression.CompressionLevel]::Optimal)
             $entry.LastWriteTime = [DateTimeOffset]::new(1980,1,1,0,0,0,[TimeSpan]::Zero)
             $entry.ExternalAttributes = -2119958528 # regular Unix file 0644; same as wrail pack
@@ -228,7 +242,7 @@ function Copy-WidgetRailEditionRuntime {
         if ($mapper.Count -ne 1) { throw 'Expected one Controller Mapper package.' }
         $seal = Assert-ReleasePath (Join-Path $build "$($mapper[0].packageRoot)/.wrail-integrity.json") -Within $build
         $integrity = Get-Content -LiteralPath $seal -Raw | ConvertFrom-Json
-        if ($integrity.schemaVersion -ne 1 -or $integrity.algorithm -cne 'sha256-content-tree-v1' -or
+        if ($integrity.schemaVersion -notin @(1,2) -or ($env:WidgetRailReleaseKey -and $integrity.schemaVersion -ne 2) -or $integrity.algorithm -cne 'sha256-content-tree-v1' -or
             $integrity.contentDigest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid Controller Mapper seal.' }
         $catalog = [ordered]@{
             controllerMapperContentDigest = $integrity.contentDigest

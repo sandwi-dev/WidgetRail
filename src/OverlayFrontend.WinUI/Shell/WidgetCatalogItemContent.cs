@@ -63,7 +63,10 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
             {
                 mosaic.Width = mosaic.Height = iconSize;
                 foreach (var child in mosaic.Children.OfType<WidgetPackageIconView>())
-                    child.Width = child.Height = child.FontSize = MemberSize(members.Length);
+                {
+                    child.Width = child.Height = MemberSize(members.Length);
+                    child.FontSize = child.Width * .85;
+                }
             }
             mosaic.Background = ShellChromePalette.Brush(ShellChromePalette.Blend(palette.Surface, palette.Text, .15));
             return;
@@ -81,7 +84,7 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
         for (var i = 0; i < members.Length; i++)
         {
             var size = MemberSize(members.Length);
-            var child = new WidgetPackageIconView { Width = size, Height = size, FontSize = size, ShowPendingFallback = false, PeakPaintScale = peakPaintScale };
+            var child = new WidgetPackageIconView { Width = size, Height = size, FontSize = size * .85, ShowPendingFallback = false, PeakPaintScale = peakPaintScale };
             child.UpdateCatalogIcon(members[i], resolve);
             ApplyWebAppIcon?.Invoke(child, members[i]);
             Grid.SetRow(child, i / 2);
@@ -91,6 +94,15 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
             mosaic.Children.Add(child);
         }
         art.Children.Insert(0, mosaic);
+    }
+
+    internal IDisposable PresentMemberIcon(MenuFlyoutItem entry, BridgeWidgetDescriptor member)
+    {
+        var glyph = new WidgetNativePackageIcon(value => entry.Icon = value, () => entry.XamlRoot)
+            { ShowPendingFallback = false };
+        glyph.Update(member.Icon, member.PackageIcon, member.Name, (asset, token) => resolve(member, asset.AssetId, token),
+            member.PackageContentDigest, null);
+        return glyph;
     }
 
     private void ClearFolder()
@@ -157,14 +169,30 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     }
 
     private ProductionShellGeometry.DockPose lastPose;
-    internal void SetLens(double weight, double shift, TimeSpan duration, bool pressed, bool focus = false)
+    private bool topRail;
+    internal bool Desktop { get; init; }
+    internal bool DesktopCard { get; set; }
+    internal double DesktopBody { get; set; }
+    internal void SetLens(double weight, double shift, TimeSpan duration, bool pressed, bool focus = false, bool atTop = false)
     {
+        if (topRail != atTop)
+        {
+            topRail = atTop;
+            selectedMark.VerticalAlignment = atTop ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            selectedMark.Margin = SelectionInset;
+            duration = TimeSpan.Zero;
+        }
         var pose = ProductionShellGeometry.ArrangeIcon(tileSize, iconSize, weight, shift, pressed, focus);
         if (IsWide)
         {
             var zoom = ProductionShellGeometry.WideZoom(slotWidth, slotGap, weight);
             pose = new(pressed ? .97f : (float)(1 + zoom), 0, (float)(-1 - zoom * 12), -1, 0, -6, -1, -6);
         }
+        if (atTop) pose = pose.ForTopRail();
+        // Only the overlay makes room for a selection underline. Desktop
+        // zoom shares the center of the native hover and pointer target.
+        if (Desktop) pose = pose with { X = 0, Y = 0, BadgeTop = pose.BadgeTop - pose.Y,
+            BadgeBottom = pose.BadgeBottom - pose.Y, DotY = pose.DotY - pose.Y };
         if (framed != focus)
         {
             framed = focus;
@@ -186,12 +214,14 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     private readonly WidgetStatusBadges badges = new() { Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     internal BridgeWidgetDescriptor? Descriptor => item;
     internal WidgetPackageIconView? CatalogIcon => icon;
-    internal void SetStatus(WidgetStatus value, ShellChromePalette palette)
+    internal Func<BridgeWidgetDescriptor, WidgetPackageIconView?>? PreparedIconFor { get; init; }
+    internal void SetStatus(WidgetStatus value, ShellChromePalette palette, bool localPlayback = false)
     {
         badges.Visibility = tileSize >= 32 ? Visibility.Visible : Visibility.Collapsed;
         // Active album art already identifies local playback. Preserve the
         // remote-device, recording, failure and notification indicators.
-        if (decoration?.DockArtwork != null && lastReport?.Activity.LocalAudio == true && value.Audio)
+        if (value.Audio && (decoration?.DockArtwork != null && lastReport?.Activity.LocalAudio == true ||
+            AwaitingLiveVisual && localPlayback))
             value = value with { Audio = false };
         if (IsWide && replayRing != null) value = value with { Recording = false };
         badges.Update(value, palette, tileSize < 50, integratedRecording: replayRing != null && !IsWide);
@@ -209,6 +239,7 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
         plate.Height = IsWide ? Math.Min(56, tileSize - 4) : Math.Max(1, Math.Min(tileSize - 8, iconSize + 2 * ProductionShellGeometry.FocusPadding));
         plate.Width = IsWide ? slotWidth : plate.Height;
     }
+    private Thickness SelectionInset => topRail ? new(0, 1, 0, 0) : new(0, 0, 0, 1);
     private readonly Border selectedMark = new() { Height = 4, CornerRadius = new(2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0 };
     private SelectorItem? selectionOwner;
     private long selectionToken;
@@ -228,7 +259,7 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
             panel.VerticalAlignment = VerticalAlignment.Center;
             selectedMark.Width = Math.Max(1, Math.Min(18, extent * .28));
             selectedMark.Height = Math.Min(3, extent * .09);
-            selectedMark.Margin = new(0, 0, 0, 1);
+            selectedMark.Margin = SelectionInset;
         }
     }
     internal double IconSize
@@ -280,7 +311,7 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
     {
         if (disposed) return;
         if (!ReferenceEquals(item, descriptor)) { ReleaseCover(); ClearLiveIcon(); SetReplayRing(null); }
-        if (item?.Id != descriptor?.Id) SetLens(0, 0, TimeSpan.Zero, false);
+        if (item?.Id != descriptor?.Id) SetLens(0, 0, TimeSpan.Zero, false, atTop: topRail);
         item = descriptor;
         label.Text = descriptor?.Name ?? string.Empty;
         AutomationProperties.SetName(this, label.Text);
@@ -288,12 +319,23 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
         else PresentIcon();
     }
 
+    // The desktop strip paints its visible slots before the island's first
+    // Loaded event. Waiting for Loaded on just the live layers would expose
+    // the fallback underneath during the transfer. The strip owns their
+    // lifetime through SetShown/ClearLive. Recycled rail items still need Loaded.
+    private bool CanPaintIcon => !disposed && (Desktop || IsLoaded);
+
     private void PresentIcon()
     {
-        if (disposed || !IsLoaded || item is not { } captured) return;
+        if (!CanPaintIcon || item is not { } captured) return;
         if (icon is null)
         {
             icon = new() { Width = IconSize, Height = IconSize, FontSize = IconSize * .85, ShowPendingFallback = false, PeakPaintScale = peakPaintScale };
+            // Theme-tinted icons otherwise wait for a loaded destination
+            // before acquiring a mask. Duplicate the source lease while the
+            // rail is still mounted, then revalidate the package identity below.
+            if (PreparedIconFor?.Invoke(captured) is { } prepared)
+                icon.InheritPreparedIcon(prepared);
             panel.Children.Insert(0, icon);
         }
         icon.UpdateCatalogIcon(captured, resolve);
@@ -321,7 +363,21 @@ internal sealed partial class WidgetCatalogItemContent : ContentControl, IDispos
                 UpdateSelection(); PaintFocus(); break;
             }
     }
-    private void UpdateSelection() => selectedMark.Opacity = !ShowLabel && selectionOwner?.IsSelected == true ? 1 : 0;
+    // A desktop handoff starts from a surface with no selection underline.
+    // The old rail can still have a 165 ms opacity transition in flight when
+    // its visual becomes the source for the first cross-window frame.
+    internal void ResetDesktopSelectionPaint()
+    {
+        selectedMark.Visibility = Visibility.Collapsed;
+        selectedMark.Opacity = 0;
+    }
+
+    private void UpdateSelection()
+    {
+        bool selected = !ShowLabel && selectionOwner?.IsSelected == true;
+        if (selected) selectedMark.Visibility = Visibility.Visible;
+        selectedMark.Opacity = selected ? 1 : 0;
+    }
     private void DetachSelection()
     {
         selectionOwner?.UnregisterPropertyChangedCallback(SelectorItem.IsSelectedProperty, selectionToken);

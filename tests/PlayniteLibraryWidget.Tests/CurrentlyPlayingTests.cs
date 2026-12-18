@@ -524,7 +524,14 @@ public sealed partial class PlayniteLibraryTests
             { SteamAppId = 123, Developers = ["Team Cherry"], ReleaseDate = "2025-09-04" }));
         await Bounded(newsStarted.Task, "details available before remote news");
         await WaitFor(() => icons.LastOrDefault()?.Icon?.ImageNode()?.ArtworkHandle == "cover", "live game artwork");
-        Assert.IsTrue(icons.Last().Icon!.WideRoot!.Children.Any(n => n.Text == game.Presentation.DisplayName));
+        var gameTile = icons.Last().Icon!;
+        Assert.IsTrue(gameTile.WideRoot!.Children.Any(n => n.Text == game.Presentation.DisplayName));
+        Assert.IsTrue(gameTile.IsValid() && gameTile.TallArtworkBackground);
+        Assert.IsTrue(gameTile.TallRoot!.Children.Any(n => n.Text == game.Presentation.DisplayName));
+        Assert.IsTrue(gameTile.TallRoot.Children.Any(n => n.Text?.StartsWith("Playing", StringComparison.Ordinal) == true));
+        if (Environment.GetEnvironmentVariable("WRAIL_GAME_ICON_OUTPUT") is { Length: > 0 } path)
+            RendererFixtureExporter.Write(path, gameTile.ToSnapshot(),
+                RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss"));
         var profile = Nodes(Snapshot(widget, 2).Root).Single(n => n.Id == entry);
         Assert.AreEqual("wallpaper", profile.FocusBackgroundArtworkHandle);
         var portrait = Nodes(profile).Single(n => n.Id == entry + ".art");

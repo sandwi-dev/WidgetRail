@@ -8,6 +8,7 @@ internal enum SpotifyRoute
     Queue,
     Playlists,
     PlaylistDetail,
+    LikedSongs,
     Devices,
     Setup,
     Search,
@@ -38,6 +39,8 @@ internal enum SpotifyActionKind
     DeviceSelect,
     QueuePlay,
     PlaylistOpen,
+    LikedSongsOpen,
+    LikedSongsPlay,
     PlaylistPlay,
     PlaylistTrack,
 }
@@ -87,6 +90,8 @@ internal static class SpotifyRouteActionPolicy
             "spotify.page.noop" => new(SpotifyActionKind.Noop),
             "spotify.local.start" => new(SpotifyActionKind.LocalStart),
             "spotify.local.stop" => new(SpotifyActionKind.LocalStop),
+            "spotify.liked.open" => new(SpotifyActionKind.LikedSongsOpen),
+            "spotify.liked.play" => new(SpotifyActionKind.LikedSongsPlay),
             "spotify.playlist.play" => new(SpotifyActionKind.PlaylistPlay),
             _ => default,
         };
@@ -129,7 +134,7 @@ internal static class SpotifyRouteActionPolicy
     };
 
     internal static bool CanSwitchSection(SpotifyRoute route, int depth) =>
-        depth == 0 || route == SpotifyRoute.PlaylistDetail;
+        depth == 0 || route is SpotifyRoute.PlaylistDetail or SpotifyRoute.LikedSongs;
 
     internal static string FocusGroupId(SpotifyRoute route) => route switch
     {
@@ -137,6 +142,7 @@ internal static class SpotifyRouteActionPolicy
         SpotifyRoute.Search => "spotify.page.search",
         SpotifyRoute.Devices => "spotify.page.devices",
         SpotifyRoute.PlaylistDetail => "spotify.page.playlist-detail",
+        SpotifyRoute.LikedSongs => "spotify.page.liked",
         SpotifyRoute.Setup => "spotify.page.setup",
         _ => "spotify.page.playlists",
     };

@@ -39,9 +39,10 @@ internal sealed partial class WidgetCatalogItemContent
         SetBrand(decoration?.DockArtwork != null);
     }
 
-    private void ShowWideImage(ImageSource? artwork)
+    private Border? coverShade;
+    private void ShowWideImage(ImageSource? artwork, bool background = false)
     {
-        if (artwork == null)
+        if (artwork == null && !background)
         {
             if (coverImage != null) coverImage.Source = null;
             if (coverFrame != null) coverFrame.Visibility = Visibility.Collapsed;
@@ -54,7 +55,23 @@ internal sealed partial class WidgetCatalogItemContent
                 CornerRadius = new(8), Child = coverImage };
             art.Children.Insert(0, coverFrame);
         }
-        coverFrame!.Width = coverFrame.Height = iconSize;
+        if (background && coverShade == null)
+        {
+            // Keep a readable caption while the image is pending and when a
+            // provider has no pixels. One source, one decode, no backdrop blur.
+            var fade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
+            foreach (var (offset, alpha) in new[] { (0d, 24), (.24, 40), (.56, 174), (1d, 234) })
+                fade.GradientStops.Add(new GradientStop { Offset = offset, Color = Windows.UI.Color.FromArgb((byte)alpha, 5, 7, 12) });
+            coverShade = new Border { Background = fade };
+            coverFrame!.Child = null;
+            coverFrame.Child = new Grid { Children = { coverImage, coverShade } };
+        }
+        if (coverShade != null) coverShade.Visibility = background ? Visibility.Visible : Visibility.Collapsed;
+        coverFrame!.Width = background ? slotWidth : CoverSize;
+        coverFrame.Height = background ? DesktopBody : CoverSize;
+        coverFrame.Margin = background ? new(0) : new(9, 0, 0, 0);
+        coverFrame.CornerRadius = new(background ? railPalette?.DockRadius ?? 12 : 8);
+        coverFrame.Background = background ? ShellChromePalette.Brush(Windows.UI.Color.FromArgb(255, 28, 31, 40)) : null;
         coverImage.Source = artwork;
         coverFrame.Visibility = Visibility.Visible;
     }
@@ -68,7 +85,7 @@ internal sealed partial class WidgetCatalogItemContent
     };
 
     internal void SetWideCaption(double? replay, int? seconds, ShellChromePalette palette, WidgetStatus status, bool live,
-        string? hostTitle = null, string? hostDetail = null)
+        string? hostTitle = null, string? hostDetail = null, string? liveDescription = null)
     {
         var indicateProfile = !IsWide && hostTitle != null;
         if (indicateProfile && profileIndicator == null)
@@ -100,7 +117,7 @@ internal sealed partial class WidgetCatalogItemContent
             caption = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, subtitle } };
             art.Children.Add(caption);
         }
-        wideSurface.Visibility = Visibility.Visible;
+        wideSurface.Visibility = DesktopCard ? Visibility.Collapsed : Visibility.Visible;
         wideSurface.Width = slotWidth;
         wideSurface.Height = Math.Min(tileSize - 4, 56);
         if (widePaint != (palette, replay.HasValue, iconSize))
@@ -124,8 +141,8 @@ internal sealed partial class WidgetCatalogItemContent
         if (clip != null) { clip.HorizontalAlignment = HorizontalAlignment.Left; clip.Margin = new(9, 0, 0, 0); }
         title!.Text = replay.HasValue ? "Recording" : hostTitle ?? item?.Name ?? "";
         subtitle!.Text = replay.HasValue ? $"{seconds ?? 0}s ready" :
-            hostDetail != null ? hostDetail : live ? lastReport?.Activity.Icon?.AccessibleName ?? "" :
-            status.RemotePlayback ? "Remote playback" : status.Audio ? "Playing" : "";
+            hostDetail ?? liveDescription ?? (live ? lastReport?.Activity.Icon?.AccessibleName ?? "" :
+            status.RemotePlayback ? "Remote playback" : status.Audio ? "Playing" : "");
         subtitle.Visibility = subtitle.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         SetBrand(decoration?.DockArtwork != null);
     }

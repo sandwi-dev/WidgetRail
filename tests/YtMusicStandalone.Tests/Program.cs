@@ -115,6 +115,8 @@ var tests = new List<(string, Func<Task>)>
                 a.Icon.Root.Children.SelectMany(n => n.Children).Count(n => n.Graph != null) == 2 &&
                 a.Icon.WideRoot?.Children.SelectMany(n => n.Children).Count(n => n.Graph != null) == 2 &&
                 a.Icon.AccessibleName == "A song title by Artist name" && a.Icon.ToolTip == "A song title — Artist name"));
+            Check(activity.All(a => !a.LocalAudio || a.Icon?.TallRoot != null),
+                "The first playing report includes the whole live tile");
             var snapshot = activity.First(a => a.LocalAudio && a.Icon != null).Icon!.ToSnapshot();
             var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(AppContext.BaseDirectory, "standalone.wrss");
             var styles = WidgetRail.WidgetBridge.BridgeRenderStyleResolver.Resolve(snapshot, theme);
@@ -136,6 +138,8 @@ var tests = new List<(string, Func<Task>)>
                 icon.ImageNode()?.ImageSource == "https://example.org/next.png"));
             service.SetPlayback(false);
             await Until(() => activity.LastOrDefault() == new WidgetActivity());
+            Check(activity.All(a => a.Icon == null || a.LocalAudio || a.Icon.AccessibleName.StartsWith("Buffering.")),
+                "No intermediate paused playback report retains the previous playing visual");
         }
         finally { await WidgetTestHost.DestroyAsync(widget); }
     }),
@@ -164,6 +168,8 @@ var tests = new List<(string, Func<Task>)>
     }),
     ("Song banners opt in during setup and publish only track changes", MusicNotificationTests.Run),
     ("Playback recovery refreshes, skips, stops and rejects stale events", PlaybackRecoveryTests.Run),
+    ("Restart restores a paused queue, exact duplicates, playback controls and shuffle order", PlaybackRestoreTests.RoundTrip),
+    ("Damaged playback state, expired art and failed writes cannot block playback", PlaybackRestoreTests.Damaged),
     ("Volume preference survives restart and rejects provider defaults", VolumePreferenceTests.Run),
     ("Removing next and using the background tray targets the replacement", QueueRemovalTests.BackgroundNextAfterRemoval),
     ("Queue removal preserves occurrence, shuffle, paused state and repeat semantics", QueueRemovalTests.Run),
@@ -230,6 +236,7 @@ var tests = new List<(string, Func<Task>)>
 if (args.Length == 2 && args[0] == "--package-root")
 {
     tests.Add(("Production Python launch prevents late-import writes", () => LateImportDoesNotWrite(args[1])));
+    tests.Add(("Packaged helper persists the maximum queue across cold starts", () => PlaybackRestoreTests.Packaged(args[1])));
 }
 var failures = 0;
 foreach (var (name, run) in tests)

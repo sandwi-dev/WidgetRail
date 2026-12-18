@@ -27,12 +27,12 @@ public sealed partial class StandaloneMusicWidget
         {
             try
             {
-                var report = HostServices.Activity.SetAsync("player", activity, context.CancellationToken);
-                var visual = url == null ? HostServices.Rail.ClearIconAsync(context.CancellationToken) :
-                    Shared.PlaybackRailIcon.PublishAsync(HostServices.Rail, url, state.Current?.Title, state.Current?.Subtitle,
-                        context.CancellationToken, player.Buffering);
-                var results = await Task.WhenAll(report.AsTask(), visual.AsTask());
-                if (results.Any(result => !result.Accepted && !result.Superseded)) lock (_gate) { if (desiredActivity == activity) desiredActivity = null; }
+                var rail = HostServices.Rail.WithActivity("player", activity);
+                var result = await (url == null ? rail.ClearIconAsync(context.CancellationToken) :
+                    Shared.PlaybackRailIcon.PublishAsync(rail, url, state.Current?.Title, state.Current?.Subtitle,
+                        context.CancellationToken, player.Buffering));
+                if (!result.Accepted && !result.Superseded)
+                    lock (_gate) { if (context.IsCurrent && desiredActivity == activity && railTrack == cover) desiredActivity = null; }
             }
             catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or OperationCanceledException)
             { lock (_gate) { if (desiredActivity == activity && context.IsCurrent) desiredActivity = null; } }

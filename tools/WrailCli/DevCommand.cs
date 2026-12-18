@@ -840,10 +840,10 @@ internal static class DevGenerationBuilder
         TimeSpan buildTimeout,
         TextWriter output,
         TextWriter error,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? signingKey = null)
         => await PrepareAsync(
             source, generationRoot, configuration, buildTimeout, output, error,
-            includeDebugSymbols: false, cancellationToken).ConfigureAwait(false);
+            includeDebugSymbols: false, cancellationToken, signingKey).ConfigureAwait(false);
 
     private static async Task<PreparedDevGeneration> PrepareAsync(
         DevWidgetSource source,
@@ -853,7 +853,7 @@ internal static class DevGenerationBuilder
         TextWriter output,
         TextWriter error,
         bool includeDebugSymbols,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? signingKey = null)
     {
         if (source.Kind == DevWidgetSourceKind.PackageArchive)
         {
@@ -868,7 +868,7 @@ internal static class DevGenerationBuilder
         if (source.Kind == DevWidgetSourceKind.PackageDirectory)
         {
             var package = Path.Combine(generationRoot, "widget.wrwidget");
-            var packed = await WidgetPackagePacker.PackAsync(source.Root, package).ConfigureAwait(false);
+            var packed = await WidgetPackagePacker.PackAsync(source.Root, package, signingKey).ConfigureAwait(false);
             return new(packed.PackagePath, packed.Inspection.Manifest);
         }
 
@@ -898,7 +898,7 @@ internal static class DevGenerationBuilder
         await CopyIconAssetsAsync(
             source.Root, packageRoot, manifest, cancellationToken).ConfigureAwait(false);
         var packagePath = Path.Combine(generationRoot, "widget.wrwidget");
-        var packedProject = await WidgetPackagePacker.PackAsync(packageRoot, packagePath).ConfigureAwait(false);
+        var packedProject = await WidgetPackagePacker.PackAsync(packageRoot, packagePath, signingKey).ConfigureAwait(false);
         return new(packedProject.PackagePath, packedProject.Inspection.Manifest);
     }
 

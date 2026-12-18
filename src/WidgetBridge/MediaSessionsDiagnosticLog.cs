@@ -72,8 +72,10 @@ internal sealed class MediaSessionsDiagnosticLog : IAsyncDisposable
     internal void RecordBridgeStartupPhase(string stage, long elapsedMilliseconds = 0)
     {
         if (Volatile.Read(ref _disposed) != 0 || stage is not (
-                "trusted-catalog-ready" or "control-plane-created" or
-                "installed-catalog-pending"))
+                "trusted-catalog-ready" or "appearance-ready" or "platform-backends-ready" or
+                "control-plane-created" or "installed-catalog-pending" or
+                "capture-library-ready" or "capture-library-unavailable" or
+                "capture-recovery-skipped" or "capture-recovery-checked" or "capture-recovery-deferred"))
             return;
         _lines.Writer.TryWrite(
             $"{DateTimeOffset.UtcNow:O} Bridge startup " +

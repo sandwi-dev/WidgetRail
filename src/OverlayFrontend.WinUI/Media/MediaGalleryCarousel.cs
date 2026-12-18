@@ -66,7 +66,9 @@ internal sealed partial class MediaGalleryCarousel : Canvas
         var oldIndex = selected;
         var oldX = Canvas.GetLeft(track);
         var interrupted = translation.X;
-        var departingStill = index > oldIndex ? previous.Picture : next.Picture;
+        var outgoing = index > oldIndex ? previous : next;
+        var departingStill = outgoing.Picture;
+        var departingStretch = outgoing.PictureStretch;
         StopSlide();
         items = gallery;
         selected = index;
@@ -76,6 +78,8 @@ internal sealed partial class MediaGalleryCarousel : Canvas
         if (animate && enabled && oldIndex >= 0 && Math.Abs(index - oldIndex) == 1 && double.IsFinite(oldX) && track.Width > 0)
         {
             var stride = (track.Width + Gap) / 3;
+            var start = interrupted + oldX - Canvas.GetLeft(track) + (index - oldIndex) * stride;
+            if (Math.Abs(start) < .5) return;
             // Keep the outgoing outer slice painted until it crosses the viewport
             // edge. This only borrows the still that was already on screen.
             if (departingStill is not null)
@@ -83,10 +87,10 @@ internal sealed partial class MediaGalleryCarousel : Canvas
                 var forward = index > oldIndex;
                 Grid.SetColumn(departing, forward ? 0 : 2);
                 departing.RenderTransform = new TranslateTransform { X = forward ? -stride : stride };
+                departing.Stretch = departingStretch;
                 departing.Source = departingStill;
                 departing.Visibility = Visibility.Visible;
             }
-            var start = interrupted + oldX - Canvas.GetLeft(track) + (index - oldIndex) * stride;
             var animation = new DoubleAnimation { From = start, To = 0, Duration = TimeSpan.FromMilliseconds(180),
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
             Storyboard.SetTarget(animation, translation);
@@ -111,7 +115,12 @@ internal sealed partial class MediaGalleryCarousel : Canvas
         if (items is null || width <= 0 || height <= 0) return;
         var cardWidth = Math.Min(width, height * 16 / 9);
         var spare = width - cardWidth;
-        var left = selected == 0 ? 0 : selected == items.Count - 1 ? spare : spare / 2;
+        // Edge alignment must never move the strip backwards. When both
+        // screenshots fit, center the pair and only change which one is active.
+        var stride = cardWidth + Gap;
+        var span = Math.Min(spare, Math.Min(items.Count - 1, 2) * stride);
+        var left = selected == 0 ? (spare - span) / 2 :
+            selected == items.Count - 1 ? (spare + span) / 2 : spare / 2;
         track.Width = 3 * cardWidth + 2 * Gap; track.Height = height;
         Canvas.SetLeft(track, left - cardWidth - Gap);
         var pixels = Math.Clamp((int)Math.Ceiling(cardWidth * (XamlRoot?.RasterizationScale ?? 1) / 128) * 128, 128, 3840);
@@ -143,6 +152,7 @@ internal sealed partial class MediaGalleryCarousel : Canvas
         private MediaPlayerGalleryItem? item;
         private int requestedWidth;
         internal ImageSource? Picture => picture.Source;
+        internal Stretch PictureStretch => picture.Stretch;
 
         internal Neighbor(Action<string> select, string automationId)
         {
@@ -169,6 +179,9 @@ internal sealed partial class MediaGalleryCarousel : Canvas
             item = member; requestedWidth = fetch ? width : 0;
             Surface.Visibility = Visibility.Visible;
             AutomationProperties.SetName(Surface, member.Label);
+            // Use the same fit as the image viewport so a screenshot does
+            // not zoom or crop as it moves between neighbor and selection.
+            picture.Stretch = member.Source.Kind == MediaPlayerSourceKind.WebImage ? Stretch.Uniform : Stretch.UniformToFill;
             picture.Source = existing ?? thumbnail(member.Id);
             if (!fetch) return;
             var url = member.PublicPreviewImage ?? (member.Source is { IsPublicMedia: true, Kind: MediaPlayerSourceKind.WebImage }

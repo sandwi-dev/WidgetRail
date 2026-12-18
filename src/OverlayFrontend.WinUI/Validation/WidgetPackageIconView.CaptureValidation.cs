@@ -3,6 +3,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 internal sealed partial class WidgetPackageIconView
 {
     internal (bool Required, bool Pending, bool Ready, string? Label) CapturePreparation => icon.CapturePreparation;
+    internal string? PreparedAssetForTest => icon.CapturePreparation.Ready ? userIconNode?.PackageIcon?.AssetId : null;
 }
 
 internal sealed partial class WidgetNativePackageIcon

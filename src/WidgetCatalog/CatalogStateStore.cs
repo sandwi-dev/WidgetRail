@@ -4,10 +4,17 @@ using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.WidgetCatalog;
 
+internal sealed record SigningHead(SigningIdentity Current, string? RetainedDigest);
+
 internal sealed record CatalogState
 {
     public int Version { get; init; } = 2;
     public IReadOnlyList<CatalogStateEntry> Widgets { get; init; } = [];
+    // An uninstall or catalogue reorder must not reset established trust.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? SignerPins { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, SigningHead>? SigningHeads { get; init; }
     // Package identities supplied by an initial application bundle. Retained
     // after uninstall so a later application update never reinstalls a removal.
     public IReadOnlyList<string> SeededPackageIds { get; init; } = [];
@@ -178,6 +185,15 @@ internal sealed class CatalogStateStore
             state.SeededPackageIds.Any(id => !WidgetManifestValidator.IsValidPackageIdentity(id)) ||
             state.SeededPackageIds.Distinct(StringComparer.Ordinal).Count() != state.SeededPackageIds.Count)
             throw new JsonException("Initial bundle receipts must be bounded unique package IDs.");
+        if (state.SignerPins is { } pins && (pins.Count > 10000 || pins.Any(pair =>
+                !WidgetManifestValidator.IsValidPackageIdentity(pair.Key) ||
+                !WidgetPackageSignature.IsFingerprint(pair.Value))))
+            throw new JsonException("Invalid catalogue signing key.");
+        if (state.SigningHeads is { } heads && (heads.Count > 10000 || heads.Any(pair =>
+            pair.Value?.Current is not { Valid: true, Generation: > 0 } current ||
+            state.SignerPins?.GetValueOrDefault(pair.Key) != current.Root ||
+            pair.Value.RetainedDigest is { } digest && !WidgetPackageSignature.IsFingerprint(digest))))
+            throw new JsonException("Invalid release key history.");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var orders = new HashSet<int>();
         foreach (var entry in state.Widgets)

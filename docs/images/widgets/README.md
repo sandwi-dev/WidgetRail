@@ -2,6 +2,16 @@
 
 [View the gallery](../../users/widget-gallery.md).
 
+## WidgetRail in use
+
+The three [project README](../../../README.md) screenshots from **17 December 2026**
+show [Capture Library](capture-library-replay.png), [Spotify’s queue](spotify-queue.png)
+and [Playnite’s current game](playnite-playing-now.png) over Team Cherry’s
+*Hollow Knight: Silksong*. They illustrate one user’s dock, music, gameplay
+captures, playtime and achievements. We kept the original PNGs. The exact
+build and widget versions are unverified. Image dimensions and hashes are in
+the December 17 session in [capture-manifest.json](capture-manifest.json).
+
 ## Controller Mapper
 
 The two Controller Mapper images were captured on **16 December 2026** with the WinUI validation host in an isolated profile. The Desktop layout uses simulated controller status and a sample Browser target. The presenter uses the theme’s solid background for the capture. The images show the native widget alone. See the separate session in [capture-manifest.json](capture-manifest.json).

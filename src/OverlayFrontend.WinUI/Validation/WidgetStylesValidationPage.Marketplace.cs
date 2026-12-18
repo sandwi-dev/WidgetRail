@@ -23,6 +23,7 @@ internal sealed partial class WidgetStylesValidationPage
         {
             var scale = XamlRoot.RasterizationScale;
             App.Window.AppWindow.Resize(new((int)(1080 * scale), (int)(900 * scale)));
+            var publisherOnly = Environment.GetCommandLineArgs().Contains("--publisher-review-only");
             var compactOnly = Environment.GetCommandLineArgs().Contains("--catalogue-compact-only");
             var previewOnly = Environment.GetCommandLineArgs().Contains("--catalogue-preview-only");
             if (previewOnly)
@@ -41,7 +42,7 @@ internal sealed partial class WidgetStylesValidationPage
             {
                 presenter.Width = width;
                 if (previewRoot is not null) previewRoot.Width = width;
-                foreach (var name in previewOnly ? new[] { "browse-preview" } : compactOnly ? new[] { "browse" } : new[] { "browse", "details", "installed", "updates", "review", "completed",
+                foreach (var name in publisherOnly ? new[] { "publisher", "publisher-full" } : previewOnly ? new[] { "browse-preview" } : compactOnly ? new[] { "browse" } : new[] { "browse", "details", "installed", "updates", "review", "completed",
                     "empty", "loading", "stale-error", "requirements-long", "requirements-absent" })
                 {
                     using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, name + ".json")));
@@ -149,6 +150,25 @@ internal sealed partial class WidgetStylesValidationPage
                         content.ChangeView(null, 0, null, true);
                         await Task.Delay(100);
                     }
+                    if (publisherOnly)
+                    {
+                        Check(snapshot.InitialFocusId == "marketplace.review.cancel", "Publisher review defaults to Cancel");
+                        var key = Find<TextBlock>("Widget.marketplace.review.key");
+                        Check(key is { IsTextTrimmed: false, ActualHeight: > 0 } && InsidePresenter(key) &&
+                            key.Text.Count(char.IsAsciiHexDigit) == 64,
+                            $"Publisher review at {width}: all 64 fingerprint digits are visible");
+                        var before = dispatched.Count;
+                        presenter.ActivateFocused();
+                        await Wait(() => dispatched.Count == before + 1);
+                        Check(dispatched[^1] == "marketplace.review.cancel", "Cancel cannot enroll a publisher");
+                        Check(presenter.MoveFocus(FocusNavigationDirection.Right), "Explicit publisher action reachable");
+                        await Task.Delay(160);
+                        presenter.ActivateFocused();
+                        await Wait(() => dispatched.Count == before + 2);
+                        Check(dispatched[^1] == "marketplace.trust-install", "Native approval uses the publisher action");
+                        Check(presenter.MoveFocus(FocusNavigationDirection.Left), "Can return to Cancel");
+                        await Task.Delay(160);
+                    }
                     if (name == "review")
                     {
                         Check(snapshot.InitialFocusId == "marketplace.batch.review.cancel", "Aggregate review initially focuses Cancel");
@@ -170,7 +190,7 @@ internal sealed partial class WidgetStylesValidationPage
                     }
                     await CaptureAsync(Path.Combine(directory, $"{name}-{width}.png"));
                 }
-                if (!compactOnly && !previewOnly) await ScreenshotFlowAsync(width,options,dispatched);
+                if (!publisherOnly && !compactOnly && !previewOnly) await ScreenshotFlowAsync(width,options,dispatched);
             }
         }
         catch (Exception error) { failure = error; }
@@ -213,12 +233,16 @@ internal sealed partial class WidgetStylesValidationPage
                     var tile = Find<Button>("MediaPlayer.Thumbnail.image-" + index)!;
                     tile.StartBringIntoView();
                     Check(tile.Focus(FocusState.Keyboard), "Catalogue thumbnail is directly focusable");
+                    // The decoder can report the source size before WinUI arranges the image.
+                    // Rendering a zero-sized element returns an empty pixel buffer.
                     await Wait(() => player.SelectedGalleryItemId == "image-" + index &&
-                        player.MainImageForValidation.Source is BitmapImage bitmap && bitmap.PixelWidth == (index == 0 ? 32 : 48));
+                        player.MainImageForValidation is { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0,
+                            Visibility: Visibility.Visible, Source: BitmapImage bitmap } && bitmap.PixelWidth == (index == 0 ? 32 : 48));
                     var pixels = new RenderTargetBitmap();
                     await pixels.RenderAsync(player.MainImageForValidation);
                     var bytes = (await pixels.GetPixelsAsync()).ToArray();
                     int center = ((pixels.PixelHeight / 2) * pixels.PixelWidth + pixels.PixelWidth / 2) * 4;
+                    Check(bytes.Length >= center + 4, "Catalogue screenshot has a rendered center pixel");
                     Check(index == 0 ? bytes[center + 2] > 200 && bytes[center] < 80 : bytes[center] > 200 && bytes[center + 2] < 80,
                         "Selected catalogue screenshot paints its fixture pixels");
                     Check(ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), tile), "Viewing another screenshot preserves thumbnail focus");

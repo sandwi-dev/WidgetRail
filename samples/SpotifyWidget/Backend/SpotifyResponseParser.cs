@@ -132,7 +132,7 @@ internal static partial class SpotifyResponseParser
                     ParseMediaItem(item) is { } parsed)
                     items.Add(parsed);
             }
-            return new SpotifyQueueSummary(current, items, false);
+            return new SpotifyQueueSummary(current, items, items.Count != queue.GetArrayLength());
         }
         catch (SpotifyProviderException) { throw; }
         catch (JsonException exception)
@@ -194,10 +194,8 @@ internal static partial class SpotifyResponseParser
         }
     }
 
-    internal static SpotifyPlaylistItemsPageSummary ParsePlaylistItems(
-        string body,
-        int requestedOffset,
-        int requestedLimit)
+    internal static SpotifyPlaylistItemsPageSummary ParseMediaPage(
+        string body, int requestedOffset, int requestedLimit, bool savedTracks)
     {
         DemandBoundedBody(body);
         try
@@ -210,18 +208,20 @@ internal static partial class SpotifyResponseParser
                 SpotifyApiValidation.MaximumCollectionPageSize);
             var total = RequiredBoundedInt32(root, "total", 0, int.MaxValue);
             if (offset != requestedOffset || limit > requestedLimit)
-                throw Invalid("Spotify returned an inconsistent playlist item page.");
+                throw Invalid("Spotify returned an inconsistent media page.");
             var values = RequireArray(root, "items");
             if (values.GetArrayLength() > limit)
-                throw Invalid("Spotify returned too many playlist items.");
+                throw Invalid("Spotify returned too many media items.");
             var items = new List<SpotifyMediaItemSummary>(values.GetArrayLength());
             foreach (var wrapper in values.EnumerateArray())
             {
                 if (wrapper.ValueKind != JsonValueKind.Object ||
-                    !wrapper.TryGetProperty("item", out var item) ||
+                    !wrapper.TryGetProperty(savedTracks ? "track" : "item", out var item) ||
                     item.ValueKind != JsonValueKind.Object)
                     continue;
-                if (ParseMediaItem(item) is { } parsed) items.Add(parsed);
+                if (ParseMediaItem(item) is { } parsed && (!savedTracks ||
+                    parsed.ItemType == SpotifyPlaybackItemType.Track && parsed.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)))
+                    items.Add(parsed);
             }
             return new SpotifyPlaylistItemsPageSummary(
                 items, offset, limit, total,
@@ -230,7 +230,7 @@ internal static partial class SpotifyResponseParser
         catch (SpotifyProviderException) { throw; }
         catch (JsonException exception)
         {
-            throw Invalid("Spotify returned invalid playlist items.", exception);
+            throw Invalid("Spotify returned invalid media items.", exception);
         }
     }
 

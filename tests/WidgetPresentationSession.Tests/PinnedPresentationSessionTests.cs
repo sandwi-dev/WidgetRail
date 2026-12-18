@@ -146,7 +146,9 @@ public sealed class PinnedPresentationSessionTests
             var main = WidgetRail.OverlayFrontend.WinUI.Presentation.WidgetPresentationBinding.ForMain(frame);
             Assert.IsFalse(binding.SameSurface(main));
             var otherProjection = session.ResolvePinnedProjection(frame, "other");
+            Assert.ThrowsExactly<WidgetPresentationSessionException>(() => session.ValidatePinnedBinding(selection, otherProjection));
             var otherSelection = await session.SelectPinnedLayoutAsync(otherProjection);
+            Assert.ThrowsExactly<WidgetPresentationSessionException>(() => session.ValidatePinnedBinding(selection, projection));
             var other = WidgetRail.OverlayFrontend.WinUI.Presentation.WidgetPresentationBinding.ForPinned(session, otherSelection, otherProjection);
             Assert.IsFalse(binding.IsCurrent); Assert.IsFalse(binding.SameSurface(other));
             Assert.ThrowsExactly<WidgetPresentationSessionException>(() =>
@@ -229,6 +231,59 @@ public sealed class PinnedPresentationSessionTests
             Assert.AreEqual(ViewNodeKind.Stack, full.Snapshot.Root.Kind);
             Assert.IsTrue(await session.SendPinnedControllerInputAsync(selected, full, Input(full)));
         }, initial: Snapshot(1, modal: true));
+    }
+
+    [TestMethod]
+    public async Task FlyoutFollowsUpdatesInSameEpochWithoutReplacingAnOccupiedSlot()
+    {
+        await Run(async channel =>
+        {
+            var refresh = await Read(channel);
+            await ReplySnapshot(channel, refresh.RequestId, Snapshot(2));
+            var request = await Read(channel);
+            var wire = BridgeJson.FromElement<BridgeControllerInputRequest>(request.Payload);
+            Assert.AreEqual(2L, wire.Input.SnapshotSequence);
+            Assert.AreEqual("compact", wire.Input.PinnedLayoutId);
+            await Handled(channel, request);
+        }, async (session, frame) =>
+        {
+            var old = session.ResolvePinnedProjection(frame, "compact");
+            var fresh = await session.RefreshAsync(frame.Authority);
+            await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => session.SelectPinnedLayoutAsync(old));
+            var selected = await session.TrySelectAvailablePinnedLayoutAsync(old);
+            Assert.IsNotNull(selected);
+            Assert.IsNull(await session.TrySelectAvailablePinnedLayoutAsync(old));
+            Assert.IsNull(await session.TrySelectAvailablePinnedLayoutAsync(session.ResolvePinnedProjection(fresh, "other")));
+            Assert.IsTrue(selected.IsCurrent);
+        });
+    }
+
+    [TestMethod]
+    public async Task DockSelectionRejectsTheEarlierPinBodyAndKeepsItsExistingSlot()
+    {
+        static ViewSnapshot Variant(long sequence, bool active) => Snapshot(sequence) with
+        {
+            PinnedLayouts = [Layout("compact") with { Dock = new(300) { Active = active } }]
+        };
+        await Run(async channel =>
+        {
+            var request = await Read(channel);
+            Assert.IsTrue(BridgeJson.FromElement<BridgeControllerInputRequest>(request.Payload).Input.IsDockPanel);
+            await Handled(channel, request);
+            var refresh = await Read(channel);
+            await ReplySnapshot(channel, refresh.RequestId, Variant(2, true));
+        }, async (session, frame) =>
+        {
+            var pin = session.ResolvePinnedProjection(frame, "compact");
+            var selected = await session.TrySelectAvailablePinnedLayoutAsync(pin);
+            Assert.IsNotNull(selected);
+            Assert.Throws<WidgetPresentationSessionException>(() => session.ValidatePinnedBinding(selected, pin));
+            var dock = session.ResolvePinnedProjection(await session.RefreshAsync(frame.Authority), "compact");
+            session.ValidatePinnedBinding(selected, dock);
+            Assert.IsNull(await session.TrySelectAvailablePinnedLayoutAsync(dock));
+            await Assert.ThrowsAsync<WidgetPresentationSessionException>(() =>
+                session.SendPinnedControllerInputAsync(selected, pin, Input(pin)));
+        }, initial: Variant(1, false));
     }
 
     [TestMethod]

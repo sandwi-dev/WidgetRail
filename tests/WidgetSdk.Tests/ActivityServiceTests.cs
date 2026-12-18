@@ -4,6 +4,7 @@ internal static class ActivityServiceTests
 {
     internal static async Task Contract()
     {
+        await CoordinatedReports();
         var iconClient = new Client();
         var services = new WidgetHostServices(iconClient);
         iconClient.Release.SetResult();
@@ -68,6 +69,32 @@ internal static class ActivityServiceTests
         await services.Rail.SetIconAsync(UI.Icon(WidgetIcon.PackageSvg("symbol", WidgetPackageIconColorMode.OriginalColor,
             WidgetGlyph.Music), "brand", "Brand"), "Brand");
         Require(iconClient.Values.Last().Icon?.Root.PackageIcon?.AssetId == "symbol", "Lost package icon");
+        await services.Rail.SetDockIconAsync(Sample(), UI.Text("Wide", "wide"), UI.Text("Tall", "tall"), "GPU", null, 152, 72, 116);
+        var card = iconClient.Values.Last().Icon!;
+        Require(card.TallRoot?.Text == "Tall" && card.IsValid(), "Missing desktop card");
+        Require(!(card with { MinimumHeight = 120 }).IsValid() && !(card with { PreferredHeight = 133 }).IsValid() &&
+            !(card with { TallRoot = card.TallRoot! with { ActionId = "play" } }).IsValid(), "Unsafe desktop presentation");
+        Require(!(card with { TallArtworkBackground = true }).IsValid(), "A shaded cover needs an image");
+        await services.Rail.SetDockIconAsync(UI.Artwork(handle, "art", "Art"), UI.Text("Wide", "wide"),
+            UI.Text("Tall", "tall"), "Game", null, true, 182, 92, 112);
+        var background = iconClient.Values.Last().Icon!;
+        Require(background.TallArtworkBackground && background.IsValid() &&
+            background.ImageNode()?.ArtworkHandle == handle.Value && !(background with
+                { TallRoot = null, MinimumHeight = 0, PreferredHeight = 0 }).IsValid(), "Cover lost its compact authority");
+        var beforeBackgroundChange = iconClient.Values.Count;
+        await services.Rail.SetDockIconAsync(UI.Artwork(handle, "art", "Art"), UI.Text("Wide", "wide"),
+            UI.Text("Tall", "tall"), "Game", null, false, 182, 92, 112);
+        Require(iconClient.Values.Count == beforeBackgroundChange + 1 &&
+            iconClient.Values.Last().Icon is { TallArtworkBackground: false, TallRoot.Text: "Tall" },
+            "Changing only the tall artwork placement must publish");
+        var prior = new Client { RejectTall = true };
+        prior.Release.SetResult();
+        var previousHost = new WidgetHostServices(prior);
+        foreach (var title in new[] { "First", "Second" })
+            await previousHost.Rail.SetDockIconAsync(UI.Artwork(handle, "art", "Art"), UI.Text(title, "wide"),
+                UI.Text(title, "tall"), title, null, true, 152, 72, 116);
+        Require(prior.Values.Count(a => a.Icon?.TallRoot != null) == 1 &&
+            prior.Values.Last().Icon is { WideRoot.Text: "Second", TallRoot: null, TallArtworkBackground: false, MinimumHeight: 0, PreferredHeight: 0 }, "Wide fallback lost");
         var squares = new Client { RejectWide = true };
         squares.Release.SetResult();
         var compact = new WidgetHostServices(squares);
@@ -131,6 +158,52 @@ internal static class ActivityServiceTests
         catch (OperationCanceledException) { }
         Require(client.Values[^1].RemotePlayback, "Cancelled operation before submission changes no state");
     }
+    private static async Task CoordinatedReports()
+    {
+        var client = new Client();
+        var host = new WidgetHostServices(client);
+        var player = host.Rail.WithActivity("playback", new(LocalAudio: true));
+        Require(client.Values.Count == 0, "Creating a publisher sent activity");
+        var first = player.SetDockIconAsync(UI.Text("A", "tile"), UI.Text("Wide", "w"),
+            UI.Text("Tall", "t"), "Alpha", "Full name", 160, 60, 90).AsTask();
+        await client.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Require(client.Values.Single() is { LocalAudio: true, Icon: { Root.Text: "A", WideRoot.Text: "Wide", TallRoot.Text: "Tall" } },
+            "The first delivery split status and layouts");
+        var stale = player.SetIconAsync(UI.Text("B", "tile"), "Beta").AsTask();
+        var final = host.Rail.WithActivity("playback", new(RemotePlayback: true))
+            .SetAdaptiveIconAsync(UI.Text("C", "tile"), UI.Text("Gamma", "wide"), "Gamma").AsTask();
+        Require((await stale).Superseded, "A superseded pair was not retired");
+        client.Release.SetResult();
+        await Task.WhenAll(first, final);
+        Require(client.Values.Count == 2 && client.Values.Last() is
+            { LocalAudio: false, RemotePlayback: true, Icon.WideRoot.Text: "Gamma" }, "Split coalesced pair");
+
+        await host.Activity.SetAsync("rail", new(Recording: true));
+        await host.Rail.WithActivity("playback", new()).ClearIconAsync();
+        Require(client.Values.Last() == new WidgetActivity(Recording: true), "Clearing a pair cleared another source");
+        await host.Rail.SetIconAsync(UI.Text("1", "count"), "Jobs");
+        Require(client.Values.Last() is { Recording: true, Icon.Root.Text: "1" }, "Standalone icon changed activity");
+        try { await player.SetIconAsync(UI.Button("X", "x", "x"), "Invalid"); throw new Exception("Unsafe icon"); }
+        catch (ArgumentException) { }
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        try { await player.ClearIconAsync(canceled.Token); throw new Exception("Canceled pair"); }
+        catch (OperationCanceledException) { }
+        for (var i = 1; i < 16; ++i) await host.Activity.SetAsync("task" + i, new(Recording: true));
+        try { await player.ClearIconAsync(); throw new Exception("Capacity bypass"); }
+        catch (InvalidOperationException) { }
+        await host.Activity.SetAsync("rail", new(RemotePlayback: true));
+        Require(client.Values.Last() is { Recording: true, LocalAudio: false, RemotePlayback: true, Icon.Root.Text: "1" },
+            "Rejected pair changed aggregate state");
+
+        var old = new Client { RejectIcons = true };
+        old.Release.SetResult();
+        await new WidgetHostServices(old).Rail.WithActivity("job", new(Recording: true))
+            .SetIconAsync(UI.Text("42%", "progress"), "Recording");
+        Require(old.Values.Count == 2 && old.Values.All(a => a.Recording) && old.Values.Last().Icon == null,
+            "Legacy fallback lost coordinated activity");
+    }
+
     private static void Require(bool value, string message) { if (!value) throw new Exception(message); }
     private sealed class ArtworkProbe : Widget
     {
@@ -144,12 +217,13 @@ internal static class ActivityServiceTests
         public bool IsAvailable => true;
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool RejectIcons, RejectWide;
+        internal bool RejectIcons, RejectWide, RejectTall;
         internal readonly List<WidgetActivity> Values = [];
         public async ValueTask<TResponse> InvokeAsync<TRequest, TResponse>(WidgetCapabilityOperation<TRequest, TResponse> operation, TRequest request, CancellationToken cancellationToken = default)
         {
             Require(operation.CapabilityId == WidgetActivityCapabilities.Service, "Incorrect capability");
             Values.Add((WidgetActivity)(object)request!);
+            if (RejectTall && Values[^1].Icon?.TallRoot != null) throw new WidgetCapabilityException("invalid_payload", "Unknown desktop property");
             if (RejectWide && Values[^1].Icon?.WideRoot != null) throw new WidgetCapabilityException("invalid_payload", "Unknown wide property");
             if (RejectIcons && Values[^1].Icon != null) throw new WidgetCapabilityException("invalid_payload", "Unknown property");
             if (Values.Count == 1) { Started.TrySetResult(); await Release.Task.WaitAsync(cancellationToken); }

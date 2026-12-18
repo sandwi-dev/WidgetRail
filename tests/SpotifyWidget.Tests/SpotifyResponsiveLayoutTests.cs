@@ -65,8 +65,12 @@ internal static class SpotifyResponsiveLayoutTests
         Equal("0px", playlistStyle.Get("min-width")?.Text);
         Equal<string?>(null, playlistStyle.Get("max-width")?.Text);
         var compactPin = snapshot.PinnedLayouts.Single(layout => layout.Id == SpotifyPresentation.CompactPinnedLayoutId);
-        Equal(360d, compactPin.Surface.PreferredWidth);
-        Equal(360d, compactPin.Surface.PreferredHeight);
+        Equal(344d, compactPin.Surface.PreferredWidth);
+        Equal(404d, compactPin.Surface.PreferredHeight);
+        var queuePin = snapshot.PinnedLayouts.Single(layout => layout.Id == SpotifyPresentation.UpNextPinnedLayoutId);
+        Equal(680d, queuePin.Surface.PreferredWidth);
+        Equal(404d, queuePin.Surface.PreferredHeight);
+        Equal(ViewNodeKind.Grid, Find(queuePin.Root!, "spotify.pinned-up-next.shell").Kind);
         Equal(320d, compactPin.Surface.MinimumWidth);
         Equal(300d, compactPin.Surface.MinimumHeight);
         Equal(ViewNodeKind.Scroll, Find(compactPin.Root!, "spotify.player.pinned-compact.card").Kind);
@@ -105,6 +109,13 @@ internal static class SpotifyResponsiveLayoutTests
     {
         var theme = CompileTheme();
         var handles = new SpotifyPresentationHandleFixture();
+        var ready = ReadyState();
+        foreach (var playback in new[] { ready.Playback! with { Item = null }, ready.Playback! with { IsAvailable = false } })
+        {
+            var empty = SpotifyPresentation.Render(ready with { Playback = playback },
+                handles.Compact, handles.UpNext).CreateSnapshot("spotify.no-track", 1);
+            Equal(0, empty.PinnedLayouts.Count);
+        }
         foreach (var state in Enum.GetValues<SpotifyWidgetViewState>())
         {
             var snapshot = SpotifyPresentation.Render(ReadyState() with { ViewState = state },
@@ -115,12 +126,22 @@ internal static class SpotifyResponsiveLayoutTests
             True(ViewSnapshotValidator.Validate(snapshot with { ProtocolVersion = ProtocolConstants.DesktopAcrylicVersion - 1 })
                 .Any(error => error.Path == "$.surface" && error.Code == "feature_requires_version"),
                 "Older protocols must reject the desktop acrylic declaration.");
-            Equal(2, snapshot.PinnedLayouts.Count);
+            Equal(state == SpotifyWidgetViewState.Ready ? 2 : 0, snapshot.PinnedLayouts.Count);
             foreach (var pin in snapshot.PinnedLayouts)
             {
                 Equal(WidgetSurfaceAppearance.DesktopAcrylic, pin.Surface.Appearance);
                 Equal("transparent", Resolve(theme, "stack", pin.Root!.Id,
                     pin.Root.StyleClasses.ToArray()).Get("background")?.Text);
+                var player = FindClass(pin.Root, "spotify-pinned-player");
+                Equal("transparent", Resolve(theme, "scroll", player.Id,
+                    player.StyleClasses.ToArray()).Get("background")?.Text);
+                if (pin.Id == SpotifyPresentation.UpNextPinnedLayoutId)
+                {
+                    var queue = FindClass(pin.Root, "spotify-pinned-queue");
+                    var style = Resolve(theme, "stack", queue.Id, queue.StyleClasses.ToArray());
+                    Equal("transparent", style.Get("background")?.Text);
+                    Equal("1px", style.Get("border-left-width")?.Text);
+                }
             }
             Equal("transparent", Resolve(theme, "stack", snapshot.Root.Id,
                 snapshot.Root.StyleClasses.ToArray()).Get("background")?.Text);

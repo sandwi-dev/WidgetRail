@@ -180,14 +180,15 @@ internal sealed partial class OverlayShellPage
         var cardHeight = Math.Min(card.ActualHeight > 0 ? card.ActualHeight : introduction.Step == "welcome" ? 430 : 220, height - 32);
         var targets = IntroductionTargets().Where(target => target.IsLoaded && target.Visibility == Visibility.Visible && target.ActualWidth > 0 && target.ActualHeight > 0).ToArray();
         var x = (width - card.Width) / 2;
-        var y = height - cardHeight - 16;
+        var y = Appearance.RailAtTop ? 16 : height - cardHeight - 16;
         if (targets.Length > 0)
         {
             var rectangles = targets.Select(target => target.TransformToVisual(ShellOverlayLayer).TransformBounds(new Rect(0, 0, target.ActualWidth, target.ActualHeight))).ToArray();
             var left = rectangles.Min(rect => rect.Left); var right = rectangles.Max(rect => rect.Right);
             var top = rectangles.Min(rect => rect.Top); var bottom = rectangles.Max(rect => rect.Bottom);
             x = (left + right - card.Width) / 2;
-            if (top - cardHeight - 16 >= 16) y = top - cardHeight - 16;
+            if (Appearance.RailAtTop && bottom + cardHeight + 32 <= height) y = bottom + 16;
+            else if (top - cardHeight - 16 >= 16) y = top - cardHeight - 16;
             else if (right + card.Width + 16 <= width - 16) { x = right + 16; y = top; }
             else if (left - card.Width - 16 >= 16) { x = left - card.Width - 16; y = top; }
             else y = bottom + 16;
@@ -213,6 +214,12 @@ internal sealed partial class OverlayShellPage
     {
         if (retired || !visible || !IntroductionRunning) return;
         if (action == "close") { LeaveIntroduction(); return; }
+        if (action == "desktop" && introduction.Step == "appearance-details" && !introductionBusy && !HostChoiceActive)
+        {
+            await using var pages = new HostPreferencePages();
+            await EditDesktopDockAsync(pages);
+            return;
+        }
         if (action != "next" || introductionBusy || introductionPendingFocus is not null) return;
         var previous = introduction;
         var steps = IntroductionProgress.VisibleSteps(catalogItems.Any(item => item.Id == "marketplace"), catalogItems.Any(item => item.Id == "settings"));

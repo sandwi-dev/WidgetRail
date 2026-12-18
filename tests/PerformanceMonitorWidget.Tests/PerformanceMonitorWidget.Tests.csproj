@@ -8,5 +8,9 @@
   <ItemGroup>
     <ProjectReference Include="../../src/FirstPartyWidgets/PerformanceMonitorWidget/PerformanceMonitorWidget.csproj" />
     <ProjectReference Include="../../src/PlatformBroker/PlatformBroker.csproj" />
+    <ProjectReference Include="../../src/WidgetBridge.Contracts/WidgetBridge.Contracts.csproj" />
+    <Compile Include="../Shared/RendererFixtureExporter.cs" Link="fixture/RendererFixtureExporter.cs" />
+    <Compile Include="../../src/WidgetBridge/BridgeRenderStyleResolver.cs" Link="fixture/BridgeRenderStyleResolver.cs" />
+    <None Include="../../src/FirstPartyWidgets/PerformanceMonitorWidget/styles/default.wrss" Link="styles/default.wrss" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

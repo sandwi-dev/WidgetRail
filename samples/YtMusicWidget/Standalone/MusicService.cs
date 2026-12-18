@@ -69,7 +69,7 @@ public sealed partial class MusicService : IMusicService
                 ["-I", "-B", "-u", Path.Combine(_directory, "service", "service.py")]);
             try
             {
-                var result = await backend.CallAsync("status", null, token).ConfigureAwait(false);
+                var result = await backend.CallAsync("status", new { restorePlayback = true }, token).ConfigureAwait(false);
                 backend.Event += OnBackendEvent;
                 _backend = backend;
                 lock (_gate)
@@ -77,8 +77,10 @@ public sealed partial class MusicService : IMusicService
                     _providerAccountGeneration = result.TryGetProperty("accountGeneration", out var account) ? account.GetInt64() : 0;
                     _ratingAccountChanging = false;
                     _state = _state with { Connected = result.GetProperty("connected").GetBoolean() };
+                    _checkpointEnabled = result.TryGetProperty("playback", out var saved);
+                    if (_checkpointEnabled) RestorePlaybackLocked(saved);
                 }
-                Changed?.Invoke();
+                PlaybackChanged();
             }
             catch { await backend.DisposeAsync().ConfigureAwait(false); throw; }
         }
@@ -92,14 +94,22 @@ public sealed partial class MusicService : IMusicService
         System.Text.Json.JsonElement result;
         try { result = await _backend!.CallAsync("signin", null, token).ConfigureAwait(false); }
         catch { lock (_gate) _ratingAccountChanging = false; throw; }
+        long generation;
         lock (_gate)
         {
             ++_ratingEpoch;
             _ratingAccountChanging = false;
             _providerAccountGeneration = result.TryGetProperty("accountGeneration", out var account) ? account.GetInt64() : 0;
-            _state = _state with { Connected = true, RatingGeneration = _ratingEpoch };
+            _selection?.Cancel();
+            generation = ++_generation;
+            ClearPlaybackLocked(connected: true);
         }
-        Changed?.Invoke();
+        if (_player is not null)
+        {
+            try { await _player.CallAsync("stop", new { generation }, token).ConfigureAwait(false); }
+            catch (IOException) { /* A retired player cannot invalidate the new account. */ }
+        }
+        PlaybackChanged();
         return "Connected to YouTube Music";
     }
 
@@ -114,10 +124,20 @@ public sealed partial class MusicService : IMusicService
         {
             _providerAccountGeneration = result.TryGetProperty("accountGeneration", out var account) ? account.GetInt64() : 0;
             _ratingAccountChanging = false;
-            _state = MusicState.Empty with { Player = new(Volume: _preferredVolume), RatingGeneration = _ratingEpoch };
-            _originalQueue = [];
+            ClearPlaybackLocked(connected: false);
         }
-        Changed?.Invoke();
+        PlaybackChanged();
+    }
+
+    private void ClearPlaybackLocked(bool connected)
+    {
+        _state = MusicState.Empty with { Connected = connected, Player = new(Volume: _preferredVolume), RatingGeneration = _ratingEpoch };
+        _originalQueue = [];
+        _lastCheckpoint = null;
+        _restoredSession = null;
+        _queueResumeGeneration = null;
+        _recoveryStopped = false;
+        ++_queueRevision;
     }
 
     public async Task CancelSignInAsync(CancellationToken token)
@@ -147,7 +167,7 @@ public sealed partial class MusicService : IMusicService
                     }
                 if (changed) _state = _state with { SongLikes = ratings };
             }
-        if (changed) Changed?.Invoke();
+        if (changed) PlaybackChanged();
         return page;
     }
 
@@ -212,6 +232,7 @@ public sealed partial class MusicService : IMusicService
             ++_queueRevision;
             if (removedCurrent)
             {
+                if (_state.Current is null) _restoredSession = null;
                 _selection?.Cancel();
                 ++_generation;
                 _playerGeneration = _generation;
@@ -231,7 +252,7 @@ public sealed partial class MusicService : IMusicService
             generation = _generation;
             if (removedCurrent) _queueResumeGeneration = resume ? generation : null;
         }
-        Changed?.Invoke();
+        PlaybackChanged();
         if (!removedCurrent)
         {
             if (replacement is not null) _ = PrefetchAsync(replacement, selectionToken);
@@ -275,7 +296,7 @@ public sealed partial class MusicService : IMusicService
         if (startPlayback) await SelectAsync(token).ConfigureAwait(false);
         else
         {
-            Changed?.Invoke();
+            PlaybackChanged();
             if (_backend is not null) await PrefetchAsync(nextId, token).ConfigureAwait(false);
         }
         return addition.Result;
@@ -334,20 +355,21 @@ public sealed partial class MusicService : IMusicService
         MusicQueue.Next(_state.Queue.Count, _state.Index, _state.Repeat, ended: command == "ended");
 
     private async Task<bool> SelectAsync(CancellationToken token, long? expectedGeneration = null, bool refresh = false,
-        string? step = null, TrayActionOffer? expectedOffer = null)
+        string? step = null, TrayActionOffer? expectedOffer = null, bool resume = false)
     {
         MusicItem current;
+        double position;
         long generation;
         CancellationTokenSource selection;
         CancellationToken selectionToken;
         lock (_gate)
         {
             if (expectedGeneration is { } expected && expected != _generation) return false;
+            token.ThrowIfCancellationRequested();
+            // Validate the displayed tray target and advance the queue in the same critical section.
+            if (expectedOffer is not null && OfferLocked(step ?? "play-pause") != expectedOffer) return false;
             if (step is not null)
             {
-                token.ThrowIfCancellationRequested();
-                // Validate the displayed tray target and advance the queue in the same critical section.
-                if (expectedOffer is not null && OfferLocked(step) != expectedOffer) return false;
                 var index = Destination(step);
                 if ((uint)index >= _state.Queue.Count) return false;
                 _state = _state with { Index = index };
@@ -367,9 +389,13 @@ public sealed partial class MusicService : IMusicService
             selectionToken = selection.Token;
             generation = ++_generation;
             _queueResumeGeneration = null;
-            _state = _state with { Player = new(current.Id, Buffering: true, Volume: _state.Player.Volume) };
+            var keepPosition = (resume || refresh) && _state.Player.TrackId == current.Id;
+            position = keepPosition ? _state.Player.Position : 0;
+            _restoredSession = null;
+            _state = _state with { Player = new(current.Id, Buffering: true, Position: position,
+                Duration: keepPosition ? _state.Player.Duration : 0, Volume: _state.Player.Volume) };
         }
-        Changed?.Invoke();
+        PlaybackChanged();
         var failure = MusicFailure.StreamResolutionFailed;
         try
         {
@@ -396,7 +422,7 @@ public sealed partial class MusicService : IMusicService
             await _player!.CallAsync("load", new
             {
                 url = stream.GetProperty("url").GetString(), generation, trackId = current.Id, analyze = _analysisAvailable,
-                title = current.Title, artist = current.Subtitle, artwork = current.Artwork, volume = State.Player.Volume,
+                title = current.Title, artist = current.Subtitle, artwork = current.Artwork, volume = State.Player.Volume, position,
             }, selectionToken).ConfigureAwait(false);
             var next = State;
             if (next.Index + 1 < next.Queue.Count)
@@ -418,7 +444,7 @@ public sealed partial class MusicService : IMusicService
                     _state = _state with { Player = _state.Player with { Buffering = false, Playing = false,
                         Error = "Playback could not start. Retry the song or reconnect in Setup." }, PlaybackNotice = null };
                 }
-            Changed?.Invoke();
+            PlaybackChanged();
             throw;
         }
         return true;
@@ -451,7 +477,7 @@ public sealed partial class MusicService : IMusicService
             } : MusicFailure.PlayerDisconnected);
             lock (_gate) _state = _state with { Player = _state.Player with { Playing = false, Buffering = false,
                 Error = "The audio player stopped. Restart the widget in Settings → Widgets." } };
-            Changed?.Invoke();
+            PlaybackChanged();
             return;
         }
         if (!value.TryGetProperty("generation", out var generation)) return;
@@ -471,7 +497,13 @@ public sealed partial class MusicService : IMusicService
             if (generation.GetInt64() != _generation) return;
             if (kind == "state")
             {
-                _state = _state with { Player = (value.GetProperty("state").Deserialize<PlayerState>(JsonProcess.Json) ?? _state.Player) with { Volume = _preferredVolume } };
+                var observed = value.GetProperty("state").Deserialize<PlayerState>(JsonProcess.Json) ?? _state.Player;
+                // A newly created audio element reports zero before metadata arrives.
+                // Keep the bookmark through that transient state and a URL retry.
+                if (_state.Player is { Position: > 0, Duration: > 0 } prior && observed.TrackId == prior.TrackId &&
+                    observed.Duration == 0 && observed.Position == 0 && !observed.Playing)
+                    observed = observed with { Position = prior.Position, Duration = prior.Duration };
+                _state = _state with { Player = observed with { Volume = _preferredVolume } };
                 if (_state.Player.Playing && !_state.Player.Buffering && _state.Player.Duration > 0)
                 {
                     _consecutiveSkips = 0;
@@ -479,7 +511,7 @@ public sealed partial class MusicService : IMusicService
                 }
             }
         }
-        Changed?.Invoke();
+        PlaybackChanged();
         if (kind == "playback-failed") _ = RecoverPlaybackAsync(generation.GetInt64(), value.GetProperty("reason").GetString());
         else if (kind == "ended") _ = HandlePlayerCommandAsync("ended");
     }
@@ -528,7 +560,7 @@ public sealed partial class MusicService : IMusicService
             "unsupported" => MusicFailure.MediaUnsupported,
             _ => MusicFailure.MediaPlaybackDenied,
         });
-        Changed?.Invoke();
+        PlaybackChanged();
         try { await SelectAsync(_lifetime.Token, generation, refresh).ConfigureAwait(false); }
         catch (Exception error) when (error is IOException or OperationCanceledException)
         {
@@ -555,10 +587,10 @@ public sealed partial class MusicService : IMusicService
                 _state = _state with { Player = _state.Player with { Volume = _preferredVolume } };
                 _volumePreference.Set(_preferredVolume);
             }
-            Changed?.Invoke();
+            PlaybackChanged();
         }
         var canceledPendingPlayback = false;
-        bool retry;
+        bool retry, resume, seekRestored;
         lock (_gate)
         {
             if ((_state.Player.Buffering || _queueResumeGeneration == _generation) && command is "pause" or "toggle")
@@ -571,10 +603,14 @@ public sealed partial class MusicService : IMusicService
                 command = "pause";
                 canceledPendingPlayback = true;
             }
-            retry = _recoveryStopped && command is "play" or "toggle";
+            resume = _restoredSession is not null;
+            seekRestored = resume && command == "seek";
+            if (seekRestored && value is { } seconds && double.IsFinite(seconds))
+                _state = _state with { Player = _state.Player with { Position = Math.Clamp(seconds, 0, _state.Player.Duration) } };
+            retry = (resume || _recoveryStopped) && command is "play" or "toggle";
         }
-        if (canceledPendingPlayback) Changed?.Invoke();
-        if (retry) { await SelectAsync(token).ConfigureAwait(false); return; }
+        if (canceledPendingPlayback || seekRestored) PlaybackChanged();
+        if (retry) { await SelectAsync(token, resume: resume).ConfigureAwait(false); return; }
         if (command is "next" or "previous" or "ended")
         {
             await SelectAsync(token, step: command).ConfigureAwait(false);
@@ -594,7 +630,7 @@ public sealed partial class MusicService : IMusicService
                         Index = enabled ? _state.Index : Array.FindIndex(queue, item => ReferenceEquals(item, current)) };
                 }
             }
-            Changed?.Invoke();
+            PlaybackChanged();
         }
         else if (_player is not null && command is "toggle" or "play" or "pause" or "seek" or "volume")
         {
@@ -605,8 +641,16 @@ public sealed partial class MusicService : IMusicService
 
     public async ValueTask DisposeAsync()
     {
-        await _volumePreference.DisposeAsync().ConfigureAwait(false);
+        Task? writer;
+        lock (_gate)
+        {
+            ScheduleCheckpointLocked(flush: true);
+            _closing = true;
+            writer = _checkpointWriter;
+        }
         _lifetime.Cancel();
+        await _volumePreference.DisposeAsync().ConfigureAwait(false);
+        if (writer is not null) await writer.ConfigureAwait(false);
         lock (_gate) _selection?.Cancel();
         if (_player is not null)
         {

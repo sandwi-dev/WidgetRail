@@ -857,6 +857,7 @@ static async Task WebApiCollections()
         queue.CurrentlyPlaying.SpotifyUrl);
     Assert.Equal(1, queue.Items.Count);
     Assert.True(!queue.Items[0].IsPlayable && !queue.IsTruncated);
+    Assert.True(SpotifyResponseParser.ParseQueue("""{"queue":[{"type":"track","id":null}]}""").IsTruncated);
 
     var playlists = await backend.GetSpotifyPlaylistsAsync(
         identity, new SpotifyPlaylistPageRequest(0, 20), default);
@@ -913,7 +914,11 @@ static async Task WebApiMutations()
         Assert.Equal(HttpMethod.Put, request.Method);
         Assert.Equal("https://api.spotify.com/v1/me/player/play", request.Uri.AbsoluteUri);
         using var body = JsonDocument.Parse(request.JsonBody!);
-        Assert.Equal("spotify:track:one", body.RootElement.GetProperty("uris")[0].GetString());
+        var uris = body.RootElement.GetProperty("uris");
+        Assert.Equal(3, uris.GetArrayLength());
+        Assert.Equal("spotify:track:one", uris[0].GetString());
+        Assert.Equal("spotify:track:two", uris[1].GetString());
+        Assert.Equal("spotify:track:two", uris[2].GetString());
         Assert.True(!body.RootElement.TryGetProperty("context_uri", out _));
         return new SpotifyHttpResponse(204, string.Empty, EmptyHeaders());
     });
@@ -948,7 +953,10 @@ static async Task WebApiMutations()
         new StartSpotifyPlaybackRequest(
             "spotify:playlist:playlist-1", null, "device+value", 3), default);
     await backend.StartSpotifyPlaybackAsync(identity,
-        new StartSpotifyPlaybackRequest(null, ["spotify:track:one"], null, null), default);
+        new StartSpotifyPlaybackRequest(null, ["spotify:track:one", "spotify:track:two", "spotify:track:two"]), default);
+    await Assert.ThrowsAsync<SpotifyApplicationException>(() => backend.StartSpotifyPlaybackAsync(identity,
+        new StartSpotifyPlaybackRequest(null, ["spotify:track:one"]) { ExpectedAccount = Guid.NewGuid().ToString("N") },
+        default), "account_changed");
     await backend.StartSpotifyPlaybackAsync(identity,
         new StartSpotifyPlaybackRequest(
             "spotify:playlist:playlist-1", null, null, null,

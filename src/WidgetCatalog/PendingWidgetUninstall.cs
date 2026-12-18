@@ -114,9 +114,10 @@ internal static class PendingWidgetUninstallStore
             pending.PublisherAuthorities.Distinct(StringComparer.Ordinal).Count() !=
                 pending.PublisherAuthorities.Count ||
             pending.PublisherAuthorities.Any(value =>
-                value is not { Length: 73 } ||
-                !value.StartsWith("unsigned.", StringComparison.Ordinal) ||
-                !value[9..].All(Uri.IsHexDigit)))
+                !(value is { Length: 73 } && value.StartsWith("unsigned.", StringComparison.Ordinal) &&
+                    value[9..].All(Uri.IsHexDigit)) &&
+                !(value is { Length: 71 } && value.StartsWith("signed.", StringComparison.Ordinal) &&
+                    WidgetPackageSignature.IsFingerprint(value[7..]))))
             throw Invalid();
         if (!WidgetManifestValidator.IsValidPackageIdentity(pending.PackageId))
             throw Invalid();

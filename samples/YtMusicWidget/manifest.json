@@ -5,9 +5,9 @@
   "name": "YouTube Music",
   "version": "0.3.56",
   "trayActions": [
-    { "id": "play-pause", "label": "Play or pause" },
-    { "id": "previous", "label": "Previous song" },
-    { "id": "next", "label": "Next song" }
+    { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
+    { "id": "previous", "label": "Previous song", "dock": {"glyph": "previous", "order": 0} },
+    { "id": "next", "label": "Next song", "dock": {"glyph": "next", "order": 2} }
   ],
   "pinningSupported": true,
   "hostApi": {
@@ -19,6 +19,7 @@
     "executable": "payload/YtMusicApplication.exe"
   },
   "presentation": {
+    "dockPanels": [{"layoutId": "music.compact", "name": "Now playing", "icon": "music", "contextual": true, "packageIcon": {"assetId": "ytmusic.mark", "colorMode": "originalColor"}}],
     "icon": "music",
     "packageIcon": { "assetId": "ytmusic.mark", "colorMode": "originalColor" }
   },
