@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.youtube-video",
   "publisher": "widgetrail.samples",
   "name": "YouTube Video",
-  "version": "0.3.50",
+  "version": "0.3.51",
   "pinningSupported": true,
   "hostApi": {
     "minimum": "1.0",

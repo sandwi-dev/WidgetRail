@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.discord-controls",
   "publisher": "widgetrail.samples",
   "name": "Discord",
-  "version": "0.1.0.82",
+  "version": "0.1.0.83",
   "pinningSupported": true,
   "hostApi": {
     "minimum": "1.0",

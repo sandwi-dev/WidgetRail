@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.ytmusic",
   "publisher": "widgetrail.samples",
   "name": "YouTube Music",
-  "version": "0.3.56",
+  "version": "0.3.57",
   "trayActions": [
     { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
     { "id": "previous", "label": "Previous song", "dock": {"glyph": "previous", "order": 0} },
