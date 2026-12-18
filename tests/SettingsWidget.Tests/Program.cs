@@ -850,7 +850,19 @@ static async Task AcrylicPreference()
     using var temp = new TemporaryDirectory();
     var widget = Create(temp.Path);
     await Action(widget, "open.appearance");
-    Assert.True(Nodes(Snapshot(widget).Root).Any(node => node.Id == "appearance.acrylic-effects"), "Appearance must expose the acrylic switch.");
+    var appearance = Nodes(Snapshot(widget).Root).ToArray();
+    Assert.True(appearance.Any(node => node.Id == "appearance.acrylic-effects"), "Appearance must expose the acrylic switch.");
+    Assert.Equal("Desktop dock (preview)", appearance.Single(node => node.Id == "appearance.desktop-dock.row.label").Text);
+    Assert.Equal("Rail and dock", appearance.Single(node => node.Id == "appearance.rail-dock.heading").Text);
+    Assert.Equal("Rail and dock position", appearance.Single(node => node.Id == "appearance.rail-position.row.label").Text);
+    Assert.Equal("Appearance", appearance.Single(node => node.Id == "appearance.dock.row.label").Text);
+    Assert.Equal("Configure desktop dock", appearance.Single(node => node.Id == "appearance.desktop-dock").AccessibilityLabel);
+    var section = appearance.SkipWhile(node => node.Id != "appearance.rail-dock.heading").Skip(1)
+        .TakeWhile(node => !node.StyleClasses.Contains("section-heading"));
+    Assert.True(section.Where(node => node.IsFocusable).Select(node => node.Id).SequenceEqual(
+        ["appearance.rail-position", "appearance.dock", "appearance.desktop-dock"]),
+        "Shared position and appearance must precede desktop-only controls in one section.");
+    Assert.Equal("Customize rail and dock appearance", appearance.Single(node => node.Id == "appearance.dock").AccessibilityLabel);
     await Action(widget, "acrylic-effects.toggle");
     var saved = (await Store(temp.Path).LoadAsync()).Appearance;
     Assert.Equal(false, saved.AcrylicEffects);

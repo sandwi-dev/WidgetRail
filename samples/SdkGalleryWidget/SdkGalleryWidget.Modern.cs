@@ -215,13 +215,21 @@ public sealed partial class SdkGalleryWidget
                 "gallery.media.modal.player", "Modal media player", new(Loop: state.Loop), state.MediaRevision).Classes("gallery-live-surface")));
     }
 
+    private WidgetElement SummaryBody()
+    {
+        var body = UI.Stack("gallery.pin.summary",
+            UI.Text("SDK Gallery", "gallery.pin.title"),
+            UI.Text($"Level: {_demo.Value.Level:0}%", "gallery.pin.value"),
+            UI.Button("Show feedback", "gallery.summary.feedback", "gallery.pin.feedback"));
+        return _summaryFeedback.Current is { } notice
+            ? body with { Children = [.. body.Children, notice] } : body;
+    }
+
     private IReadOnlyList<PinnedPresentationLayout> PinExamples() =>
     [
         _readoutPin.Present(UI.Stack("gallery.pin.readout",UI.Text("Passive readout","gallery.pin.readout.title"),
             UI.Text($"Level: {_demo.Value.Level:0}%","gallery.pin.readout.value"))) with {IndependentSelection=true},
-        _summaryPin.Present(UI.Stack("gallery.pin.summary",UI.Text("SDK Gallery","gallery.pin.title"),
-            UI.Text($"Level: {_demo.Value.Level:0}%","gallery.pin.value"),
-            UI.Button("Show feedback","gallery.toast.show","gallery.pin.feedback"))) with {IndependentSelection=true},
+        _summaryPin.Present(SummaryBody()) with {IndependentSelection=true},
         _levelPin.Present(UI.Stack("gallery.pin.controls",UI.Text("Shared level","gallery.pin.label"),
             UI.Slider(_demo.Value.Level,0,100,5,"gallery.level","gallery.pin.slider","Shared level"))) with {IndependentSelection=true},
     ];

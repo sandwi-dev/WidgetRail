@@ -498,17 +498,6 @@ internal static partial class PlayniteLibraryPresentation
             }
         }
         content = content.AddClasses("playnite-library-main");
-        if (state.ActionFeedback is { } actionFeedback)
-            content = UI.Stack("playnite-library.category.feedback.scope",
-                    content,
-                    UI.Toast(
-                        state.ActionFeedbackTitle ?? "Playnite Library",
-                        actionFeedback,
-                        state.ActionFeedbackSucceeded
-                            ? ToastTone.Success
-                            : ToastTone.Warning,
-                        "playnite-library.category.feedback"))
-                .Classes("playnite-library-main");
         WidgetElement root;
         if (state.Route == PlayniteLibraryRoute.Library)
         {
@@ -637,6 +626,15 @@ internal static partial class PlayniteLibraryPresentation
                     .Classes("playnite-library-cinematic", "playnite-library-browse-background")]
             };
         }
+        // Keep the destination and focus presentation mounted when feedback changes.
+        if (state.ActionFeedback is { } actionFeedback && root is ContainerElement pageRoot)
+            root = pageRoot with
+            {
+                Children = [.. pageRoot.Children, UI.Toast(
+                    state.ActionFeedbackTitle ?? "Playnite Library", actionFeedback,
+                    state.ActionFeedbackSucceeded ? ToastTone.Success : ToastTone.Warning,
+                    "playnite-library.category.feedback")]
+            };
         if (state.Route == PlayniteLibraryRoute.Browse &&
             state.BrowseInitialFocusId is null &&
             !catalogPage && contentEntry is null && !state.SetupRequired)

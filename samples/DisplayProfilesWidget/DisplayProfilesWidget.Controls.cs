@@ -27,13 +27,13 @@ public sealed partial class DisplayProfilesWidget
                 var id = action.ActionId["controls-monitor.".Length..];
                 if (_controls?.Displays.FirstOrDefault(display => display.Id == id) is { } display)
                 { _displayId = id; _modeId = display.CurrentModeId ?? display.Modes.FirstOrDefault()?.Id; }
-                _toast = null; _toastExpiry.Cancel(); Invalidate(); return true;
+                _toast.Clear(); Invalidate(); return true;
             }
             if (action.ActionId.StartsWith("controls-mode.", StringComparison.Ordinal))
             {
                 var id = action.ActionId["controls-mode.".Length..];
                 if (SelectedDisplay()?.Modes.Any(mode => mode.Id == id) == true) _modeId = id;
-                _toast = null; _toastExpiry.Cancel(); Invalidate(); return true;
+                _toast.Clear(); Invalidate(); return true;
             }
             if (action.ActionId.StartsWith("controls-resolution.", StringComparison.Ordinal))
             {
@@ -44,7 +44,7 @@ public sealed partial class DisplayProfilesWidget
                 _modeId = matches.FirstOrDefault(mode => selected is not null &&
                     (ulong)mode.RefreshNumerator * selected.RefreshDenominator ==
                     (ulong)selected.RefreshNumerator * mode.RefreshDenominator)?.Id ?? matches.FirstOrDefault()?.Id ?? _modeId;
-                _toast = null; _toastExpiry.Cancel(); Invalidate(); return true;
+                _toast.Clear(); Invalidate(); return true;
             }
             if (action.ActionId == "controls-apply" && _modeId is not null && SelectedDisplay()?.CurrentModeId == _modeId)
             { Toast("This display mode is already active.", ToastTone.Info); Invalidate(); return true; }

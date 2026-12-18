@@ -62,7 +62,7 @@ public sealed partial class GamesAppsWidget : Widget
 
     private readonly object _gate = new();
     private readonly WidgetNavigator<GamesAppsPage> _navigation;
-    private readonly WidgetTimedMutation _toastExpiry;
+    private readonly WidgetToastSlot _toast;
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _commandGate = new(1, 1);
     private IReadOnlyList<WidgetAppLibraryItem> _items = [];
@@ -78,7 +78,6 @@ public sealed partial class GamesAppsWidget : Widget
     private bool _hasLibrarySnapshot;
     private GamesAppsCatalogState _catalog = GamesAppsCatalogState.Empty;
     private string? _runningRevision;
-    private GamesAppsToastNotice? _toast;
     private long _generation;
     private long _stateRevision;
     private GamesAppsLibraryState _persistedLibraryState = new(3, [], null);
@@ -98,9 +97,7 @@ public sealed partial class GamesAppsWidget : Widget
                 SharedRootScopeId = "games-apps",
                 RootRoutes = RootPages,
             });
-        _toastExpiry = CreateTimedMutation(
-            WidgetOperationLifetime.Active,
-            _timeProvider);
+        _toast = CreateToastSlot(timeProvider: _timeProvider);
     }
 
     public GamesAppsViewState ViewState { get { lock (_gate) return _viewState; } }
@@ -146,7 +143,7 @@ public sealed partial class GamesAppsWidget : Widget
                 _catalog.After is not null,
                 _catalog.CanLoadPrevious,
                 LifecycleState,
-                _toast);
+                _toast.Current);
             presentation = PrepareIndexedPresentation(presentation);
             focusRequest = ResolveIndexedFocusRequest(navigation, presentation);
         }
@@ -842,10 +839,9 @@ public sealed partial class GamesAppsWidget : Widget
         Interlocked.Increment(ref _generation);
         Operations.Cancel(LibraryLoadOperationKey);
         Operations.Cancel(PageLoadOperationKey);
-        _toastExpiry.Cancel();
         lock (_gate)
         {
-            _toast = null;
+            _toast.Clear();
             _launchingAppId = null;
             _loadingMore = false;
             _libraryMutationBusy = false;
@@ -1258,7 +1254,7 @@ public sealed partial class GamesAppsWidget : Widget
             _runningRevision = null;
             _loadingMore = false;
             _catalogRefreshBusy = false;
-            _toast = null;
+            _toast.Clear();
             _viewState = _hasLibrarySnapshot
                 ? GamesAppsViewState.Ready
                 : GamesAppsViewState.Initial;
@@ -1305,7 +1301,7 @@ public sealed partial class GamesAppsWidget : Widget
             _status = "Loading applications you can add…";
             _loadingMore = true;
             _catalogRefreshBusy = false;
-            _toast = null;
+            _toast.Clear();
         }
         if (!resumeActiveRoot)
         {
@@ -1364,7 +1360,7 @@ public sealed partial class GamesAppsWidget : Widget
             _status = "Checking visible installed applications…";
             _loadingMore = true;
             _catalogRefreshBusy = false;
-            _toast = null;
+            _toast.Clear();
         }
         if (!resumeActiveRoot)
         {
@@ -1533,18 +1529,14 @@ public sealed partial class GamesAppsWidget : Widget
     {
         var (_, status) = ErrorState(exception);
         var message = status == "App library request failed" ? fallback : status;
-        var notice = new GamesAppsToastNotice(
-            title, message, tone, UI.DefaultToastDuration);
         lock (_gate)
         {
             if (Interlocked.Read(ref _generation) != generation) return;
             _loadingMore = false;
             _viewState = GamesAppsViewState.Ready;
             _status = message;
-            _toast = notice;
+            _toast.Show(UI.Toast(title, message, tone, "games.toast"));
         }
-        Invalidate();
-        ScheduleToastExpiry(notice);
     }
 
     private async Task AddRunningAsync(string savedId, CancellationToken cancellationToken, AppActionOrigin? origin = null)
@@ -2115,34 +2107,8 @@ public sealed partial class GamesAppsWidget : Widget
         return message;
     }
 
-    private void ShowToast(string title, string message, ToastTone tone)
-    {
-        var duration = UI.DefaultToastDuration;
-        var notice = new GamesAppsToastNotice(title, message, tone, duration);
-        lock (_gate)
-            _toast = notice;
-        Invalidate();
-        ScheduleToastExpiry(notice);
-    }
-
-    private void ScheduleToastExpiry(GamesAppsToastNotice notice)
-    {
-        _ = _toastExpiry.ScheduleLatest(
-            notice.Duration,
-            () =>
-            {
-                var changed = false;
-                lock (_gate)
-                {
-                    if (ReferenceEquals(_toast, notice))
-                    {
-                        _toast = null;
-                        changed = true;
-                    }
-                }
-                if (changed) Invalidate();
-            });
-    }
+    private void ShowToast(string title, string message, ToastTone tone) =>
+        _toast.Show(UI.Toast(title, message, tone, "games.toast"));
 
     private static (GamesAppsViewState State, string Status) ErrorState(Exception exception)
     {

@@ -105,14 +105,7 @@ internal static partial class SettingsPresentation
                 state.Status.Length <= UI.MaximumToastMessageCharacters ? state.Status : state.Status[..(UI.MaximumToastMessageCharacters - 1)] + "…",
                 state.Error ? ToastTone.Danger : state.Busy ? ToastTone.Info : ToastTone.Neutral,
                 "settings.toast").Classes("settings-toast");
-            // Short confirmations fit in the existing heading. A separate footer
-            // would resize the scroll viewport twice for each save or refresh.
-            if (!state.Error && state.Status.Length <= 36 && state.Page is
-                SettingsPage.InstalledWidgets or SettingsPage.Appearance or SettingsPage.Accessibility or SettingsPage.Overlay)
-            {
-                row = row with { Children = [.. row.Children, notice.AddClasses("settings-header-feedback")] };
-            }
-            else return UI.Stack("settings.header", row, notice).Classes("settings-header");
+            return UI.Stack("settings.header", row, notice).Classes("settings-header");
         }
         return UI.Stack("settings.header", row).Classes("settings-header");
     }
@@ -259,15 +252,16 @@ internal static partial class SettingsPresentation
             Field("Acrylic effects", UI.Switch("Acrylic effects", appearance.AcrylicEffects,
                 "acrylic-effects.toggle", "appearance.acrylic-effects", isDisabled: false, showLabel: false).Busy(busy),
                 "Disable background blur to reduce graphics work."),
-            Field("Rail position", (UI.Select("Rail position", [
+            UI.Text("Rail and dock", "appearance.rail-dock.heading").Classes("section-heading"),
+            Field("Rail and dock position", (UI.Select("Rail and dock position", [
                 new("bottom", "Bottom", "rail.position.bottom", IsSelected: !appearance.RailAtTop),
                 new("top", "Top", "rail.position.top", IsSelected: appearance.RailAtTop)
             ], "appearance.rail-position").Busy(busy) with { ShowLabel = false }),
-                appearance.RailAtTop ? "Press Down on the rail to enter a widget." : "Press Up on the rail to enter a widget."),
-            Field("Desktop dock (preview)", UI.Button("Desktop dock…", "appearance.desktop-dock.edit", "appearance.desktop-dock").Busy(busy).Classes("setting-row"),
-                "Open widgets with the overlay closed. Choose an available screen edge above."),
-            Field("Widget dock", UI.Button("Customize…", "appearance.dock.edit", "appearance.dock").Busy(busy).Classes("setting-row"),
-                "Change the rail style, icons, spacing and magnification."),
+                "Choose which screen edge both surfaces use."),
+            Field("Appearance", UI.Button("Customize…", "appearance.dock.edit", "appearance.dock").Busy(busy).Classes("setting-row") with { AccessibilityLabel = "Customize rail and dock appearance" },
+                "Customize icons, spacing, magnification and background."),
+            Field("Desktop dock (preview)", UI.Button("Configure…", "appearance.desktop-dock.edit", "appearance.desktop-dock").Busy(busy).Classes("setting-row") with { AccessibilityLabel = "Configure desktop dock" },
+                "Access widgets from the screen edge while the overlay is closed."),
             UI.Text("Animations", "appearance.animations.heading").Classes("section-heading"),
             UI.Text("Reduced motion in Accessibility overrides these effects.", "appearance.motion.help").Classes("page-help"),
             Field("Animate overlay opening and closing", UI.Switch("Animate overlay opening and closing", appearance.AnimateOverlayVisibility,
@@ -376,7 +370,7 @@ internal static partial class SettingsPresentation
                 new("center", "Center", "position.choose.center", IsSelected: appearance.OverlayPosition == OverlayPosition.Center),
                 new("left", "Left", "position.choose.left", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomLeft),
                 new("right", "Right", "position.choose.right", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomRight)
-            ], "overlay.position").Busy(busy) with { ShowLabel = false }), "Choose where widgets align as they resize. Change the rail position in Appearance."),
+            ], "overlay.position").Busy(busy) with { ShowLabel = false }), "Choose where widgets align as they resize. Change the rail and dock position in Appearance."),
             UI.Text("Captures", "overlay.capture.heading").Classes("section-heading"),
             Field("Capture confirmations", UI.Button("Restore capture confirmations", "capture-confirmations.restore", "overlay.capture.restore")
                 .Busy(busy).Disabled(settings.CaptureConfirmations.Widgets.Count == 0),

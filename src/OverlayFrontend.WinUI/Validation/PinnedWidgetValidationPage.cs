@@ -72,7 +72,15 @@ internal sealed partial class PinnedWidgetValidationPage : Page, IAsyncDisposabl
             Check(Math.Abs(Button("open").FontSize - 23) < .1, "pin-prefixed computed styles applied");
             Check(Nodes(presenter).OfType<WidgetArtworkView>().Any(image => image.Source is BitmapImage { PixelWidth: 8 }), "contrasting pinned artwork decoded");
 
+            Check(presenter.TestToast == null, "main feedback excluded from pin");
+            var originalAction = Button("open");
+            var listOrigin = List()!.TransformToVisual(presenter).TransformPoint(default);
             presenter.ActivateFocused(); await Status("open:");
+            await Until(() => presenter.TestToast is { IsLoaded: true, ActualHeight: > 0 });
+            Check(AutomationProperties.GetName(presenter.TestToast!).Contains("Pinned only") &&
+                  FocusId() == "Widget.open" && ReferenceEquals(originalAction, Button("open")) &&
+                  List()!.TransformToVisual(presenter).TransformPoint(default) == listOrigin,
+                  "pinned feedback preserves action focus and list position");
             Check(lifecycleScopes.Contains("dialog.scope"), "host interaction retains original lifecycle authority");
             await presenter.HandleControllerButtonAsync(ControllerButton.Y); await Status("refresh:");
             Focus("choice"); presenter.ActivateFocused(); await Until(() => FocusId() == "Widget.choice.Option.first");
@@ -109,6 +117,7 @@ internal sealed partial class PinnedWidgetValidationPage : Page, IAsyncDisposabl
             passive = false;
             var oldBinding = presenter.CurrentBinding!;
             await Select("alternate"); await Until(() => Button("open").Content?.ToString() == "Alternative action" || Math.Abs(Button("open").FontSize - 19) < .1);
+            Check(presenter.TestToast == null, "pin switch retires feedback from previous selection");
             Check(!oldBinding.IsCurrent && !oldBinding.SameSurface(presenter.CurrentBinding), "same-sequence layout switch creates independent surface lifetime");
             Check(Math.Abs(Button("open").FontSize - 19) < .1, "alternate pin styles do not retain prior prefix");
             try { presenter.ApplyPinned(oldBinding.Selection!, oldBinding.Projection!); throw new InvalidOperationException("retired selection accepted"); }

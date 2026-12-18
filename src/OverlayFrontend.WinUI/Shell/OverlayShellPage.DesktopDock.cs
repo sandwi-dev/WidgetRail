@@ -44,7 +44,7 @@ internal sealed partial class OverlayShellPage
     private string? DesktopCardHint()
     {
         if (!dock.DesktopDock) return null;
-        if (!dock.LiveIcons) return "Live icons are off. Turn them on in Customize dock to show live cards.";
+        if (!dock.LiveIcons) return "Turn on live icons in Rail and dock appearance to show live cards.";
         if (ShellChromePalette.Resolve(ShellPalette, Appearance).HighContrast)
             return "High contrast uses widget icons. Your tile choices are saved.";
         var monitor = DesktopDockWorkArea is { } area
@@ -138,8 +138,8 @@ internal sealed partial class OverlayShellPage
             var where = dock.DesktopPrimaryOnly ? "primary display" : "display you’re using";
             var guidance = DesktopDockStatus switch
             {
-                "Keyboard only" => $"The {edge} edge is in use. Press Ctrl+Alt+F8 or change Rail position in Appearance.",
-                "Edge busy" or "Edge busy · Shortcut in use" => $"The {edge} edge is in use. Change Rail position in Appearance.",
+                "Keyboard only" => $"The {edge} edge is in use. Press Ctrl+Alt+F8 or change Rail and dock position in Appearance.",
+                "Edge busy" or "Edge busy · Shortcut in use" => $"The {edge} edge is in use. Change Rail and dock position in Appearance.",
                 "Shortcut in use" => $"Ctrl+Alt+F8 is in use. Pause at the {edge} edge of the {where}.",
                 "Paused" => "Resume the desktop dock from the WidgetRail menu in the Windows notification area.",
                 "Display too narrow" => "This display is too narrow for the dock at the current interface scale.",

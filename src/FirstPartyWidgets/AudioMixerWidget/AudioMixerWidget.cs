@@ -60,9 +60,7 @@ public sealed partial class AudioMixerWidget : Widget
     private WidgetAudioSpatial? _spatial;
     private AudioOptionalSectionState _spatialState = AudioOptionalSectionState.Initial;
     private bool _spatialPending;
-    private string? _spatialFeedback;
-    private readonly WidgetTimedMutation _spatialToastExpiry;
-    private long _spatialToastGeneration;
+    private readonly WidgetToastSlot _spatialFeedback;
     private string? _deviceFeedback;
     private bool _deviceFeedbackError;
     private WidgetAudioDevice? _deviceFeedbackTarget;
@@ -80,27 +78,17 @@ public sealed partial class AudioMixerWidget : Widget
 
     internal AudioMixerWidget(TimeProvider timeProvider)
     {
-        _spatialToastExpiry = CreateTimedMutation(timeProvider: timeProvider);
+        _spatialFeedback = CreateToastSlot(timeProvider: timeProvider);
     }
 
-    internal Task SpatialToastExpiryTask => _spatialToastExpiry.WhenIdleAsync();
+    internal Task SpatialToastExpiryTask => _spatialFeedback.WhenIdleAsync();
 
     // Called under the state lock. Snapshot updates never renew the deadline.
     private void SetSpatialFeedbackLocked(string? message)
     {
-        _spatialFeedback = message;
-        var generation = ++_spatialToastGeneration;
-        _spatialToastExpiry.Cancel();
-        if (message is null) return;
-        _spatialToastExpiry.ScheduleLatest(UI.DefaultToastDuration, () =>
-        {
-            lock (_stateLock)
-            {
-                if (generation != _spatialToastGeneration) return;
-                _spatialFeedback = null;
-            }
-            Invalidate();
-        });
+        if (string.IsNullOrEmpty(message)) _spatialFeedback.Clear();
+        else _spatialFeedback.Show(UI.Toast("Spatial sound couldn't be changed", message,
+            ToastTone.Danger, "audio.spatial.toast"));
     }
 
     public AudioMixerViewState ViewState
@@ -184,7 +172,7 @@ public sealed partial class AudioMixerWidget : Widget
                 _selectedSessionId,
                 _deviceFeedback ?? _status,
                 _deviceFeedback is not null ? _deviceFeedbackError : _statusIsError,
-                _deviceSwitchPending, _spatial, _spatialState, _spatialPending, _spatialFeedback);
+                _deviceSwitchPending, _spatial, _spatialState, _spatialPending, _spatialFeedback.Current);
         }
 
         return AudioMixerPresentation.Render(state);

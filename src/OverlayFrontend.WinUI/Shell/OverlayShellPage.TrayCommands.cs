@@ -401,15 +401,15 @@ internal sealed partial class OverlayShellPage
         }
         if (!folderOnly)
         {
-            var arrangement = Group("Dock", "Dock");
+            var arrangement = Group("Rail and dock", "Dock");
             if (folder == null)
             {
                 if (railContext && branchRoot == null)
                     Add("Reorder widgets", "Reorder", () => { anchor.Focus(FocusState.Keyboard); ToggleTrayReorder(); return Task.CompletedTask; }, group: arrangement);
                 Add("Move to group…", "Dock.Group", () => AssignFolderAsync(descriptor), group: arrangement);
-                var liveLabel = !dock.LiveIcons ? "Live icons are off in dock settings" :
-                    dock.StaticIcons.Contains(descriptor.Id) ? "Turn on live icon for this widget" : "Turn off live icon for this widget";
-                Add("Icon width · " + dock.IconWidth(descriptor.Id), "Dock.Width", () => ChooseIconWidthAsync(descriptor),
+                var liveLabel = !dock.LiveIcons ? "Live icons are off in Rail and dock appearance" :
+                    dock.StaticIcons.Contains(descriptor.Id) ? "Turn on live icon on the rail" : "Turn off live icon on the rail";
+                Add("Rail icon width · " + dock.IconWidth(descriptor.Id), "Dock.Width", () => ChooseIconWidthAsync(descriptor),
                     group: arrangement, enabled: dock.LiveIcons && !dock.StaticIcons.Contains(descriptor.Id));
                 Add(liveLabel, "Dock.Live",
                     () => ChangeDockAsync(dock with { StaticIcons = ToggleDockItem(dock.StaticIcons, descriptor.Id) }, descriptor.Id),
@@ -418,7 +418,7 @@ internal sealed partial class OverlayShellPage
             if (branchRoot == null)
                 Add(dock.Dividers.Contains(descriptor.Id) ? "Remove divider" : "Add divider before", "Dock.Divider",
                     () => ChangeDockAsync(dock with { Dividers = ToggleDockItem(dock.Dividers, descriptor.Id) }, descriptor.Id), group: arrangement);
-            Add("Customize dock…", "Dock.Options", EditDockAsync, group: arrangement);
+            Add("Customize rail and dock…", "Dock.Options", EditDockAsync, group: arrangement);
         }
         WidgetPresentationFrame? LiveFrame() => !descriptor.IsStopped &&
             owner!.Session.GetState(descriptor.Id) is { Failure: null, LastGood: { } frame } &&

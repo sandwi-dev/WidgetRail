@@ -7,12 +7,11 @@ public sealed partial class DisplayProfilesWidget : Widget
 {
     private readonly object _gate = new();
     private readonly SemaphoreSlim _refresh = new(1, 1);
-    private readonly WidgetTimedMutation _toastExpiry;
+    private readonly WidgetToastSlot _toast;
     private readonly WidgetTimedMutation _countdown;
     private WidgetDisplayProfilesState? _state;
-    private string? _error, _toast, _editor, _selected, _confirm, _outcome;
+    private string? _error, _editor, _selected, _confirm, _outcome;
     private string _editorText = "";
-    private ToastTone _tone;
     private string _focus = "display.save";
     private long _busyOwner, _nextBusyOwner;
     private bool _busy => _busyOwner != 0 || Operations.IsBusy("display.restore");
@@ -26,7 +25,7 @@ public sealed partial class DisplayProfilesWidget : Widget
 
     public DisplayProfilesWidget()
     {
-        _toastExpiry = CreateTimedMutation();
+        _toast = CreateToastSlot();
         _countdown = CreateTimedMutation();
     }
 
@@ -165,7 +164,7 @@ public sealed partial class DisplayProfilesWidget : Widget
     }
     protected override async ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
-        lock (_gate) { ++_generation; _busyOwner = 0; _toastExpiry.Cancel(); _countdown.Cancel(); _toast = null; }
+        lock (_gate) { ++_generation; _busyOwner = 0; _toast.Clear(); _countdown.Cancel(); }
         await _watch.ConfigureAwait(false);
     }
     public override ValueTask<bool> OnControllerInputAsync(ControllerInputEvent input, CancellationToken cancellationToken = default)
@@ -327,8 +326,7 @@ public sealed partial class DisplayProfilesWidget : Widget
         ? "display.profile." + id : "display.save";
     private void Toast(string text, ToastTone tone)
     {
-        _toast = text; _tone = tone;
-        _toastExpiry.ScheduleLatest(UI.DefaultToastDuration, () => { lock (_gate) _toast = null; Invalidate(); });
+        _toast.Show(UI.Toast("Display Controls", text, tone, "display.toast"));
     }
     private static string Message(Exception error) => (error as WidgetCapabilityException)?.ErrorCode switch
     {
@@ -431,7 +429,7 @@ public sealed partial class DisplayProfilesWidget : Widget
                 children.Add(UI.Text("Windows manages scaling. Monitor VRR changes can make saved profiles incompatible.",
                     "display.warning").Classes("display-help", "display-warning"));
             }
-            if (_toast is not null) children.Add(UI.Toast("Display Controls", _toast, _tone, "display.toast"));
+            if (_toast.Current is { } toast) children.Add(toast);
             var root = UI.Stack("display.root", children.ToArray()).InputScope(scope).Classes("display-widget");
             if (_state?.PendingRestore is not null) root = root.Shortcut(ControllerButton.B, "revert", "Revert");
             else if (_controlsOpen) root = root.Shortcut(ControllerButton.B, "controls-back", "Back");

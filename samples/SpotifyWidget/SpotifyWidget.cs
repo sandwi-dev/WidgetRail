@@ -103,8 +103,7 @@ public sealed partial class SpotifyWidget : Widget
     private int _immediatePlaybackRead;
     private int _playbackSettlementReads;
     private string? _expectedPlaybackUri;
-    private ToastElement? _actionToast;
-    private readonly WidgetTimedMutation _toastExpiry;
+    private readonly WidgetToastSlot _actionToast;
     private Task? _pollTask;
     private Task? _progressTask;
     private readonly object _authorizationGate = new();
@@ -152,7 +151,7 @@ public sealed partial class SpotifyWidget : Widget
                     [SpotifyRoute.Setup] = "spotify.setup",
                 },
             });
-        _toastExpiry = CreateTimedMutation(WidgetOperationLifetime.Active, _timeProvider);
+        _actionToast = CreateToastSlot(timeProvider: _timeProvider);
         _indexedQueue = CreateLoadedCollection<SpotifyQueueQuery, SpotifyMediaCollectionItem>(
             "spotify.queue.indexed", "queue", new(0, []), [], SpotifyIndexedQueue.Options(HandleIndexedQueueActionAsync));
         _search = CreateDiscoveredCollection<SpotifySearchQuery, SpotifySearchCollectionItem>("spotify.search", new(0, "", SpotifySearchKind.Track),
@@ -277,14 +276,13 @@ public sealed partial class SpotifyWidget : Widget
         // belongs to widget lifetime; only foreground polling and UI ticks stop here.
         Interlocked.Increment(ref _activeGeneration);
         Interlocked.Exchange(ref _immediatePlaybackRead, 0);
-        _toastExpiry.Cancel();
+        _actionToast.Clear();
         lock (_gate)
         {
             // A completed toggle can still have the old device restrictions.
             // Keep that observation boundary while the dock owns playback.
             if (_optimisticReconciliation?.Operation is not (SpotifyPlaybackOperation.Play or SpotifyPlaybackOperation.Pause))
                 ClearOptimisticReconciliationLocked();
-            _actionToast = null;
             _requestedVolume = null;
             _playbackSettlementReads = 0;
         }
@@ -1144,7 +1142,7 @@ public sealed partial class SpotifyWidget : Widget
                 _pageLoading,
                 _pageError,
                 new SpotifySearchPresentation(_searchQuery, _searchKind,
-                    new(UI.CollectionList(SearchScrollId, _search, 82, "Spotify search results").Classes("spotify-page-scroll")), _suggestionSource), _actionToast),
+                    new(UI.CollectionList(SearchScrollId, _search, 82, "Spotify search results").Classes("spotify-page-scroll")), _suggestionSource), _actionToast.Current),
                 _activeGeneration, _indexedQueue, ref _queueQuery, _savedLibrary.Get);
             if (navigation.CollectionReturnFocus is { } returnFocus &&
                 ReturnCollectionSource(navigation.Route, returnFocus.Item.CollectionId) is { } returnSource)
@@ -2182,14 +2180,7 @@ public sealed partial class SpotifyWidget : Widget
 
     private void ShowActionToast(string title, string message, ToastTone tone)
     {
-        var toast = UI.Toast(title, message, tone, "spotify.action-toast");
-        lock (_gate) _actionToast = toast;
-        Invalidate();
-        _ = _toastExpiry.ScheduleLatest(UI.DefaultToastDuration, () =>
-        {
-            lock (_gate) if (ReferenceEquals(_actionToast, toast)) _actionToast = null;
-            Invalidate();
-        });
+        _actionToast.Show(UI.Toast(title, message, tone, "spotify.action-toast"));
     }
 
     private ValueTask HandleDiscoveredPlaylistActionAsync(SpotifyLibraryQuery query, SpotifyPlaylistCollectionItem item,

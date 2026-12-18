@@ -603,12 +603,12 @@ internal sealed partial class OverlayShellPage
             await Until(() => CurrentProgress() != null && CurrentTile()?.ActualWidth <= 64, "reset width");
             checks.Add("Per-widget width picker preserves focus and live playback");
             var disable = await LiveIconCommand();
-            if (!disable.IsEnabled || disable.Text != "Turn off live icon for this widget")
+            if (!disable.IsEnabled || disable.Text != "Turn off live icon on the rail")
                 throw new InvalidOperationException("Wrong live icon opt-out command");
             disable.Command.Execute(null);
             await Until(() => !progress.IsLoaded && dock.StaticIcons.Contains(settings.Id) && FocusedTrayWidget() == settings, "icon opt out");
             var enable = await LiveIconCommand();
-            if (!enable.IsEnabled || enable.Text != "Turn on live icon for this widget")
+            if (!enable.IsEnabled || enable.Text != "Turn on live icon on the rail")
                 throw new InvalidOperationException("Wrong live icon opt-in command");
             enable.Command.Execute(null);
             await Until(() => CurrentProgress() != null && !dock.StaticIcons.Contains(settings.Id), "icon opt in");

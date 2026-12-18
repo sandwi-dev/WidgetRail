@@ -5,6 +5,7 @@ internal static class WidgetOperationTests
 {
     public static async Task Run()
     {
+        await ToastsFollowLifetimeAsync();
         await RejectsInactiveWorkAsync();
         await JoinsSingleFlightAsync();
         await ReplacesLatestWithoutOverlapAsync();
@@ -14,6 +15,36 @@ internal static class WidgetOperationTests
         await StateTransitionsPreserveActiveWorkAsync();
         await ActiveLifetimeCancellationIsNormalButRealFaultsPropagateAsync();
         await DelayedMutationsAreLatestLifecycleOwnedAndDeterministicAsync();
+    }
+
+    private static async Task ToastsFollowLifetimeAsync()
+    {
+        var clock = new ManualTimeProvider();
+        var widget = new OperationWidget(clock);
+        var feedback = widget.Feedback;
+        var message = UI.Toast("Saved", "Settings saved", ToastTone.Success, "feedback", TimeSpan.FromSeconds(3));
+        feedback.Show(message);
+        True(feedback.Current == null, "Inactive feedback leaked into the next activation.");
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        feedback.Show(message);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        feedback.Show(message);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        True(feedback.Current == message, "A replaced timeout removed an identical copy.");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await feedback.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        True(feedback.Current == null, "Active toast did not expire.");
+        feedback.Show(message);
+        feedback.Clear();
+        True(feedback.Current == null, "Clearing feedback should be immediate.");
+        feedback.Show(message);
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        True(feedback.Current == null, "Canceled feedback returned on reactivation.");
+        feedback.Show(message);
+        await WidgetTestHost.DestroyAsync(widget);
+        await feedback.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        True(feedback.Current == null, "Destruction retained feedback.");
     }
 
     private static async Task DelayedMutationsAreLatestLifecycleOwnedAndDeterministicAsync()
@@ -452,12 +483,14 @@ internal static class WidgetOperationTests
 
     private sealed class OperationWidget : Widget
     {
+        public WidgetToastSlot Feedback { get; }
         private readonly WidgetTimedMutation _delayed;
         private readonly WidgetTimedMutation _delayedState;
         private readonly WidgetTimedMutation _delayedWidget;
 
         public OperationWidget(TimeProvider? timeProvider = null)
         {
+            Feedback = CreateToastSlot(timeProvider: timeProvider);
             _delayed = CreateTimedMutation(
                 WidgetOperationLifetime.Active, timeProvider ?? TimeProvider.System);
             _delayedState = CreateTimedMutation(

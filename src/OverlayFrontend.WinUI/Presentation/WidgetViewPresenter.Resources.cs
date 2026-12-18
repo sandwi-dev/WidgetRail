@@ -330,6 +330,8 @@ internal sealed partial class WidgetViewPresenter
     {
         if (disposed) return;
         disposed = true;
+        toastNode = null;
+        RemoveToast();
         DisposePreviewEvents();
         CancelPassiveScrollFocus();
         scrollGesture = null;

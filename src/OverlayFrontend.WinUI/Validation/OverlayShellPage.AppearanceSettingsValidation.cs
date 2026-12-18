@@ -173,7 +173,7 @@ internal sealed partial class OverlayShellPage
             {
                 await Wait(() => Ready("appearance.acrylic-effects") && Ready("appearance.rail-position"));
                 var viewport = (ScrollViewer)Find("appearance.page")!;
-                var sequence = new[] { "appearance.acrylic-effects", "appearance.rail-position", "appearance.desktop-dock", "appearance.dock",
+                var sequence = new[] { "appearance.acrylic-effects", "appearance.rail-position", "appearance.dock", "appearance.desktop-dock",
                     "appearance.animate-overlay-visibility", "appearance.animate-widget-switching",
                     "overlay.focus-animation", "overlay.section-animation" };
                 Check(((Control)Find(sequence[0])!).Focus(FocusState.Keyboard), "Start on the acrylic control");

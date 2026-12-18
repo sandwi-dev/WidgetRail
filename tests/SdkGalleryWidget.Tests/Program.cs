@@ -374,6 +374,7 @@ static async Task NestedScopes()
 static async Task ToastDoesNotTakeFocus()
 {
     var widget = new SdkGalleryWidget();
+    await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
     await Act(widget, "gallery.toast.show");
     var snapshot = widget.RenderSnapshot("sdk-gallery.toast", 1);
     Assert.True(widget.IsToastVisible);
@@ -383,6 +384,21 @@ static async Task ToastDoesNotTakeFocus()
     Assert.Equal(null, toast.Focus);
     Assert.Equal(0, toast.Shortcuts.Count);
     Assert.Equal("gallery.refresh", snapshot.InitialFocusId);
+    ControllerInputEvent SelectPin(long sequence, bool select) =>
+        new(ControllerButton.View, ControllerEventPhase.Pressed,
+            ControllerInputContext.PinnedLayoutSelection, SnapshotSequence: sequence)
+        { PinnedLayoutId = "gallery.summary", IsPinnedLayoutSelected = select };
+    Assert.True(await widget.OnControllerInputAsync(SelectPin(1, true)));
+    await Act(widget, "gallery.summary.feedback");
+    var pinned = widget.RenderSnapshot("sdk-gallery.toast", 2);
+    Assert.Equal(0, ViewSnapshotValidator.Validate(pinned).Count);
+    Assert.True(Nodes(pinned.PinnedLayouts.Single(pin => pin.Id == "gallery.summary").Root!)
+        .Any(node => node.Id == "gallery.summary.notice"));
+    Assert.False(Nodes(pinned.Root).Any(node => node.Id == "gallery.summary.notice"));
+    Assert.True(await widget.OnControllerInputAsync(SelectPin(2, false)));
+    var retired = widget.RenderSnapshot("sdk-gallery.toast", 3);
+    Assert.False(Nodes(retired.PinnedLayouts.Single(pin => pin.Id == "gallery.summary").Root!)
+        .Any(node => node.Id == "gallery.summary.notice"));
     await WidgetTestHost.DestroyAsync(widget);
 }
 

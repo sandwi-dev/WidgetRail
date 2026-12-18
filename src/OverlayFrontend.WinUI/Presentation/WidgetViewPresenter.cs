@@ -114,9 +114,9 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         VerticalContentAlignment = VerticalAlignment.Stretch;
         IsTabStop = false;
         XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled;
-        Loaded += (_, _) => QueueEntryFocus();
+        Loaded += (_, _) => { QueueEntryFocus(); RefreshToast(); };
         SizeChanged += (_, _) => { SettleTransitions(); SettleModalExit(); RefreshResponsiveLayout(); };
-        Unloaded += (_, _) => { DismissTransientControl(); if (!IsLoaded) { directionalScroll = null; SettleTransitions(); SettleModalExit(); } };
+        Unloaded += (_, _) => { DismissTransientControl(); if (!IsLoaded) { RemoveToast(); directionalScroll = null; SettleTransitions(); SettleModalExit(); } };
         AttachPresentationInput(this);
     }
 
@@ -145,11 +145,12 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         ArgumentNullException.ThrowIfNull(nextPresentation);
         var next = nextPresentation.Frame;
         var sameOwner = nextPresentation.SameSurface(presentation);
+        var sameToastOwner = sameOwner && frame?.Authority.WorkerRun == next.Authority.WorkerRun;
         if (fragmentRootId is null && !presentationOnly && sameOwner && (frame!.Authority.SnapshotSequence > next.Authority.SnapshotSequence ||
             frame.Authority.SnapshotSequence == next.Authority.SnapshotSequence && frame.AppearanceRevision >= next.AppearanceRevision)) return;
         if (fragmentRootId is null && !presentationOnly && nextPresentation.IsAppearanceUpdateOf(presentation))
         { ApplyAppearanceFrame(nextPresentation); return; }
-        var plan = Plan(root, rootScope);
+        var plan = Plan(root, rootScope, !presentationOnly && fragmentRootId == null, out var nextToast);
         PreparePreviewRefreshFocus(plan,nextPresentation);
         // Transition preparation already revokes and detaches native controls.
         // Capture logical focus and enter the publication transaction before any
@@ -334,6 +335,9 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         }
         finally { applying = false; }
         TraceFocus($"apply-complete captured={focused?.Identity.Id} pendingRestore={pendingRestore?.Target.Identity.Id}");
+        if (!sameToastOwner || oldScope != activeScope) RemoveToast();
+        toastNode = nextToast;
+        RefreshToast();
         var animateContent = prepareLayout?.Invoke() != false;
         NotifyControllerGuideChanged();
         ValidateTransientControl();
@@ -772,13 +776,15 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             Canvas.SetZIndex(binding.LayoutElement, node.IsSelected is true ? -1 : 0);
     }
 
-    private static Dictionary<string, Declaration> Plan(ViewNode root, string rootScope)
+    private static Dictionary<string, Declaration> Plan(ViewNode root, string rootScope, bool floatToasts, out ViewNode? toast)
     {
         var result = new Dictionary<string, Declaration>(StringComparer.Ordinal);
-        Visit(root, rootScope, null, "");
+        ViewNode? latest = null;
+        Visit(root, rootScope, null, "", false, floatToasts);
+        toast = latest;
         return result;
 
-        void Visit(ViewNode node, string inheritedScope, string? parent, string itemPath)
+        ViewNode Visit(ViewNode node, string inheritedScope, string? parent, string itemPath, bool backdrop, bool eligible)
         {
             var unsupported = WinUiPresentationContract.ValidateNode(node, "$");
             if (unsupported.Count != 0)
@@ -800,7 +806,30 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             var scope = node.InputScopeId ?? inheritedScope;
             var path = node.CollectionItemKey is { } key ? itemPath + key.Length + ":" + key : itemPath;
             result.Add(node.Id, new(node, new(scope, node.Id, node.Kind, path), parent));
-            foreach (var child in node.Children) Visit(child, scope, node.Id, path);
+            // Project the complete paint tree, including ancestors used by
+            // modal exit and retained-page traversal. Leave authority intact.
+            eligible &= path.Length == 0 && node.VisibleWhen is null && !node.IsFocusable &&
+                node.Disclosure == null && node.ActionId == null && !node.IsReadingGroup;
+            bool allow = eligible &&
+                node.Kind is ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Grid;
+            List<ViewNode>? projected = null;
+            for (var i = 0; i < node.Children.Count; i++)
+            {
+                var child = node.Children[i];
+                if (allow && ToastElement.IsPassiveToast(child))
+                {
+                    projected ??= node.Children.Take(i).ToList();
+                    if (!backdrop) latest = child;
+                    continue;
+                }
+                var rendered = Visit(child, scope, node.Id, path, backdrop || node.Kind == ViewNodeKind.ModalLayer && i == 0, eligible);
+                if (!ReferenceEquals(rendered, child)) projected ??= node.Children.Take(i).ToList();
+                projected?.Add(rendered);
+            }
+            if (projected == null) return node;
+            var paint = node with { Children = projected };
+            result[node.Id] = result[node.Id] with { Node = paint };
+            return paint;
         }
     }
 

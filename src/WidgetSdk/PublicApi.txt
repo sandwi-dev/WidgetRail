@@ -1947,6 +1947,9 @@ method WidgetRail.WidgetSdk.WidgetTestPrivateState.SimulateExternalWriteJson(str
 method WidgetRail.WidgetSdk.WidgetTimedMutation.Cancel() -> bool
 method WidgetRail.WidgetSdk.WidgetTimedMutation.ScheduleLatest(System.TimeSpan delay, System.Action callback, System.Threading.CancellationToken ownerCancellationToken = null) -> WidgetRail.WidgetSdk.WidgetOperationHandle
 method WidgetRail.WidgetSdk.WidgetTimedMutation.WhenIdleAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.Task
+method WidgetRail.WidgetSdk.WidgetToastSlot.Clear() -> void
+method WidgetRail.WidgetSdk.WidgetToastSlot.Show(WidgetRail.WidgetSdk.ToastElement notice) -> void
+method WidgetRail.WidgetSdk.WidgetToastSlot.WhenIdleAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.Task
 method WidgetRail.WidgetSdk.WidgetView.<Clone>$() -> WidgetRail.WidgetSdk.WidgetView
 method WidgetRail.WidgetSdk.WidgetView.CreateSnapshot(string widgetInstanceId, long sequence) -> WidgetRail.WidgetProtocol.ViewSnapshot
 method WidgetRail.WidgetSdk.WidgetView.Deconstruct(out WidgetRail.WidgetSdk.WidgetElement Root, out string? InitialFocusId, out System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.WidgetQuickAction>? QuickActions, out string? ActiveInputScopeId, out WidgetRail.WidgetProtocol.WidgetSurfaceHints? Surface) -> void
@@ -3085,6 +3088,7 @@ property WidgetRail.WidgetSdk.BackgroundSurfaceArtwork? WidgetRail.WidgetSdk.Bac
 property WidgetRail.WidgetSdk.ControllerInputContext WidgetRail.WidgetSdk.ControllerInputEvent.Context { get; set; }
 property WidgetRail.WidgetSdk.ControllerInputOrigin WidgetRail.WidgetSdk.ControllerInputEvent.Origin { get; set; }
 property WidgetRail.WidgetSdk.IWidgetCapabilityClient WidgetRail.WidgetSdk.WidgetHostServices.Capabilities { get; }
+property WidgetRail.WidgetSdk.ToastElement? WidgetRail.WidgetSdk.WidgetToastSlot.Current { get; }
 property WidgetRail.WidgetSdk.ToastTone WidgetRail.WidgetSdk.ToastElement.Tone { get; }
 property WidgetRail.WidgetSdk.Widget WidgetRail.WidgetSdk.WidgetScenarioDefinition.Widget { get; }
 property WidgetRail.WidgetSdk.WidgetActionEvent WidgetRail.WidgetSdk.WidgetActionFailedEventArgs.Action { get; set; }
@@ -4275,6 +4279,7 @@ type sealed class WidgetRail.WidgetSdk.WidgetTestHostServicesBuilder
 type sealed class WidgetRail.WidgetSdk.WidgetTestPrivateState
 type sealed class WidgetRail.WidgetSdk.WidgetTimedMutation : System.IDisposable
 type sealed class WidgetRail.WidgetSdk.WidgetTimedMutationFailedEventArgs : System.EventArgs
+type sealed class WidgetRail.WidgetSdk.WidgetToastSlot
 type sealed class WidgetRail.WidgetSdk.WidgetView : System.IEquatable<WidgetRail.WidgetSdk.WidgetView>
 type sealed class WidgetRail.WidgetSdk.WidgetViewportRecovery
 type sealed class WidgetRail.WidgetSdk.WidgetWebCaptureService

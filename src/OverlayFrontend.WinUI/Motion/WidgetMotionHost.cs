@@ -90,6 +90,19 @@ internal sealed partial class WidgetMotionStage : Panel
     internal WidgetOutgoingLayer Cached { get; } = new() { Opacity = 0 };
     internal FrameworkElement? Current { get; private set; }
     internal FrameworkElement? Modal { get; private set; }
+    private FrameworkElement? feedback;
+    // Local islands (pins and desktop panels) have no shared overlay root.
+    // Their feedback gets the arranged viewport, never a vote in DesiredSize.
+    internal void SetFeedback(FrameworkElement? value)
+    {
+        if (feedback != null) Children.Remove(feedback);
+        feedback = value;
+        if (value != null)
+        {
+            Canvas.SetZIndex(value, 1);
+            Children.Add(value);
+        }
+    }
     private PresentationPortal? modalPortal;
     private readonly Dictionary<FrameworkElement, Size> retainedRoots = [];
     internal WidgetMotionStage()
@@ -186,6 +199,7 @@ internal sealed partial class WidgetMotionStage : Panel
         foreach (var (root, size) in retainedRoots)
             if (!ReferenceEquals(root, Current)) root.Measure(size);
         if (modalPortal is null) Modal?.Measure(availableSize);
+        feedback?.Measure(availableSize);
         Outgoing.Measure(availableSize);
         Cached.Measure(availableSize);
         return Current?.DesiredSize ?? new();
@@ -196,6 +210,7 @@ internal sealed partial class WidgetMotionStage : Panel
         foreach (var (root, size) in retainedRoots)
             if (!ReferenceEquals(root, Current)) root.Arrange(new(new(), size));
         if (modalPortal is null) Modal?.Arrange(new(new(), finalSize));
+        feedback?.Arrange(new(new(), finalSize));
         Outgoing.Arrange(new(new(), finalSize));
         Cached.Arrange(new(new(), finalSize));
         return finalSize;

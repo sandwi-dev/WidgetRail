@@ -17,6 +17,7 @@
   "src/WidgetSdk/CodeText.cs": "docs/reference/visual-content.md",
   "src/WidgetSdk/WidgetEncodedArtwork.cs": "docs/reference/visual-content.md",
   "src/WidgetSdk/Toast.cs": "docs/reference/visual-content.md",
+  "src/WidgetSdk/WidgetToastSlot.cs": "docs/reference/visual-content.md",
   "src/WidgetSdk/ModernComponents.cs": "docs/reference/controller-ui-components.md",
   "src/WidgetSdk/ControllerGlyph.cs": "docs/reference/controller-ui-components.md",
   "src/WidgetSdk/TileComponents.cs": "docs/reference/controller-ui-components.md",

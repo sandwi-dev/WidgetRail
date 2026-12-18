@@ -45,12 +45,41 @@ the image is bright, unavailable, or changing.
 
 ## Toasts
 
-Use `UI.Toast` for brief success or error feedback. A toast is non-focusable and
-expires; a persistent problem should also have a useful state or retry action
-where the user can address it.
+Use `UI.Toast` for brief feedback. The WinUI host floats it inside the current
+page, modal or pin without moving the surrounding controls or taking focus.
+It ignores pointer input and moves away from a focused control at the bottom.
+An open modal obscures feedback from its underlying page. A pin shows only
+feedback included in its own layout.
 
-Keep error messages plain: explain what failed and what the user can try.
-Use theme-aware tones instead of a fixed white text label for every outcome.
+Create one slot per independent surface. The slot invalidates on show and expiry,
+replaces the current message and cancels its timer on deactivation by default.
+
+```csharp
+private readonly WidgetToastSlot feedback;
+
+public ExampleWidget() => feedback = CreateToastSlot();
+
+private void Saved() =>
+    feedback.Show(UI.Toast("Saved", "Your preferences were updated.",
+        ToastTone.Success, "preferences.saved"));
+
+private WidgetElement Page()
+{
+    var content = new List<WidgetElement> { UI.Button("Save", "save", "save") };
+    if (feedback.Current is { } notice) content.Add(notice);
+    return UI.Stack("preferences", content.ToArray());
+}
+```
+
+Place the notice in a stable stack, row or grid outside interactive cards and
+virtualized items. Use `Clear()` when leaving the relevant page. Use
+`WidgetOperationLifetime.Widget` only for feedback that should expire while the
+widget runs in the background. Existing widgets can still own dismissal when
+it depends on a specific route or save operation. `UI.Toast` alone declares
+the visual and its duration. The slot or the widget removes it from the view.
+
+Keep persistent errors and recovery actions inline with `UI.Alert` or a visible
+retry control. Use the notification API for events outside the current view.
 
 ## Live content
 
@@ -74,5 +103,6 @@ a browser editor or an arbitrary syntax-highlighting runtime.
 
 See [Window previews](window-previews.md), [Media and pinning](../developers/media-and-pinning.md),
 and the exact APIs in [`TileComponents.cs`](../../src/WidgetSdk/TileComponents.cs),
-[`BackgroundSurface.cs`](../../src/WidgetSdk/BackgroundSurface.cs), and
+[`BackgroundSurface.cs`](../../src/WidgetSdk/BackgroundSurface.cs),
+[`WidgetToastSlot.cs`](../../src/WidgetSdk/WidgetToastSlot.cs), and
 [`Toast.cs`](../../src/WidgetSdk/Toast.cs).

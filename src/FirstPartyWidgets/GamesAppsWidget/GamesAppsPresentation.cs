@@ -5,12 +5,6 @@ using WidgetRail.WidgetSdk;
 
 namespace WidgetRail.FirstPartyWidgets.GamesApps;
 
-internal sealed record GamesAppsToastNotice(
-    string Title,
-    string Message,
-    ToastTone Tone,
-    TimeSpan Duration);
-
 /// <summary>
 /// One immutable render-facing revision. Pure presentation consumes this value
 /// and never reads widget locks, provider services, or persistence state.
@@ -30,7 +24,7 @@ internal sealed record GamesAppsPresentationState(
     bool HasNextPage,
     bool CanLoadPrevious,
     WidgetLifecycleState LifecycleState,
-    GamesAppsToastNotice? Toast,
+    ToastElement? Toast,
     IndexedCollectionElement? Collection = null);
 
 internal static class GamesAppsPresentation
@@ -175,13 +169,7 @@ internal static class GamesAppsPresentation
         if (ReadyStatus(state) is { } status)
             children.Add(UI.Text(status, "games.status", status)
                 .Classes("games-status", "is-notice"));
-        if (state.Toast is not null)
-            children.Add(UI.Toast(
-                state.Toast.Title,
-                state.Toast.Message,
-                state.Toast.Tone,
-                "games.toast",
-                state.Toast.Duration));
+        if (state.Toast is not null) children.Add(state.Toast);
         return UI.Stack("games.header", children.ToArray())
             .Classes("games-header");
     }

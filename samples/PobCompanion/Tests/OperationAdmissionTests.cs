@@ -42,6 +42,20 @@ internal static class OperationAdmissionTests
             await operations.WhenAllIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
             CheckIdle("Completed work did not clear busy state.");
             if (calls != 1) throw new InvalidOperationException("Work did not recover after rejection.");
+
+            Start(_ => throw new InvalidOperationException("Test failure"));
+            await operations.WhenAllIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            WidgetRail.WidgetProtocol.ViewNode? Feedback(long sequence) =>
+                widget.RenderSnapshot("pob.feedback.test", sequence).Root.Children.SingleOrDefault(node => node.Id == "pob.feedback.toast");
+            if (Feedback(1)?.StyleClasses.Contains("wrail-toast--warning") != true)
+                throw new InvalidOperationException("Recoverable failure lost its feedback.");
+            Start(_ => throw new OperationCanceledException());
+            await operations.WhenAllIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            if (Feedback(2)?.StyleClasses.Contains("wrail-toast--info") != true)
+                throw new InvalidOperationException("Cancellation did not replace the pending error.");
+            Start(_ => Task.CompletedTask);
+            await operations.WhenAllIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            if (Feedback(3) != null) throw new InvalidOperationException("Stale message survived the next operation.");
         }
         finally
         {

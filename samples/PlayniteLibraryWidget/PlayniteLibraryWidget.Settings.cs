@@ -60,7 +60,7 @@ public sealed partial class PlayniteLibraryWidget
                 UI.Button("Back", navigation.BackActionId!, id + ".back")).Classes("playnite-library-playnite-header"),
                 body).Classes("playnite-library-playnite-shell")).Classes("playnite-library-playnite");
         var content = state.ActionFeedback is { Succeeded: false } feedback && feedback.ScopeId == navigation.InputScopeId
-            ? UI.Stack(id + ".feedback.scope", root, UI.Toast(feedback.Title, feedback.Message, ToastTone.Warning, id + ".feedback"))
+            ? root with { Children = [.. root.Children, UI.Toast(feedback.Title, feedback.Message, ToastTone.Warning, id + ".feedback")] }
             : root;
         var scoped = _navigation.Scope(navigation, content);
         return new(scoped, ResolveInitialFocus(scoped, navigation.InitialFocusId, switches[0].Id, navigation.InputScopeId, false),

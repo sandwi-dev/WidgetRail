@@ -104,8 +104,8 @@ menu dismissal remain immediate.
 
 ## Arrange your tray
 
-Choose **Settings → Appearance → Rail position** to put the rail at the
-bottom (default) or top. The guide stays between the rail and the widget.
+In **Settings → Appearance**, find **Rail and dock**. Set **Rail and dock position**
+to **Bottom** (default) or **Top**. Both use the same screen edge. The guide stays between the rail and the widget.
 Widgets resize away from the rail. New pins and notification banners prefer
 the opposite right corner. Existing pin positions are kept.
 
@@ -115,12 +115,13 @@ the guide to the same side. Your saved widget order stays the same.
 Directional input stays inside the widget at either edge. Press B at the root
 to open the radial chooser.
 
-Open **Settings → Appearance → Widget dock → Customize…**. Floating uses
+Under **Rail and dock**, select **Customize…** beside **Appearance**.
+These settings apply to the overlay rail and desktop dock. Floating uses
 desktop acrylic when available. Minimal leaves the background clear and
 Solid uses an opaque fill. Changing the background keeps your icon size.
 Adjust size, spacing, magnification and live icons independently.
 
-**Desktop dock (preview)** is in **Settings → Appearance**. Turn it on,
+Select **Configure…** beside **Desktop dock (preview)**. Turn it on,
 close the overlay and pause the pointer at the physical top or bottom edge
 for about a quarter second, even if the Windows taskbar is there. If you approach beyond the
 centered dock, it opens near the pointer. With multiple
@@ -206,7 +207,7 @@ The dock opens above a bottom taskbar or below a top taskbar. It respects
 space reserved by other desktop toolbars. With Windows auto-hide, the dock
 leaves room for the taskbar and stays put while you move into the dock.
 Secondary taskbar detection depends on what Windows reports. If another
-auto-hide dock owns the edge, choose a different **Rail position** or
+auto-hide dock owns the edge, change **Rail and dock position** or
 turn on **Keyboard access** in Desktop dock.
 Ctrl+Alt+F8 requests focus, the arrow keys select a tile, Enter opens
 it and Escape dismisses the dock. The shortcut is optional and subject to
@@ -228,7 +229,8 @@ keep their size. The rail and live icons stay visible while the radial
 chooser handles input. Opening a widget from the chooser scrolls its icon
 or group into view while the widget keeps focus.
 
-Choose **Commands → Dock → Icon width** on an individual widget.
+Choose **Commands → Rail and dock → Rail icon width** to change a widget’s
+width on the overlay rail only.
 
 - **Automatic** is the default. The tile expands for live details when
   room is available. Playback and replay have priority over performance
@@ -274,11 +276,12 @@ and connectivity indicators. Each tile remains one selection target.
 Scroll the rail to
 browse. Drag an icon to move it, or tap Y or press F2 to start reordering.
 
-Open the widget’s **Commands → Dock** menu to insert a divider, group
-widgets or choose **Turn off live icon for this widget**. This keeps the
+Open the widget’s **Commands → Rail and dock** menu to insert a divider, group
+widgets or choose **Turn off live icon on the rail**. This keeps the
 regular icon visible even when the widget supplies live content. Choose
-**Turn on live icon for this widget** to allow it again. Turning off
-**Live icons** in dock settings disables live content for all widgets
+**Turn on live icon on the rail** to allow it again. Turning off
+**Live icons on rail and desktop** in **Rail and dock appearance** disables
+live content for all widgets
 and preserves individual choices. Host status badges remain visible.
 
 With a group focused, press Up from the bottom rail or Down from the top rail

@@ -24,6 +24,7 @@ internal sealed partial class WidgetViewPresenter
         var pendingReturn = !active ? CapturePendingCollectionReturn() : null;
         if (!active) { readingGroupBackPressed = false; RememberFocus(); ClearFocusPreview(); ClearDeferredPreviews(); }
         presentationActive = active;
+        if (active) RefreshToast(); else RemoveToast();
         RefreshElementAnimations();
         RefreshArtworkPlayback();
         RefreshReadingFocus();

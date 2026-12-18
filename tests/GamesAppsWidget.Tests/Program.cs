@@ -1840,12 +1840,11 @@ static async Task ToastFeedbackExpiryIsLatestWins()
     Assert.Contains("Added Beta", Text(Snapshot(widget, 67_001).Root,
         "games.toast.message").Text!);
 
-    var stateGate = typeof(GamesAppsWidget).GetField("_gate",
-        System.Reflection.BindingFlags.Instance |
-        System.Reflection.BindingFlags.NonPublic)!.GetValue(widget)!;
-    var expiry = (WidgetTimedMutation)typeof(GamesAppsWidget).GetField(
-        "_toastExpiry", System.Reflection.BindingFlags.Instance |
-        System.Reflection.BindingFlags.NonPublic)!.GetValue(widget)!;
+    // Hold the actual publication lock while the older deadline is admitted.
+    const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+    var slot = (WidgetToastSlot)typeof(GamesAppsWidget).GetField("_toast", flags)!.GetValue(widget)!;
+    var stateGate = typeof(WidgetToastSlot).GetField("gate", flags)!.GetValue(slot)!;
+    var expiry = (WidgetTimedMutation)typeof(WidgetToastSlot).GetField("expiry", flags)!.GetValue(slot)!;
     var showToast = typeof(GamesAppsWidget).GetMethod("ShowToast",
         System.Reflection.BindingFlags.Instance |
         System.Reflection.BindingFlags.NonPublic)!;

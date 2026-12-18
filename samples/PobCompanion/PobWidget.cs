@@ -28,8 +28,7 @@ public sealed partial class PobWidget : Widget
     private bool busy, activated;
     private bool nodeReturnToMap;
     private bool showChangedNodes;
-    private ToastElement? feedback;
-    private WidgetTimedMutation? feedbackExpiry;
+    private WidgetToastSlot? feedback;
     internal static readonly TimeSpan InformationFeedbackDuration=TimeSpan.FromSeconds(3);
     internal static readonly TimeSpan ErrorFeedbackDuration=TimeSpan.FromSeconds(8);
     private readonly Dictionary<string,int> selections = new();
@@ -89,7 +88,7 @@ public sealed partial class PobWidget : Widget
         {
             // Only admitted execution owns this presentation. Rejected or joined
             // requests never run this callback and must not create a busy flag.
-            lock (gate) { busy = true; status = message; feedback = null; }
+            lock (gate) { busy = true; status = message; feedback?.Clear(); }
             Invalidate();
             try { await operation(context.CancellationToken); RefreshLibrary(); }
             catch (OperationCanceledException) { lock (gate) { ShowFeedback("Cancelled", "You can continue working.", ToastTone.Info); } }
@@ -113,14 +112,8 @@ public sealed partial class PobWidget : Widget
     private void ShowFeedback(string title,string message,ToastTone tone)
     {
         var duration=tone is ToastTone.Warning or ToastTone.Danger?ErrorFeedbackDuration:InformationFeedbackDuration;
-        var next=UI.Toast(title,message,tone,"pob.feedback.toast",duration);
-        feedback=next;
-        feedbackExpiry??=CreateTimedMutation(WidgetOperationLifetime.Widget);
-        _=feedbackExpiry.ScheduleLatest(duration,()=>
-        {
-            lock(gate)if(ReferenceEquals(feedback,next))feedback=null;
-            Invalidate();
-        });
+        feedback ??= CreateToastSlot(WidgetOperationLifetime.Widget);
+        feedback.Show(UI.Toast(title,message,tone,"pob.feedback.toast",duration));
     }
 
     private WidgetElement WithFeedback(WidgetElement body,string? scope)
@@ -135,7 +128,7 @@ public sealed partial class PobWidget : Widget
                     .Classes("pob-operation-copy"),
                 UI.Button("Cancel","cancel-operation","pob.cancel-operation").Classes("pob-button"))
                 .Classes("wrail-toast","wrail-toast--info","pob-operation-toast","pob-feedback-toast").InGrid(row:1,column:1));
-        else if(feedback is not null)layers.Add(feedback.Classes("pob-feedback-toast").InGrid(row:1,column:1));
+        else if(feedback?.Current is { } message)layers.Add(message.Classes("pob-feedback-toast").InGrid(row:1,column:1));
         var layer=UI.Grid("pob.feedback.layer",[GridTrack.Star(),GridTrack.Auto()],
             [GridTrack.Star(),GridTrack.Star(2),GridTrack.Star()],layers.ToArray()).Classes("pob-feedback-layer");
         if(scope is not null)layer=layer.InputScope(scope);

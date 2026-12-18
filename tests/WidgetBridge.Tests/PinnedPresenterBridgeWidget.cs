@@ -28,7 +28,8 @@ internal sealed class PinnedPresenterBridgeWidget : Widget
     public override WidgetView Render()
     {
         var main = new WidgetView(UI.Stack("main", UI.Text(status, "status"), UI.Text(calls.ToString(), "calls"),
-            UI.Button("Main action", "main-action", "open").Classes("main-action")), "open", ActiveInputScopeId: "main");
+            UI.Button("Main action", "main-action", "open").Classes("main-action"),
+            UI.Toast("Main only", "Do not mirror into a pin", ToastTone.Info, "main.feedback")), "open", ActiveInputScopeId: "main");
         if (modal) main = main.WithModal(new WidgetModal("dialog", "Main dialog", UI.Button("Close", "toggle", "close"), "close", "toggle"));
         return main with { PinnedLayouts = removed ? [] : [Layout("compact", false), Layout("alternate", true)] };
     }
@@ -44,6 +45,8 @@ internal sealed class PinnedPresenterBridgeWidget : Widget
             UI.CollectionList("pin-items", rows, 58, "Pinned items"))
             .InputScope("pin.scope").Shortcut(ControllerButton.Y, "refresh", label: "Refresh")
             .ContextMenu(ControllerButton.Menu, new WidgetContextAction("menu", "Pinned option"));
+        if (!alternate && calls != 0)
+            root = root with { Children = [.. root.Children, UI.Toast("Pinned only", status, ToastTone.Success, "feedback")] };
         return WidgetView.PinnedLayout(id, id, new() { PreferredWidth = 640, PreferredHeight = 480 }, root, "open");
     }
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)

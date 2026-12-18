@@ -34,7 +34,7 @@ internal sealed record AudioMixerPresentationState(
     WidgetAudioSpatial? Spatial = null,
     AudioOptionalSectionState SpatialState = AudioOptionalSectionState.Initial,
     bool SpatialPending = false,
-    string? SpatialFeedback = null);
+    ToastElement? SpatialFeedback = null);
 
 internal static class AudioMixerPresentation
 {
@@ -59,9 +59,7 @@ internal static class AudioMixerPresentation
     {
         var view = RenderContent(state);
         var children = new List<WidgetElement> { view.Root };
-        if (state.SpatialFeedback is { Length: > 0 } feedback)
-            children.Add(UI.Toast("Spatial sound couldn't be changed", feedback,
-                ToastTone.Danger, "audio.spatial.toast").Classes("audio-toast"));
+        if (state.SpatialFeedback is { } feedback) children.Add(feedback.Classes("audio-toast"));
         return view with
         {
             PinnedLayouts = [Panel(state, true), Panel(state, false)],

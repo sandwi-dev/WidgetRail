@@ -71,7 +71,7 @@ internal sealed partial class OverlayShellPage
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformSettingsException)
         {
             if (pages is not null) await pages.CloseAsync();
-            await ShowHostNoticeAsync("Couldn’t save the dock layout.", "dock", "Dock");
+            await ShowHostNoticeAsync("Couldn’t save the rail and dock layout.", "dock", "Rail and dock");
         }
     }
 
@@ -90,7 +90,7 @@ internal sealed partial class OverlayShellPage
                 new("center", "Keep selection centered", Value: dock.CenterSelection ? "On" : "Off"),
                 new("live", "Live icons on rail and desktop", Value: dock.LiveIcons ? "On" : "Off"),
             };
-            current = await ShowHostPreferenceAsync("Dock", "Use a widget’s Commands menu to arrange groups and dividers.",
+            current = await ShowHostPreferenceAsync("Rail and dock appearance", "These settings apply to both the overlay rail and the desktop dock.",
                 items, lifetime.Token, currentChoiceId: current, closeLabel: "Done", pages: pages);
             if (current is null) return;
             async Task<string?> Pick(string title, string value, params string[] choices) =>
@@ -118,7 +118,7 @@ internal sealed partial class OverlayShellPage
     private async Task ChooseIconWidthAsync(BridgeWidgetDescriptor item)
     {
         var original = dock;
-        var choice = await ShowHostPreferenceAsync("Icon width · " + item.Name, "",
+        var choice = await ShowHostPreferenceAsync("Rail icon width · " + item.Name, "Applies only to the overlay rail.",
             (HostDialogChoice[])[new("Automatic", "Automatic", Value: "When space allows"),
              new("Compact", "Compact", Value: "Square icon"),
              new("Wide", "Wide", Value: "Expand whenever live")],
@@ -149,7 +149,7 @@ internal sealed partial class OverlayShellPage
         if (name.Any(char.IsControl) || dock.Folders.Any(f => f.Name != initial &&
             string.Equals(name, f.Name, StringComparison.OrdinalIgnoreCase)))
         {
-            await ShowHostNoticeAsync("Choose a different group name.", "dock", "Dock");
+            await ShowHostNoticeAsync("Choose a different group name.", "dock", "Rail and dock");
             return null;
         }
         return name;

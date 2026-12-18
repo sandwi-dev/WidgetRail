@@ -73,11 +73,13 @@ public sealed partial class SdkGalleryWidget : Widget
     private bool _compactMode = true;
     private string _density = "Comfortable";
     private TimeSpan _position = TimeSpan.FromSeconds(74);
-    private bool _showToast;
-    private int _toastGeneration;
+    private readonly WidgetToastSlot _toast;
+    private readonly WidgetToastSlot _summaryFeedback;
 
     public SdkGalleryWidget()
     {
+        _toast = CreateToastSlot();
+        _summaryFeedback = CreateToastSlot(WidgetOperationLifetime.Widget);
         _demo = CreateModel(new DemoState());
         _summaryPin=CreatePinnedLayoutHandle("gallery.summary","Summary",new(){PreferredWidth=360,PreferredHeight=180},"gallery.pin.feedback");
         _levelPin=CreatePinnedLayoutHandle("gallery.level","Level controls",new(){PreferredWidth=420,PreferredHeight=180},"gallery.pin.slider");
@@ -99,7 +101,7 @@ public sealed partial class SdkGalleryWidget : Widget
     public bool CompactMode => _compactMode;
     public string Density => _density;
     public TimeSpan Position => _position;
-    public bool IsToastVisible => _showToast;
+    public bool IsToastVisible => _toast.Current != null;
 
     public override WidgetView Render()
     {
@@ -122,22 +124,8 @@ public sealed partial class SdkGalleryWidget : Widget
                 .Shortcut(ControllerButton.Y, "gallery.route.actions");
         }
 
-        if (_showToast)
-        {
-            rootContent = rootContent with
-            {
-                Children =
-                [
-                    .. rootContent.Children,
-                    UI.Toast(
-                        "Action received",
-                        "The widget updated local state without taking controller focus.",
-                        ToastTone.Success,
-                        "gallery.toast",
-                        TimeSpan.FromSeconds(3)),
-                ],
-            };
-        }
+        if (_toast.Current is { } toast)
+            rootContent = rootContent with { Children = [.. rootContent.Children, toast] };
 
         var root = UI.BackgroundSurface(
                 rootContent,
@@ -244,6 +232,11 @@ public sealed partial class SdkGalleryWidget : Widget
                 if (action.RequestedValue is { } requested && double.IsFinite(requested))
                     _position = TimeSpan.FromMilliseconds(Math.Clamp(requested, 0, 225_000));
                 break;
+            case "gallery.summary.feedback":
+                if (_summaryPin.IsSelected)
+                    _summaryFeedback.Show(UI.Toast("Action received", "Only this pin was updated.",
+                        ToastTone.Success, "gallery.summary.notice"));
+                return ValueTask.CompletedTask;
             case "gallery.toast.show":
             case "gallery.alert.acknowledge":
             case "gallery.empty.populate":
@@ -281,14 +274,16 @@ public sealed partial class SdkGalleryWidget : Widget
                 : null);
     }
 
+    public override ValueTask OnPinnedLayoutSelectionChangedAsync(
+        string? layoutId, CancellationToken cancellationToken = default)
+    {
+        if (!_summaryPin.IsSelected) _summaryFeedback.Clear();
+        return ValueTask.CompletedTask;
+    }
+
     protected override ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
-        if (_showToast)
-        {
-            _showToast = false;
-            Interlocked.Increment(ref _toastGeneration);
-            Invalidate();
-        }
+        _toast.Clear();
         return ValueTask.CompletedTask;
     }
 
@@ -719,25 +714,10 @@ public sealed partial class SdkGalleryWidget : Widget
     private WidgetNavigationResult BackToPage(string? sourceFocusId)
         => _navigation.Back(sourceFocusId);
 
-    private void ShowToast()
-    {
-        _showToast = true;
-        var generation = Interlocked.Increment(ref _toastGeneration);
-        Invalidate();
-        _ = DismissToastAsync(generation, WidgetLifetimeToken);
-    }
-
-    private async Task DismissToastAsync(int generation, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
-            if (generation != Volatile.Read(ref _toastGeneration)) return;
-            _showToast = false;
-            Invalidate();
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-    }
+    private void ShowToast() => _toast.Show(UI.Toast(
+        "Action received",
+        "The widget updated local state without taking controller focus.",
+        ToastTone.Success, "gallery.toast", TimeSpan.FromSeconds(3)));
 
     private static string TabId(GalleryPage page) => page switch
     {

@@ -6,17 +6,15 @@ namespace WidgetRail.FirstPartyWidgets.Power;
 public sealed partial class PowerWidget : Widget
 {
     private readonly object _gate = new();
-    private readonly WidgetTimedMutation _toastExpiry;
+    private readonly WidgetToastSlot _toast;
     private WidgetPowerAvailability _availability = new(false, false, false);
     private bool _loaded;
     private bool _busy;
     private long _generation;
     private string? _pending;
     private string? _focus = "power.sleep";
-    private string? _toast;
-    private ToastTone _tone;
 
-    public PowerWidget() => _toastExpiry = CreateTimedMutation();
+    public PowerWidget() => _toast = CreateToastSlot();
 
     protected override async ValueTask OnActivatedAsync(CancellationToken activeLifetime)
     {
@@ -26,7 +24,7 @@ public sealed partial class PowerWidget : Widget
 
     protected override ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
-        lock (_gate) { ++_generation; _pending = null; _toast = null; _toastExpiry.Cancel(); }
+        lock (_gate) { ++_generation; _pending = null; _toast.Clear(); }
         return ValueTask.CompletedTask;
     }
 
@@ -80,7 +78,7 @@ public sealed partial class PowerWidget : Widget
             }
             else if (_pending is null && action.ActionId is "shutdown" or "restart" && Available(action.ActionId))
             {
-                _pending = action.ActionId; _focus = "power.cancel"; _toast = null;
+                _pending = action.ActionId; _focus = "power.cancel"; _toast.Clear();
             }
             else if (_pending is not null && action.ActionId == "confirm." + _pending && Available(_pending))
             {
@@ -124,12 +122,7 @@ public sealed partial class PowerWidget : Widget
 
     private void ShowToastLocked(string text, ToastTone tone)
     {
-        _toast = text; _tone = tone;
-        _toastExpiry.ScheduleLatest(UI.DefaultToastDuration, () =>
-        {
-            lock (_gate) _toast = null;
-            Invalidate();
-        });
+        _toast.Show(UI.Toast("Power", text, tone, "power.toast"));
     }
 
     private static string FriendlyError(Exception error) => (error as WidgetCapabilityException)?.ErrorCode switch
@@ -175,7 +168,7 @@ public sealed partial class PowerWidget : Widget
                     "Shut down and Restart will ask you to confirm.", "power.help").Classes("power-help"));
                 scope = "power";
             }
-            if (_toast is not null) children.Add(UI.Toast("Power", _toast, _tone, "power.toast"));
+            if (_toast.Current is { } toast) children.Add(toast);
             var root = UI.Stack("power.root", children.ToArray()).InputScope(scope).Classes("power-widget");
             if (_pending is not null) root = root.Shortcut(ControllerButton.B, "cancel");
             else root = root.Shortcut(ControllerButton.Y, "check", label: "Refresh");

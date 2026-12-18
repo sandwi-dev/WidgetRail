@@ -32,6 +32,7 @@ internal sealed partial class WidgetViewPresenter
             UpdateNativeNeighbors();
         }
         finally { applying = false; }
+        RefreshToast(force: true);
         RefreshArtworkDemands();
         // Geometry-changing themes still invalidate native measure/arrange via
         // their property setters; this is not a paint-only optimization.

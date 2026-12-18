@@ -2820,6 +2820,11 @@ static Task ToastsAreNonInteractive()
     Assert.Equal("toast.scope", snapshot.ActiveInputScopeId);
 
     var root = Find(snapshot.Root, "network.toast");
+    Assert.True(ToastElement.IsPassiveToast(root), "The SDK toast must be recognized across the v1 wire.");
+    Assert.True(!ToastElement.IsPassiveToast(root with { Children = [.. root.Children, Find(snapshot.Root, "continue")] }),
+        "A styled row with an interactive action must never be removed from layout.");
+    Assert.True(!ToastElement.IsPassiveToast(root with { InputScopeId = "another.scope" }),
+        "A toast cannot remove an input scope.");
     Assert.Equal(ViewNodeKind.Row, root.Kind);
     Assert.True(
         new[] { "wrail-toast", "wrail-toast--success", "widget-toast" }

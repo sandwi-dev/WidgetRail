@@ -71,6 +71,34 @@ public sealed record ToastElement : WidgetElement
     public WidgetGlyph? Glyph { get; }
     public WidgetIcon? Icon { get; }
 
+    // Signed v1 applications already publish this component as ordinary WRSS
+    // nodes. Keep that wire contract in the SDK. Never elevate an arbitrary
+    // styled row (for example an operation with a Cancel button) or infer
+    // ownership from generated IDs, displayed text or child order.
+    internal static bool IsPassiveToast(ViewNode row)
+    {
+        static bool Passive(ViewNode node) => !node.IsFocusable && node.ActionId is null &&
+            node.Intent is null && node.InputScopeId is null && node.Shortcuts.Count == 0 &&
+            node.Focus is null && !node.IsReadingGroup && node.Disclosure is null &&
+            node.CollectionItemKey is null && node.Transition is null && node.VisibleWhen is null;
+        if (row.Kind != ViewNodeKind.Row || !row.StyleClasses.Contains("wrail-toast") ||
+            row.Children.Count is < 1 or > 2 || !Passive(row)) return false;
+        bool copy = false;
+        foreach (var child in row.Children)
+        {
+            if (!Passive(child)) return false;
+            if (child.Kind == ViewNodeKind.Icon && child.Children.Count == 0 && child.StyleClasses.Contains("wrail-toast__icon")) continue;
+            if (copy || child.Kind != ViewNodeKind.Stack || !child.StyleClasses.Contains("wrail-toast__copy") ||
+                child.Children.Count != 2 ||
+                !child.Children.Any(line => line.StyleClasses.Contains("wrail-toast__title")) ||
+                !child.Children.Any(line => line.StyleClasses.Contains("wrail-toast__message")) ||
+                child.Children.Any(line =>
+                    line.Kind != ViewNodeKind.Text || line.Children.Count != 0 || !Passive(line))) return false;
+            copy = true;
+        }
+        return copy;
+    }
+
     internal override ViewNode ToProtocolNode()
     {
         var tone = Token(Tone);
