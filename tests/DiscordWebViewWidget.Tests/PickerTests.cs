@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.Samples.DiscordWebView;
 using WidgetRail.WidgetProtocol;
@@ -181,7 +182,7 @@ internal static class PickerTests
         public ValueTask<WebSessionPermissionResult> RequestNotificationsAsync(CancellationToken token)=>Inner.RequestNotificationsAsync(token);
         public ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)=>Inner.RequestMicrophoneAsync(token);
         public ValueTask<IDiscordReceiver> OpenReceiverAsync(CancellationToken token)=>Inner.OpenReceiverAsync(token);
-        public async ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+        public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
         {
             var result=await Inner.InvokeAsync(method,args,token);
             if(method=="join")

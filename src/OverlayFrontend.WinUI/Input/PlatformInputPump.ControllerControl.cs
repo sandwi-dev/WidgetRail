@@ -19,29 +19,65 @@ internal sealed partial class PlatformInputPump
     private bool controllerRecoveryBlocked;
     private PlatformControllerOutput appliedOutput;
     private Task controllerInitialization = Task.CompletedTask;
-    private bool controllerInitializationStarted;
+    private Func<Task<ControllerSettings>>? loadControllerSettings;
+    private ControllerSettings? lastControllerSettings;
+    private XboxModeMonitor? xboxMonitor;
+    private bool xboxMode;
+    private int preferenceVersion;
+
+    private void RefreshXboxMode()
+    {
+        if (!closed && xboxMonitor is not null) SetXboxMode(xboxMonitor.Active);
+    }
+
+    // Called on the same dispatcher as the preference exchange and input owner.
+    // Sleep retains the HidHide policy. Xbox mode must release it completely.
+    internal void SetXboxMode(bool active)
+    {
+        if (closed || xboxMode == active) return;
+        xboxMode = active;
+        diagnostics.Write($"Xbox mode active={active}");
+        if (lastControllerSettings is not { ExclusiveControl: true } saved) return;
+        if (!active && controllerPreference.PausedForXboxMode && loadControllerSettings != null)
+        {
+            // The user may just have switched off while the broker's next
+            // report is pending. Re-read even if the service never started.
+            _ = LoadControllerSettingsAsync();
+        }
+        else ApplyControllerControlPreference(saved);
+    }
 
     internal void SetControllerSuspended(bool suspended)
     {
-        if (!closed) Guard(() => session?.SetControllerSuspended(suspended));
+        if (closed) return;
+        if (!suspended) RefreshXboxMode();
+        Guard(() => session?.SetControllerSuspended(suspended));
     }
 
     internal void InitializeControllerSettings(Func<Task<ControllerSettings>> load)
     {
-        if (controllerInitializationStarted) throw new InvalidOperationException("Controller startup settings already initialized.");
-        controllerInitializationStarted = true;
-        controllerInitialization = LoadAsync();
-        async Task LoadAsync()
+        if (loadControllerSettings != null) throw new InvalidOperationException("Controller startup settings already initialized.");
+        loadControllerSettings = load;
+        if (nativeBackend is OverlayPlatformNative)
         {
-            try
-            {
-                var preference = await load();
-                if (!closed) ApplyControllerControlPreference(preference);
-            }
-            catch (Exception error)
-            {
-                if (!closed) diagnostics.Write($"Controller startup preference unavailable: {error.GetType().Name}");
-            }
+            xboxMonitor = XboxModeMonitor.Subscribe(() => TryEnqueue(RefreshXboxMode), diagnostics.Write);
+            if (xboxMonitor != null) diagnostics.Write($"Xbox mode monitoring active={xboxMonitor.Active}");
+            RefreshXboxMode();
+        }
+        controllerInitialization = LoadControllerSettingsAsync();
+    }
+
+    private async Task LoadControllerSettingsAsync()
+    {
+        var version = ++preferenceVersion;
+        try
+        {
+            var preference = await loadControllerSettings!();
+            if (!closed && version == preferenceVersion) ApplyControllerControlPreference(preference);
+        }
+        catch (Exception error)
+        {
+            if (!closed) diagnostics.Write($"Controller preference unavailable: {error.GetType().Name}");
         }
     }
 
@@ -60,6 +96,7 @@ internal sealed partial class PlatformInputPump
         var state = session.ControllerControlState;
         return new(state switch
         {
+            PlatformControllerControlState.Off when controllerPreference.PausedForXboxMode => ControllerControlState.PausedForXboxMode,
             PlatformControllerControlState.Off => ControllerControlState.Off,
             PlatformControllerControlState.Starting => ControllerControlState.Starting,
             PlatformControllerControlState.Active => ControllerControlState.Active,
@@ -94,6 +131,8 @@ internal sealed partial class PlatformInputPump
     internal void ApplyControllerControlPreference(ControllerSettings settings) => Guard(() =>
     {
         if (session is null) return;
+        ++preferenceVersion;
+        lastControllerSettings = settings;
         var wasRecoveryBlocked = controllerRecoveryBlocked;
         var result = controllerPreference.Apply(settings, enabled =>
         {
@@ -118,12 +157,13 @@ internal sealed partial class PlatformInputPump
             if (accepted) appliedOutput = output;
             MappingAvailabilityChanged?.Invoke(accepted && enabled);
             return accepted;
-        });
+        }, xboxMode, controllerRecoveryBlocked || session.ControllerControlState is
+            PlatformControllerControlState.Failed or PlatformControllerControlState.RecoveryRequired);
         controllerRecoveryBlocked = session.ControllerControlState == PlatformControllerControlState.RecoveryRequired;
         if (result is not null || wasRecoveryBlocked != controllerRecoveryBlocked)
         {
             ResetControllerOwnership();
-            diagnostics.Write($"Exclusive control requested={settings.ExclusiveControl} revision={settings.Revision} accepted={result} state={session.ControllerControlState}");
+            diagnostics.Write($"Exclusive control requested={settings.ExclusiveControl} revision={settings.Revision} accepted={result} state={session.ControllerControlState} xboxPaused={controllerPreference.PausedForXboxMode}");
         }
         if (!controllerRecoveryBlocked) ApplyControllerSettings(settings);
     });

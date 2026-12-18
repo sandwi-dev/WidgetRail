@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
@@ -19,16 +20,16 @@ internal sealed class WebSessionPlayer : IMusicProcess
         return new WebSessionPlayer(await service.OpenAsync(new("playback", "YouTube Music playback", source)
             { Browser = new() { Chrome = BrowserChrome.OnDemand, Background = BrowserBackgroundMode.KeepAlive } }, token).ConfigureAwait(false));
     }
-    public async Task<JsonElement> CallAsync(string method, object? args, CancellationToken token)
+    public async Task<JsonElement> CallAsync(string method, JsonObject? args, CancellationToken token)
     {
         try
         {
             if (method == "load")
             {
-                var value = JsonSerializer.SerializeToElement(args, JsonProcess.Json);
-                await session.AuthorizeLocalResourceAsync(new(value.GetProperty("url").GetString()!), token).ConfigureAwait(false);
+                var url = args?["url"]?.GetValue<string>() ?? throw new IOException("Missing playback URL.");
+                await session.AuthorizeLocalResourceAsync(new(url), token).ConfigureAwait(false);
             }
-            return await session.RequestAsync<object?, JsonElement>(method, args, token).ConfigureAwait(false);
+            return await session.RequestJsonAsync(method, args, token).ConfigureAwait(false);
         }
         catch (WidgetCapabilityException error) { throw new IOException("The music playback session is unavailable.", error); }
     }
@@ -46,7 +47,7 @@ internal sealed class WebSessionPlayer : IMusicProcess
                     KeyNotFoundException or InvalidOperationException or FormatException => "invalid",
                 _ => "disconnected",
             };
-            Event?.Invoke(JsonSerializer.SerializeToElement(new { @event = "failed", reason }));
+            Event?.Invoke(JsonSerializer.SerializeToElement(new PlayerFailure("failed", reason), MusicProcessJson.Default.PlayerFailure));
         }
     }
     public async ValueTask DisposeAsync()

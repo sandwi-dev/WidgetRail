@@ -840,10 +840,10 @@ internal static class DevGenerationBuilder
         TimeSpan buildTimeout,
         TextWriter output,
         TextWriter error,
-        CancellationToken cancellationToken, string? signingKey = null)
+        CancellationToken cancellationToken, string? signingKey = null, bool native = false)
         => await PrepareAsync(
             source, generationRoot, configuration, buildTimeout, output, error,
-            includeDebugSymbols: false, cancellationToken, signingKey).ConfigureAwait(false);
+            includeDebugSymbols: false, cancellationToken, signingKey, native).ConfigureAwait(false);
 
     private static async Task<PreparedDevGeneration> PrepareAsync(
         DevWidgetSource source,
@@ -853,7 +853,7 @@ internal static class DevGenerationBuilder
         TextWriter output,
         TextWriter error,
         bool includeDebugSymbols,
-        CancellationToken cancellationToken, string? signingKey = null)
+        CancellationToken cancellationToken, string? signingKey = null, bool native = false)
     {
         if (source.Kind == DevWidgetSourceKind.PackageArchive)
         {
@@ -878,22 +878,30 @@ internal static class DevGenerationBuilder
                 "wrail dev supports sandboxed dotnet-worker projects; full-trust applications are installed and launched only through the production catalog.");
 
         var packageRoot = Path.Combine(generationRoot, "package");
-        var entrypoint = Path.GetFullPath(
-            manifest.Entrypoint.Assembly!.Replace('/', Path.DirectorySeparatorChar), packageRoot);
-        if (!IsWithin(packageRoot, entrypoint))
-            throw new CliOperationException("Manifest entrypoint escapes the package root.");
-        var outputDirectory = Path.GetDirectoryName(entrypoint)!;
-        Directory.CreateDirectory(outputDirectory);
-        await RunBuildAsync(
-            source.ProjectPath!, configuration, outputDirectory, buildTimeout,
-            output, error, includeDebugSymbols, Path.Combine(generationRoot, "build"),
-            cancellationToken).ConfigureAwait(false);
-        if (!File.Exists(entrypoint))
-            throw new CliOperationException(
-                $"Build succeeded but did not produce the declared entrypoint '{manifest.Entrypoint.Assembly}'. " +
-                "Set AssemblyName to match the manifest or correct entrypoint.assembly.");
-        await File.WriteAllBytesAsync(Path.Combine(packageRoot, "manifest.json"),
-            await File.ReadAllBytesAsync(manifestPath, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (native)
+        {
+            await NativeWorkerBuilder.PublishAsync(source.ProjectPath!, manifest, packageRoot,
+                generationRoot, configuration, buildTimeout, output, error, cancellationToken);
+        }
+        else
+        {
+            var entrypoint = Path.GetFullPath(
+                manifest.Entrypoint.Assembly!.Replace('/', Path.DirectorySeparatorChar), packageRoot);
+            if (!IsWithin(packageRoot, entrypoint))
+                throw new CliOperationException("Manifest entrypoint escapes the package root.");
+            var outputDirectory = Path.GetDirectoryName(entrypoint)!;
+            Directory.CreateDirectory(outputDirectory);
+            await RunBuildAsync(
+                source.ProjectPath!, configuration, outputDirectory, buildTimeout,
+                output, error, includeDebugSymbols, Path.Combine(generationRoot, "build"),
+                cancellationToken).ConfigureAwait(false);
+            if (!File.Exists(entrypoint))
+                throw new CliOperationException(
+                    $"Build succeeded but did not produce the declared entrypoint '{manifest.Entrypoint.Assembly}'. " +
+                    "Set AssemblyName to match the manifest or correct entrypoint.assembly.");
+            await File.WriteAllBytesAsync(Path.Combine(packageRoot, "manifest.json"),
+                await File.ReadAllBytesAsync(manifestPath, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
         await CopyStylesAsync(source.Root, packageRoot, cancellationToken).ConfigureAwait(false);
         await CopyIconAssetsAsync(
             source.Root, packageRoot, manifest, cancellationToken).ConfigureAwait(false);
@@ -902,7 +910,7 @@ internal static class DevGenerationBuilder
         return new(packedProject.PackagePath, packedProject.Inspection.Manifest);
     }
 
-    private static async Task<WidgetManifest> ValidateSourceAsync(
+    internal static async Task<WidgetManifest> ValidateSourceAsync(
         string manifestPath,
         string root,
         TextWriter error,
@@ -933,7 +941,7 @@ internal static class DevGenerationBuilder
         return manifest;
     }
 
-    private static async Task RunBuildAsync(
+    internal static async Task RunBuildAsync(
         string project,
         string configuration,
         string outputDirectory,
@@ -942,11 +950,19 @@ internal static class DevGenerationBuilder
         TextWriter error,
         bool includeDebugSymbols,
         string artifactsDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? nativeProjectDirectory = null)
     {
         var start = CreateBuildStartInfo(
             project, configuration, outputDirectory, includeDebugSymbols,
             artifactsDirectory);
+        if (nativeProjectDirectory is not null)
+        {
+            start.WorkingDirectory = nativeProjectDirectory;
+            start.ArgumentList[0] = "publish";
+            start.ArgumentList.Add("--runtime");
+            start.ArgumentList.Add("win-x64");
+        }
         using var process = Process.Start(start)
             ?? throw new CliOperationException("dotnet build could not be started.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1050,7 +1066,7 @@ internal static class DevGenerationBuilder
         catch (IOException) { }
     }
 
-    private static async Task CopyStylesAsync(
+    internal static async Task CopyStylesAsync(
         string sourceRoot,
         string packageRoot,
         CancellationToken cancellationToken)
@@ -1071,7 +1087,7 @@ internal static class DevGenerationBuilder
         }
     }
 
-    private static async Task CopyIconAssetsAsync(
+    internal static async Task CopyIconAssetsAsync(
         string sourceRoot,
         string packageRoot,
         WidgetManifest manifest,

@@ -36,11 +36,11 @@ internal static class DoctorCommand
             checks.Add(new("cli-sdk", "fail", "CLI/SDK release metadata is missing or inconsistent.", "Reinstall the complete WidgetRail CLI and SDK together."));
         }
         var sdk = await (probe ?? ((path, token) => ProbeSdkAsync(path, token)))(directory, cancellationToken);
-        if (sdk.Success && Version.TryParse(sdk.Output.Trim().Split('-')[0], out var version) && version.Major >= 8)
+        if (sdk.Success && Version.TryParse(sdk.Output.Trim().Split('-')[0], out var version) && version.Major >= 10)
             checks.Add(new("dotnet-sdk", "pass", $"Selected .NET SDK: {sdk.Output.Trim()} (from {directory})."));
         else
-            checks.Add(new("dotnet-sdk", "fail", sdk.Problem ?? "No usable .NET SDK 8 or newer was selected.",
-                "Install a .NET SDK supporting net8.0 and check this project's global.json. Run dotnet --version from the project directory."));
+            checks.Add(new("dotnet-sdk", "fail", sdk.Problem ?? "No usable .NET SDK 10 or newer was selected.",
+                "Install a .NET SDK supporting net10.0 and check this project's global.json. Run dotnet --version from the project directory."));
         try
         {
             var host = (resolveHost ?? (requested => DevHostLocator.Resolve(requested, parsed.Option("--installation-root"))))(parsed.Option("--host"));

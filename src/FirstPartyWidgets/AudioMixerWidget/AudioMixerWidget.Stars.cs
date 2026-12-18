@@ -27,7 +27,7 @@ public sealed partial class AudioMixerWidget
     private async Task ReadStarsAsync(CancellationToken token)
     {
         if (_starsLoaded) return;
-        var saved = await HostServices.PrivateState.ReadAsync<AudioMixerStars>(cancellationToken: token).ConfigureAwait(false);
+        var saved = await HostServices.PrivateState.ReadAsync<AudioMixerStars>(StateJson.Default.Options,cancellationToken: token).ConfigureAwait(false);
         lock (_stateLock)
         {
             foreach (var name in (saved.Value?.Applications ?? []).Where(name => !string.IsNullOrWhiteSpace(name)).Take(MaximumStars))
@@ -63,7 +63,7 @@ public sealed partial class AudioMixerWidget
             }
             // Keep the existing slider enabled and focused while saving. Publish the
             // reordered list only after success, so failed saves never pretend to stick.
-            await HostServices.PrivateState.WriteAsync(new AudioMixerStars(next), cancellationToken: token).ConfigureAwait(false);
+            await HostServices.PrivateState.WriteAsync(new AudioMixerStars(next), serializerOptions: StateJson.Default.Options, cancellationToken: token).ConfigureAwait(false);
             lock (_stateLock)
             {
                 if (wasStarred) _starredApplications.Remove(name);
@@ -79,3 +79,6 @@ public sealed partial class AudioMixerWidget
         finally { _starsGate.Release(); Invalidate(); }
     }
 }
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(AudioMixerStars))]
+internal sealed partial class StateJson : System.Text.Json.Serialization.JsonSerializerContext;

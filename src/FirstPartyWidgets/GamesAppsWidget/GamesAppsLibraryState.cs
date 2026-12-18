@@ -9,11 +9,14 @@ internal sealed record GamesAppsLibraryState(
     IReadOnlyList<string> SavedIds,
     string? SelectedSavedId)
 {
-    public IReadOnlyList<string> AutoGameSavedIds { get; init; } = [];
-    public IReadOnlyList<string> ExcludedGameSavedIds { get; init; } = [];
-    public IReadOnlyList<GamesAppsPersistedDisplayItem> DisplayItems { get; init; } = [];
-    public IReadOnlyList<string> RunningRegistrationSavedIds { get; init; } = [];
-    public IReadOnlyList<string> PendingRunningRegistrationSavedIds { get; init; } = [];
+    // Older saves omit some optional lists. Generated JSON constructors
+    // pass null for absent init-only properties. Setters preserve the empty
+    // defaults on omission and still let validation reject explicit nulls.
+    public IReadOnlyList<string> AutoGameSavedIds { get; set; } = [];
+    public IReadOnlyList<string> ExcludedGameSavedIds { get; set; } = [];
+    public IReadOnlyList<GamesAppsPersistedDisplayItem> DisplayItems { get; set; } = [];
+    public IReadOnlyList<string> RunningRegistrationSavedIds { get; set; } = [];
+    public IReadOnlyList<string> PendingRunningRegistrationSavedIds { get; set; } = [];
 }
 
 internal sealed record GamesAppsPersistedDisplayItem(

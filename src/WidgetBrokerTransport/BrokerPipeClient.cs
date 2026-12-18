@@ -101,7 +101,7 @@ public sealed class BrokerPipeClient : IAsyncDisposable
             _identity,
             capabilityId,
             operation,
-            BrokerPipeJson.Element(payload),
+            payload is JsonElement element ? element : BrokerPipeJson.Element(payload),
             gestureInputSequence,
             gestureSnapshotSequence), cancellationToken, actionExecutionId);
 

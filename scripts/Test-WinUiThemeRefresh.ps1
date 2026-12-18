@@ -6,7 +6,7 @@ $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $null = New-Item -ItemType Directory -Force $OutputDirectory
 $settings = Join-Path $OutputDirectory ('settings-' + [guid]::NewGuid().ToString('N'))
 $pipe = 'winui-style-' + [guid]::NewGuid().ToString('N')
-$bridge = Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net8.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe'
+$bridge = Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net10.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe'
 if (-not (Test-Path -LiteralPath $bridge)) { throw 'Build WidgetBridge.Tests before this native test.' }
 $server = Start-Process -FilePath $bridge -ArgumentList @('--serve-themed-indexed-validation', $pipe, ('"' + $settings + '"')) `
     -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $OutputDirectory 'bridge.txt') `

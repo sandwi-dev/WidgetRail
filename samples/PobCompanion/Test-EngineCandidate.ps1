@@ -88,7 +88,7 @@ try {
     Assert-InputsUnchanged
     if($BuildPackage){
         Build-Checked @('build',(Join-Path $repo tools/WrailCli/WrailCli.csproj),'-c','Release') 'cli-build'
-        & (Join-Path $PSScriptRoot Build-CommunityPackage.ps1) -Game $Game -EngineCheckout $EngineCheckout -RuntimeDirectory $RuntimeDirectory -EngineLockPath $EngineLockPath -Python $Python -Cli (Join-Path $repo tools/WrailCli/bin/Release/net8.0/wrail.exe) -OutputDirectory (Join-Path $out package)
+        & (Join-Path $PSScriptRoot Build-CommunityPackage.ps1) -Game $Game -EngineCheckout $EngineCheckout -RuntimeDirectory $RuntimeDirectory -EngineLockPath $EngineLockPath -Python $Python -Cli (Join-Path $repo tools/WrailCli/bin/Release/net10.0/wrail.exe) -OutputDirectory (Join-Path $out package)
         $packages=@(Get-ChildItem (Join-Path $out package) -Filter '*.wrwidget' -File)
         if($packages.Count -ne 1){throw 'Expected exactly one candidate package.'}
         $package=$packages[0]

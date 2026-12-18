@@ -45,6 +45,7 @@ public static class CliApplication
                 "key" => await SigningCommands.KeyAsync(args[1..], output, cancellationToken),
                 "sign-batch" => await SigningCommands.BatchAsync(args[1..], output, cancellationToken),
                 "verify" => await SigningCommands.VerifyAsync(args[1..], output, cancellationToken),
+                "publish-native" => await NativeWorkerBuilder.StageAsync(args[1..], output, error, cancellationToken),
                 "pack" => await PackCommand.RunAsync(
                     args[1..], output, error, cancellationToken),
                 "install" => await InstallCommand.RunAsync(args[1..], output, remoteHttpHandler, cancellationToken),
@@ -130,7 +131,8 @@ public static class CliApplication
           wrail key extract --file <signed.wrwidget> --output <new-directory>
           wrail sign-batch <staged-widgets> --delegations <directory> (--sign <name> | --requests | --responses <directory>) --output <new-directory>
           wrail verify <package.wrwidget> [--fingerprint <sha256>]
-          wrail pack <widget-directory|widget.csproj> [--sign <name>] [--output <file.wrwidget>] [--configuration <name>] [--build-timeout-seconds <10-600>]
+          wrail publish-native <widget.csproj> --output <new-directory>
+          wrail pack <widget-directory|widget.csproj> [--native] [--sign <name>] [--output <file.wrwidget>] [--configuration <name>] [--build-timeout-seconds <10-600>]
           wrail install <file.wrwidget|https-url|github:owner/repository@tag/asset.wrwidget> [--trust-key <fingerprint>] [--sha256 <64-hex>] [--catalog <root>] [--accept-full-trust]
           wrail uninstall <widget-id> [--catalog <root>]
           wrail repair list [--catalog <root>]

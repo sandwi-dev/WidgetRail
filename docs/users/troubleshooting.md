@@ -42,6 +42,15 @@ A provider can still reject an operation after permission is granted: for
 example, the device may have disconnected or Windows may prevent a window switch.
 Use the message shown by the widget to decide whether to retry.
 
+## The controller stops working in Xbox mode
+
+Open WidgetRail with your keyboard shortcut (**Shift + F1** by default) or
+the dock. Check **Settings → Controllers → Exclusive control**. If you see
+**Paused in Xbox mode**, WidgetRail has released the controller. Press
+**Win + F11** to return to the desktop and resume remapping. If Exclusive
+control is still active, turn it off manually. If Settings offers **Restore
+controller access**, use it to retry cleanup. [Xbox mode details](known-limitations.md#xbox-mode).
+
 ## Controller input behaves strangely in a game
 
 If the game also responds while WidgetRail is open, first check for **Focus

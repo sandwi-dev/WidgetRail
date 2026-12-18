@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -42,10 +43,10 @@ public sealed partial class DiscordWebViewWidget
         {
             // Exact bounded MESSAGE_CREATE association in the already-resident
             // provider. No history lookup, title matching or read acknowledgment.
-            var json=await client.InvokeAsync("messageNotificationTarget",new{account=data.Account,tag},token);
+            var json=await client.InvokeAsync("messageNotificationTarget",new JsonObject { ["account"] = data.Account, ["tag"] = tag },token);
             token.ThrowIfCancellationRequested();
             if(json.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)return BrowserFallback();
-            var target=json.Deserialize<MessageNotificationTarget>(MessageJson);
+            var target=json.Deserialize(MessageWireJson.Default.MessageNotificationTarget);
             if(target is null || target.Account!=data.Account || target.MessageId!=tag || !DiscordMessageValues.Id(target.MessageId) ||
                 target.Conversation is not {IsValid:true,ChannelId:not null} || target.Conversation.Kind is not ("dm" or "group") ||
                 !MessageAccountCurrent(data.Account,session) || navigation.Value!=visit || !CanOpenMessageNotification(request))

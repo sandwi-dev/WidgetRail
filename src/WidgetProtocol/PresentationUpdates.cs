@@ -331,7 +331,7 @@ public static class PresentationUpdateJson
     {
         var errors = PresentationUpdateValidator.Validate(batch);
         if (errors.Count != 0) throw new ProtocolValidationException(errors);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(batch, Options);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(batch, TypeInfo<PresentationUpdateBatch>());
         if (bytes.Length > ProtocolConstants.MaximumPresentationUpdateBytes)
             throw new ProtocolValidationException([
                 new("$", "update_too_large",
@@ -347,18 +347,22 @@ public static class PresentationUpdateJson
                 new("$", "update_too_large",
                     $"Update payload may not exceed {ProtocolConstants.MaximumPresentationUpdateBytes} bytes."),
             ]);
-        var batch = JsonSerializer.Deserialize<PresentationUpdateBatch>(payload, Options)
+        PresentationUtf8.Validate(payload);
+        var batch = JsonSerializer.Deserialize(payload, TypeInfo<PresentationUpdateBatch>())
             ?? throw new JsonException("The update payload was null.");
         var errors = PresentationUpdateValidator.Validate(batch);
         if (errors.Count != 0) throw new ProtocolValidationException(errors);
         return batch;
     }
 
+    internal static System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> TypeInfo<T>() =>
+        (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
+
     internal static JsonElement Value<T>(T value) =>
-        JsonSerializer.SerializeToElement(value, Options);
+        JsonSerializer.SerializeToElement(value, TypeInfo<T>());
 
     internal static T? Read<T>(JsonElement value) =>
-        value.Deserialize<T>(Options);
+        value.Deserialize(TypeInfo<T>());
 
     internal static JsonSerializerOptions SerializerOptions => Options;
 
@@ -372,7 +376,17 @@ public static class PresentationUpdateJson
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             WriteIndented = false,
         };
-        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            options.TypeInfoResolver = JsonSerializerOptions.Default.TypeInfoResolver;
+            options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: true));
+        }
+        else
+        {
+            options.TypeInfoResolver = ProtocolJsonContext.Default;
+            ProtocolEnumConverters.Add(options, allowIntegers: true);
+        }
+        options.MakeReadOnly();
         return options;
     }
 }

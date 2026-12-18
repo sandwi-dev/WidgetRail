@@ -11,7 +11,7 @@ namespace WidgetRail.Samples.SpotifyWidget;
 /// document. The format and identity stay unchanged so the full-trust cutover
 /// preserves the user's configured OAuth application without moving secrets.
 /// </summary>
-internal sealed class SpotifyClientConfigurationFileStore(string root) :
+internal sealed partial class SpotifyClientConfigurationFileStore(string root) :
     ISpotifyClientConfigurationStore
 {
     internal const string ConfigurationRootEnvironmentVariable =
@@ -19,13 +19,13 @@ internal sealed class SpotifyClientConfigurationFileStore(string root) :
     private const int MaximumDocumentBytes = 32 * 1024;
     private const string ClientIdKey = "client-id";
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(10);
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly StorageJson Storage = new(new JsonSerializerOptions()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         WriteIndented = true,
-    };
+    });
 
     private readonly string _root = Path.GetFullPath(root);
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -61,8 +61,8 @@ internal sealed class SpotifyClientConfigurationFileStore(string root) :
             8 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length > MaximumDocumentBytes)
             throw InvalidConfiguration("Spotify public configuration is too large.");
-        var document = await JsonSerializer.DeserializeAsync<ConfigurationDocument>(
-            stream, JsonOptions, cancellationToken).ConfigureAwait(false)
+        var document = await JsonSerializer.DeserializeAsync(
+            stream, Storage.ConfigurationDocument, cancellationToken).ConfigureAwait(false)
             ?? throw InvalidConfiguration("Spotify public configuration is empty.");
         ValidateDocument(document, identity);
         return document.Values.TryGetValue(ClientIdKey, out var clientId)
@@ -91,8 +91,8 @@ internal sealed class SpotifyClientConfigurationFileStore(string root) :
                     8 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 if (read.Length > MaximumDocumentBytes)
                     throw InvalidConfiguration("Spotify public configuration is too large.");
-                var current = await JsonSerializer.DeserializeAsync<ConfigurationDocument>(
-                    read, JsonOptions, cancellationToken).ConfigureAwait(false)
+                var current = await JsonSerializer.DeserializeAsync(
+                    read, Storage.ConfigurationDocument, cancellationToken).ConfigureAwait(false)
                     ?? throw InvalidConfiguration("Spotify public configuration is empty.");
                 ValidateDocument(current, identity);
                 foreach (var item in current.Values) values[item.Key] = item.Value;
@@ -100,7 +100,7 @@ internal sealed class SpotifyClientConfigurationFileStore(string root) :
             values[ClientIdKey] = configuration.ClientId;
             var document = new ConfigurationDocument(
                 1, identity.PackageId, identity.PublisherId, values);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(document, Storage.ConfigurationDocument);
             if (bytes.Length > MaximumDocumentBytes)
                 throw InvalidConfiguration("Spotify public configuration is too large.");
             var temporary = path + $".{Guid.NewGuid():N}.tmp";
@@ -178,6 +178,9 @@ internal sealed class SpotifyClientConfigurationFileStore(string root) :
 
     private static SpotifyApplicationException InvalidConfiguration(string message) =>
         new("invalid_configuration", message);
+
+    [JsonSerializable(typeof(ConfigurationDocument))]
+    private sealed partial class StorageJson : JsonSerializerContext;
 
     private sealed record ConfigurationDocument(
         [property: JsonRequired] int SchemaVersion,

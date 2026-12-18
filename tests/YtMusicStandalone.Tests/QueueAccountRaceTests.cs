@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.YtMusicWidget.Standalone;
 
@@ -60,7 +61,7 @@ internal static class QueueAccountRaceTests
         public event Action<JsonElement>? Event { add { } remove { } }
         public TaskCompletionSource<JsonElement> Pending { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int BrowseCount, Resolves;
-        public Task<JsonElement> CallAsync(string method, object? args, CancellationToken token)
+        public Task<JsonElement> CallAsync(string method, JsonObject? args, CancellationToken token)
         {
             if (method == "browse") { BrowseCount++; return Pending.Task; } // Deliberately ignores cancellation.
             if (method == "resolve") Resolves++;

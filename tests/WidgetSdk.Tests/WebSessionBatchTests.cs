@@ -85,6 +85,14 @@ internal static class WebSessionBatchTests
                 else
                 {
                     var id=request.GetProperty("id").GetString();var method=request.GetProperty("method").GetString();var batchId=Guid.NewGuid().ToString();
+                    if (method=="explicit")
+                    {
+                        var payload=request.GetProperty("payload");
+                        if (request.GetProperty("widgetRail").GetInt32()!=1 || request.GetProperty("clockFrequency").GetInt64()<=0 ||
+                            request.GetProperty("sentAtTicks").GetInt64()<=0 || payload.GetProperty("omitMeIfMissing").ValueKind!=JsonValueKind.Null ||
+                            payload.GetProperty("tracks")[0].GetString()!="歌" || payload.TryGetProperty("missing", out _))
+                            throw new Exception("Explicit JSON request was changed.");
+                    }
                     if(method=="loading")await Task.Delay(Timeout.Infinite,token);
                     if(method!="wait")for(var index=method=="broken"?1:0;index<4;index++)messages.Enqueue(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new{widgetRail=1,kind="response-batch",id,payload=new{batchId,index,total=4,context=new{source="fixture"},items=Enumerable.Range(index*25,25).Select(i=>new{id=i,text=new string('x',1000)}).ToArray()}})));
                 }
@@ -92,6 +100,25 @@ internal static class WebSessionBatchTests
             return new();
         }).Build());
         await using var session=await widget.Open();
+        var explicitPayload = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tracks"] = new System.Text.Json.Nodes.JsonArray("歌"),
+            ["omitMeIfMissing"] = null
+        };
+        var batch = await session.RequestJsonAsync("explicit", explicitPayload);
+        if(batch.GetProperty("items").GetArrayLength()!=100)throw new Exception("Explicit JSON batch failed.");
+        try
+        {
+            await session.RequestJsonAsync("oversize", new System.Text.Json.Nodes.JsonObject
+                { ["text"] = new string('x', WebSessionContract.MaximumMessageBytes) });
+            throw new Exception("Oversized explicit JSON request was sent.");
+        }
+        catch(ArgumentException) { }
+        using var deadline = new CancellationTokenSource(50);
+        try { await session.RequestJsonAsync("wait", null, deadline.Token); throw new Exception("Cancelled JSON RPC returned success."); }
+        catch(OperationCanceledException) when(deadline.IsCancellationRequested) { }
+        if(cancels!=1)throw new Exception("JSON RPC cancellation not delivered.");
+        cancels=0;
         var result=await session.RequestAsync<object,JsonElement>("bulk",new{});
         if(result.GetProperty("items").GetArrayLength()!=100||result.GetProperty("items")[99].GetProperty("id").GetInt32()!=99)throw new Exception("RPC batch lost order or items");
         try{await session.RequestAsync<object,JsonElement>("broken",new{});throw new Exception("Incomplete RPC batch accepted");}

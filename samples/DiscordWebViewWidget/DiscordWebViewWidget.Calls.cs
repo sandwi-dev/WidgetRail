@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
@@ -58,8 +59,14 @@ public sealed partial class DiscordWebViewWidget
                     }
                 }
                 if(!operation.IsCurrent || !Current(CurrentState()))return;
-                await client!.InvokeAsync(method,new{account=before.Account,channelId=target,previousChannelId=before.ChannelId,
-                    invitationId=invitation,commandId=Guid.NewGuid().ToString("N")},operation.CancellationToken);
+                await client!.InvokeAsync(method,new JsonObject
+                {
+                    ["account"] = before.Account,
+                    ["channelId"] = target,
+                    ["previousChannelId"] = before.ChannelId,
+                    ["invitationId"] = invitation,
+                    ["commandId"] = Guid.NewGuid().ToString("N")
+                },operation.CancellationToken);
             }
             catch(Exception)when(!operation.CancellationToken.IsCancellationRequested)
             {

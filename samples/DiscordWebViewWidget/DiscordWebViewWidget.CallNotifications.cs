@@ -38,8 +38,8 @@ public sealed partial class DiscordWebViewWidget
             {
                 CategoryId="calls",Body=next.Invitation.Name,Metadata=next.Count>1?$"{next.Count} calls":"",
                 Visibility=WidgetNotificationVisibility.SourceHidden,DurationMilliseconds=6000,
-                OpenIntent=WidgetIntentRequest.Create(OpenCallContract,JsonSerializer.SerializeToElement(new
-                    {sessionId=next.Session.Id,account=next.Account,invitationId=next.Invitation.Id}),WidgetIntentPresentation.OpenWidget)
+                OpenIntent=WidgetIntentRequest.Create(OpenCallContract,JsonSerializer.SerializeToElement(
+                    new CallTarget(next.Session.Id,next.Account,next.Invitation.Id),DiscordLocalJson.Default.CallTarget),WidgetIntentPresentation.OpenWidget)
             },updateOnly:sameEvent);
         }
     }

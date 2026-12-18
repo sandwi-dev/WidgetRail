@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -73,7 +74,7 @@ public sealed partial class DiscordWebViewWidget
     // Await the provider write in the SDK's serialized input lane. Its existing
     // slider coalescing retains the newest pending value; no widget queue/retry
     // or cancellation-based overlapping external writes are needed here.
-    private async ValueTask SetStreamAudioAsync(string method,object value,DiscordState data,DiscordStream stream,
+    private async ValueTask SetStreamAudioAsync(string method,JsonNode value,DiscordState data,DiscordStream stream,
         WatchSlot slot,WatchState selected,WebSessionReference? session,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -83,9 +84,16 @@ public sealed partial class DiscordWebViewWidget
         view.Update(current=>current with{Notice=""});
         try
         {
-            var response=await client!.InvokeAsync(method,new{account=data.Account,channelId=data.ChannelId,key=stream.Key,
-                userId=stream.UserId,lease=selected.Receiver!.Lease,value},token);
-            var audio=response.GetProperty("audio").Deserialize<DiscordStreamAudio>(DiscordWebSessionClient.Json);
+            var response=await client!.InvokeAsync(method,new JsonObject
+            {
+                ["account"] = data.Account,
+                ["channelId"] = data.ChannelId,
+                ["key"] = stream.Key,
+                ["userId"] = stream.UserId,
+                ["lease"] = selected.Receiver!.Lease,
+                ["value"] = value
+            },token);
+            var audio=response.GetProperty("audio").Deserialize(DiscordWireJson.Default.DiscordStreamAudio);
             if(audio is not {Available:true,Volume:{ } volume} || !double.IsFinite(volume) || volume is <0 or >100)
                 throw new InvalidDataException("Discord did not confirm stream audio.");
             if(!Current())return;

@@ -1,7 +1,9 @@
+using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 
@@ -9,7 +11,7 @@ namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 internal interface IMusicProcess : IAsyncDisposable
 {
     event Action<JsonElement>? Event;
-    Task<JsonElement> CallAsync(string method, object? args, CancellationToken token);
+    Task<JsonElement> CallAsync(string method, JsonObject? args, CancellationToken token);
 }
 
 internal sealed class MusicStreamUnavailableException : IOException
@@ -52,7 +54,7 @@ internal sealed class JsonProcess : IMusicProcess
         });
     }
 
-    public async Task<JsonElement> CallAsync(string method, object? args, CancellationToken token)
+    public async Task<JsonElement> CallAsync(string method, JsonObject? args, CancellationToken token)
     {
         if (_reader.IsCompleted || _lifetime.IsCancellationRequested) throw new IOException("The music helper is no longer running.");
         if (_pending.Count >= 16) throw new IOException("The music service is busy. Try again.");
@@ -63,7 +65,7 @@ internal sealed class JsonProcess : IMusicProcess
         timeout.CancelAfter(TimeSpan.FromSeconds(method == "signin" ? 310 : 45));
         try
         {
-            var line = JsonSerializer.Serialize(new { id, method, args = args ?? new { } }, Json);
+            var line = JsonSerializer.Serialize(new HelperCommand(id, method, args ?? new JsonObject()), MusicProcessJson.Default.HelperCommand);
             if (line.Length > MaximumLine) throw new IOException("Music request exceeds the allowed size.");
             await _writer.WaitAsync(timeout.Token).ConfigureAwait(false);
             try
@@ -102,7 +104,7 @@ internal sealed class JsonProcess : IMusicProcess
             foreach (var pending in _pending.Values)
                 pending.TrySetException(new IOException("The music helper stopped. Reopen the widget to retry."));
             if (!_lifetime.IsCancellationRequested)
-                Event?.Invoke(JsonSerializer.SerializeToElement(new { @event = "failed" }, Json));
+                Event?.Invoke(JsonSerializer.SerializeToElement(new PlayerFailure("failed"), MusicProcessJson.Default.PlayerFailure));
         }
     }
 
@@ -134,3 +136,11 @@ internal sealed class JsonProcess : IMusicProcess
         _lifetime.Dispose();
     }
 }
+
+internal sealed record HelperCommand(long Id, string Method, JsonObject Args);
+internal sealed record PlayerFailure(string Event, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(HelperCommand))]
+[JsonSerializable(typeof(PlayerFailure))]
+internal sealed partial class MusicProcessJson : JsonSerializerContext;

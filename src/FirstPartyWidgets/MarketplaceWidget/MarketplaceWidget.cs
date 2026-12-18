@@ -196,7 +196,7 @@ public sealed partial class MarketplaceWidget : Widget
         item.InstalledVersion is not null ? "Installed " + item.InstalledVersion :
         item.AvailableVersion is not null ? "Available " + item.AvailableVersion : "Check releases for available versions") + (item.RetainedAvailability ? " · Previously checked release" : "");
     private static WidgetElement Manage(MarketplaceItem item,string id) => UI.Button("Manage in Settings","unused",id)
-        .OpenIntent(WidgetIntentContracts.WidgetSettings,JsonSerializer.SerializeToElement(new { packageId = item.Id }),WidgetIntentPresentation.OpenWidget);
+        .OpenIntent(WidgetIntentContracts.WidgetSettings,JsonSerializer.SerializeToElement(new SettingsIntent(item.Id), MarketplaceJson.Default.SettingsIntent),WidgetIntentPresentation.OpenWidget);
 
     public override WidgetView Render()
     {
@@ -444,3 +444,7 @@ public sealed partial class MarketplaceWidget : Widget
         "completed" => "Updated", "cancelled" => "Cancelled", _ => "Needs attention",
     };
 }
+
+internal sealed record SettingsIntent(string packageId);
+[System.Text.Json.Serialization.JsonSerializable(typeof(SettingsIntent))]
+internal sealed partial class MarketplaceJson : System.Text.Json.Serialization.JsonSerializerContext;

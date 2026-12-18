@@ -248,6 +248,7 @@ public sealed record WidgetProcessOptions
     /// worker. The executable directory is granted separately by the runtime.
     /// </summary>
     public IReadOnlyList<string> ReadOnlyPaths { get; init; } = [];
+    internal bool NativePackageWorker { get; init; }
     internal void Validate()
     {
         if (string.IsNullOrWhiteSpace(ExecutablePath))
@@ -295,6 +296,10 @@ public sealed record WidgetProcessOptions
                 "Isolation keys apply only to AppContainer workers.", nameof(IsolationKey));
         if (ReadOnlyPaths is null || ReadOnlyPaths.Any(path => string.IsNullOrWhiteSpace(path)))
             throw new ArgumentException("Read-only paths cannot contain null or blank entries.", nameof(ReadOnlyPaths));
+        if (NativePackageWorker && (IsolationPolicy != WidgetWorkerIsolationPolicy.RequireAppContainer ||
+            !Path.IsPathFullyQualified(ExecutablePath) || Arguments.Count != 0 ||
+            (ContentLeaseFactory is null && ReadOnlyPaths.Count != 1)))
+            throw new ArgumentException("A native package requires an isolated executable and verified package authority.");
         foreach (var path in ReadOnlyPaths)
         {
             var fullPath = Path.GetFullPath(path);

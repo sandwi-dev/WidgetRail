@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using WidgetRail.Samples.SpotifyWidget;
 
 namespace WidgetRail.WindowsSpotifyProvider;
@@ -39,8 +40,19 @@ internal sealed class SpotifyAuthorizedRequestSender(
         _send(identity, request, cancellationToken);
 }
 
-internal sealed class SpotifyPlaybackApi(ISpotifyAuthorizedRequestSender sender)
+internal sealed partial class SpotifyPlaybackApi(ISpotifyAuthorizedRequestSender sender)
 {
+    private sealed record Transfer(string[] device_ids, bool play);
+    private sealed record Offset(string? uri, int? position);
+    private sealed record ContextStart(string context_uri, Offset? offset);
+    private sealed record ItemStart(IReadOnlyList<string>? uris);
+
+    [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonSerializable(typeof(Transfer))]
+    [JsonSerializable(typeof(ContextStart))]
+    [JsonSerializable(typeof(ItemStart))]
+    private sealed partial class PlaybackJson : JsonSerializerContext;
+
     internal const int MaximumDevices = 64;
     private static readonly Uri PlayerUri = new("https://api.spotify.com/v1/me/player");
     private static readonly Uri DevicesUri = new("https://api.spotify.com/v1/me/player/devices");
@@ -92,11 +104,7 @@ internal sealed class SpotifyPlaybackApi(ISpotifyAuthorizedRequestSender sender)
         CancellationToken cancellationToken)
     {
         SpotifyApiValidation.ValidateOpaqueId(deviceId, "device identifier");
-        var body = JsonSerializer.Serialize(new
-        {
-            device_ids = new[] { deviceId },
-            play = continuePlaying,
-        });
+        var body = JsonSerializer.Serialize(new Transfer([deviceId], continuePlaying), PlaybackJson.Default.Transfer);
         var response = await SendAsync(identity, HttpMethod.Put, PlayerUri,
             WindowsSpotifyPlatformBackend.PlaybackControlScope, cancellationToken, body)
             .ConfigureAwait(false);
@@ -152,27 +160,11 @@ internal sealed class SpotifyPlaybackApi(ISpotifyAuthorizedRequestSender sender)
         var uri = new Uri("https://api.spotify.com/v1/me/player/play" +
             (deviceId is null ? string.Empty :
                 "?device_id=" + Uri.EscapeDataString(deviceId)));
-        string body;
-        if (contextUri is not null)
-        {
-            body = offsetUri is not null
-                ? JsonSerializer.Serialize(new
-                {
-                    context_uri = contextUri,
-                    offset = new { uri = offsetUri },
-                })
-                : offset is not null
-                    ? JsonSerializer.Serialize(new
-                    {
-                        context_uri = contextUri,
-                        offset = new { position = offset },
-                    })
-                    : JsonSerializer.Serialize(new { context_uri = contextUri });
-        }
-        else
-        {
-            body = JsonSerializer.Serialize(new { uris = itemUris });
-        }
+        var body = contextUri is not null
+            ? JsonSerializer.Serialize(new ContextStart(contextUri,
+                offsetUri is not null || offset is not null ? new Offset(offsetUri, offset) : null),
+                PlaybackJson.Default.ContextStart)
+            : JsonSerializer.Serialize(new ItemStart(itemUris), PlaybackJson.Default.ItemStart);
         var response = await _sender.SendAsync(identity, new(HttpMethod.Put, uri,
             WindowsSpotifyPlatformBackend.PlaybackControlScope, JsonBody: body, ExpectedAccount: expectedAccount),
             cancellationToken).ConfigureAwait(false);

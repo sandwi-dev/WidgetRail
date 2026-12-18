@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using WidgetRail.SpotifyPlayback;
 
 namespace WidgetRail.WindowsSpotifyProvider;
@@ -14,7 +15,7 @@ internal interface ISpotifyPlaybackHostClient : IAsyncDisposable
         TrustedHostSpotifyAccessToken token,
         CancellationToken cancellationToken);
     Task<SpotifyPlaybackEventEnvelope> SendAsync(
-        string type, object? payload, CancellationToken cancellationToken);
+        string type, JsonObject? payload, CancellationToken cancellationToken);
 }
 
 internal sealed class SpotifyPlaybackHostClientException : Exception

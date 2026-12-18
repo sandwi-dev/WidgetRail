@@ -413,7 +413,7 @@ internal static class PlayniteLibraryDetailsPresentation
                     !Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") ||
                     !string.IsNullOrEmpty(uri.UserInfo) || string.IsNullOrEmpty(uri.Host)) continue;
                 content.Add(UI.Button(link.Name, Prefix + "link." + index, Prefix + "link." + index)
-                    .OpenIntent(WidgetIntentContracts.Web, JsonSerializer.SerializeToElement(new { url = link.Url })).Disabled(busy));
+                    .OpenIntent(WidgetIntentContracts.Web, WidgetIntentPayload.Web(link.Url)).Disabled(busy));
             }
         }
         else content.Add(Copy("No links are available for this game.", "links.empty"));

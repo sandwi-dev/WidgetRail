@@ -125,6 +125,17 @@ them. Open **Settings → About & troubleshooting → App updates** for the app 
 
 [Compatibility and limitations](docs/users/known-limitations.md) · [Recommended Windows settings](docs/users/getting-started.md#recommended-windows-settings) · [Troubleshooting](docs/users/troubleshooting.md)
 
+### Does WidgetRail work in Windows 11 Xbox mode?
+
+Yes. If your controller supports keyboard mappings in an onboard hardware
+profile, [assign a button to the overlay keyboard shortcut](docs/users/controls.md#open-the-overlay-in-xbox-mode)
+(**Shift + F1** by default). You can also use a keyboard or the desktop dock.
+
+On supported Windows builds, WidgetRail pauses **Exclusive control** and
+Controller Mapper layouts in Xbox mode. They resume on the desktop if you
+leave Exclusive control enabled.
+[See Xbox mode limitations and recovery steps](docs/users/known-limitations.md#xbox-mode).
+
 ## Build a widget
 
 Use the **C# SDK** to describe your interface and actions. WidgetRail provides

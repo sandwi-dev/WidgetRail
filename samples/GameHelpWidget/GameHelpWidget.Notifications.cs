@@ -50,7 +50,7 @@ public sealed partial class GameHelpWidget
                 CategoryId = "results", Body = "Open Game Help to continue your conversation.",
                 Visibility = WidgetNotificationVisibility.SourceHidden,
                 OpenIntent = WidgetIntentRequest.Create(OpenResultContract,
-                    JsonSerializer.SerializeToElement(new { resultId = id.ToString(CultureInfo.InvariantCulture) }), WidgetIntentPresentation.OpenWidget),
+                    JsonSerializer.SerializeToElement(new GameHelpNotificationTarget(id.ToString(CultureInfo.InvariantCulture)), GameHelpJson.Default.GameHelpNotificationTarget), WidgetIntentPresentation.OpenWidget),
             }, token);
         }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or OperationCanceledException)

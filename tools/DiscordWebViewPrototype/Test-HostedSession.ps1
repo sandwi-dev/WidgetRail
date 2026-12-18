@@ -12,7 +12,7 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $candidate = [IO.Path]::GetFullPath($CandidateDirectory)
 $exe = Join-Path $candidate 'OverlayFrontend.WinUI.exe'
 if (!$BridgeFixtureDirectory) {
-    $BridgeFixtureDirectory = Join-Path $repo 'tests/WidgetBridge.Tests/bin/Debug/net8.0-windows10.0.19041.0/win-x64'
+    $BridgeFixtureDirectory = Join-Path $repo 'tests/WidgetBridge.Tests/bin/Debug/net10.0-windows10.0.19041.0/win-x64'
 }
 $fixture = [IO.Path]::GetFullPath($BridgeFixtureDirectory)
 $required = @('WidgetBridge.Tests.exe','WidgetBridge.Tests.dll','WidgetBridge.Tests.deps.json',

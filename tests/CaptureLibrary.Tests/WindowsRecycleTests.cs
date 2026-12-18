@@ -21,7 +21,7 @@ internal static class WindowsRecycleTests
             await RestoreExactAsync(directory, name);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             while (!File.Exists(path)) await Task.Delay(20, timeout.Token);
-            if (!bytes.SequenceEqual(await File.ReadAllBytesAsync(path))) throw new Exception("Windows restore changed the fixture bytes");
+            if (!Enumerable.SequenceEqual(bytes, await File.ReadAllBytesAsync(path))) throw new Exception("Windows restore changed the fixture bytes");
         }
         finally
         {

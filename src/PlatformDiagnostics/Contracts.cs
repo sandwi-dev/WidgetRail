@@ -114,7 +114,7 @@ public sealed record PlatformWidgetPackageUninstallResult(
 
 public enum ControllerControlState
 {
-    Unavailable, Off, Starting, Active, WaitingForController, RecoveryRequired, Stopping, Failed,
+    Unavailable, Off, Starting, Active, WaitingForController, RecoveryRequired, Stopping, Failed, PausedForXboxMode,
 }
 
 public sealed record ControllerControlStatus(

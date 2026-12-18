@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "assembly": "bin/Release/net8.0/MapGenie.dll",
+  "assembly": "bin/Release/net10.0/MapGenie.dll",
   "providerType": "widgetrail.samples.MapGenie.Scenarios",
   "scenarios": [
     { "name": "ready", "factory": "Ready" }

@@ -5,7 +5,7 @@ Set-StrictMode -Version Latest
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-$bridgePath = Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net8.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe'
+$bridgePath = Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net10.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe'
 $project = Join-Path $root 'src/OverlayFrontend.WinUI/OverlayFrontend.WinUI.csproj'
 $diagnostic = Join-Path $env:LOCALAPPDATA 'WidgetRail/WinUI/diagnostics/discovered-result.json'
 $pipe = 'discovered-validation-' + [guid]::NewGuid().ToString('N')

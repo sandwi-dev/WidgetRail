@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "assembly": "bin/Release/net8.0/{{WidgetName}}.dll",
+  "assembly": "bin/Release/net10.0/{{WidgetName}}.dll",
   "providerType": "{{Publisher}}.{{WidgetName}}.Scenarios",
   "scenarios": [
     { "name": "ready", "factory": "Ready" }

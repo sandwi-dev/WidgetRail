@@ -4,8 +4,6 @@ param(
     [string]$Configuration = 'Release',
     [string]$OutputDirectory,
     [string]$Catalog,
-    [string]$IntegrationBundleDirectory,
-    [switch]$RebuildIntegration,
     [switch]$Install
 )
 
@@ -68,7 +66,7 @@ New-Item -ItemType Directory -Force -Path $artifactsRoot | Out-Null
 New-Item -ItemType Directory -Force -Path $buildLogRoot | Out-Null
 Assert-NoReparsePoint $artifactsRoot
 Assert-NoReparsePoint $bridgeOutput
-& (Join-Path $widgetRoot 'Build-IntegrationPackage.ps1') -OutputDirectory $bridgeOutput -ReuseBundleDirectory $IntegrationBundleDirectory -RebuildIntegration:$RebuildIntegration
+& (Join-Path $widgetRoot 'Build-IntegrationPackage.ps1') -OutputDirectory $bridgeOutput
 foreach ($generated in @($stagingRoot, $publishRoot, $buildGraphRoot)) {
     Assert-ChildPath $artifactsRoot $generated
     Assert-NoReparsePoint $generated
@@ -174,7 +172,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $packagePath)) {
 
 if ($Install) {
     & (Join-Path $repositoryRoot 'scripts/Install-CommunityPackage.ps1') `
-        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net8.0/wrail.dll") `
+        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net10.0/wrail.dll") `
         -Package $packagePath -Catalog $Catalog -AcceptFullTrust
 }
 

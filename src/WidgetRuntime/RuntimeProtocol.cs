@@ -150,14 +150,18 @@ internal sealed record DashboardGestureActivationResultPayload(
     long ActivationId,
     bool Authorized);
 
+internal sealed record EmptyReply;
+
 internal static class RuntimeJson
 {
+    internal static System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> TypeInfo<T>() =>
+        (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
     internal static readonly JsonSerializerOptions Options = CreateOptions();
 
-    public static JsonElement ToElement<T>(T value) => JsonSerializer.SerializeToElement(value, Options);
+    public static JsonElement ToElement<T>(T value) => JsonSerializer.SerializeToElement(value, TypeInfo<T>());
 
     public static T FromElement<T>(JsonElement value) =>
-        value.Deserialize<T>(Options) ?? throw new JsonException($"A {typeof(T).Name} payload was null.");
+        value.Deserialize(TypeInfo<T>()) ?? throw new JsonException($"A {typeof(T).Name} payload was null.");
 
     private static JsonSerializerOptions CreateOptions()
     {
@@ -168,7 +172,18 @@ internal static class RuntimeJson
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         };
-        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            options.TypeInfoResolver = JsonSerializerOptions.Default.TypeInfoResolver;
+            options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: true));
+        }
+        else
+        {
+            options.TypeInfoResolver = WorkerJsonContext.Default;
+            ProtocolEnumConverters.Add(options, allowIntegers: true);
+            WorkerEnumConverters.Add(options, allowIntegers: true);
+        }
+        options.MakeReadOnly();
         return options;
     }
 }
@@ -184,7 +199,7 @@ internal sealed class LengthPrefixedJsonChannel(Stream stream, int maximumMessag
     {
         ArgumentNullException.ThrowIfNull(message);
         ThrowIfWriteFaulted();
-        var payload = JsonSerializer.SerializeToUtf8Bytes(message, RuntimeJson.Options);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(message, RuntimeJson.TypeInfo<RuntimeEnvelope>());
         if (payload.Length == 0 || payload.Length > _maximumMessageBytes)
             throw new WidgetProtocolViolationException($"Message length {payload.Length} is outside the permitted range.");
 
@@ -215,7 +230,7 @@ internal sealed class LengthPrefixedJsonChannel(Stream stream, int maximumMessag
         if (artworkBytes.IsEmpty) throw new ArgumentException(
             "Artwork bytes cannot be empty.", nameof(artworkBytes));
 
-        var contentTypeJson = JsonSerializer.Serialize(contentType, RuntimeJson.Options);
+        var contentTypeJson = JsonSerializer.Serialize(contentType, RuntimeJson.TypeInfo<string>());
         var prefix = Encoding.UTF8.GetBytes(
             "{\"protocolVersion\":" + WidgetRuntimeProtocol.CurrentVersion
             .ToString(CultureInfo.InvariantCulture) +
@@ -269,7 +284,7 @@ internal sealed class LengthPrefixedJsonChannel(Stream stream, int maximumMessag
 
         var payload = new byte[length];
         await _stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
-        var envelope = JsonSerializer.Deserialize<RuntimeEnvelope>(payload, RuntimeJson.Options)
+        var envelope = JsonSerializer.Deserialize(payload, RuntimeJson.TypeInfo<RuntimeEnvelope>())
             ?? throw new WidgetProtocolViolationException("Peer sent a null message.");
         if (envelope.ProtocolVersion != WidgetRuntimeProtocol.CurrentVersion)
             throw new WidgetProtocolViolationException(

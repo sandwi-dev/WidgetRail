@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using WidgetRail.PlatformBroker;
@@ -134,10 +135,12 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
             var response = request.Response;
             try
             {
+                // Consume the owned response bytes synchronously. No span or
+                // reference into the envelope survives materialization.
                 if (response.Type == MessageTypes.Snapshot)
                 {
                     var snapshot = SnapshotJson.Deserialize(
-                        Encoding.UTF8.GetBytes(response.Payload.GetRawText()));
+                        JsonMarshal.GetRawUtf8Value(response.Payload));
                     DemandWidgetInstance(snapshot.WidgetInstanceId);
                     _materializedSnapshot = snapshot;
                     return new(
@@ -147,7 +150,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 if (response.Type == MessageTypes.PresentationUpdate && incrementalCurrent)
                 {
                     var update = PresentationUpdateJson.Deserialize(
-                        Encoding.UTF8.GetBytes(response.Payload.GetRawText()));
+                        JsonMarshal.GetRawUtf8Value(response.Payload));
                     var snapshot = PresentationUpdateMaterializer.Apply(
                         cached!, update, presentationGeneration!);
                     DemandWidgetInstance(snapshot.WidgetInstanceId);
@@ -713,19 +716,42 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 var executableDirectory = Path.GetDirectoryName(
                     Path.GetFullPath(_options.ExecutablePath))
                     ?? throw new WidgetProcessException("Worker executable directory is unavailable.");
-                if (currentSession.ContentLease is not null &&
-                    currentSession.ContentLease.Targets
-                    .Where(target => target.Target.Kind ==
-                        AppContainerAuthorityTargetKind.AuthorityRootDirectory)
-                    .Select(target => target.Target.Path)
-                    .Any(root =>
-                        IsWithinOrEqual(executableDirectory, root) ||
-                        IsWithinOrEqual(root, executableDirectory)))
-                    throw new WidgetProcessAdmissionException(
-                        "Worker content authority overlaps the trusted runtime directory.");
-                appContainer.GrantReadAndExecute(
-                    new[] { executableDirectory }.Concat(_options.ReadOnlyPaths)
-                        .Concat(BundledDotNetRuntime.ReadOnlyRoots()));
+                if (_options.NativePackageWorker)
+                {
+                    // The executable itself is package content. Never recursively
+                    // grant its parent or the host's private .NET installation.
+                    if (currentSession.ContentLease is { } lease)
+                    {
+                        if (!lease.Targets.Any(item =>
+                            item.Target.Kind == AppContainerAuthorityTargetKind.VerifiedFile &&
+                            string.Equals(item.Target.Path, Path.GetFullPath(_options.ExecutablePath), StringComparison.Ordinal)))
+                            throw new WidgetProcessAdmissionException("Native executable is not in the verified package lease.");
+                        // The exact-file grant below is shared with managed packages.
+                    }
+                    else
+                    {
+                        // Sealed bundles have one host-owned, verified read-only root.
+                        if (!IsWithinOrEqual(_options.ReadOnlyPaths.Single(), executableDirectory))
+                            throw new WidgetProcessAdmissionException("Native executable is outside the sealed bundle.");
+                        appContainer.GrantReadAndExecute(_options.ReadOnlyPaths);
+                    }
+                }
+                else
+                {
+                    if (currentSession.ContentLease is not null &&
+                        currentSession.ContentLease.Targets
+                        .Where(target => target.Target.Kind ==
+                            AppContainerAuthorityTargetKind.AuthorityRootDirectory)
+                        .Select(target => target.Target.Path)
+                        .Any(root =>
+                            IsWithinOrEqual(executableDirectory, root) ||
+                            IsWithinOrEqual(root, executableDirectory)))
+                        throw new WidgetProcessAdmissionException(
+                            "Worker content authority overlaps the trusted runtime directory.");
+                    appContainer.GrantReadAndExecute(
+                        new[] { executableDirectory }.Concat(_options.ReadOnlyPaths)
+                            .Concat(BundledDotNetRuntime.ReadOnlyRoots()));
+                }
                 if (workerDiagnosticPath is not null)
                 {
                     try

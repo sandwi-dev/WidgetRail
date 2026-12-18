@@ -124,6 +124,7 @@ public sealed partial class ControllerMapperWidget
             var pair = output is { } partner && draft.Layout.ControllerOutput(partner) == key;
             row = row.Shortcut(Button.X, pair ? "Reset pair" : "Reset", actionId: "reset." + key);
         }
+        if (data.DetectionFailed && key == ControllerLayout.Inputs[0]) row = row.FocusUp("mapper.tasks");
         return row.FocusLeft(actionId).Classes("map-row")
             .PresentOnFocus(Diagram(id + ".figure", key, data, draft));
     }
@@ -144,7 +145,7 @@ public sealed partial class ControllerMapperWidget
             UI.Text("Current app", "mapper.target.label").Classes("map-profile-label"),
             UI.Text(target, "mapper.target").Classes("map-target")).Classes("map-status-field");
         var needsSetup = !data.Exclusive && !data.Waiting;
-        var primary = PrimaryAction(s, draft, data, dirty).FocusRight("mapper.list").FocusDown("mapper.list");
+        var primary = PrimaryAction(s, draft, data, dirty).FocusRight("mapper.scroll").FocusDown("mapper.scroll");
         var toolbar = new List<WidgetElement>
         {
             UI.Text("Controller mapper", "mapper.title").Classes("mapper-title", "map-grow"),
@@ -182,12 +183,15 @@ public sealed partial class ControllerMapperWidget
             UI.Text(s.Busy ? "Working…" : s.Message ?? summary, "mapper.status").Classes("map-grow", "mapper-muted")
         };
         if (data.DetectionFailed)
-            legend.Add(UI.Button("Task switcher", "controller-mapper.task-view", "mapper.tasks").FocusDown("mapper.list"));
+            legend.Add(UI.Button("Task switcher", "controller-mapper.task-view", "mapper.tasks").FocusDown(rows[0].Id));
         legend.Add(UI.ControllerHint(ControllerPrompt.DPadLeft, "Actions", "mapper.hint"));
         var body = UI.Stack("mapper.list",
             UI.Row("mapper.legend", legend.ToArray()).Classes("map-legend"),
-            UI.VerticalScroll("mapper.scroll", rows.ToArray()).WithDirectionalAnchor(FocusAnchorPoint.Leading, 25).Classes("map-list"))
-            .RememberChildFocus("row." + s.Source).Classes("map-column-body");
+            // Remember only mappings. Including Task switcher in this group
+            // would let it become its own Down target after receiving focus.
+            UI.VerticalScroll("mapper.scroll", rows.ToArray()).WithDirectionalAnchor(FocusAnchorPoint.Leading, 25)
+                .RememberChildFocus("row." + s.Source).Classes("map-list"))
+            .Classes("map-column-body");
         var editor = UI.FocusPresentationSurface(body, Diagram("mapper.idle", s.Source, data, draft), "mapper.editor") with
             { RetainLastPresentation = true };
         var bodyImage = UI.Grid("mapper.body", [GridTrack.Star()], [GridTrack.Star()],
@@ -207,7 +211,7 @@ public sealed partial class ControllerMapperWidget
                     UI.Text("You can save layouts, but they won’t apply outside WidgetRail.", "mapper.setup.hint").Classes("mapper-muted"))
                     .Classes("map-grow", "map-warning-copy"),
                 UI.Button("Set up Exclusive control", "setup.exclusive", "mapper.setup.open")
-                    .OpenIntent(WidgetIntentContracts.ExclusiveControl, System.Text.Json.JsonSerializer.SerializeToElement(new { }),
+                    .OpenIntent(WidgetIntentContracts.ExclusiveControl, System.Text.Json.JsonElement.Parse("{}"),
                         WidgetIntentPresentation.OpenWidget)
                     .Classes("map-primary")).Classes("map-inline", "map-warning"));
         }

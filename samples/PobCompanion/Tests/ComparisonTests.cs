@@ -31,7 +31,7 @@ internal static class ComparisonTests
         var upgrade=await engine.ExecuteAsync(new{op="item",slot="Helmet",raw},default,baseline.Xml,compare:true);
         double Life(PobResult result)=>result.State.GetProperty("stats").EnumerateArray().Single(s=>s.GetProperty("name").GetString()=="Life").GetProperty("value").GetDouble();
         check(Life(upgrade)>Life(baseline)&&Lines(upgrade).Length>0,"Item comparison exercises an actual increase in calculated life");
-        check(Lines(upgrade).SequenceEqual(await Oracle(baseline.Xml,upgrade.Xml)),"Item upgrade summary matches every desktop PoB comparison line");
+        check(Enumerable.SequenceEqual(Lines(upgrade),await Oracle(baseline.Xml,upgrade.Xml)),"Item upgrade summary matches every desktop PoB comparison line");
         var changes=PobItemModifierComparison.Read(upgrade.State,"Helmet");
         check(changes.Available&&changes.Rows.Any(row=>row.Status is "added" or "changed"&&row.After.Any(line=>line.Formatted.GetProperty("text").GetString()!.Contains("37"))),"Modifier comparison retains added life and exposes upstream formatted text");
         var restoredItem=await engine.ExecuteAsync(new{op="load",xml=upgrade.Xml,name="Restored item comparison"},default,baseline.Xml,compare:true);
@@ -49,7 +49,7 @@ internal static class ComparisonTests
         check(PobItemModifierComparison.Read(reverseRing.State,"Ring 1").Rows.Any(row=>row.Status=="removed"&&row.After.Length==0),"Removed modifiers retain an empty proposed side");
         check(!PobItemModifierComparison.Read(default,"Helmet").Available&&!PobItemModifierComparison.Read(JsonSerializer.SerializeToElement(new{itemComparisons="bad"}),"Helmet").Available,"Missing or malformed comparison data falls back without a rendering failure");
         var downgrade=await engine.ExecuteAsync(new{op="item",slot="Helmet",raw=originalRaw},default,upgrade.Xml,compare:true);
-        check(Life(downgrade)<Life(upgrade)&&Lines(downgrade).SequenceEqual(await Oracle(upgrade.Xml,downgrade.Xml)),
+        check(Life(downgrade)<Life(upgrade)&&Enumerable.SequenceEqual(Lines(downgrade),await Oracle(upgrade.Xml,downgrade.Xml)),
             "Weaker item replacement preserves desktop comparison losses and percentage formatting");
         var poe2=xml.Contains("<PathOfBuilding2",StringComparison.Ordinal);
         var gem="RaiseZombie";
@@ -64,7 +64,7 @@ internal static class ComparisonTests
         var minionAfter=await engine.ExecuteAsync(new{op="load",xml=MinionXml(19),name="Minion comparison"},default,compare:true);
         check(minionAfter.State.GetProperty("comparison").EnumerateArray().Any(group=>group.GetProperty("title").GetString()=="Minion"),
             "Minion calculation changes are reported in their own group");
-        check(Lines(minionAfter).SequenceEqual(await Oracle(minionBefore.Xml,minionAfter.Xml)),"Minion comparison matches the desktop tooltip output");
+        check(Enumerable.SequenceEqual(Lines(minionAfter),await Oracle(minionBefore.Xml,minionAfter.Xml)),"Minion comparison matches the desktop tooltip output");
 
         static string[] Lines(PobResult result)=>result.State.GetProperty("comparison").EnumerateArray()
             .SelectMany(group=>group.GetProperty("lines").EnumerateArray()).Select(line=>line.GetProperty("text").GetString()!).ToArray();

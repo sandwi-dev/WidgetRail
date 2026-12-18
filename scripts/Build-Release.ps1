@@ -2,6 +2,7 @@
 param(
     [string]$OutputRoot,
     [switch]$PrepareSigning,
+    [string]$SigningInputs,
     [string]$SignedPackages = $env:WidgetRailSignedPackages
 )
 $ErrorActionPreference='Stop'
@@ -29,6 +30,8 @@ if ($publisher -cnotmatch '^[0-9a-f]{64}$' -or ($env:WidgetRailReleaseKey -and $
     throw 'A valid, matching official publisher root is required.'
 }
 if (!$PrepareSigning) {
+    if (!$SigningInputs) { throw 'Supply the original -SigningInputs folder produced by -PrepareSigning.' }
+    $SigningInputs=Assert-ReleasePath $SigningInputs
     if (!$SignedPackages) { throw 'Run Build-Release.ps1 -PrepareSigning, sign the staged widgets and supply -SignedPackages.' }
     $SignedPackages=Assert-ReleasePath $SignedPackages
     if (!(Test-Path -LiteralPath $SignedPackages -PathType Container)) { throw 'Signed widget directory is missing.' }
@@ -51,7 +54,7 @@ try {
         Write-Output "Signing inputs: $inputs"
         return
     }
-    & (Join-Path $PSScriptRoot 'Build-WinUiReleasePayload.ps1') -OutputDirectory $work | Out-Host
+    & (Join-Path $PSScriptRoot 'Build-WinUiReleasePayload.ps1') -OutputDirectory $work -SigningInputs $SigningInputs | Out-Host
     $payload=Get-Content -LiteralPath (Join-Path $work 'payload.json') -Raw | ConvertFrom-Json
     if($payload.dirty -or $payload.sourceCommit -cne $commit -or (Get-SourceCommit) -cne $commit){throw 'Release source changed during publication.'}
     $verifier=$payload.verifier

@@ -315,7 +315,7 @@ internal static class SpotifyPresentation
             UI.Button("Open developer dashboard", "spotify.setup.dashboard",
                     "spotify.setup.dashboard")
                 .OpenIntent(WidgetIntentContracts.Web,
-                    JsonSerializer.SerializeToElement(new { url = SpotifyApplicationContract.DeveloperDashboardUri }),
+                    WidgetIntentPayload.Web(SpotifyApplicationContract.DeveloperDashboardUri),
                     WidgetIntentRouting.Windows)
                 .Busy(setupBusy)
                 .FocusDown("spotify.setup.copy-redirect")

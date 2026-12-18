@@ -6,7 +6,7 @@ your system volume or require an account.
 
 ## Before you start
 
-Install WidgetRail and a .NET SDK that supports `net8.0`. Both WidgetRail editions
+Install WidgetRail and a .NET SDK that supports `net10.0`. Both WidgetRail editions
 include the CLI and templates. You do not need Visual Studio C++ tools or the
 host source to write this widget.
 
@@ -98,6 +98,13 @@ For a faster iteration loop, [CLI workflows](../reference/cli-workflows.md#autho
 explain `wrail dev`, scenario tests, rendering, and input replay.
 Add `--inspect` to `wrail dev` when you want to see the native layout, resolved
 styles and focus decisions while trying the widget.
+
+## Optional native package
+
+On Windows x64 with the C++ tools installed, build the same project with
+`& $wrail pack .\VolumeControl.csproj --native`. The source project stays
+managed for development. See the [package format and Native AOT requirements](../reference/widget-packaging.md#worker-runtimes)
+before signing or distributing either build.
 
 ## Next steps
 

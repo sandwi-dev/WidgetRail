@@ -3,7 +3,7 @@ param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Release', [Para
 
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
-$testExe = Join-Path $repository "tests/DisplayProfilesWidget.Tests/bin/$Configuration/net8.0-windows/DisplayProfilesWidget.Tests.exe"
+$testExe = Join-Path $repository "tests/DisplayProfilesWidget.Tests/bin/$Configuration/net10.0-windows/DisplayProfilesWidget.Tests.exe"
 $bridge = Join-Path $InstallationRoot "runtime/Bridge/WidgetBridge.exe"
 if (!(Test-Path -LiteralPath $testExe) -or !(Test-Path -LiteralPath $bridge)) {
     throw 'Build the display-profile tests and provide the coherent WinUI installation root before running the guard check.'

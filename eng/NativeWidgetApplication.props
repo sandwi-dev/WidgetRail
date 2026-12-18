@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup Condition="'$(WidgetRailNativeApplication)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+</Project>

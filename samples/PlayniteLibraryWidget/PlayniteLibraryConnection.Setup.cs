@@ -90,7 +90,7 @@ internal static partial class PlayniteLibraryConnectionPresentation
                 UI.DisclosureHeader(prefix + "advanced", setup.Advanced ? "Hide advanced" : "Advanced", setup.Advanced,
                     prefix + "advanced.content", prefix + "advanced.expand", prefix + "advanced.collapse").Disabled(!enabled),
                 UI.Button("Get Playnite", prefix + "download", prefix + "download")
-                    .OpenIntent(WidgetIntentContracts.Web, JsonSerializer.SerializeToElement(new { url = "https://playnite.link/" })).Disabled(!enabled))
+                    .OpenIntent(WidgetIntentContracts.Web, WidgetIntentPayload.Web("https://playnite.link/")).Disabled(!enabled))
                 .Classes("playnite-library-setup-secondary"))
             .Classes("playnite-library-setup-actions"));
         if (setup.Advanced)

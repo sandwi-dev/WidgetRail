@@ -136,6 +136,7 @@ public sealed partial class MainWindow
             stopGameKeyboard = null;
             pump.GameKeyboardInput = null;
             pump.ExclusiveControlPaused -= Paused;
+            pump.MappingAvailabilityChanged -= AvailabilityChanged;
             try { pump.SetVisible(false); }
             finally
             {
@@ -145,6 +146,7 @@ public sealed partial class MainWindow
             }
         }
         void Paused(bool _) => Close();
+        void AvailabilityChanged(bool active) { if (!active) Close(); }
         void Place()
         {
             var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow((nint)(nuint)target.Handle);
@@ -195,6 +197,7 @@ public sealed partial class MainWindow
             window.CloseRequested += Close;
             stopGameKeyboard = Close;
             pump.ExclusiveControlPaused += Paused;
+            pump.MappingAvailabilityChanged += AvailabilityChanged;
             pump.GameKeyboardInput = frame =>
             {
                 if (closed) return;

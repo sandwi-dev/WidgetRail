@@ -170,7 +170,7 @@ internal sealed class WidgetWorkerServer
                     if (request.Type == MessageTypes.CancelTextSuggestions)
                     {
                         var cancel = RuntimeJson.FromElement<TextSuggestionQuery>(request.Payload);
-                        await ReplyAsync(MessageTypes.Acknowledged, request.RequestId, new { cancelled = textSuggestions.Cancel(cancel) }, requestLoopCancellation.Token).ConfigureAwait(false);
+                        await ReplyAsync(MessageTypes.Acknowledged, request.RequestId, new IndexedCancellationResultPayload(textSuggestions.Cancel(cancel)), requestLoopCancellation.Token).ConfigureAwait(false);
                         continue;
                     }
                     if (request.Type == MessageTypes.SuggestText)
@@ -196,7 +196,7 @@ internal sealed class WidgetWorkerServer
                                 var cancel = RuntimeJson.FromElement<IntentCancellationPayload>(request.Payload);
                                 var cancelled = await intents.CancelAsync(cancel.DeliveryId).ConfigureAwait(false);
                                 await ReplyAsync(MessageTypes.Acknowledged, request.RequestId,
-                                    new { cancelled }, requestLoopCancellation.Token).ConfigureAwait(false);
+                                    new IndexedCancellationResultPayload(cancelled), requestLoopCancellation.Token).ConfigureAwait(false);
                             }
                             else if (!intents.TryDeliver(request.RequestId, RuntimeJson.FromElement<IntentDeliveryPayload>(request.Payload)))
                                 await ReplyAsync(MessageTypes.IntentResult, request.RequestId,
@@ -218,7 +218,7 @@ internal sealed class WidgetWorkerServer
                             if (request.Type == MessageTypes.CancelIndexedRange)
                             {
                                 var cancelled = indexedRanges.Cancel(rangeRequest);
-                                await ReplyAsync(MessageTypes.Acknowledged, request.RequestId, new { cancelled }, requestLoopCancellation.Token).ConfigureAwait(false);
+                                await ReplyAsync(MessageTypes.Acknowledged, request.RequestId, new IndexedCancellationResultPayload(cancelled), requestLoopCancellation.Token).ConfigureAwait(false);
                             }
                             else if (!indexedRanges.TryRead(request.RequestId, rangeRequest, out var code, request.Type == MessageTypes.AcquireIndexedRange))
                                 await SendAsync(WidgetIndexedRangeLane.Error(request.RequestId, code, "The indexed range demand was not admitted."), requestLoopCancellation.Token).ConfigureAwait(false);
@@ -238,7 +238,7 @@ internal sealed class WidgetWorkerServer
                             {
                                 var cancel = RuntimeJson.FromElement<CancelIndexedArtworkPayload>(request.Payload);
                                 await ReplyAsync(MessageTypes.Acknowledged, request.RequestId,
-                                    new { cancelled = indexedArtwork.Cancel(cancel.RequestId) }, requestLoopCancellation.Token).ConfigureAwait(false);
+                                    new IndexedCancellationResultPayload(indexedArtwork.Cancel(cancel.RequestId)), requestLoopCancellation.Token).ConfigureAwait(false);
                             }
                             else
                             {
@@ -261,7 +261,7 @@ internal sealed class WidgetWorkerServer
                             var release = RuntimeJson.FromElement<ReleaseIndexedRangePayload>(request.Payload);
                             if (!Guid.TryParseExact(release.LeaseId, "N", out _)) throw new ArgumentException("Invalid indexed lease identity.");
                             await ReplyAsync(MessageTypes.Acknowledged, request.RequestId,
-                                new { released = _widget.ReleaseIndexedRange(release.LeaseId) }, requestLoopCancellation.Token).ConfigureAwait(false);
+                                new IndexedReleaseResultPayload(_widget.ReleaseIndexedRange(release.LeaseId)), requestLoopCancellation.Token).ConfigureAwait(false);
                         }
                         catch (Exception error) when (error is ArgumentException or JsonException)
                         {
@@ -326,7 +326,7 @@ internal sealed class WidgetWorkerServer
                         {
                             await Task.WhenAll(indexedRanges.CloseAsync(), indexedArtwork.CloseAsync(), intents.CloseAsync(), textSuggestions.CloseAsync()).ConfigureAwait(false);
                             await ReplyAsync(
-                                    MessageTypes.Acknowledged, request.RequestId, new { },
+                                    MessageTypes.Acknowledged, request.RequestId, new EmptyReply(),
                                     loopCancellation.Token)
                                 .ConfigureAwait(false);
                             return;
@@ -507,7 +507,7 @@ internal sealed class WidgetWorkerServer
             var lifecycle = RuntimeJson.FromElement<WidgetLifecyclePayload>(request.Payload);
             ValidateHostState(lifecycle.State);
             await _widget.SetLifecycleStateAsync(lifecycle.State, cancellationToken).ConfigureAwait(false);
-            await ReplyAsync(MessageTypes.Acknowledged, request.RequestId, new { }, cancellationToken)
+            await ReplyAsync(MessageTypes.Acknowledged, request.RequestId, new EmptyReply(), cancellationToken)
                 .ConfigureAwait(false);
             break;
         case MessageTypes.Render:
@@ -531,26 +531,18 @@ internal sealed class WidgetWorkerServer
                 presentationRequest.UpdateCapabilities,
                 presentationRequest.TransactionKind,
                 presentationRequest.RecoveryOriginSequence);
-            if (publication.Update is { } update)
-            {
-                var updateBytes = PresentationUpdateJson.Serialize(update);
-                using var document = JsonDocument.Parse(updateBytes);
-                await SendAsync(new RuntimeEnvelope
-                {
-                    Type = MessageTypes.PresentationUpdate,
-                    RequestId = request.RequestId,
-                    Payload = document.RootElement.Clone(),
-                }, cancellationToken).ConfigureAwait(false);
-                break;
-            }
-            var snapshotBytes = SnapshotJson.Serialize(publication.Snapshot);
-            using (var document = JsonDocument.Parse(snapshotBytes))
+            var encoded = publication.EncodedPayload;
+            if (encoded.IsEmpty)
+                encoded = SnapshotJson.Serialize(publication.Snapshot);
+            // SendAsync completes the entire write before returning. The
+            // document owns the element throughout that await, including gate waits.
+            using (var document = JsonDocument.Parse(encoded))
             {
                 await SendAsync(new RuntimeEnvelope
                 {
-                    Type = MessageTypes.Snapshot,
+                    Type = publication.IsUpdate ? MessageTypes.PresentationUpdate : MessageTypes.Snapshot,
                     RequestId = request.RequestId,
-                    Payload = document.RootElement.Clone(),
+                    Payload = document.RootElement,
                 }, cancellationToken).ConfigureAwait(false);
             }
             break;
@@ -659,7 +651,7 @@ internal sealed class WidgetWorkerServer
             await _widget.ApplyEmbeddedMediaPlaybackEventAsync(
                 playbackEvent, cancellationToken).ConfigureAwait(false);
             await ReplyAsync(
-                MessageTypes.Acknowledged, request.RequestId, new { }, cancellationToken)
+                MessageTypes.Acknowledged, request.RequestId, new EmptyReply(), cancellationToken)
                 .ConfigureAwait(false);
             break;
         default:
@@ -675,11 +667,8 @@ internal sealed class WidgetWorkerServer
         // An explicit action binding keeps the existing declared-action contract.
         // Unbound private override semantics cannot be established by focus alone.
         // Check the actual virtual slot, including inherited overrides.
-        var baseHandler = typeof(Widget).GetMethod(nameof(Widget.OnControllerInputAsync),
-            [typeof(ControllerInputEvent), typeof(CancellationToken)])!;
-        var hasOverride = widget.GetType().GetMethods().Any(method =>
-            method.IsVirtual && method.GetBaseDefinition() == baseHandler &&
-            method.DeclaringType != typeof(Widget));
+        Func<ControllerInputEvent, CancellationToken, ValueTask<bool>> handler = widget.OnControllerInputAsync;
+        var hasOverride = handler.Method.DeclaringType != typeof(Widget);
         if (input.Context is not (ControllerInputContext.OpenWidget or
                 ControllerInputContext.PinnedSurface) ||
             (hasOverride && string.IsNullOrWhiteSpace(admittedActionId)) ||

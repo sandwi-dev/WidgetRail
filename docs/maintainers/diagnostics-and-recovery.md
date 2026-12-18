@@ -211,11 +211,11 @@ Run the focused suites from the repository root:
 
 ```powershell
 dotnet build .\tests\PlatformDiagnostics.Tests\PlatformDiagnostics.Tests.csproj -c Release "-bl:artifacts/diagnostics/transport-$([guid]::NewGuid()).binlog"
-dotnet .\tests\PlatformDiagnostics.Tests\bin\Release\net8.0\PlatformDiagnostics.Tests.dll
+dotnet .\tests\PlatformDiagnostics.Tests\bin\Release\net10.0\PlatformDiagnostics.Tests.dll
 dotnet build .\tests\SettingsWidget.Tests\SettingsWidget.Tests.csproj -c Release "-bl:artifacts/diagnostics/settings-$([guid]::NewGuid()).binlog"
-dotnet .\tests\SettingsWidget.Tests\bin\Release\net8.0\SettingsWidget.Tests.dll
+dotnet .\tests\SettingsWidget.Tests\bin\Release\net10.0\SettingsWidget.Tests.dll
 dotnet build .\tests\WidgetBridge.Tests\WidgetBridge.Tests.csproj -c Release "-bl:artifacts/diagnostics/bridge-$([guid]::NewGuid()).binlog"
-dotnet .\tests\WidgetBridge.Tests\bin\Release\net8.0-windows10.0.19041.0\win-x64\WidgetBridge.Tests.dll --test-prefix Diagnostics
+dotnet .\tests\WidgetBridge.Tests\bin\Release\net10.0-windows10.0.19041.0\win-x64\WidgetBridge.Tests.dll --test-prefix Diagnostics
 ```
 
 The transport suite covers authenticated process-bound delivery, wrong-nonce

@@ -40,7 +40,7 @@ if ($Transfer -or $Panels -or $Displays -or $Layout -or $PreparedIcons) {
 } elseif ($Actions) {
     $bridge = Join-Path $dir 'installation/runtime/Bridge'
     New-Item -ItemType Directory -Path $bridge -Force | Out-Null
-    $fixture = Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net8.0-windows10.0.19041.0/win-x64'
+    $fixture = Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net10.0-windows10.0.19041.0/win-x64'
     foreach ($entry in Get-ChildItem -LiteralPath $fixture) {
         Copy-Item -LiteralPath $entry.FullName -Destination $bridge -Recurse -Force
     }

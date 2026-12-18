@@ -6,6 +6,13 @@ namespace WidgetRail.Samples.PobCompanion;
 
 public sealed partial class PobWidget
 {
+    [System.Text.Json.Serialization.JsonSerializable(typeof(string[]))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(FormattedText))]
+    private sealed partial class LocalJson : System.Text.Json.Serialization.JsonSerializerContext;
+    private sealed record FormattedText(string? text);
+    private static JsonElement TextPayload(string? value) =>
+        JsonSerializer.SerializeToElement(new FormattedText(value), LocalJson.Default.FormattedText);
+
     private const int RecentBuildLimit=20;
     private string[] recentBuildIds=[];
     private bool recentBuildsLoaded;
@@ -20,7 +27,7 @@ public sealed partial class PobWidget
             try
             {
                 if(File.Exists(path)&&new FileInfo(path).Length<=4096)
-                    recentBuildIds=(JsonSerializer.Deserialize<string[]>(File.ReadAllText(path))??[])
+                    recentBuildIds=(JsonSerializer.Deserialize(File.ReadAllText(path), LocalJson.Default.StringArray)??[])
                         .Where(id=>Guid.TryParseExact(id,"N",out _)).Distinct(StringComparer.Ordinal).Take(RecentBuildLimit).ToArray();
             }
             catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException){ }
@@ -36,7 +43,7 @@ public sealed partial class PobWidget
         {
             RefreshRecentBuildEntries();
             recentBuildIds=new[]{id}.Concat(recentBuildEntries.Select(entry=>entry.Id)).Distinct(StringComparer.Ordinal).Take(RecentBuildLimit).ToArray();
-            try { BuildDocument.SaveAtomic(Path.Combine(dataDirectory,"recent-builds.json"),JsonSerializer.Serialize(recentBuildIds)); }
+            try { BuildDocument.SaveAtomic(Path.Combine(dataDirectory,"recent-builds.json"),JsonSerializer.Serialize(recentBuildIds, LocalJson.Default.StringArray)); }
             catch(Exception error)when(error is IOException or UnauthorizedAccessException){ /* Optional history must not fail a successful build switch. */ }
             RefreshRecentBuildEntries();
         }

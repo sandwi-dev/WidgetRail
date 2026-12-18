@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -37,10 +38,15 @@ public sealed partial class DiscordWebViewWidget
         if(messages.Value.Selection is not { } selected || selected.Channel!=channel || !MessageSelectionCurrent(selected) ||
             !DiscordMessageValues.Id(request.AnchorKey.Value))return WidgetViewportRecoveryResult.NotFound;
         using var scope=history.CaptureRecovery();
-        var json=await client!.InvokeAsync("messageHistory",new{account=selected.Account,channelId=selected.Channel,
-            around=request.AnchorKey.Value,limit=40},token);
+        var json=await client!.InvokeAsync("messageHistory",new JsonObject
+        {
+            ["account"] = selected.Account,
+            ["channelId"] = selected.Channel,
+            ["around"] = request.AnchorKey.Value,
+            ["limit"] = 40
+        },token);
         token.ThrowIfCancellationRequested();
-        var result=json.Deserialize<DiscordMessagePage>(MessageJson)??throw DiscordMessageValues.Invalid();
+        var result=json.Deserialize(MessageWireJson.Default.DiscordMessagePage)??throw DiscordMessageValues.Invalid();
         result.Validate(selected.Account,selected.Channel,null,40,around:request.AnchorKey.Value);
         if(!MessageSelectionCurrent(selected))return WidgetViewportRecoveryResult.NotFound;
         var page=new WidgetCursorPage<DiscordMessage>(result.Items,

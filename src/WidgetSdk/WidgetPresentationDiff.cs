@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using WidgetRail.WidgetProtocol;
 
@@ -19,6 +20,10 @@ internal sealed record WidgetPresentationPublication(
     string? FallbackReason)
 {
     internal bool IsUpdate => Update is not null;
+
+    // The size comparison already validated both encodings. Keep only the
+    // winner for this send. Neither the widget nor its base snapshot caches it.
+    internal ReadOnlyMemory<byte> EncodedPayload { get; init; }
 }
 
 internal static class WidgetPresentationDiff
@@ -112,10 +117,10 @@ internal static class WidgetPresentationDiff
             ProtocolConstants.MaximumPresentationUpdateBytes);
         var checkpointBytes = SnapshotJson.Serialize(current);
         if (updateBytes.Length > byteLimit || updateBytes.Length >= checkpointBytes.Length)
-            return Checkpoint("checkpoint_smaller");
+            return Checkpoint("checkpoint_smaller") with { EncodedPayload = checkpointBytes };
         return new(
             transactionKind, expectedBaseSequence, recoveryOriginSequence,
-            current, batch, null);
+            current, batch, null) { EncodedPayload = updateBytes };
 
         WidgetPresentationPublication Checkpoint(string reason) =>
             new(
@@ -176,11 +181,22 @@ internal static class WidgetPresentationDiff
     private static bool ValidGeneration(string value) =>
         value is { Length: 32 or 64 } && value.All(char.IsAsciiHexDigit);
 
+    // Most optional fields are absent on both nodes. Avoid creating two JSON
+    // documents and strings just to compare nulls. Keep wire comparison for
+    // distinct complex values and numbers (including positive/negative zero).
+    private static bool KnownEqual<T>(T previous, T current) =>
+        previous is null ? current is null :
+        !typeof(T).IsValueType && (ReferenceEquals(previous, current) ||
+            previous is string text && current is string other && text == other);
+
     private static bool SameJson<T>(T previous, T current) =>
-        string.Equals(
-            PresentationUpdateJson.Value(previous).GetRawText(),
-            PresentationUpdateJson.Value(current).GetRawText(),
-            StringComparison.Ordinal);
+        KnownEqual(previous, current) || SameEncoding(
+            PresentationUpdateJson.Value(previous), PresentationUpdateJson.Value(current));
+
+    // Compare the serializer's exact tokens, including number spelling and
+    // escapes. Both elements are owned by this call, never a pooled input.
+    private static bool SameEncoding(JsonElement before, JsonElement after) =>
+        JsonMarshal.GetRawUtf8Value(before).SequenceEqual(JsonMarshal.GetRawUtf8Value(after));
 
     private static ViewSnapshot NormalizeVirtualWindowReentry(
         ViewSnapshot? previous,
@@ -283,10 +299,10 @@ internal static class WidgetPresentationDiff
 
         void Add<T>(PresentationProperty property, T before, T after)
         {
+            if (KnownEqual(before, after)) return;
             var beforeJson = PresentationUpdateJson.Value(before);
             var afterJson = PresentationUpdateJson.Value(after);
-            if (!string.Equals(
-                    beforeJson.GetRawText(), afterJson.GetRawText(), StringComparison.Ordinal))
+            if (!SameEncoding(beforeJson, afterJson))
                 changes.Add(new(property, afterJson));
         }
     }
@@ -457,10 +473,10 @@ internal static class WidgetPresentationDiff
 
         void Add<T>(PresentationProperty property, T previous, T current)
         {
+            if (KnownEqual(previous, current)) return;
             var previousJson = PresentationUpdateJson.Value(previous);
             var currentJson = PresentationUpdateJson.Value(current);
-            if (!string.Equals(
-                    previousJson.GetRawText(), currentJson.GetRawText(), StringComparison.Ordinal))
+            if (!SameEncoding(previousJson, currentJson))
                 changes.Add(new(property, currentJson));
         }
     }

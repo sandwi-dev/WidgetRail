@@ -23,5 +23,5 @@ internal sealed class PobPreferences(string directory)
     }
 
     internal static WidgetIntentRequest Web(string url,bool extended=false)=>WidgetIntentRequest.Create(extended?WidgetIntentContracts.WebV2:WidgetIntentContracts.ForWebUrl(url),
-        JsonSerializer.SerializeToElement(new{url}),WidgetIntentRouting.Windows);
+        WidgetIntentPayload.Web(url),WidgetIntentRouting.Windows);
 }

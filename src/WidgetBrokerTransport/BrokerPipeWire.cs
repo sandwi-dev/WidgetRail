@@ -110,17 +110,30 @@ internal static class BrokerPipeJson
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    static BrokerPipeJson() => Options.Converters.Add(
-        new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+    internal static System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> TypeInfo<T>() =>
+        (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
 
-    public static byte[] Serialize<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Options);
+    static BrokerPipeJson()
+    {
+        Options.TypeInfoResolver = JsonSerializer.IsReflectionEnabledByDefault
+            ? JsonSerializerOptions.Default.TypeInfoResolver : BrokerTransportJsonContext.Default;
+        // Managed host callers also send provider-specific enums. Native
+        // capability payloads arrive as JsonElements from the typed SDK codec.
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+            Options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        else
+            Options.Converters.Add(new JsonStringEnumConverter<BrokerLifecycleState>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        Options.MakeReadOnly();
+    }
+
+    public static byte[] Serialize<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, TypeInfo<T>());
 
     public static BrokerPipeEnvelope Parse(ReadOnlySpan<byte> payload)
     {
         try
         {
             BrokerWireJson.RejectDuplicateProperties(payload);
-            var envelope = JsonSerializer.Deserialize<BrokerPipeEnvelope>(payload, Options)
+            var envelope = JsonSerializer.Deserialize(payload, TypeInfo<BrokerPipeEnvelope>())
                 ?? throw new JsonException("Transport envelope was null.");
             if (envelope.ProtocolVersion != BrokerWireJson.ProtocolVersion)
                 throw new BrokerException("unsupported_protocol", "Broker transport protocol is unsupported.");
@@ -143,7 +156,7 @@ internal static class BrokerPipeJson
     {
         try
         {
-            return payload.Deserialize<T>(Options)
+            return payload.Deserialize(TypeInfo<T>())
                 ?? throw new JsonException("Transport payload was null.");
         }
         catch (JsonException exception)
@@ -153,5 +166,5 @@ internal static class BrokerPipeJson
     }
 
     public static JsonElement Element<T>(T value) =>
-        JsonSerializer.SerializeToElement(value, Options);
+        JsonSerializer.SerializeToElement(value, TypeInfo<T>());
 }

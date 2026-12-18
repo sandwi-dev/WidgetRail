@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -34,7 +35,7 @@ public sealed partial class DiscordWebViewWidget
                     var delay=TimeSpan.FromSeconds(i)-Stopwatch.GetElapsedTime(start);
                     if(delay>TimeSpan.Zero)await Task.Delay(delay,context.CancellationToken);
                     if(!Current())return;
-                    var result=await provider.InvokeAsync("streamDiagnostics",new{account=data.Account,channelId=data.ChannelId},context.CancellationToken);
+                    var result=await provider.InvokeAsync("streamDiagnostics",new JsonObject { ["account"] = data.Account, ["channelId"] = data.ChannelId },context.CancellationToken);
                     if(!Current())return;
                     var sample=ReadShareCadence(result,Stopwatch.GetElapsedTime(start).TotalSeconds);
                     first??=sample;
@@ -117,7 +118,7 @@ public sealed partial class DiscordWebViewWidget
             view.Update(value=>value with{Notice="Reading stream details…"});
             try
             {
-                var result=await client.InvokeAsync("streamDiagnostics",new{account=data.Account,channelId=data.ChannelId},context.CancellationToken);
+                var result=await client.InvokeAsync("streamDiagnostics",new JsonObject { ["account"] = data.Account, ["channelId"] = data.ChannelId },context.CancellationToken);
                 if(Current())view.Update(value=>value with{Notice=FormatShareDetails(result)});
             }
             catch(Exception) when(!context.CancellationToken.IsCancellationRequested)

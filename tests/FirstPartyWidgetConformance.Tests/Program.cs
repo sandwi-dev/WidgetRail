@@ -49,6 +49,21 @@ if (!OperatingSystem.IsWindows())
     return 0;
 }
 
+if (args is ["--measure-packages", var directory, var signer, var rounds])
+{
+    await MeasurePackagesAsync(directory, signer, int.Parse(rounds, CultureInfo.InvariantCulture));
+    return 0;
+}
+
+if (args is ["--measure-worker-startup"])
+{
+    // Do not run unrelated community build scripts during a timing run.
+    using var deployment = await Deployment.CreateAsync(installAsCommunity: false);
+    await Deployment.InstallFixturesAsync(new WidgetCatalog(deployment.InstalledCatalogRoot), deployment.Packages);
+    await RunPackageRoutesAsync(deployment);
+    return 0;
+}
+
 var evidenceOutputIndex = Array.IndexOf(args, "--evidence-output");
 if (evidenceOutputIndex >= 0)
 {
@@ -461,9 +476,129 @@ static async Task InstalledPackagesMerge()
     Assert.SequenceEqual(community.DeclaredCapabilities, ytMusic.DeclaredCapabilities);
 }
 
+static async Task MeasurePackagesAsync(string directory, string signer, int rounds)
+{
+    if (rounds is < 1 or > 100 || signer.Length != 64 || !signer.All(char.IsAsciiHexDigit))
+        throw new ArgumentException("Expected a test signing fingerprint and 1-100 rounds.");
+    var worker = Path.Combine(AppContext.BaseDirectory, "WidgetWorkerHost.exe");
+    var files = Directory.GetFiles(directory, "*.wrwidget").Order().ToArray();
+    if (files.Length == 0) throw new ArgumentException("Expected signed fixture packages.");
+    using var temporary = new TemporaryDirectory("wrail-signed-worker-bench");
+    var variants = new List<(ConfiguredWidget Widget, InstalledWidgetVersion Version, string Path)>();
+    foreach (var file in files)
+    {
+        var root = Path.Combine(temporary.Path, Guid.NewGuid().ToString("N"));
+        var catalog = new WidgetCatalog(root);
+        await using var stream = File.OpenRead(file);
+        var version = await catalog.InstallAsync(stream, WidgetPackageTrustApproval.None, default, signer);
+        Assert.Equal(signer, version.SignerFingerprint);
+        Assert.Equal(WidgetExecutionTrust.Sandboxed, WidgetManifestTrust.Resolve(version.Manifest));
+        await catalog.SetEnabledAsync(version.Id, true);
+        var empty = Path.Combine(temporary.Path, Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(empty, JsonSerializer.Serialize(new
+        {
+            catalogVersion = 1, widgets = Array.Empty<object>(), bundledWidgets = Array.Empty<object>(),
+            controllerMapperContentDigest = version.ContentDigest
+        }));
+        var load = await BridgeCatalog.LoadWithInstalledAsync(empty, root, worker);
+        Assert.True(load.InstalledCatalogValid && load.Warnings.Count == 0, string.Join(" | ", load.Warnings));
+        var configured = load.Catalog.GetConfigured(version.Id == "widgetrail.firstparty.controller-mapper"
+            ? "controller-mapper" : version.Id);
+        Assert.True(configured.RequiresAppContainer && configured.ContentLeaseFactory != null &&
+            configured.UsesGenericWorkerHost != configured.UsesNativeWorker, "Unexpected execution policy.");
+        Assert.Equal(version.Manifest.Entrypoint.Runtime == WidgetEntrypointRuntimes.NativeWorkerV1,
+            configured.UsesNativeWorker);
+        variants.Add((configured, version, file));
+    }
+
+    for (int round = 1; round <= rounds; round++)
+    foreach (var (configured, version, file) in round % 2 == 0 ? variants.AsEnumerable().Reverse() : variants)
+    {
+        var backend = CreateBackend();
+        var identity = new BrokerWidgetIdentity(configured.PackageId, configured.PublisherId, configured.InstanceId);
+        var consent = new ConsentStore(Path.Combine(temporary.Path, Guid.NewGuid().ToString("N")));
+        foreach (var permission in configured.DeclaredCapabilities)
+            await consent.SetDecisionAsync(identity, permission, ConsentDecision.Grant);
+        await using var client = new WidgetProcessClient(new()
+        {
+            ExecutablePath = configured.WorkerExecutable,
+            Arguments = configured.WorkerArguments,
+            NativePackageWorker = configured.UsesNativeWorker,
+            WidgetInstanceId = configured.InstanceId,
+            IsolationPolicy = WidgetWorkerIsolationPolicy.RequireAppContainer,
+            IsolationKey = configured.IsolationKey,
+            ContentLeaseFactory = configured.ContentLeaseFactory,
+            MaximumRestartAttempts = 0,
+            CompanionSessionFactory = context => new BrokerWidgetProcessCompanion(
+                configured.PackageId, configured.PublisherId, configured.InstanceId, configured.DeclaredCapabilities,
+                consent, backend, context)
+        });
+        Console.WriteLine($"START {round} {version.Id} {version.Manifest.Entrypoint.Runtime}");
+        var timer = Stopwatch.StartNew();
+        await client.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
+        var ready = timer.Elapsed.TotalMilliseconds;
+        var first = await client.GetSnapshotAsync();
+        var firstMs = timer.Elapsed.TotalMilliseconds;
+        Assert.Equal(0, ViewSnapshotValidator.Validate(first).Count);
+        using var process = Process.GetProcessById(client.WorkerProcessId!.Value);
+        _ = process.Handle;
+        Assert.True(client.AppliedJobAccounting?.ActiveProcesses >= 1, "Worker must be contained.");
+        Assert.Equal(!configured.UsesNativeWorker, process.Modules.Cast<ProcessModule>().Any(
+            module => string.Equals(module.ModuleName, "coreclr.dll", StringComparison.OrdinalIgnoreCase)));
+        var expected = version.Id switch
+        {
+            "widgetrail.firstparty.media-sessions" => "Conformance Song",
+            "widgetrail.firstparty.games-apps" => "Conformance Trusted Game",
+            "widgetrail.firstparty.audio-mixer" => "Conformance Game",
+            "widgetrail.firstparty.network-controls" => "Conformance Wi-Fi",
+            _ => null
+        };
+        if (expected != null)
+        {
+            var snapshot = first;
+            if (version.Id == "widgetrail.firstparty.games-apps")
+            {
+                var rendered = await WaitForIndexedActionAsync(client, "games.launch", expected, requireEnabled: false);
+                await using var lease = rendered.Lease;
+                snapshot = rendered.Snapshot;
+            }
+            else snapshot = await WaitForSnapshotAsync(client, expected);
+            var fixture = new PackageFixture(configured.Id, configured.Icon, expected, version.Manifest,
+                version.InstallPath, file, configured.DeclaredCapabilities);
+            await ExerciseControlAsync(fixture, client, snapshot, backend, "installed");
+        }
+        await Task.Delay(200);
+        var current = await client.GetSnapshotAsync();
+        Assert.Equal(0, ViewSnapshotValidator.Validate(current).Count);
+        process.Refresh();
+        var memory = WorkerMemory.Sample(process);
+        await client.SetLifecycleStateAsync(WidgetLifecycleState.Background);
+        await Task.Delay(300);
+        var background = WorkerMemory.Sample(process);
+        timer.Restart();
+        await client.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
+        var resumed = await client.GetSnapshotAsync();
+        var resumeMs = timer.Elapsed.TotalMilliseconds;
+        Assert.True(resumed.Sequence > current.Sequence && ViewSnapshotValidator.Validate(resumed).Count == 0,
+            "Failed to resume the same worker.");
+        await client.StopAsync();
+        Assert.True(process.WaitForExit(3000) && process.ExitCode == 0 && client.Starts == 1, "Failed shutdown.");
+        Console.WriteLine("METRIC " + JsonSerializer.Serialize(new
+        {
+            round, id = version.Id, runtime = version.Manifest.Entrypoint.Runtime,
+            ready, firstMs, resumeMs, memory, background, archive = new FileInfo(file).Length
+        }));
+    }
+}
+
 static async Task PackagesRunIsolated()
 {
     using var deployment = await Deployment.CreateAsync(installAsCommunity: true);
+    await RunPackageRoutesAsync(deployment);
+}
+
+static async Task RunPackageRoutesAsync(Deployment deployment)
+{
     var installed = await BridgeCatalog.LoadWithInstalledAsync(
         deployment.EmptyTrustedCatalogPath,
         deployment.InstalledCatalogRoot,
@@ -1598,6 +1733,7 @@ static async Task RunCatalogAsync(
 
             var activationStopwatch = Stopwatch.StartNew();
             await client.SetLifecycleStateAsync(WidgetLifecycleState.Visible);
+            var visibleMs = activationStopwatch.Elapsed.TotalMilliseconds;
             var expectedText = verifyGamesAppsRestart
                 ? "Conformance Library App" : package.ExpectedText;
             ViewSnapshot snapshot;
@@ -1623,6 +1759,10 @@ static async Task RunCatalogAsync(
             }
             activationStopwatch.Stop();
             firstRenderObserved?.Invoke(activationStopwatch.Elapsed);
+            // Measures the first validated provider content, including any
+            // loading snapshots and indexed reads. This excludes WinUI drawing.
+            Console.WriteLine(FormattableString.Invariant(
+                $"METRIC worker_startup route={route} package={package.Manifest.Id} visibleMs={visibleMs:F2} contentMs={activationStopwatch.Elapsed.TotalMilliseconds:F2}"));
             Assert.True(client.IsRunning,
                 $"{package.Manifest.Name} {route} worker exited after render.");
             if (package.Manifest.Id == "widgetrail.firstparty.network-controls")
@@ -2410,6 +2550,15 @@ file sealed class Deployment : IDisposable
     public PackageFixture? SpotifyCommunityPackage { get; init; }
     public PackageFixture? YtMusicPackage { get; init; }
 
+    public static async Task InstallFixturesAsync(WidgetCatalog catalog, IEnumerable<PackageFixture> fixtures)
+    {
+        foreach (var fixture in fixtures.Where(fixture => fixture.Manifest.Id != "widgetrail.firstparty.settings"))
+        {
+            await catalog.InstallAsync(fixture.PackagePath);
+            await catalog.SetEnabledAsync(fixture.Manifest.Id, true);
+        }
+    }
+
     public void SealBundledPackages()
     {
         foreach (var package in Packages)
@@ -2593,13 +2742,7 @@ file sealed class Deployment : IDisposable
             {
                 var catalog = new WidgetCatalog(installedRoot);
                 if (!ytMusicOnly && !communityRecoveryOnly)
-                {
-                    foreach (var fixture in fixtures.Where(fixture => fixture.Manifest.Id != "widgetrail.firstparty.settings"))
-                    {
-                        await catalog.InstallAsync(fixture.PackagePath);
-                        await catalog.SetEnabledAsync(fixture.Manifest.Id, true);
-                    }
-                }
+                    await InstallFixturesAsync(catalog, fixtures);
 
                 if (communityRecoveryOnly)
                 {

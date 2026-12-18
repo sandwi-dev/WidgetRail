@@ -27,9 +27,60 @@ assets/
     ...
 ```
 
-For an ordinary `dotnet-worker`, `entrypoint.assembly` points to the packaged
-assembly and the type names a concrete SDK widget. Full-access applications
-use their own runtime/entrypoint contract. Do not mix those two bootstrap models.
+## Worker runtimes
+
+| Manifest runtime | Entrypoint | Execution |
+| --- | --- | --- |
+| `dotnet-worker` | `assembly` and a namespace-qualified `type` | Generic managed host in the package AppContainer |
+| `native-worker-v1` | One package-relative `executable` under `payload/` | Windows x64 executable in the package AppContainer |
+| `full-trust-application-v1` | One package-relative `executable` | [Full-access application](application-widgets.md) with separate user approval |
+
+Keep the managed entrypoint in a sandboxed widget's source manifest. Use
+`wrail pack MyWidget.csproj --native` to compile a static factory and produce a
+native package. The CLI sets `architectures` to `["x64"]` and replaces the
+entrypoint in the staged manifest. A native entrypoint cannot also specify
+an assembly or type.
+
+```json
+{
+  "runtime": "native-worker-v1",
+  "executable": "payload/WidgetRailNativeWorker.exe"
+}
+```
+
+The runtime declares the execution policy. A PE header check verifies image
+compatibility, not authorship. Installation, publisher verification, exact
+file leases, process jobs, authenticated broker connections and consent
+remain in force. An unsupported host rejects the runtime. It never grants
+full access as a fallback. Publish changed bytes at a new widget version and
+retain the signing identity to preserve the widget's data.
+
+### Authoring for Native AOT
+
+Use a Windows x64 machine with the .NET 10 SDK, Visual Studio C++ build tools
+and Windows SDK. Keep ordinary development and preview builds managed. To
+review the exact native files before signing, use a new directory.
+
+```powershell
+& $wrail publish-native .\MyWidget.csproj --output .\native-stage
+& $wrail validate .\native-stage
+& $wrail pack .\native-stage --sign my-key --output .\MyWidget.wrwidget
+```
+
+The compiler uses the declared widget class and its accessible parameterless
+constructor. Use statically known types and source-generated JSON metadata
+for custom data. For typed private state, pass your generated context's
+`Default.Options` as `serializerOptions` to both `ReadAsync` and `WriteAsync`.
+Preserve the original JSON naming policy and defaults for older saves. The
+standard `WidgetIntentPayload.Web`, `Video` and `VideoSearch` helpers create
+the matching typed payloads. Continue declaring and validating the same
+intent contracts.
+
+Native apps carry their runtime. Rebuild and sign them when servicing the
+runtime or worker framework. Test a real package, including delayed messages,
+events and state restoration. A clean native build cannot prove every message
+was registered. Keep using a managed package if the widget needs dynamic
+assembly loading, runtime code generation or unconverted serializers.
 
 The manifest also declares identity, publisher label, version, host compatibility,
 permissions, supported architecture, and optional presentation/residency settings.

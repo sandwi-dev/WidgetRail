@@ -3562,7 +3562,8 @@ static async Task ActionBoundLaunchCloseIsTerminalExact()
         new AppLibraryBackendItemSummary(
             "provider-app", "stable-app", "Test App", AppLibraryKind.Application),
     ]);
-    var effects = new List<BrokerHostEffect>();
+    var effects = new System.Collections.Concurrent.ConcurrentQueue<BrokerHostEffect>();
+    var secondEffect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var context = new WidgetProcessCompanionContext(
         WidgetWorkerIsolationPolicy.HostTrustedJobOnly, null, null);
     await using var companion = new BrokerWidgetProcessCompanion(
@@ -3573,7 +3574,11 @@ static async Task ActionBoundLaunchCloseIsTerminalExact()
         consent,
         backend,
         context,
-        hostEffectSink: effects.Add);
+        hostEffectSink: effect =>
+        {
+            effects.Enqueue(effect);
+            if (effects.Count == 2) secondEffect.TrySetResult();
+        });
     await companion.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
     using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
     var server = companion.RunAsync(lifetime.Token);
@@ -3671,6 +3676,9 @@ static async Task ActionBoundLaunchCloseIsTerminalExact()
 
     Assert.True((await Launch(null)).Succeeded,
         "Out-of-action launch compatibility was not acknowledged.");
+    // An unbound launch publishes its host effect after sending the reply.
+    // The client can receive the reply before the server resumes.
+    await secondEffect.Task.WaitAsync(lifetime.Token);
     Assert.Equal(2, effects.Count);
     Assert.True(effects.All(effect =>
             effect.Kind == BrokerHostEffectKind.CloseOverlayAfterAppLaunch),
@@ -4952,7 +4960,7 @@ static async Task LocalPackageFullTrustReview()
         using var root = new TemporaryDirectory("wrail-full-access-review");
         var catalog = new WidgetRail.WidgetCatalog.WidgetCatalog(Path.Combine(root.Path, "catalog"));
         var path = CreateFullTrustSessionPackage(root.Path,
-            Path.Combine(FindRepositoryRoot(), "tests", "FullTrustAlphaFixture", "bin", "Release", "net8.0", "win-x64"),
+            Path.Combine(FindRepositoryRoot(), "tests", "FullTrustAlphaFixture", "bin", "Release", "net10.0", "win-x64"),
             "FullTrustAlphaFixture.exe", "dev.sessionfixture.review");
         var origin = new BridgeLocalWidgetPackageOrigin("settings", "widgetrail.firstparty.settings", "widgetrail.firstparty",
             "settings.default", new string('a', 64), new string('b', 64));
@@ -6268,7 +6276,7 @@ static async Task ManagedPresentationSessionPreservesFullTrustRuntime()
         "FullTrustAlphaFixture",
         "bin",
         "Release",
-        "net8.0",
+        "net10.0",
         "win-x64");
     var package = CreateFullTrustSessionPackage(
         temporary.Path,

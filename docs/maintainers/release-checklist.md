@@ -30,21 +30,27 @@ sharing them.
    `WidgetRailReleaseKey` to the host, bridge, workers, verifier and CLI.
    Direct development builds stay isolated. A conflicting override fails.
 3. Run `./scripts/Build-Release.ps1 -PrepareSigning` from a clean checkout.
+   Keep the original directory printed by this command as `$signingInputs`.
    Review the resulting directories for Production's optional widgets.
+   The [native package list](../../eng/native-workers.json) selects the
+   sandboxed native workers. Their Windows linker output can differ across
+   rebuilds, even from the same source revision. Keep the exact native files
+   until both editions and the Catalogue have been verified.
    Add the remaining Catalogue packages from their source builders as
    separate unsigned directories. For Playnite, follow the
-   [integration reuse checks](../../samples/PlayniteLibraryWidget/DEVELOPMENT.md#reuse-the-released-playnite-integration)
-   before signing. For widget-only changes verify the staged integration
-   matches the last released add-on. Use a new package version for every
+   [integration version checks](../../samples/PlayniteLibraryWidget/DEVELOPMENT.md#playnite-integration-versioning)
+   before signing. Bump the add-on version for changes that installed Playnite
+   integrations need. Use a new widget package version for every
    changed payload and keep Settings and Catalogue on their host-owned path.
    Use [delegated batch signing](../developers/widget-signing.md) with the
    current grants. Confirm IDs, release key, generation and rollback floor
    against the protected issuance record. Use a protected signer and test
    root restoration before the first release.
 4. Return only the verified archives named `<package-id>.wrwidget` to the
-   release builder. Supply their directory with `-SignedPackages` from the
-   same clean revision. The sealer verifies signatures against fresh build
-   output and fails if the payload changed. Use the exact Production seeds
+   release builder. Supply their directory with `-SignedPackages` and the
+   original local `-SigningInputs` from the same clean revision. The sealer
+   verifies signatures over the original staged native files or the rebuilt
+   managed payload and rejects any mismatch. Use the exact Production seeds
    for Catalogue assets shared between editions. Widget package signing
    leaves the Windows installer and Authenticode policy unchanged.
 5. Test both editions, new and previous-preview profiles, failed installs,
@@ -103,7 +109,7 @@ widget installation.
 From a clean committed checkout with the [development tools](building.md):
 
 ```powershell
-pwsh -NoProfile -File .\scripts\Build-Release.ps1 -SignedPackages $signedPackages
+pwsh -NoProfile -File .\scripts\Build-Release.ps1 -SignedPackages $signedPackages -SigningInputs $signingInputs
 pwsh -NoProfile -File .\scripts\Get-InstallerCompiler.ps1
 pwsh -NoProfile -File .\scripts\Build-Installer.ps1 `
   -ReleaseRoot .\artifacts\releases\0.1.0-preview.50 `

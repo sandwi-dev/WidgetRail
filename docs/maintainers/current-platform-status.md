@@ -1,6 +1,6 @@
 # Current platform status
 
-The source tree targets WidgetRail `0.1.0-preview.50`, SDK and CLI `0.4.14-dev`
+The source tree targets WidgetRail `0.1.0-preview.50`, SDK and CLI `0.5.0-dev`
 and presentation protocol 154. Check [versioning](versioning.md) for the
 authoritative files and [GitHub releases](https://github.com/sandwi-dev/WidgetRail/releases)
 for available downloads. Widget packages version independently.
@@ -30,6 +30,11 @@ Sample and Full Application Reference remain buildable source examples; they are
 not Catalogue listings or required release downloads. Other optional widgets are
 distributed through Catalogue. A listing requires a published package to be
 downloadable.
+
+The release build selects [sandboxed native workers](../../eng/native-workers.json)
+while keeping managed worker support for development and other packages.
+[Worker performance](widget-worker-performance-plan.md) records the migration
+inventory, test method and remaining managed integrations.
 
 Production's initial packages are enabled once through ordinary sandbox package
 admission, without granting capabilities. Existing selections and later removal

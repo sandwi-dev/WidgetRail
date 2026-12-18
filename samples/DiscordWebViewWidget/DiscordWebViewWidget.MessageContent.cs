@@ -49,7 +49,7 @@ public sealed partial class DiscordWebViewWidget
                 if(description.Length>0)content.Add(UI.Text(description,ids.Id("embed-description-"+i)).Classes("discord-link-description"));
                 body.Add(UI.ActionSurface(ids.Id("embed-open-"+i),ids.Id("embed-link-"+i),
                     (title.Length>0?title:host)+", "+host,ActionSurfaceOrientation.Vertical,content.ToArray())
-                    .OpenIntent(WidgetIntentContracts.Web,JsonSerializer.SerializeToElement(new{url})).Classes("discord-message-link-card"));
+                    .OpenIntent(WidgetIntentContracts.Web,WidgetIntentPayload.Web(url)).Classes("discord-message-link-card"));
             }
             else if(embed.Url is null)
             {

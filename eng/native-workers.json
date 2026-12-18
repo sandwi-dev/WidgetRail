@@ -1,0 +1,14 @@
+[
+  "widgetrail.firstparty.audio-mixer",
+  "widgetrail.firstparty.capture-library",
+  "widgetrail.firstparty.controller-mapper",
+  "widgetrail.firstparty.games-apps",
+  "widgetrail.firstparty.marketplace",
+  "widgetrail.firstparty.media-sessions",
+  "widgetrail.firstparty.network-controls",
+  "widgetrail.firstparty.performance-monitor",
+  "widgetrail.firstparty.power",
+  "widgetrail.samples.browser",
+  "widgetrail.samples.display-profiles",
+  "widgetrail.samples.mapgenie"
+]

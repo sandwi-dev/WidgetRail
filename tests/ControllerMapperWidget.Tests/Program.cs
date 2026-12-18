@@ -350,6 +350,14 @@ foreach (var sony in new[] {false, true})
     data = data with { TargetTicket = null, TargetName = null, DetectionFailed = true };
     await Act("refresh");
     await WaitReady();
+    var recovery = Nodes(View("foreground recovery").Root).ToArray();
+    Check(recovery.Single(n => n.Id == "mapper.tasks").Focus?.Down == "row.A" &&
+          recovery.Single(n => n.Id == "row.A").Focus?.Up == "mapper.tasks",
+          "Task switcher should lead directly into the first mapping in both directions");
+    Check(recovery.Single(n => n.Id == "mapper.scroll").InitialChildFocusId != null &&
+          recovery.Single(n => n.Id == "mapper.list").InitialChildFocusId == null &&
+          recovery.Single(n => n.Id == "mapper.activate").Focus?.Right == "mapper.scroll",
+          "Toolbar entry should remember only mapping rows");
     await Act("activate");
     Check(Nodes(View("no target").Root).All(n => n.Id != "dialog.activate.apply") &&
         Nodes(View("no target").Root).Any(n => n.Id == "dialog.activate.apply.all"), "Unknown foreground offered a local override");

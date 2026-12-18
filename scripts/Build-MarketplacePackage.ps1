@@ -4,7 +4,8 @@ param(
         'AudioMixer','CaptureLibrary','PerformanceMonitor','MediaSessions','GamesApps','NetworkControls','Power','ControllerMapper')][string]$Widget,
     [string]$ProductionRoot,
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [switch]$Managed
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -57,10 +58,15 @@ if ($Widget -eq 'ControllerMapper') {
     Complete-Package $archive
     return
 }
-if ($Widget -eq 'Discord') {
-    # This package composes a pinned, minified web backend in addition to managed
+$nativeIds = @(Get-Content (Join-Path $repository 'eng/native-workers.json') -Raw | ConvertFrom-Json)
+if ($manifest.id -cin $nativeIds) {
+    $project = Join-Path $source ([IO.Path]::GetFileNameWithoutExtension($manifest.entrypoint.assembly) + '.csproj')
+    & dotnet run --project (Join-Path $repository 'tools/WrailCli') -c $Configuration -- publish-native $project --output $stage *> "$logs/native.log"
+    if ($LASTEXITCODE) { throw "Native publication failed for $Widget. See $logs/native.log" }
+} elseif ($Widget -eq 'Discord') {
+    # This package composes a pinned, minified web backend in addition to application
     # publication. Reuse its source builder, then the common review/pack path.
-    & (Join-Path $source 'Build-Package.ps1') -Configuration $Configuration -OutputDirectory (Join-Path $work 'discord') -ExperimentalEncodedSource
+    & (Join-Path $source 'Build-Package.ps1') -Configuration $Configuration -OutputDirectory (Join-Path $work 'discord') -ExperimentalEncodedSource -Managed:$Managed
     if ($LASTEXITCODE -ne 0) { throw 'Discord package preparation failed.' }
 } else {
     New-Item -ItemType Directory -Path "$stage/payload" -Force | Out-Null
@@ -68,7 +74,9 @@ if ($Widget -eq 'Discord') {
     $entry = if ($application) { $manifest.entrypoint.executable } else { $manifest.entrypoint.assembly }
     $assembly = [IO.Path]::GetFileNameWithoutExtension($entry)
     $project = if ($application) { Join-Path $source "Application/$assembly.csproj" } else { Join-Path $source "$assembly.csproj" }
-    & dotnet publish $project -c $Configuration --no-self-contained -o $published "-bl:$logs/publish.binlog" -p:UseSharedCompilation=false
+    $native = $Widget -eq 'GameHelp' -and $Configuration -eq 'Release' -and !$Managed
+    [string[]]$runtimeArguments = if ($native) { @('-r','win-x64','--self-contained','true','-p:WidgetRailNativeApplication=true') } else { @('--no-self-contained') }
+    & dotnet publish $project -c $Configuration @runtimeArguments -o $published "-bl:$logs/publish.binlog" -p:UseSharedCompilation=false
     if ($LASTEXITCODE -ne 0) { throw "$Widget publication failed." }
     foreach ($file in Get-ChildItem -LiteralPath $published -File -Recurse) {
         $relative = [IO.Path]::GetRelativePath($published, $file.FullName)

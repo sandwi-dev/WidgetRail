@@ -39,7 +39,7 @@ internal sealed class DiscordReadDiagnostics : EventSource
     [NonEvent]
     internal void RecordStreamSample(DiscordWebViewWidget.ShareCadenceSample sample)
     {
-        if(IsEnabled(EventLevel.Informational,EventKeywords.None))StreamSample(JsonSerializer.Serialize(sample));
+        if(IsEnabled(EventLevel.Informational,EventKeywords.None))StreamSample(JsonSerializer.Serialize(sample,DiscordLocalJson.Default.ShareCadenceSample));
     }
 
     [Event(2,Level=EventLevel.Informational)]

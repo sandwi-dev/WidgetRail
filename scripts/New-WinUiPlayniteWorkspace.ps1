@@ -48,7 +48,7 @@ $packageOutput = Join-Path $output 'playnite-package'
 if ($LASTEXITCODE -ne 0) { throw "Playnite packaging failed. See $logs/playnite-package.log" }
 $manifest = Get-Content -LiteralPath (Join-Path $repository 'samples/PlayniteLibraryWidget/manifest.json') -Raw | ConvertFrom-Json
 $package = Join-Path $packageOutput "$($manifest.id)-$($manifest.version).wrwidget"
-$cli = Join-Path $repository "tools/WrailCli/bin/$Configuration/net8.0/wrail.exe"
+$cli = Join-Path $repository "tools/WrailCli/bin/$Configuration/net10.0/wrail.exe"
 & $cli install $package --catalog $catalog --accept-full-trust *> (Join-Path $logs 'install.log')
 if ($LASTEXITCODE -ne 0) { throw "Isolated package install failed. See $logs/install.log" }
 & $cli enable $manifest.id --catalog $catalog --accept-full-trust *> (Join-Path $logs 'enable.log')

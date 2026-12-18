@@ -154,7 +154,7 @@ public sealed partial class SdkGalleryWidget
     }
 
     private static WidgetIntentRequest WebRequest(string url, WidgetIntentRouting routing = WidgetIntentRouting.WidgetPreferred) =>
-        WidgetIntentRequest.Create(WidgetIntentContracts.Web, JsonSerializer.SerializeToElement(new { url }), routing,
+        WidgetIntentRequest.Create(WidgetIntentContracts.Web, WidgetIntentPayload.Web(url), routing,
             WidgetIntentPresentation.PreferExistingSurface) with { ReportsResult = true };
 
     private StackElement IntentExamples() => UI.Stack("gallery.intents",
@@ -163,13 +163,13 @@ public sealed partial class SdkGalleryWidget
             JsonSerializer.SerializeToElement(new { }),WidgetIntentPresentation.OpenWidget).WithIntentFeedback(),
         UI.Row("gallery.intents.actions",
             UI.Button("Open example.com", "unused", "gallery.intent.web").OpenIntent(WidgetIntentContracts.Web,
-                JsonSerializer.SerializeToElement(new { url = "https://example.com" })).WithIntentFeedback(),
+                WidgetIntentPayload.Web("https://example.com")).WithIntentFeedback(),
             UI.Button("Open in Windows browser", "unused", "gallery.intent.windows").OpenIntent(WidgetIntentContracts.Web,
-                JsonSerializer.SerializeToElement(new { url = "https://example.com" }), WidgetIntentRouting.Windows).WithIntentFeedback()),
+                WidgetIntentPayload.Web("https://example.com"), WidgetIntentRouting.Windows).WithIntentFeedback()),
         UI.Button("Open sample YouTube video", "unused", "gallery.intent.video").OpenIntent(WidgetIntentContracts.Video,
-            JsonSerializer.SerializeToElement(new { provider = "youtube", videoId = "aqz-KE-bpKQ", startTimeSeconds = 0 })).WithIntentFeedback(),
+            WidgetIntentPayload.Video("youtube", "aqz-KE-bpKQ", 0)).WithIntentFeedback(),
         UI.Button("Search YouTube for controller tutorials", "unused", "gallery.intent.search").OpenIntent(WidgetIntentContracts.VideoSearch,
-            JsonSerializer.SerializeToElement(new { provider = "youtube", query = "controller tutorials" }))
+            WidgetIntentPayload.VideoSearch("youtube", "controller tutorials"))
             .WithIntentFeedback(WebRequest("https://www.youtube.com/results?search_query=controller%20tutorials")),
         UI.Text(_demo.Value.Status, "gallery.intent.status"),
         UI.Row("gallery.pin.actions",

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace WidgetRail.SpotifyPlayback;
 
@@ -65,13 +66,19 @@ public static class SpotifyPlaybackProtocolCodec
         return Bound(JsonSerializer.Serialize(value, SerializerOptions));
     }
 
-    public static T DecodePayload<T>(JsonElement payload)
+    public static T DecodePayload<T>(JsonElement payload) =>
+        DecodePayloadCore(payload, static value => value.Deserialize<T>(SerializerOptions));
+
+    public static T DecodePayload<T>(JsonElement payload, JsonTypeInfo<T> typeInfo) =>
+        DecodePayloadCore(payload, value => value.Deserialize(typeInfo));
+
+    private static T DecodePayloadCore<T>(JsonElement payload, Func<JsonElement, T?> deserialize)
     {
         if (payload.ValueKind != JsonValueKind.Object)
             throw Invalid("invalid_payload", "The playback-host payload is invalid.");
         try
         {
-            return payload.Deserialize<T>(SerializerOptions) ??
+            return deserialize(payload) ??
                 throw Invalid("invalid_payload", "The playback-host payload is invalid.");
         }
         catch (SpotifyPlaybackProtocolException) { throw; }

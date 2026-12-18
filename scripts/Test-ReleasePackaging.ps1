@@ -24,7 +24,8 @@ function Fails([scriptblock]$Action, [string]$Message) {
 function Make-Package([string]$Root, [string]$Id, [string]$Runtime) {
     $package = Join-Path $Root "runtime/$Runtime"
     $application = $Id -eq 'game-help'
-    $entry = if ($application) { 'payload/Widget.exe' } else { 'payload/Widget.dll' }
+    $native = $Id -eq 'marketplace'
+    $entry = if ($application -or $native) { 'payload/Widget.exe' } else { 'payload/Widget.dll' }
     Put (Join-Path $package $entry) 'fixture entrypoint'
     Put (Join-Path $package 'styles/default.wrss') '.root { gap: 4px; }'
     Write-ReleaseJson (Join-Path $package '.wrail-integrity.json') @{
@@ -32,7 +33,7 @@ function Make-Package([string]$Root, [string]$Id, [string]$Runtime) {
     }
     Write-ReleaseJson (Join-Path $package 'manifest.json') ([ordered]@{
         id = "widgetrail.test.$Id"; version = '0.1.0'
-        entrypoint = $(if ($application) { @{ runtime = 'full-trust-application-v1'; executable = $entry } } else { @{ runtime = 'dotnet-worker'; assembly = $entry } })
+        entrypoint = $(if ($application) { @{ runtime = 'full-trust-application-v1'; executable = $entry } } elseif ($native) { @{ runtime = 'native-worker-v1'; executable = $entry } } else { @{ runtime = 'dotnet-worker'; assembly = $entry } })
     })
     return [ordered]@{ id = $Id; packageId = "widgetrail.test.$Id"; instanceId = "$Id.default"; packageRoot = "runtime/$Runtime"; icon = 'settings'; quickActions = @() }
 }

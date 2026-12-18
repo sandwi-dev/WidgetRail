@@ -690,7 +690,7 @@ public sealed partial class GamesAppsWidget : Widget
     {
         try
         {
-            var persisted = await HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(
+            var persisted = await HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(StateJson.Default.Options,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             var state = GamesAppsLibraryPolicy.Normalize(
@@ -856,7 +856,7 @@ public sealed partial class GamesAppsWidget : Widget
     {
         try
         {
-            var persisted = await HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(
+            var persisted = await HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(StateJson.Default.Options,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             var state = GamesAppsLibraryPolicy.Normalize(
                 persisted.Exists ? persisted.Value : null);
@@ -1126,8 +1126,8 @@ public sealed partial class GamesAppsWidget : Widget
             var save = await GamesAppsLibraryStore.SaveAsync(
                     (value, expectedRevision, token) =>
                         HostServices.PrivateState.WriteAsync(
-                            value, expectedRevision, cancellationToken: token),
-                    token => HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(
+                            value, expectedRevision, serializerOptions: StateJson.Default.Options, cancellationToken: token),
+                    token => HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(StateJson.Default.Options,
                         cancellationToken: token),
                     state,
                     desired,
@@ -2010,8 +2010,8 @@ public sealed partial class GamesAppsWidget : Widget
         {
             var save = await GamesAppsLibraryStore.SaveAsync(
                     (state, expectedRevision, token) => HostServices.PrivateState.WriteAsync(
-                        state, expectedRevision, cancellationToken: token),
-                    token => HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(
+                        state, expectedRevision, serializerOptions: StateJson.Default.Options, cancellationToken: token),
+                    token => HostServices.PrivateState.ReadAsync<GamesAppsLibraryState>(StateJson.Default.Options,
                         cancellationToken: token),
                     baseline,
                     normalized,
@@ -2169,3 +2169,6 @@ public sealed partial class GamesAppsWidget : Widget
     }
 
 }
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(GamesAppsLibraryState))]
+internal sealed partial class StateJson : System.Text.Json.Serialization.JsonSerializerContext;

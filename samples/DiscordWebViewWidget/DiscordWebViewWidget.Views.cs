@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
@@ -219,9 +220,19 @@ public sealed partial class DiscordWebViewWidget
         return offer.Id switch
         {
             "mute" when current.Capabilities.Mute => CommandAsync("mute",
-                new { account = current.Account, channelId = current.ChannelId, value = !current.Muted }, session, false, token),
+                new JsonObject
+                {
+                    ["account"] = current.Account,
+                    ["channelId"] = current.ChannelId,
+                    ["value"] = !current.Muted
+                }, session, false, token),
             "deafen" when current.Capabilities.Deafen => CommandAsync("deafen",
-                new { account = current.Account, channelId = current.ChannelId, value = !current.Deafened }, session, false, token),
+                new JsonObject
+                {
+                    ["account"] = current.Account,
+                    ["channelId"] = current.ChannelId,
+                    ["value"] = !current.Deafened
+                }, session, false, token),
             _ => ValueTask.FromResult(TrayActionResult.Unavailable("Discord voice controls are unavailable for this call."))
         };
     }

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView;
@@ -166,7 +167,7 @@ internal static partial class DiscordSharingTests
             if(FailRead)throw new IOException("Synthetic initial provider failure");
             return Inner.State with { Messaging = new(Inner.State.Account, "ready", true, CanSend, true, 2000, 50, MaximumAttachmentBytes: 1024) };
         }
-        public ValueTask<JsonElement> InvokeAsync(string method, object? args, CancellationToken token)
+        public ValueTask<JsonElement> InvokeAsync(string method, JsonObject? args, CancellationToken token)
         {
             if (method == "messageConversations") {++ConversationReads;return ValueTask.FromResult(JsonSerializer.SerializeToElement(new DiscordConversationPage(
                 new(Inner.State.Account, "v1", 2, 0, false),

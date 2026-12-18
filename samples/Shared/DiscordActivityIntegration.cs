@@ -3,9 +3,13 @@ using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.Samples.Integrations;
 
-internal static class DiscordActivityIntegration
+internal static partial class DiscordActivityIntegration
 {
-    internal static readonly JsonElement OpenPayload = JsonSerializer.SerializeToElement(new { packageId = Provider });
+    private sealed record ProviderPayload(string packageId);
+    [System.Text.Json.Serialization.JsonSerializable(typeof(ProviderPayload))]
+    private sealed partial class ActivityJson : System.Text.Json.Serialization.JsonSerializerContext;
+    internal static readonly JsonElement OpenPayload =
+        JsonSerializer.SerializeToElement(new ProviderPayload(Provider), ActivityJson.Default.ProviderPayload);
     internal static WidgetIntentContract Open => WidgetIntentContracts.SummaryProvider;
 
     private static readonly CompiledWidgetIntentContract compiled = CompiledWidgetIntentContract.Create(Open);

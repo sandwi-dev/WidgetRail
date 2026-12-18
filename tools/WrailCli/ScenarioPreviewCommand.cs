@@ -112,7 +112,7 @@ internal static class ScenarioPreviewCommand
         Manifest v1:
           {
             "version": 1,
-            "assembly": "bin/Release/net8.0/MyWidget.Scenarios.dll",
+            "assembly": "bin/Release/net10.0/MyWidget.Scenarios.dll",
             "providerType": "Dev.Example.MyWidgetScenarios",
             "scenarios": [
               { "name": "playing", "factory": "Playing", "description": "Local playback fixture" }

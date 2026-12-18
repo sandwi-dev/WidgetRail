@@ -1210,6 +1210,7 @@ public sealed partial class WidgetCatalog
         if (!FileSystemSafety.IsWithin(versionDirectory, entrypointPath) || !File.Exists(entrypointPath))
             throw new WidgetPackageException("missing_entrypoint", $"Installed widget entrypoint is missing: {entrypointPath}");
         FileSystemSafety.EnsureNoReparsePoints(_root, entrypointPath);
+        NativeWorkerImage.Validate(manifest, entrypointPath);
         return new InstalledWidgetVersion(
             manifest.Id, version, versionDirectory, manifest, verification.ContentDigest)
         {

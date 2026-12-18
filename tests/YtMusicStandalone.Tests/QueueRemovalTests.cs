@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.WidgetSdk;
 using WidgetRail.WidgetProtocol;
@@ -139,7 +140,7 @@ internal static class QueueRemovalTests
         public event Action<JsonElement>? Event;
         public void EmitState(bool playing) => Event?.Invoke(JsonSerializer.SerializeToElement(new
         { @event = "state", generation, state = new PlayerState(track, playing, Duration: 200) }));
-        public Task<JsonElement> CallAsync(string method, object? parameters, CancellationToken token)
+        public Task<JsonElement> CallAsync(string method, JsonObject? parameters, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (method == "prefetch") Prefetches.Add(JsonSerializer.SerializeToElement(parameters).GetProperty("videoId").GetString()!);

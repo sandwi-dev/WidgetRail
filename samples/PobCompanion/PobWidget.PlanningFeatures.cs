@@ -217,11 +217,11 @@ public sealed partial class PobWidget
             RenderItem=(_,entry,context)=>entry.Description.Length==0?UI.Button(entry.Name,"choose",context.Id("choice")).Classes("pob-button"):
                 UI.ActionSurface("choose",context.Id("choice"),entry.Name,ActionSurfaceOrientation.Vertical,
                     UI.Text(entry.Name,context.Id("name")).Classes("pob-list-title"),
-                    UI.RichText(context.Id("description"),ReadFormattedRuns(JsonSerializer.SerializeToElement(new{text=Limit(entry.Description,240)}),"text","runs",true)
+                    UI.RichText(context.Id("description"),ReadFormattedRuns(TextPayload(Limit(entry.Description,240)),"text","runs",true)
                         .Select((run,i)=>(WidgetElement)UI.Text(run.Text,context.Id("span"+i)).Classes("pob-small","pob-inline",ToneClass(run.Tone))).ToArray()).Classes("pob-small","pob-choice-description"))
                     .Shortcut(ControllerButton.X,"Details",actionId:"details").Classes("pob-list-item"),
             OnAction=(query,entry,action,token)=>{lock(gate){if(!ReferenceEquals(query,choiceQuery)||detailKind!="feature-picker"||busy)return ValueTask.CompletedTask;
-                if(action.ActionId=="details"){var rows=new List<WidgetElement>();AddFormatted(rows,JsonSerializer.SerializeToElement(new{text=entry.Description}),"text","runs","choice.details",emphasizeStats:true);featureReading=(entry.Name,rows.ToArray());Invalidate();return ValueTask.CompletedTask;}
+                if(action.ActionId=="details"){var rows=new List<WidgetElement>();AddFormatted(rows,TextPayload(entry.Description),"text","runs","choice.details",emphasizeStats:true);featureReading=(entry.Name,rows.ToArray());Invalidate();return ValueTask.CompletedTask;}
                 return action.ActionId=="choose"?OnActionAsync(action with{ActionId=entry.Action},token):ValueTask.CompletedTask;}},
         });
         var entries=picker.Choices.Where(c=>Plain(S(c,"title")+" "+S(c,"description")).Contains(choiceSearch,StringComparison.OrdinalIgnoreCase))
@@ -328,7 +328,7 @@ public sealed partial class PobWidget
             {
                 var id=I(c,"id");var rows=new List<WidgetElement>();
                 if(B(c,"active"))rows.Add(Text("Current effect","passive-current."+id,"pob-small pob-gold"));
-                AddFormatted(rows,JsonSerializer.SerializeToElement(new{text=Plain(S(c,"title"))}),"text","runs","passive-option."+id,emphasizeStats:true);
+                AddFormatted(rows,TextPayload(Plain(S(c,"title"))),"text","runs","passive-option."+id,emphasizeStats:true);
                 return (WidgetElement)UI.ActionSurface($"passive-choice.{passive.Node}.{id}","pob.passive-choice."+id,Plain(S(c,"title")),ActionSurfaceOrientation.Vertical,rows.ToArray())
                     .Selected(B(c,"active")).Classes("pob-list-item");
             }).ToArray();

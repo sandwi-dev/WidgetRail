@@ -1,4 +1,6 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using WidgetRail.SpotifyPlayback;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
@@ -42,23 +44,25 @@ internal sealed class SpotifyWebSessionClient(WidgetWebSessionService sessions) 
     }
 
     public Task<SpotifyPlaybackEventEnvelope> ConnectAsync(SpotifyPlaybackConnectOptions options, CancellationToken token)
-    { options.Validate(); return SendAsync("connect", options, token); }
+    { options.Validate(); return SendAsync("connect", JsonSerializer.SerializeToNode(options, SessionJson.Default.SpotifyPlaybackConnectOptions)!.AsObject(), token); }
 
     public Task<SpotifyPlaybackEventEnvelope> ProvideTokenAsync(string tokenRequestId, TrustedHostSpotifyAccessToken token, CancellationToken cancellationToken)
     {
         new SpotifyAccessTokenLease(token.AccessToken, token.ExpiresAt, token.GrantedScopes).Validate(DateTimeOffset.UtcNow);
         lock (tokens) if (!tokens.Remove(tokenRequestId)) throw new SpotifyPlaybackHostClientException("unknown_token_request", "Playback token request has expired.");
-        return SendAsync("provide_token", new { tokenRequestId, accessToken = token.AccessToken }, cancellationToken);
+        return SendAsync("provide_token", new JsonObject { ["tokenRequestId"] = tokenRequestId, ["accessToken"] = token.AccessToken }, cancellationToken);
     }
 
-    public async Task<SpotifyPlaybackEventEnvelope> SendAsync(string type, object? payload, CancellationToken token)
+    public async Task<SpotifyPlaybackEventEnvelope> SendAsync(string type, JsonObject? payload, CancellationToken token)
     {
         if (!IsRunning) throw new SpotifyPlaybackHostClientException("host_not_running", "Spotify playback is unavailable.");
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            var response = await session!.RequestAsync<object?, SpotifyPlaybackEventEnvelope>(type, payload, timeout.Token).ConfigureAwait(false);
+            var message = await session!.RequestJsonAsync(type, payload, timeout.Token).ConfigureAwait(false);
+            var response = message.Deserialize(SessionJson.Default.SpotifyPlaybackEventEnvelope)
+                ?? throw new SpotifyPlaybackProtocolException("invalid_page_event", "Missing playback response.");
             Validate(response);
             if (response.Type == "command_failed") throw new SpotifyPlaybackHostClientException("sdk_command_failed", "Spotify could not complete the playback command.");
             var expected = type switch { "get_current_state" => "current_state", "get_volume" => "volume", _ => "command_completed" };
@@ -95,7 +99,7 @@ internal sealed class SpotifyWebSessionClient(WidgetWebSessionService sessions) 
         {
             loaded.TrySetException(new SpotifyPlaybackHostClientException("host_unavailable", "Spotify playback stopped.", error));
             if (!lifetime.IsCancellationRequested) EventReceived?.Invoke(this, new(1, "sdk_error", null,
-                JsonSerializer.SerializeToElement(new { code = "playback_error", message = "Playback session stopped." })));
+                JsonSerializer.SerializeToElement(new PlaybackFailure("playback_error", "Playback session stopped."), SessionJson.Default.PlaybackFailure)));
         }
     }
 
@@ -104,7 +108,7 @@ internal sealed class SpotifyWebSessionClient(WidgetWebSessionService sessions) 
         if (value is null || value.Version != SpotifyPlaybackProtocol.Version || value.Payload.ValueKind != JsonValueKind.Object)
             throw new SpotifyPlaybackProtocolException("invalid_page_event", "Invalid playback message.");
         if (value.Type is "current_state" or "player_state_changed")
-            SpotifyPlaybackStateValidator.ValidatePlaybackState(SpotifyPlaybackProtocolCodec.DecodePayload<SpotifyLocalPlaybackState>(value.Payload));
+            SpotifyPlaybackStateValidator.ValidatePlaybackState(SpotifyPlaybackProtocolCodec.DecodePayload(value.Payload, PlaybackPayloadJson.Default.SpotifyLocalPlaybackState));
         else if (value.Type is "ready" or "not_ready" or "token_requested")
         {
             var key = value.Type == "token_requested" ? "tokenRequestId" : "deviceId";
@@ -129,3 +133,11 @@ internal sealed class SpotifyWebSessionClient(WidgetWebSessionService sessions) 
         lifetime.Dispose();
     }
 }
+
+internal sealed record PlaybackFailure(string Code, string Message);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(SpotifyPlaybackConnectOptions))]
+[JsonSerializable(typeof(SpotifyPlaybackEventEnvelope))]
+[JsonSerializable(typeof(PlaybackFailure))]
+internal sealed partial class SessionJson : JsonSerializerContext;

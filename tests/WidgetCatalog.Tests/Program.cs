@@ -10,7 +10,8 @@ using WidgetRail.PlatformSettings;
 var allTests = new (string Name, Func<Task> Run)[]
 {
     ("Root-authorized rotation, recovery, offline jumps and rollback fencing", RotatingReleaseKeys),
-    ("Signature verification, key pinning, owner continuity and downgrade protection", SignedUpdates),
+    ("Signature verification, key pinning, owner continuity and downgrade protection", () => SignedUpdates(false)),
+    ("Signed native update preserves owner, settings and rollback", () => SignedUpdates(true)),
     ("Initial bundle seeds ordinary enabled widgets once and respects removals", InitialBundleLifecycle),
     ("Initial bundle preserves existing selections and rejects wrong identities", InitialBundleSafety),
     ("Host utilities retire only replaced packages and cannot be seeded again", RetiredHostUtilities),
@@ -401,8 +402,11 @@ static async Task RotatingReleaseKeys()
     await Reject(() => catalog.RollbackAsync(id));
 }
 
-static async Task SignedUpdates()
+static async Task SignedUpdates(bool nativeUpdate)
 {
+    if (nativeUpdate && (!OperatingSystem.IsWindows() ||
+        System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64))
+        return;
     using var temp = new TemporaryDirectory();
     var root = Path.Combine(temp.Path, "catalog");
     var catalog = new WidgetCatalog(root);
@@ -428,6 +432,25 @@ static async Task SignedUpdates()
             ["manifest.json"] = ManifestJson.Serialize(manifest),
             ["payload/Widget.dll"] = "test fixture"u8.ToArray(),
         };
+        if (nativeUpdate && version == "2.0.0")
+        {
+            // Use the test apphost only as a real PE header fixture. It is never launched.
+            manifest = manifest with
+            {
+                Entrypoint = new WidgetEntrypoint(WidgetEntrypointRuntimes.NativeWorkerV1,
+                    Executable: "payload/Worker.exe")
+            };
+            files["manifest.json"] = ManifestJson.Serialize(manifest);
+            files.Remove("payload/Widget.dll");
+            var image = File.ReadAllBytes(Environment.ProcessPath!);
+            if (corruption == "wrong-arch")
+            {
+                var pe = BitConverter.ToInt32(image, 60);
+                image[pe + 4] = 0x64;
+                image[pe + 5] = 0xaa;
+            }
+            files["payload/Worker.exe"] = image;
+        }
         byte[] envelope = WidgetPackageSignature.Sign(signer, files.Select(pair => (pair.Key, pair.Value)));
         switch (corruption)
         {
@@ -483,6 +506,12 @@ static async Task SignedUpdates()
     await catalog.SetEnabledAsync(id, true);
     bool guarded = false;
     var untouched = Path.Combine(temp.Path, "untouched");
+    if (nativeUpdate)
+    {
+        Assert.Equal("invalid_native_worker", (await Assert.ThrowsAsync<WidgetPackageException>(() =>
+            RetentionUpdate(catalog, Pack(key, "2.0.0", "wrong-arch")))).Code);
+        Assert.Equal(first.Version, (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion.Version);
+    }
     var second = await RetentionUpdate(catalog, Pack(key, "2.0.0"), async (prior, next, token) =>
     {
         guarded = true;

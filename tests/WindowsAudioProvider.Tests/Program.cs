@@ -514,7 +514,7 @@ static Task PolicyInterfaceProbe()
         policy = Activator.CreateInstance(type);
         unknown = System.Runtime.InteropServices.Marshal.GetIUnknownForObject(policy!);
         var iid = new Guid("F8679F50-850A-41CF-9C72-430F290290C8");
-        Assert.Equal(0, System.Runtime.InteropServices.Marshal.QueryInterface(unknown, ref iid, out contract));
+        Assert.Equal(0, System.Runtime.InteropServices.Marshal.QueryInterface(unknown, in iid, out contract));
         Assert.True(contract != IntPtr.Zero);
     }
     finally

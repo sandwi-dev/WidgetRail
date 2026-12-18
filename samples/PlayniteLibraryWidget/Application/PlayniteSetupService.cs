@@ -88,15 +88,34 @@ internal sealed class PlayniteSetupService : IPlayniteSetupService
         var version = manifest.GetValueOrDefault("Version");
         if (manifest.GetValueOrDefault("Module") != IntegrationIdentity.ModuleName)
             return Plan(PlayniteSetupAction.Manual, "Custom integration detected", "This integration uses an unfamiliar entry point. Use manual setup; its files will not be replaced.", version, null, extension);
-        var digest = PlayniteSetupPackage.InstalledDigest(extension);
-        // A healthy older build still needs an update offer. This check precedes
-        // the health fast path which used to hide available Bridge upgrades.
-        if (NeedsPackageUpdate(version, digest, extension))
+        if (!Version.TryParse(version, out var installed))
+            return Plan(PlayniteSetupAction.Manual, "Unknown integration version", "Check the add-on in Playnite. Its files will be preserved.", version, null, extension);
+
+        var state = PlayniteSetupPackage.InspectBuild(extension, version, out var digest);
+        if (state == PlayniteSetupPackage.BuildState.Unrecognized)
+            return Plan(PlayniteSetupAction.Manual, "Check the installed integration",
+                "The add-on is unrecognized or has modified files. Review it in Playnite before reconnecting. No files will be replaced.", version, digest, extension);
+
+        // Widget releases and .NET rebuilds can change every DLL without an add-on
+        // update. Only the Playnite extension version decides whether to upgrade.
+        var bundled = Version.Parse(PlayniteSetupPackage.Version);
+        if (installed < bundled)
         {
             package.Validate();
             return Plan(PlayniteSetupAction.Repair, "Update WidgetRail for Playnite",
-                "Install the bundled local integration while preserving its settings. Playnite will restart if running. The original Bridge is left unchanged.", version, digest, extension);
+                $"Update the add-on from {version} to {bundled}. Playnite will restart if running. Your settings will be preserved.", version, digest, extension)
+                with { IsVersionUpdate = true };
         }
+        if (state == PlayniteSetupPackage.BuildState.Incomplete)
+        {
+            if (installed > bundled)
+                return Plan(PlayniteSetupAction.Manual, "Newer integration is incomplete",
+                    "Reinstall the newer add-on in Playnite. WidgetRail will not downgrade it.", version, digest, extension);
+            package.Validate();
+            return Plan(PlayniteSetupAction.Repair, "Repair WidgetRail for Playnite",
+                "Restore missing add-on files and keep your settings. Playnite will restart if running.", version, digest, extension);
+        }
+        package.CheckMetadata();
         if (Disabled(installation.DataDirectory))
             return Plan(PlayniteSetupAction.Enable, "Enable WidgetRail for Playnite", "Enable the installed integration and reconnect. Playnite will restart if it is running.", version, digest, extension);
         var localToken = ReadToken(installation.DataDirectory);
@@ -287,11 +306,6 @@ internal sealed class PlayniteSetupService : IPlayniteSetupService
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         { throw new PlayniteSetupException("Playnite did not become ready in time. Finish any startup dialog, then retry. No token copying is needed."); }
     }
-
-    private bool NeedsPackageUpdate(string? version, string? digest, string extension) =>
-        digest is not null && System.Version.TryParse(version, out var installed) &&
-        installed <= System.Version.Parse(PlayniteSetupPackage.Version) && PlayniteSetupPackage.OwnedBuild(extension) &&
-        !string.Equals(digest, package.PayloadDigest, StringComparison.OrdinalIgnoreCase);
 
     internal static string? ReadToken(string dataDirectory)
     {

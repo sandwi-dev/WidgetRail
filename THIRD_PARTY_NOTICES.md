@@ -54,13 +54,13 @@ License: SIL Open Font License 1.1. The unmodified font and its complete license
 are retained in `assets/fonts/promptfont`. WinUI loads a privately renamed subset for
 the PS-logo button missing from the Kenney set; it is not installed as a system font.
 
-## Microsoft .NET 10 frontend and .NET 8 service runtimes
+## Microsoft .NET 10 frontend and service runtimes
 
 Projects: https://github.com/dotnet/runtime and https://github.com/dotnet/windowsdesktop
 
 Copyright (c) .NET Foundation and Contributors. License: MIT.
 The self-contained WinUI publication retains its .NET runtime notices. The private
-.NET 8 runtime distribution retains Microsoft's `dotnet/LICENSE.txt` and
+.NET 10 runtime distribution retains Microsoft's `dotnet/LICENSE.txt` and
 `dotnet/ThirdPartyNotices.txt`. Runtime versions and archive checksums are pinned
 in `eng/runtime-dependencies.json`.
 

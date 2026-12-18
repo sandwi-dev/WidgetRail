@@ -6,6 +6,19 @@ namespace WidgetRail.FirstPartyWidgets.CaptureLibrary;
 
 public sealed partial class CaptureLibraryWidget
 {
+    private sealed record PackagePayload(string packageId);
+    private sealed record OfferPayload(string offerId);
+    private sealed record LinkPayload(string packageId, string kind, string id);
+    private sealed record CaptureRef(string id, long revision);
+    private sealed record Association(CaptureRef[] captures);
+
+    [System.Text.Json.Serialization.JsonSerializable(typeof(CapturePreferences))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(PackagePayload))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(OfferPayload))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(LinkPayload))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(Association))]
+    private sealed partial class CaptureJson : System.Text.Json.Serialization.JsonSerializerContext;
+
     private bool preferencesLoaded;
     private sealed record CapturePreferences(int Schema = 1, ScreenshotOptions? Image = null,
         RecordingOptions? Video = null, CapturePreparation? Preparation = null, bool IncludeCursor = false, bool ClipPreviews = true,
@@ -38,7 +51,7 @@ public sealed partial class CaptureLibraryWidget
         if (preferencesLoaded) return;
         var saved = await HostServices.PrivateState.ReadJsonAsync(token);
         CapturePreferences? preferences;
-        try { preferences = saved.Exists ? JsonSerializer.Deserialize<CapturePreferences>(saved.Json!) : new(); }
+        try { preferences = saved.Exists ? JsonSerializer.Deserialize(saved.Json!, CaptureJson.Default.CapturePreferences) : new(); }
         catch (JsonException) { preferences = null; }
         if (preferences?.IsValid() != true) preferences = null;
         if(preferences is {Video:null})preferences=preferences with{Video=RecommendedVideo()};
@@ -112,7 +125,7 @@ public sealed partial class CaptureLibraryWidget
                 // settings. They must reject Auto/codec choices, not silently
                 // reinterpret their legacy fallback numbers.
                 if(next.Video is {Selection:not null} or {Encoding:not null})next=next with{Schema=2};
-                var saved = await HostServices.PrivateState.WriteAsync(next, state.PreferencesRevision, cancellationToken: token);
+                var saved = await HostServices.PrivateState.WriteAsync(next, state.PreferencesRevision, CaptureJson.Default.Options, token);
                 UpdateFeedback(s => s with { Preferences = next, PreferencesRevision = saved.Revision, Message = "Capture settings saved." });
                 ApplyClipPreviewPreference(next.ClipPreviews);
                 completed?.Invoke();
@@ -269,7 +282,7 @@ public sealed partial class CaptureLibraryWidget
     }
 
     private static WidgetElement PermissionsButton() => UI.Button("Open permissions", "unused", "capture-library.permissions")
-        .OpenIntent(WidgetIntentContracts.WidgetPermissions, JsonSerializer.SerializeToElement(new { packageId = "widgetrail.firstparty.capture-library" }),
+        .OpenIntent(WidgetIntentContracts.WidgetPermissions, JsonSerializer.SerializeToElement(new PackagePayload("widgetrail.firstparty.capture-library"), CaptureJson.Default.PackagePayload),
             WidgetIntentPresentation.OpenWidget);
 
     private static string ArtworkKey(CaptureLibraryItem item)=>item.Id+"."+item.Revision.ToString("x",System.Globalization.CultureInfo.InvariantCulture);

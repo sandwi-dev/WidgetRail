@@ -319,10 +319,10 @@ public sealed partial class GameHelpWidget : Widget
         var button=UI.Button(label ?? source.Title,"unused",id);
         if (video is {Length:11} && video.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-') && TryStartTime(uri, query, out var start))
             return button.OpenIntent(WidgetIntentContracts.Video, start is { } seconds
-                ? JsonSerializer.SerializeToElement(new { provider="youtube", videoId=video, startTimeSeconds=seconds })
-                : JsonSerializer.SerializeToElement(new { provider="youtube", videoId=video }),
+                ? WidgetIntentPayload.Video("youtube", video, seconds)
+                : WidgetIntentPayload.Video("youtube", video),
                 presentation: WidgetIntentPresentation.PreferExistingSurface);
-        return button.OpenIntent(WidgetIntentContracts.Web,JsonSerializer.SerializeToElement(new{url=source.Url}),
+        return button.OpenIntent(WidgetIntentContracts.Web,WidgetIntentPayload.Web(source.Url),
             presentation: WidgetIntentPresentation.PreferExistingSurface);
     }
     private static bool TryStartTime(Uri uri, IReadOnlyDictionary<string,string> query, out double? seconds)

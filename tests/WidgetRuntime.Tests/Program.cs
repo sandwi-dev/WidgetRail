@@ -15,6 +15,12 @@ using WidgetRail.WidgetSdk;
 
 #pragma warning disable CA1416 // Windows ACL fixtures return early on other platforms.
 
+if (args is ["--measure-application", ..])
+    return await ApplicationBenchmark.RunAsync(args);
+
+if (args is ["--measure-worker", ..])
+    return await WorkerBenchmark.RunAsync(args);
+
 if (args.Contains("--containment-sleeper", StringComparer.Ordinal))
 {
     await Task.Delay(Timeout.InfiniteTimeSpan);
@@ -89,6 +95,8 @@ if (expectedRuntime is not null && !RuntimeEnvironment.GetRuntimeDirectory().Sta
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("Native worker metadata covers every SDK operation and broker message", NativeContractTests.Coverage),
+    ("Native workers require package authority and AppContainer containment", NativeContractTests.Isolation),
     ("Indexed wire compatibility preserves ordinary old-worker requests", IndexedWireCompatibilityTests.OrdinaryRequestsKeepLegacyShape),
     ("Text suggestions isolate timeout cancellation and late providers", TextSuggestionLaneTests.Run),
     ("Text suggestions preserve configured deadlines and cancellation across the process boundary", TextSuggestionLaneTests.ProcessBoundary),
@@ -208,6 +216,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Worker protocol diagnostics expose only the first validation path and code", ProtocolValidationDiagnosticIsStructural),
     ("Worker-origin diagnostics are bounded rotating and IPC-independent", WorkerOriginDiagnosticsAreBounded),
     ("Worker bootstrap failures persist through the host-owned diagnostic path", WorkerBootstrapFailuresPersist),
+    ("Worker bootstrap attaches the same services given to each factory", WorkerBootstrapReusesServices),
     ("Malformed worker snapshots are rejected by host", MalformedSnapshotIsRejected),
     ("Worker destruction is bounded when widget cleanup hangs", DestroyIsBounded),
 };
@@ -3500,6 +3509,39 @@ static async Task WorkerOriginDiagnosticsAreBounded()
         "Unsafe identifier context was not reduced to the closed privacy-safe state.");
 }
 
+static async Task WorkerBootstrapReusesServices()
+{
+    foreach (var application in new[] { false, true })
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var name = $"wrail-services-{Guid.NewGuid():N}";
+        await using var pipe = new System.IO.Pipes.NamedPipeServerStream(name,
+            System.IO.Pipes.PipeDirection.InOut, 1, System.IO.Pipes.PipeTransmissionMode.Byte,
+            System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+        string[] arguments = ["--widget-pipe", name, "--widget-instance", "services.test",
+            "--widget-session-nonce", new string('a', 64), "--max-message-bytes", "65536"];
+        ServiceIdentityWidget? widget = null;
+        Widget Factory(WidgetHostServices services) => widget = new ServiceIdentityWidget(services);
+        var worker = application
+            ? WidgetApplicationBootstrap.RunAsync(arguments, Factory, timeout.Token)
+            : WidgetWorkerBootstrap.RunAsync(arguments, Factory, timeout.Token);
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            var channel = new LengthPrefixedJsonChannel(pipe, 65536);
+            Assert.Equal(MessageTypes.Hello, (await channel.ReadAsync(timeout.Token)).Type);
+            await channel.WriteAsync(new RuntimeEnvelope { Type = MessageTypes.HelloAccepted,
+                Payload = RuntimeJson.ToElement(new HelloAcceptedPayload()) }, timeout.Token);
+            await channel.WriteAsync(new RuntimeEnvelope { Type = MessageTypes.Stop, RequestId = 1,
+                Payload = RuntimeJson.ToElement(new { }) }, timeout.Token);
+            Assert.Equal(MessageTypes.Acknowledged, (await channel.ReadAsync(timeout.Token)).Type);
+            Assert.Equal(0, await worker.WaitAsync(timeout.Token));
+            Assert.True(widget?.SameServices == true, $"Factory and lifecycle used different services (application={application}).");
+        }
+        finally { timeout.Cancel(); }
+    }
+}
+
 static async Task WorkerBootstrapFailuresPersist()
 {
     using var temporary = new TemporaryDirectory();
@@ -3649,6 +3691,19 @@ static ViewNode Find(ViewNode node, string id)
         catch (KeyNotFoundException) { }
     }
     throw new KeyNotFoundException(id);
+}
+
+file sealed class ServiceIdentityWidget(WidgetHostServices expected) : Widget
+{
+    public bool SameServices { get; private set; }
+
+    protected override ValueTask OnCreatedAsync(CancellationToken widgetLifetime)
+    {
+        SameServices = ReferenceEquals(HostServices, expected);
+        return ValueTask.CompletedTask;
+    }
+
+    public override WidgetView Render() => new(UI.Text("Test", "label"));
 }
 
 file sealed class TestWidget : Widget
@@ -4462,7 +4517,7 @@ file sealed class PrecreatedPipeCompanionSession : IWidgetProcessCompanionSessio
     }
 }
 
-file sealed class TemporaryDirectory : IDisposable
+internal sealed class TemporaryDirectory : IDisposable
 {
     public TemporaryDirectory()
     {

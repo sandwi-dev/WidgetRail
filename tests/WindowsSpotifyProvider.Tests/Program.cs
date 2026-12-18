@@ -2009,10 +2009,10 @@ internal sealed class FakeLocalPlaybackHostClient(
     }
 
     public async Task<SpotifyPlaybackEventEnvelope> SendAsync(
-        string type, object? payload, CancellationToken cancellationToken)
+        string type, System.Text.Json.Nodes.JsonObject? payload, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var element = JsonSerializer.SerializeToElement(payload ?? new { });
+        var element = JsonSerializer.SerializeToElement(payload ?? new System.Text.Json.Nodes.JsonObject());
         lock (_gate) Commands.Add((type, element));
         CommandObserved?.Invoke(type);
         if (CommandWait is not null)

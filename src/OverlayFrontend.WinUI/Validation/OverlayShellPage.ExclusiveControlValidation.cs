@@ -207,6 +207,44 @@ internal sealed partial class OverlayShellPage
                 await Until(() => StatusContains("Active"));
                 await Invoke("Widget.controllers.exclusive-control");
                 await Settled(false, PlatformControllerControlState.Off, 13);
+                await Until(() => StatusContains("Off"));
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(true, PlatformControllerControlState.Active, 14);
+                var beforeXbox = (await store.LoadAsync()).Controllers;
+                mockPump.SetXboxMode(true);
+                mockPump.SetXboxMode(true);
+                await Settled(true, PlatformControllerControlState.Off, 15);
+                await Until(() => StatusContains("Paused in Xbox mode"));
+                Check((await store.LoadAsync()).Controllers.Revision == beforeXbox.Revision,
+                    "Xbox mode pauses the actual Settings status without changing the saved preference");
+                mockPump.SetXboxMode(false);
+                await Settled(true, PlatformControllerControlState.Active, 16);
+                await Until(() => StatusContains("Active"));
+                mockPump.SetXboxMode(true);
+                await Until(() => StatusContains("Paused in Xbox mode"));
+                await Invoke("Widget.controllers.exclusive-control");
+                await Settled(false, PlatformControllerControlState.Off, 18);
+                mockPump.SetXboxMode(false);
+                await Until(() => StatusContains("Off"));
+                Check(backend.ExclusiveControlCalls == 19, "Turning off while paused cancels desktop resume");
+
+                var hiddenBackend = new ReplayNativePlatform { ControllerPrerequisiteFlags = 7, ExclusiveControlResult = PlatformStatus.Ok };
+                using (var hidden = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, hiddenBackend, path + ".xbox.log"))
+                {
+                    var delayed = new TaskCompletionSource<ControllerSettings>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var reads = 0;
+                    hidden.SetXboxMode(true);
+                    hidden.InitializeControllerSettings(() => ++reads == 2 ? delayed.Task : Task.FromResult(beforeXbox));
+                    Check((await hidden.ReadControllerControlAsync(lifetime.Token)).State == PlatformDiagnostics.ControllerControlState.PausedForXboxMode &&
+                        hiddenBackend.ExclusiveControlRequests.SequenceEqual(new uint[] { 0 }), "Hidden Xbox startup performs only recovery");
+                    hidden.SetXboxMode(false);
+                    hidden.SetXboxMode(true);
+                    delayed.SetResult(beforeXbox);
+                    await Task.Yield();
+                    Check(hiddenBackend.ExclusiveControlCalls == 1, "A late desktop read cannot start in Xbox mode");
+                    hidden.SetXboxMode(false);
+                    Check(hiddenBackend.ExclusiveControlRequests.SequenceEqual(new uint[] { 0, 1 }), "Hidden desktop return resumes once");
+                }
                 var coldBackend = new ReplayNativePlatform { ControllerPrerequisiteFlags = 7, ExclusiveControlResult = PlatformStatus.Ok };
                 using (var cold = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, coldBackend, path + ".cold.log"))
                 {

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -50,7 +51,7 @@ public sealed partial class DiscordWebViewWidget
         if(!ParticipantPreviewCurrent(context,person.Id) || person.Audio is not {Available:true,Volume:not null} before) return;
         var current=CurrentState()!.Participants.First(item=>item.Id==person.Id);
         if(current.Audio is not {Available:true,Volume:not null} observed)return;
-        string method;object value;
+        string method;JsonNode value;
         if(action.ActionId==ParticipantPreviewAction("participantMute",context,person,before.Muted.ToString())&&observed.Muted==before.Muted)
         {method="voiceMute";value=!before.Muted;}
         else if(action.ActionId==ParticipantPreviewAction("participantVolume",context,person)&&action.RequestedValue is { } requested&&
@@ -60,9 +61,15 @@ public sealed partial class DiscordWebViewWidget
         Notice("");
         try
         {
-            var result=await client!.InvokeAsync(method,new{account=context.Account,channelId=context.Channel,userId=person.Id,value},token);
+            var result=await client!.InvokeAsync(method,new JsonObject
+            {
+                ["account"] = context.Account,
+                ["channelId"] = context.Channel,
+                ["userId"] = person.Id,
+                ["value"] = value
+            },token);
             token.ThrowIfCancellationRequested();
-            var audio=result.GetProperty("audio").Deserialize<DiscordStreamAudio>(DiscordWebSessionClient.Json);
+            var audio=result.GetProperty("audio").Deserialize(DiscordWireJson.Default.DiscordStreamAudio);
             if(audio is not {Available:true,Volume:{ } volume}||!double.IsFinite(volume)||volume is <0 or >100)
                 throw new InvalidDataException("Invalid participant audio acknowledgment.");
             // Acknowledgment is not a full current observation. Reuse the bounded

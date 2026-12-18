@@ -13,7 +13,7 @@ Build `wrail` from the repository root, then use the theme command group:
 
 ```powershell
 dotnet build .\tools\WrailCli\WrailCli.csproj -c Release
-$wrail = '.\tools\WrailCli\bin\Release\net8.0\wrail.exe'
+$wrail = '.\tools\WrailCli\bin\Release\net10.0\wrail.exe'
 
 & $wrail theme new "Ocean Night" `
   --output .\scratch\OceanNight `

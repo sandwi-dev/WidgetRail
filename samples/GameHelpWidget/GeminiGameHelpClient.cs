@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.Samples.GameHelp;
@@ -22,13 +23,11 @@ public sealed class GeminiGameHelpClient : IDisposable
             throw new GameHelpException("key_required", "Add a valid Gemini API key in Game Help settings.");
         var input = new JsonArray();
         if (request.Attachment is { } attachment)
-            input.Add(new JsonObject { ["type"] = attachment.ContentType == "image/png" ? "image" : "video",
+            input.Add((JsonNode)new JsonObject { ["type"] = attachment.ContentType == "image/png" ? "image" : "video",
                 ["mime_type"] = attachment.ContentType, ["data"] = Convert.ToBase64String(request.Content!) });
-        input.Add(new JsonObject { ["type"] = "text", ["text"] = JsonSerializer.Serialize(new
-        {
-            detectedApplication = request.ApplicationName, windowTitle = request.WindowTitle,
-            spoilerPreference = request.SpoilerPreference, conversation = request.Conversation,
-        }) });
+        input.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = JsonSerializer.Serialize(
+            new GameHelpPrompt(request.ApplicationName, request.WindowTitle, request.SpoilerPreference, request.Conversation),
+            GameHelpJson.Default.GameHelpPrompt) });
         var body = new JsonObject
         {
             ["model"] = "gemini-3.5-flash-lite", ["store"] = false,
@@ -47,7 +46,7 @@ public sealed class GeminiGameHelpClient : IDisposable
             ["response_format"] = new JsonObject { ["type"] = "text", ["mime_type"] = "application/json", ["schema"] = JsonNode.Parse(Schema) },
         };
         if (request.WebGrounding) body["tools"] = new JsonArray(new JsonObject { ["type"] = "google_search" });
-        var payload = JsonSerializer.SerializeToUtf8Bytes(body);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(body, GameHelpJson.Default.JsonObject);
         if (payload.Length > 12 * 1024 * 1024) throw new GameHelpException("context_too_large", "This capture is too large. Try a screenshot instead.");
         using var message = new HttpRequestMessage(HttpMethod.Post, Endpoint);
         message.Headers.Add("x-goog-api-key", key);
@@ -189,3 +188,12 @@ public sealed class GeminiGameHelpClient : IDisposable
         """;
     public void Dispose() => http.Dispose();
 }
+
+internal sealed record GameHelpPrompt(string detectedApplication, string windowTitle, string spoilerPreference,
+    IReadOnlyList<GameHelpTurn> conversation);
+internal sealed record GameHelpNotificationTarget(string resultId);
+
+[JsonSerializable(typeof(JsonObject))]
+[JsonSerializable(typeof(GameHelpPrompt))]
+[JsonSerializable(typeof(GameHelpNotificationTarget))]
+internal sealed partial class GameHelpJson : JsonSerializerContext;

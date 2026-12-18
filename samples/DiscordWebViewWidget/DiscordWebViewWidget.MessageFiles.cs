@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -92,9 +93,12 @@ public sealed partial class DiscordWebViewWidget
     private async Task<DiscordUploadBatch> UploadMessageFilesAsync(MessageSelection selected,WidgetFileReference[] files,Action<int> progress,CancellationToken token)
     {
         DemandMessageAccount(selected.Account,selected.Session);
-        var json=await client!.InvokeAsync("messagePrepareAttachments",new{account=selected.Account,channelId=selected.Channel,
-            files=files.Select((file,index)=>new{id=index.ToString(System.Globalization.CultureInfo.InvariantCulture),fileName=file.Name,byteLength=file.ByteLength}).ToArray()},token);
-        var batch=json.Deserialize<DiscordUploadBatch>(MessageJson)??throw DiscordMessageValues.Invalid();
+        var json=await client!.InvokeAsync("messagePrepareAttachments",new JsonObject { ["account"] = selected.Account, ["channelId"] = selected.Channel, ["files"] = new JsonArray(files.Select((file,index) => new JsonObject
+            {
+                ["id"] = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["fileName"] = file.Name, ["byteLength"] = file.ByteLength
+            }).ToArray()) },token);
+        var batch=json.Deserialize(MessageWireJson.Default.DiscordUploadBatch)??throw DiscordMessageValues.Invalid();
         batch.Validate(selected.Account,selected.Channel,files,DateTimeOffset.UtcNow);
         var total=files.Sum(file=>file.ByteLength);long completed=0;var previous=-1;
         for(var index=0;index<files.Length;index++)

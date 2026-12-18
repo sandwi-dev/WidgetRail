@@ -143,7 +143,7 @@ internal static class EditingCodecTests
             Check(bytes[center] > 220 && bytes[center + 1] < 20 && bytes[center + 2] < 20, "Trim end did not select the blue source segment");
         }
         using (new FileStream(sourceFile.Path, FileMode.Open, FileAccess.ReadWrite)) { }
-        await using (var input = File.OpenRead(sourceFile.Path)) Check(originalHash.SequenceEqual(await System.Security.Cryptography.SHA256.HashDataAsync(input)), "Trim modified linked original bytes");
+        await using (var input = File.OpenRead(sourceFile.Path)) Check(Enumerable.SequenceEqual(originalHash, await System.Security.Cryptography.SHA256.HashDataAsync(input)), "Trim modified linked original bytes");
     }
 
     // Fixture-only ISO BMFF edit: duplicate the existing audio track, retaining its samples in the preceding mdat.

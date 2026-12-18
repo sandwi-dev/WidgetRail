@@ -79,6 +79,7 @@ public sealed record WidgetEntrypoint(
 public static class WidgetEntrypointRuntimes
 {
     public const string DotNetWorker = "dotnet-worker";
+    public const string NativeWorkerV1 = "native-worker-v1";
     public const string FullTrustApplicationV1 = "full-trust-application-v1";
 
     public static bool IsFullTrust(string? runtime) =>
@@ -90,7 +91,7 @@ public static class WidgetEntrypointRuntimes
         return entrypoint.Runtime switch
         {
             DotNetWorker => entrypoint.Assembly ?? string.Empty,
-            FullTrustApplicationV1 => entrypoint.Executable ?? string.Empty,
+            NativeWorkerV1 or FullTrustApplicationV1 => entrypoint.Executable ?? string.Empty,
             _ => string.Empty,
         };
     }
@@ -226,6 +227,7 @@ public static partial class WidgetManifestValidator
     private static readonly HashSet<string> SupportedRuntimes = new(StringComparer.Ordinal)
     {
         WidgetEntrypointRuntimes.DotNetWorker,
+        WidgetEntrypointRuntimes.NativeWorkerV1,
         WidgetEntrypointRuntimes.FullTrustApplicationV1,
     };
     private static readonly HashSet<string> SupportedArchitectures = new(StringComparer.Ordinal) { "x64", "arm64" };
@@ -283,7 +285,7 @@ public static partial class WidgetManifestValidator
             if (!SupportedRuntimes.Contains(runtime))
             {
                 Add("$.entrypoint.runtime", "unsupported_runtime",
-                    $"Supported runtimes are '{WidgetEntrypointRuntimes.DotNetWorker}' and " +
+                    $"Supported runtimes are '{WidgetEntrypointRuntimes.DotNetWorker}', '{WidgetEntrypointRuntimes.NativeWorkerV1}' and " +
                     $"'{WidgetEntrypointRuntimes.FullTrustApplicationV1}'.");
                 if (!IsRelativePackagePath(manifest.Entrypoint.Assembly))
                     Add("$.entrypoint.assembly", "invalid_path",
@@ -304,14 +306,21 @@ public static partial class WidgetManifestValidator
             }
             else
             {
+                if (runtime == WidgetEntrypointRuntimes.NativeWorkerV1)
+                {
+                    if (manifest.Architectures is not ["x64"])
+                        Add("$.architectures", "unsupported_architecture", "Native workers require exactly x64.");
+                    if (manifest.Entrypoint.Executable?.StartsWith("payload/", StringComparison.Ordinal) != true)
+                        Add("$.entrypoint.executable", "invalid_path", "Native worker executables must be under payload/.");
+                }
                 if (!IsRelativePackagePath(manifest.Entrypoint.Executable) ||
                     !string.Equals(Path.GetExtension(manifest.Entrypoint.Executable),
                         ".exe", StringComparison.OrdinalIgnoreCase))
                     Add("$.entrypoint.executable", "invalid_path",
-                        "A full-trust application executable must be a normalized package-relative .exe path.");
+                        "An executable entrypoint must be a normalized package-relative .exe path.");
                 if (manifest.Entrypoint.Assembly is not null || manifest.Entrypoint.Type is not null)
                     Add("$.entrypoint", "conflicting_entrypoint",
-                        "A full-trust application declares only its executable, not an assembly or type.");
+                        "An executable entrypoint declares only its executable, not an assembly or type.");
             }
         }
 

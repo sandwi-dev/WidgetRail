@@ -7,7 +7,7 @@ internal sealed record ExternalConsumerToolchain(
     string SdkVersion,
     IReadOnlyDictionary<string, string> InstalledPacks)
 {
-    private const string TargetFramework = "net8.0";
+    private const string TargetFramework = "net10.0";
     private const string RuntimeIdentifier = "win-x64";
     private static readonly string[] RequiredTargetingPacks =
     [
@@ -45,7 +45,7 @@ internal sealed record ExternalConsumerToolchain(
         }
 
         throw new InvalidOperationException(
-            "No installed .NET SDK has a complete local net8.0 reference-pack set. " +
+            "No installed .NET SDK has a complete local net10.0 reference-pack set. " +
             "Install or repair a supported .NET SDK before running the external-consumer verifier; " +
             "the verifier will not enable a network package source.");
     }

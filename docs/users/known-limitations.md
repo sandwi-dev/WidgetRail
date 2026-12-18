@@ -53,6 +53,29 @@ The Guide button can interact with Windows gaming features. View + Menu is the
 default alternative. Windowed or borderless games are a better starting point
 for desktop overlays than exclusive fullscreen.
 
+## Xbox mode
+
+WidgetRail uses [Windows Xbox mode notifications](https://learn.microsoft.com/en-us/windows/win32/api/gamingexperience/)
+to pause Exclusive control when you enter Xbox mode, including when WidgetRail
+starts there. A fullscreen game on the regular desktop does not trigger this.
+While paused, WidgetRail releases the physical controller, removes its virtual
+controller and stops applying Controller Mapper layouts.
+
+**Settings → Controllers → Exclusive control** shows **Paused in Xbox mode**.
+Leave the switch on to resume on the desktop. Turn it off to stay off. If you
+see a recovery warning, follow the instructions in Settings before trying again.
+
+Controller shortcuts and Xbox app navigation can still depend on Windows.
+If your controller supports onboard keyboard mappings, you can
+[assign a button to the overlay keyboard shortcut](controls.md#open-the-overlay-in-xbox-mode)
+even while Controller Mapper is paused. You can also use a keyboard
+(**Shift + F1** by default) or the dock.
+
+If your Windows build does not provide Xbox mode notifications, turn Exclusive
+control off manually before entering Xbox mode.
+Press **Win + F11** to return to the Windows desktop. You can also select
+the desktop in Task View. See [Microsoft’s Xbox mode guide](https://support.microsoft.com/en-us/servicing/os/windows/docs/2025/10/windows-gaming-full-screen-experience).
+
 ## Media and Windows features
 
 Protected or elevated windows may not be available for switching or preview.

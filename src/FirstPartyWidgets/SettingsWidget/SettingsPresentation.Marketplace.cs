@@ -67,7 +67,7 @@ internal static partial class SettingsPresentation
         }
         if (operation is { Kind: "download-updates" or "install-updates", State: "running" or "review" })
             items.Add(UI.Button("Manage updates in Catalogue", "open.marketplace", "marketplace.batch.open")
-                .OpenIntent(WidgetIntentContracts.Marketplace, System.Text.Json.JsonSerializer.SerializeToElement(new { }), WidgetIntentPresentation.OpenWidget));
+                .OpenIntent(WidgetIntentContracts.Marketplace, System.Text.Json.JsonElement.Parse("{}"), WidgetIntentPresentation.OpenWidget));
         if ((state.Error ?? operation?.Message) is { } message)
         {
             var ownerName = state.Snapshot.Items.FirstOrDefault(i => i.Id == operation?.PackageId)?.Name;

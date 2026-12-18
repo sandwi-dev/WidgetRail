@@ -349,6 +349,7 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
         if (closed) return;
         RecordWindowState("Input owner disposing");
         closed = true;
+        xboxMonitor?.Dispose();
         handoffRelease.Cancel();
         navigationTimer.Stop();
         guideTimer.Stop();

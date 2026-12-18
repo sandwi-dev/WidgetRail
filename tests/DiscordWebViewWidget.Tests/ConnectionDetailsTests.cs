@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView;
@@ -154,7 +155,7 @@ internal static class ConnectionDetailsTests
         public ValueTask<DiscordState> ReadAsync(CancellationToken token)=>Core.ReadAsync(token);
         public ValueTask<WebSessionPermissionResult> RequestNotificationsAsync(CancellationToken token)=>Core.RequestNotificationsAsync(token);
         public ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)=>Core.RequestMicrophoneAsync(token);
-        public async ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+        public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
         {
             if(method=="connectionDiagnostics")
             {Interlocked.Increment(ref Reads);var result=Measurement;if(Gate is {} gate)await gate.Task;return result;}

@@ -5,6 +5,7 @@ param(
     [string]$OutputDirectory,
     [string]$Catalog,
     [string]$Version,
+    [switch]$Managed,
     [switch]$Install
 )
 
@@ -97,10 +98,12 @@ Assert-NoReparsePoint -Path $stagingRoot
 Assert-NoReparsePoint -Path $buildGraphRoot
 Assert-NoReparsePoint -Path $applicationPublishRoot
 
+$native = $Configuration -eq 'Release' -and !$Managed
+[string[]]$runtimeArguments = if ($native) { @('-r','win-x64','--self-contained','true','-p:WidgetRailNativeApplication=true') } else { @('--no-self-contained') }
 & dotnet publish $applicationProject `
     "-bl:$buildLogRoot/application-{}.binlog" `
     --configuration $Configuration `
-    --no-self-contained `
+    @runtimeArguments `
     --nologo `
     --property:ContinuousIntegrationBuild=true `
     --property:PathMap=$deterministicPathMap `
@@ -189,19 +192,23 @@ $requiredFiles = @(
     'assets\icons\heart-filled.svg',
     'assets\icons\Lucide-LICENSE.txt',
     'payload\SpotifyApplication.exe',
-    'payload\SpotifyApplication.dll',
-    'payload\SpotifyApplicationBackend.dll',
     'web\player.html',
     'web\web-session.js',
-    'payload\SpotifyPlaybackProtocol.dll',
-    'payload\SpotifyWidget.dll',
-    'payload\WidgetApplicationRuntime.dll',
-    # Shared host-service client protocol used by WidgetApplicationRuntime.
-    'payload\WidgetBrokerTransport.dll',
-    'payload\WidgetSdk.dll',
-    'payload\WidgetProtocol.dll',
     'styles\default.wrss'
 )
+if (!$native) {
+    $requiredFiles += @(
+        'payload\SpotifyApplication.dll',
+        'payload\SpotifyApplicationBackend.dll',
+        'payload\SpotifyPlaybackProtocol.dll',
+        'payload\SpotifyWidget.dll',
+        'payload\WidgetApplicationRuntime.dll',
+        # Shared host-service client protocol used by WidgetApplicationRuntime.
+        'payload\WidgetBrokerTransport.dll',
+        'payload\WidgetSdk.dll',
+        'payload\WidgetProtocol.dll'
+    )
+}
 $missingFiles = @($requiredFiles | Where-Object { $_ -notin $stagedFiles })
 if ($missingFiles.Count -ne 0) {
     throw "Staged Spotify application is incomplete. Missing: [$($missingFiles -join ', ')]."
@@ -236,7 +243,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $packagePath)) {
 
 if ($Install) {
     & (Join-Path $repositoryRoot 'scripts/Install-CommunityPackage.ps1') `
-        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net8.0/wrail.dll") `
+        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net10.0/wrail.dll") `
         -Package $packagePath -Catalog $Catalog -AcceptFullTrust
 }
 

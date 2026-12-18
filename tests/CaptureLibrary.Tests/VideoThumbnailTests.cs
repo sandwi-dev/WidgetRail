@@ -68,7 +68,7 @@ internal static class VideoThumbnailTests
         await WindowsCaptureImageCodec.CreateThumbnailAsync(video.Path,currentPath,token);
         var legacyFrame=await Inspect(legacyPath,token);
         var currentFrame=await Inspect(currentPath,token);
-        var unchanged=originalHash.SequenceEqual(await Hash(video.Path));
+        var unchanged=Enumerable.SequenceEqual(originalHash, await Hash(video.Path));
         var result=new{legacy=legacyFrame,current=currentFrame,originalUnchanged=unchanged};
         await File.WriteAllTextAsync(Path.Combine(directory,"result.json"),JsonSerializer.Serialize(result,new JsonSerializerOptions{WriteIndented=true}),token);
         Console.WriteLine(JsonSerializer.Serialize(result));
@@ -97,7 +97,7 @@ internal static class VideoThumbnailTests
         File.Copy(legacyPath,oldCache);
         await store.DeleteAsync(saved.Id,token);
         if(File.Exists(oldCache)||File.Exists(newCache))throw new InvalidOperationException("Thumbnail versions survived original removal.");
-        if(!originalHash.SequenceEqual(await Hash(video.Path)))throw new InvalidOperationException("Cache recovery changed the source video.");
+        if(!Enumerable.SequenceEqual(originalHash, await Hash(video.Path)))throw new InvalidOperationException("Cache recovery changed the source video.");
         await File.WriteAllTextAsync(Path.Combine(directory,"cache-result.json"),JsonSerializer.Serialize(new{passed=true,generations,
             legacyRegenerated=true,warmReused=true,corruptRegenerated=true,versionsRemoved=true,originalUnchanged=true}),token);
         Console.WriteLine("PASS video edge preservation, lazy legacy cache repair, warm reuse, corrupt cache repair, and removal");

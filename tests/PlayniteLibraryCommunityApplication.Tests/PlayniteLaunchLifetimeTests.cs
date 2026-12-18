@@ -151,7 +151,7 @@ public sealed partial class PlayniteLaunchLifetimeTests
         Assert.IsNotNull(current);
         var configuration = typeof(PlayniteLaunchLifetimeTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
         var file = Path.Combine(current.FullName, "tests", "PlayniteLaunchLifetimeFixture", "bin", configuration,
-            "net8.0-windows10.0.19041.0", "win-x64", "PlayniteLaunchLifetimeFixture.exe");
+            "net10.0-windows10.0.19041.0", "win-x64", "PlayniteLaunchLifetimeFixture.exe");
         Assert.IsTrue(File.Exists(file), file);
         return file;
     }

@@ -34,6 +34,8 @@ internal static class ControllerSettingsPresentation
         var statusText = status.State switch
         {
             ControllerControlState.Off => "Off",
+            ControllerControlState.PausedForXboxMode => requested
+                ? "Paused in Xbox mode. Returns automatically on the Windows desktop." : "Off",
             ControllerControlState.Starting => "Starting — release the controller controls",
             ControllerControlState.Stopping => "Turning off…",
             ControllerControlState.Failed => "Exclusive control could not start. Normal controller input has been restored. Turn this on to try again.",

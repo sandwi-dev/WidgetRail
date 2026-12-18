@@ -34,14 +34,14 @@
   "runtimeRequirements": [
     {
       "name": ".NET",
-      "version": "8.0.31",
+      "version": "10.0.16",
       "scope": "managed hosts and framework-dependent widgets",
       "bundled": true
     },
     {
       "name": ".NET Desktop",
-      "version": "8.0.31",
-      "scope": "Windows Forms and WPF helpers, including Spotify local playback",
+      "version": "10.0.16",
+      "scope": "Framework-dependent Windows Forms and WPF applications",
       "bundled": true
     },
     {

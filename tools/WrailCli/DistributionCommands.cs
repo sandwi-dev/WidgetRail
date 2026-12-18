@@ -18,17 +18,20 @@ internal static class PackCommand
         CancellationToken cancellationToken)
     {
         var parsed = new CommandArguments(
-            args, "--output", "--configuration", "--build-timeout-seconds", "--sign");
+            args, ["--output", "--configuration", "--build-timeout-seconds", "--sign"], ["--native"]);
         if (parsed.Positionals.Count != 1)
             throw new CliUsageException(
                 "Usage: wrail pack <widget-directory|widget.csproj> " +
-                "[--output <file.wrwidget>] [--sign <name>] [--configuration <name>] " +
+                "[--output <file.wrwidget>] [--sign <name>] [--native] [--configuration <name>] " +
                 "[--build-timeout-seconds <10-600>]");
 
         var source = DevWidgetSource.Discover(parsed.Positionals[0]);
         if (source.Kind == DevWidgetSourceKind.PackageArchive)
             throw new CliUsageException(
                 "wrail pack expects source or a package directory, not an existing .wrwidget.");
+        var native = parsed.HasFlag("--native");
+        if (native && source.Kind != DevWidgetSourceKind.Project)
+            throw new CliUsageException("--native requires a widget source project.");
         if (source.Kind == DevWidgetSourceKind.PackageDirectory)
         {
             if (parsed.Option("--configuration") is not null ||
@@ -49,7 +52,7 @@ internal static class PackCommand
             configuration.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not '-' and not '_'))
             throw new CliUsageException(
                 "--configuration must be a simple 1-64 character name.");
-        var timeout = ParseBuildTimeout(parsed.Option("--build-timeout-seconds"));
+        var timeout = ParseBuildTimeout(parsed.Option("--build-timeout-seconds") ?? (native ? "600" : null));
         var generation = Path.Combine(
             Path.GetTempPath(), "WidgetRail", "wrail-pack",
             Guid.NewGuid().ToString("N"));
@@ -58,7 +61,7 @@ internal static class PackCommand
         {
             var prepared = await DevGenerationBuilder.PreparePackageAsync(
                 source, generation, configuration, timeout, output, error,
-                cancellationToken, parsed.Option("--sign")).ConfigureAwait(false);
+                cancellationToken, parsed.Option("--sign"), native).ConfigureAwait(false);
             var inspection = await new CatalogService(
                     Path.Combine(generation, "published-validation"))
                 .CreateInstaller().ValidateAsync(
@@ -543,6 +546,12 @@ internal static class WidgetPackagePacker
         if (!files.Any(file => file.RelativePath == entrypointPath))
             throw new WidgetPackageException(
                 "missing_entrypoint", $"Entrypoint is missing or has different casing: {entrypointPath}");
+
+        if (manifest.Entrypoint.Runtime == WidgetEntrypointRuntimes.NativeWorkerV1)
+        {
+            using var image = new MemoryStream(files.Single(file => file.RelativePath == entrypointPath).Content, writable: false);
+            NativeWorkerImage.Validate(image);
+        }
 
         var official = WidgetPackagePolicy.ReleaseFingerprint != null &&
             (manifest.Id == "widgetrail" || manifest.Id.StartsWith("widgetrail.", StringComparison.Ordinal));

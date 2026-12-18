@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.Samples.YtMusicWidget.Standalone;
@@ -41,7 +42,7 @@ public sealed partial class MusicService
         }
         if (player is null)
             return await SelectAsync(token, expectedOffer: offer, resume: true).ConfigureAwait(false);
-        var reply = await player.CallAsync(command, new { expectedGeneration = generation }, token).ConfigureAwait(false);
+        var reply = await player.CallAsync(command, new JsonObject { ["expectedGeneration"] = generation }, token).ConfigureAwait(false);
         return reply.TryGetProperty("applied", out var applied) && applied.GetBoolean();
     }
 }

@@ -137,6 +137,36 @@ Use this table in this guide for each approved breaking change or deprecation:
 |---|---|---|---|---|---|---|
 | `UI.MediaTile(...)` and `UI.AppTile(...)` | Argument-compatible `UI.Tile(...)` | `not distributed` | `0.2.0-dev` | none | none | Before: `UI.MediaTile(title, state, action, id)` or `UI.AppTile(title, state, action, id)`; after: `UI.Tile(title, state, action, id)` |
 | `UI.ToggleButton(label, isOn, action, id)` | Argument-compatible `UI.Switch(label, isOn, action, id)` | `not distributed` | `0.3.0-dev` | none | none | Before: `UI.ToggleButton(label, isOn, action, id)`; after: `UI.Switch(label, isOn, action, id)` |
+| .NET 8 packages and ControllerWidget template 2 | Rebuild with the matching .NET 10 SDK, CLI and template 3 | `not distributed` | `0.5.0-dev` | none | All profiles, generated tests and scenario paths use the .NET 10 target. The CLI rejects a template 2 inventory before writing. | See the project example below. |
+
+### Rebuild for SDK 0.5
+
+The source build uses one private .NET 10 runtime for the bridge and managed
+workers. Update the SDK reference and template together. For a plain project,
+replace
+
+```xml
+<TargetFramework>net8.0</TargetFramework>
+```
+
+with
+
+```xml
+<TargetFramework>net10.0</TargetFramework>
+```
+
+Keep any Windows target suffix. Update the assembly path in
+`widgetrail.scenarios.json` and rebuild generated tests too. For a local
+scaffold, generate a fresh project with the matching CLI, then bring over
+the widget code and assets. Repack and sign the new payload at a new package
+version before distribution. This also applies to dedicated application
+executables, which request their own runtime. The snapshot protocol and
+permission model stay the same.
+
+The baseline tool running under .NET 10 reports `TResult?` for the
+`WidgetModelUpdate<TState,TResult>` constructor parameter. Running both tools
+against identical SDK bytes reproduced this reflection difference. The
+constructor source and CLR signature are unchanged.
 
 This repository has not claimed an externally distributed SDK release unit, so
 the intentional pre-release consolidation required no deprecation interval.

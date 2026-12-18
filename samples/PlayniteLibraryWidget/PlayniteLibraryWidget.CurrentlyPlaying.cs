@@ -323,7 +323,7 @@ public sealed partial class PlayniteLibraryWidget
             if (i > 0) button = button.Shortcut(ControllerButton.LeftBumper, "Previous story", actionId: ArticleId(articles[i - 1]));
             if (i + 1 < articles.Count) button = button.Shortcut(ControllerButton.RightBumper, "Next story", actionId: ArticleId(articles[i + 1]));
             var original = UI.IconButton(PlayniteIcons.Links, id + ".original", id + ".original", "Read original: " + article.Title)
-                .OpenIntent(WidgetIntentContracts.Web, JsonSerializer.SerializeToElement(new { url = reader.Feed.Original(article) }));
+                .OpenIntent(WidgetIntentContracts.Web, WidgetIntentPayload.Web(reader.Feed.Original(article)));
             rows.Add(UI.Grid(id + ".row", [GridTrack.Auto()], [GridTrack.Star(), GridTrack.Auto()],
                 button.PresentOnFocus(Story(article, id + ".preview")), original.InGrid(column: 1)).Spacing(0, 4));
         }
@@ -335,7 +335,7 @@ public sealed partial class PlayniteLibraryWidget
         {
             ScrollContent = false, StyleClass = "news-dialog",
             HeaderActions = UI.Row(key + ".links", UI.Button("View all on Steam", "unused", key + ".archive")
-                .OpenIntent(WidgetIntentContracts.Web, JsonSerializer.SerializeToElement(new { url = reader.Feed.Archive })),
+                .OpenIntent(WidgetIntentContracts.Web, WidgetIntentPayload.Web(reader.Feed.Archive)),
                 UI.IconButton(PlayniteIcons.Back, key + ".close", key + ".close", "Close"))
         });
         return reader.Focus is { } focus ? view with { FocusGroupEntryRequest = focus.FocusElement(group, ArticleId(selected)) } : view;

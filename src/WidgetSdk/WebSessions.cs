@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using WidgetRail.WidgetProtocol;
 
@@ -61,8 +63,12 @@ public sealed partial class WidgetWebSession : IAsyncDisposable
     public async ValueTask PostMessageAsync<T>(T message, CancellationToken cancellationToken = default)
     {
         DemandActive();
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(message, Json);
-        if (bytes.Length > WebSessionContract.MaximumMessageBytes) throw new ArgumentException("Web session message exceeds its bound.", nameof(message));
+        await PostBytesAsync(JsonSerializer.SerializeToUtf8Bytes(message, Json), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask PostBytesAsync(byte[] bytes, CancellationToken cancellationToken)
+    {
+        if (bytes.Length > WebSessionContract.MaximumMessageBytes) throw new ArgumentException("Web session message exceeds its bound.", "message");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
         await client.InvokeAsync(WidgetWebSessionCapabilities.Command, new(WebSessionOperation.PostMessage)
             { Session = Reference, MessageBase64 = Convert.ToBase64String(bytes) }, linked.Token).ConfigureAwait(false);
@@ -70,6 +76,19 @@ public sealed partial class WidgetWebSession : IAsyncDisposable
 
     public async ValueTask<TResponse> RequestAsync<TRequest, TResponse>(string method, TRequest payload,
         CancellationToken cancellationToken = default)
+    {
+        var value = await RequestCoreAsync(method, payload,
+            static request => JsonSerializer.SerializeToUtf8Bytes(request, Json), cancellationToken).ConfigureAwait(false);
+        return value.Deserialize<TResponse>(Json)!;
+    }
+
+    /// <summary>Send an explicit JSON payload and receive the validated response without runtime type discovery.</summary>
+    public ValueTask<JsonElement> RequestJsonAsync(string method, JsonNode? payload, CancellationToken cancellationToken = default) =>
+        RequestCoreAsync<JsonNode>(method, payload, static request =>
+            JsonSerializer.SerializeToUtf8Bytes(request, WebMessageJson.Default.Request), cancellationToken);
+
+    private async ValueTask<JsonElement> RequestCoreAsync<T>(string method, T? payload,
+        Func<WebRequestMessage<T>, byte[]> serialize, CancellationToken cancellationToken)
     {
         if (!WebSessionContract.IsKey(method)) throw new ArgumentException("Invalid web session method.", nameof(method));
         DemandActive();
@@ -81,9 +100,10 @@ public sealed partial class WidgetWebSession : IAsyncDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            await PostMessageAsync(new { widgetRail = 1, kind = "request", id, method, payload, sentAtTicks = System.Diagnostics.Stopwatch.GetTimestamp(), clockFrequency = System.Diagnostics.Stopwatch.Frequency }, timeout.Token).ConfigureAwait(false);
-            var value = await completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-            return value.Deserialize<TResponse>(Json)!;
+            var request = new WebRequestMessage<T>(1, "request", id, method, payload,
+                System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency);
+            await PostBytesAsync(serialize(request), timeout.Token).ConfigureAwait(false);
+            return await completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
@@ -93,7 +113,11 @@ public sealed partial class WidgetWebSession : IAsyncDisposable
                 // cancelled (for example while a backend document is loading).
                 // Cooperative cancellation cannot undo effects a handler already performed.
                 using var cancelDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-                try { await PostMessageAsync(new { widgetRail = 1, kind = "cancel", id }, cancelDeadline.Token).ConfigureAwait(false); }
+                try
+                {
+                    var cancel = new WebCancelMessage(1, "cancel", id);
+                    await PostBytesAsync(JsonSerializer.SerializeToUtf8Bytes(cancel, WebMessageJson.Default.WebCancelMessage), cancelDeadline.Token).ConfigureAwait(false);
+                }
                 catch (Exception error) when (error is OperationCanceledException or WidgetCapabilityException or ObjectDisposedException) { }
             }
             throw;
@@ -145,7 +169,7 @@ public sealed partial class WidgetWebSession : IAsyncDisposable
                         try
                         {
                             if(responseBatches.GetOrAdd(key,_=>new(maximumBatchItems)).TryRead(value.GetProperty("payload"),out var context,out var items))
-                            {pending.TryRemove(key,out _);responseBatches.TryRemove(key,out _);request.TrySetResult(JsonSerializer.SerializeToElement(new{context,items}));}
+                            {pending.TryRemove(key,out _);responseBatches.TryRemove(key,out _);request.TrySetResult(JsonSerializer.SerializeToElement(new WebBatchResult(context, items), WebMessageJson.Default.WebBatchResult));}
                         }
                         catch(Exception error)when(error is IOException or InvalidOperationException or KeyNotFoundException)
                         {pending.TryRemove(key,out _);responseBatches.TryRemove(key,out _);request.TrySetException(new WidgetCapabilityException("malformed_response","The page returned an incomplete response batch."));}
@@ -199,3 +223,14 @@ public sealed partial class WidgetWebSession : IAsyncDisposable
         finally { lifetime.Dispose(); }
     }
 }
+
+internal sealed record WebRequestMessage<T>(int WidgetRail, string Kind, string Id, string Method, T? Payload,
+    long SentAtTicks, long ClockFrequency);
+internal sealed record WebCancelMessage(int WidgetRail, string Kind, string Id);
+internal sealed record WebBatchResult(JsonElement Context, JsonElement[] Items);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(WebRequestMessage<JsonNode>), TypeInfoPropertyName = "Request")]
+[JsonSerializable(typeof(WebCancelMessage))]
+[JsonSerializable(typeof(WebBatchResult))]
+internal sealed partial class WebMessageJson : JsonSerializerContext;

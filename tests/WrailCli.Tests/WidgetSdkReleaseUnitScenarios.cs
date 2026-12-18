@@ -57,10 +57,10 @@ internal static class WidgetSdkReleaseUnitScenarios
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var path in new[]
                  {
-                     "lib/net8.0/WidgetSdk.dll",
-                     "lib/net8.0/WidgetProtocol.dll",
-                     "lib/net8.0/WidgetApplicationRuntime.dll",
-                     "lib/net8.0/WidgetBrokerTransport.dll",
+                     "lib/net10.0/WidgetSdk.dll",
+                     "lib/net10.0/WidgetProtocol.dll",
+                     "lib/net10.0/WidgetApplicationRuntime.dll",
+                     "lib/net10.0/WidgetBrokerTransport.dll",
                  })
             hash.AppendData(ReadEntry(archive, path));
         hash.AppendData(adapterRuntime);
@@ -87,7 +87,7 @@ internal static class WidgetSdkReleaseUnitScenarios
     private static void VerifyDependencyClosure(ZipArchive archive)
     {
         var assemblies = archive.Entries.Where(entry =>
-            entry.FullName.StartsWith("lib/net8.0/", StringComparison.Ordinal) &&
+            entry.FullName.StartsWith("lib/net10.0/", StringComparison.Ordinal) &&
             entry.FullName.EndsWith(".dll", StringComparison.Ordinal)).ToArray();
         var supplied = assemblies.Select(entry => Path.GetFileNameWithoutExtension(entry.Name))
             .ToHashSet(StringComparer.Ordinal);

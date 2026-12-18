@@ -223,7 +223,7 @@ public sealed class ScenarioPreviewTests
         private static string Manifest(string name) => $$"""
             {
               "version": 1,
-              "assembly": "bin/Release/net8.0/{{name}}.dll",
+              "assembly": "bin/Release/net10.0/{{name}}.dll",
               "providerType": "dev.preview.Scenarios",
               "scenarios": [
                 { "name": "stable", "factory": "Stable" },

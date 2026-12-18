@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Globalization;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -72,7 +73,7 @@ public sealed partial class DiscordWebViewWidget
         if(owner is null||!ConnectionDetailsCurrent(owner))throw new OperationCanceledException();
         var watch=CurrentMeasuredWatch();
         var before=connectionReading.Snapshot.Value;
-        var value=await client!.InvokeAsync("connectionDiagnostics",new{account=owner.Account,channelId=owner.Channel},token);
+        var value=await client!.InvokeAsync("connectionDiagnostics",new JsonObject { ["account"] = owner.Account, ["channelId"] = owner.Channel },token);
         token.ThrowIfCancellationRequested();
         if(!ConnectionDetailsCurrent(owner)||!MeasuredWatchCurrent(watch))throw new OperationCanceledException();
         var call=DiscordCallMeasurement.Read(value);
@@ -80,10 +81,16 @@ public sealed partial class DiscordWebViewWidget
         if(watch is {Key:not null,Relay:{} relay}&&relay.Account==owner.Account&&relay.Channel==owner.Channel)
         {
             try{incoming=DiscordIncomingMeasurement.Read(await client.InvokeAsync("incomingDiagnostics",
-                new{account=owner.Account,channelId=owner.Channel,key=watch.Key,lease=relay.Lease},token));}
+                new JsonObject
+                {
+                    ["account"] = owner.Account,
+                    ["channelId"] = owner.Channel,
+                    ["key"] = watch.Key,
+                    ["lease"] = relay.Lease
+                },token));}
             catch(Exception) when(!token.IsCancellationRequested){incoming=new(false);}
             if(!ConnectionDetailsCurrent(owner)||!MeasuredWatchCurrent(watch))throw new OperationCanceledException();
-            try{pin=DiscordPinMeasurement.Read(await client.InvokeAsync("videoPlayback",new{account=owner.Account,channelId=owner.Channel,lease=relay.Lease},token),relay.Lease);}
+            try{pin=DiscordPinMeasurement.Read(await client.InvokeAsync("videoPlayback",new JsonObject { ["account"] = owner.Account, ["channelId"] = owner.Channel, ["lease"] = relay.Lease },token),relay.Lease);}
             catch(Exception) when(!token.IsCancellationRequested){ }
         }
         token.ThrowIfCancellationRequested();

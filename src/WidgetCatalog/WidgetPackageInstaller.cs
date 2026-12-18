@@ -108,6 +108,8 @@ public sealed class WidgetPackageInstaller
                 throw new WidgetPackageException(
                     "package_changed", "Package manifest changed between archive inspection and staging.");
 
+            NativeWorkerImage.Validate(stagedManifest, Path.Combine(stage,
+                WidgetEntrypointRuntimes.ResolvePackagePath(stagedManifest.Entrypoint)));
             var stagedInspection = plan.Inspection with { Manifest = stagedManifest };
             var contentDigest = InstalledPackageIntegrity.Seal(
                 _root, stage, _options, plan.Signature);

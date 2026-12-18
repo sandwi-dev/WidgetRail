@@ -136,7 +136,7 @@ function Test-ReleaseInventory {
             if (!(Test-Path -LiteralPath (Join-Path $package $required) -PathType Leaf)) { throw "Bundled package missing $required" }
         }
         $packageManifest = Get-Content -LiteralPath (Join-Path $package 'manifest.json') -Raw | ConvertFrom-Json
-        $entryPath = if ($packageManifest.entrypoint.runtime -eq 'full-trust-application-v1') { $packageManifest.entrypoint.executable } else { $packageManifest.entrypoint.assembly }
+        $entryPath = if ($packageManifest.entrypoint.runtime -cin @('full-trust-application-v1','native-worker-v1')) { $packageManifest.entrypoint.executable } else { $packageManifest.entrypoint.assembly }
         $entry = Assert-ReleasePath (Join-Path $package $entryPath) -Within $package
         if ($packageManifest.id -cne $widget.packageId -or !(Test-Path -LiteralPath $entry -PathType Leaf)) {
             throw "Bundled package identity or entrypoint differs: $($widget.id)"

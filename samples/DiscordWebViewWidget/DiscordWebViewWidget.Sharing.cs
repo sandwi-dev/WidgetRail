@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
@@ -137,8 +138,7 @@ public sealed partial class DiscordWebViewWidget
                 {view.Update(current=>current with{Notice="That quality is no longer available. Choose Share game to select another."});return;}
                 view.Update(current=>current with{Outgoing=capture});
                 providerAttempted=true;
-                var accepted=await client!.InvokeAsync("share",new{account=intent.Account,channelId=intent.Channel,
-                    captureQuality=new{resolution=capture.Quality.Height,frameRate=capture.Quality.FrameRate}},context.CancellationToken);
+                var accepted=await client!.InvokeAsync("share",new JsonObject { ["account"] = intent.Account, ["channelId"] = intent.Channel, ["captureQuality"] = new JsonObject { ["resolution"] = capture.Quality.Height, ["frameRate"] = capture.Quality.FrameRate } },context.CancellationToken);
                 if(!accepted.TryGetProperty("requested",out var requested)||requested.ValueKind!=System.Text.Json.JsonValueKind.True)
                     throw new InvalidDataException("Discord did not acknowledge the sharing request.");
                 if(!context.IsCurrent || !OwnsCall(intent))return;
@@ -193,7 +193,7 @@ public sealed partial class DiscordWebViewWidget
                     (requested.Sharing || capture?.ProviderObserved==true))
                 {
                     if(requested.Capabilities.StopShare)
-                        await client!.InvokeAsync("stopShare",new{account=requested.Account,channelId=requested.ChannelId},context.CancellationToken);
+                        await client!.InvokeAsync("stopShare",new JsonObject { ["account"] = requested.Account, ["channelId"] = requested.ChannelId },context.CancellationToken);
                     else if(view.Value.Outgoing is null)view.Update(current=>current with{Notice=capture is null?
                         "Stop this stream in Discord.":"Local capture stopped. Stop the remaining stream in Discord."});
                 }
@@ -281,7 +281,7 @@ public sealed partial class DiscordWebViewWidget
         try
         {
             using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            await client!.InvokeAsync("cancelPendingShare",new{account=intent.Account},cleanup.Token);
+            await client!.InvokeAsync("cancelPendingShare",new JsonObject { ["account"] = intent.Account },cleanup.Token);
         }
         catch(Exception){/* Stopping the native ticket still removes this capture's pixels/audio. */}
     }

@@ -53,7 +53,7 @@ public sealed partial class GameHelpWidget
                 UI.SensitiveTextEntry("Add Gemini API key", "key.save", "help.key", 96))
                 .Classes("help-section"),
             UI.Button("Get a key from Google AI Studio", "key.link", "help.key-link")
-                .OpenIntent(WidgetIntentContracts.Web, JsonSerializer.SerializeToElement(new { url = "https://aistudio.google.com/apikey" }), routing: WidgetIntentRouting.Windows)
+                .OpenIntent(WidgetIntentContracts.Web, WidgetIntentPayload.Web("https://aistudio.google.com/apikey"), routing: WidgetIntentRouting.Windows)
                 .Classes("help-secondary"),
             UI.Text("Screenshots and clips are optional. Nothing is sent until you choose to send it. Your Google project's limits and pricing apply.", "help.setup-privacy").Classes("help-caption"),
         };
@@ -172,11 +172,11 @@ public sealed partial class GameHelpWidget
                         UI.Stack(id + ".query." + i, CitedText(query, answer, "searchQueries." + i, id + ".query-text." + i, "help-caption").ToArray()),
                         UI.Grid(id + ".search-actions." + i, [GridTrack.Auto()], [GridTrack.Star(), GridTrack.Star()],
                             UI.Button("Search web", "unused", id + ".web." + i).OpenIntent(WidgetIntentContracts.Web,
-                                JsonSerializer.SerializeToElement(new { url = "https://www.google.com/search?q=" + Uri.EscapeDataString(query) })),
+                                WidgetIntentPayload.Web("https://www.google.com/search?q=" + Uri.EscapeDataString(query))),
                             UI.Button("Search YouTube", "unused", id + ".youtube." + i).OpenIntent(WidgetIntentContracts.VideoSearch,
-                                JsonSerializer.SerializeToElement(new { provider = "youtube", query }))
+                                WidgetIntentPayload.VideoSearch("youtube", query))
                                 .WithIntentFeedback(WidgetIntentRequest.Create(WidgetIntentContracts.Web,
-                                JsonSerializer.SerializeToElement(new { url = "https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(query) }))).InGrid(0, 1)).Spacing(0, 8)));
+                                WidgetIntentPayload.Web("https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(query)))).InGrid(0, 1)).Spacing(0, 8)));
                 }
                 if (searches.Count > 0) parts.Add(UI.Stack(id + ".searches", searches.ToArray()).Classes("help-answer-section"));
                 var followups = new List<WidgetElement>();

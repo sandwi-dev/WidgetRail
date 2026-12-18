@@ -4,9 +4,9 @@ $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $candidate=[IO.Path]::GetFullPath($CandidateDirectory)
 $exe=Join-Path $candidate 'OverlayFrontend.WinUI.exe'
-$bridge=if($BridgeDirectory){[IO.Path]::GetFullPath($BridgeDirectory)}else{Join-Path $repo 'src/WidgetBridge/bin/Debug/net8.0-windows10.0.19041.0/win-x64'}
-$worker=if($FixtureDirectory){[IO.Path]::GetFullPath($FixtureDirectory)}else{Join-Path $repo 'tests/PinningWidgetFixture/bin/Debug/net8.0'}
-$seal=Join-Path $repo 'tools/BundledWidgetPackageSeal/bin/Debug/net8.0/BundledWidgetPackageSeal.dll'
+$bridge=if($BridgeDirectory){[IO.Path]::GetFullPath($BridgeDirectory)}else{Join-Path $repo 'src/WidgetBridge/bin/Debug/net10.0-windows10.0.19041.0/win-x64'}
+$worker=if($FixtureDirectory){[IO.Path]::GetFullPath($FixtureDirectory)}else{Join-Path $repo 'tests/PinningWidgetFixture/bin/Debug/net10.0'}
+$seal=Join-Path $repo 'tools/BundledWidgetPackageSeal/bin/Debug/net10.0/BundledWidgetPackageSeal.dll'
 foreach($file in @($exe,$seal,(Join-Path $bridge 'WidgetBridge.exe'),(Join-Path $worker 'PinningWidgetFixture.exe'))){if(!(Test-Path -LiteralPath $file)){throw "Build the fixture prerequisites first: $file"}}
 if(!$OutputDirectory){$OutputDirectory=Join-Path $repo ('artifacts/discord-webview/pinning-runs/'+[guid]::NewGuid().ToString('N'))}
 $output=[IO.Path]::GetFullPath($OutputDirectory)

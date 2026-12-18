@@ -4,6 +4,7 @@ param(
     [string]$OutputDirectory,
     [string]$Catalog,
     [string]$Version,
+    [switch]$Managed,
     [switch]$Install
 )
 $ErrorActionPreference = 'Stop'
@@ -19,10 +20,12 @@ if (Test-Path -LiteralPath $staging) { throw 'Use a fresh output directory; stag
 $payload = Join-Path $staging 'payload'
 $logs = Join-Path $output 'logs'
 New-Item -ItemType Directory -Path $payload, $logs -Force | Out-Null
+$native = $Configuration -eq 'Release' -and !$Managed
+[string[]]$runtimeArguments = if ($native) { @('-r','win-x64','--self-contained','true','-p:WidgetRailNativeApplication=true') } else { @('--no-self-contained') }
 foreach ($project in @('Application/YtMusicApplication.csproj')) {
     $name = [IO.Path]::GetFileNameWithoutExtension($project)
     $publish = Join-Path $output $name
-    & dotnet publish (Join-Path $PSScriptRoot $project) -c $Configuration --no-self-contained --nologo --output $publish "-bl:$logs/$name-{}.binlog"
+    & dotnet publish (Join-Path $PSScriptRoot $project) -c $Configuration @runtimeArguments --nologo --output $publish "-bl:$logs/$name-{}.binlog"
     if ($LASTEXITCODE -ne 0) { throw "$name publish failed." }
     foreach ($file in Get-ChildItem -LiteralPath $publish -File -Recurse) {
         if ($file.Extension -in @('.pdb', '.xml') -or $file.Name -eq 'Microsoft.Windows.SDK.NET.dll') { continue }
@@ -52,7 +55,7 @@ $manifest | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $staging 'manifest
 $cli = Join-Path $repository 'tools/WrailCli/WrailCli.csproj'
 & dotnet build $cli -c $Configuration --nologo "-bl:$logs/cli-{}.binlog"
 if ($LASTEXITCODE -ne 0) { throw 'CLI build failed.' }
-$cliDll = Join-Path $repository "tools/WrailCli/bin/$Configuration/net8.0/wrail.dll"
+$cliDll = Join-Path $repository "tools/WrailCli/bin/$Configuration/net10.0/wrail.dll"
 $package = Join-Path $output "$($manifest.id)-$($manifest.version).wrwidget"
 & dotnet $cliDll validate $staging
 if ($LASTEXITCODE -ne 0) { throw 'Package validation failed.' }
@@ -61,7 +64,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Package creation failed.' }
 & (Join-Path $PSScriptRoot 'Test-PackageAssets.ps1') -Package $package
 if ($Install) {
     & (Join-Path $repository 'scripts/Install-CommunityPackage.ps1') `
-        -CliDll (Join-Path $repository "tools/WrailCli/bin/$Configuration/net8.0/wrail.dll") `
+        -CliDll (Join-Path $repository "tools/WrailCli/bin/$Configuration/net10.0/wrail.dll") `
         -Package $package -Catalog $Catalog -AcceptFullTrust
 }
 

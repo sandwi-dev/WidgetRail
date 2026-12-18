@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -349,7 +350,7 @@ internal static class StreamAudioTests
         public ValueTask<WebSessionPermissionResult> RequestNotificationsAsync(CancellationToken token)=>Core.RequestNotificationsAsync(token);
         public ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)=>Core.RequestMicrophoneAsync(token);
         public ValueTask<IDiscordReceiver> OpenReceiverAsync(CancellationToken token)=>Core.OpenReceiverAsync(token);
-        public async ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+        public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
         {
             var audio=method is "streamMute" or "streamVolume";
             if(audio)AudioConcurrency.Enqueue(Interlocked.Increment(ref inFlight));

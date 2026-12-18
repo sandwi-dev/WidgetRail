@@ -11,7 +11,7 @@ Build and validate it from the repository root:
 dotnet build .\samples\ClockWidget\ClockWidget.csproj -c Release
 dotnet build .\tools\WrailCli\WrailCli.csproj -c Release
 
-$wrail = '.\tools\WrailCli\bin\Release\net8.0\wrail.exe'
+$wrail = '.\tools\WrailCli\bin\Release\net10.0\wrail.exe'
 & $wrail validate .\samples\ClockWidget
 ```
 

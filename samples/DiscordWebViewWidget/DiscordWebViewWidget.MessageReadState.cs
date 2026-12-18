@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Numerics;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -68,8 +69,13 @@ public sealed partial class DiscordWebViewWidget
                     submitted=true;
                     requested=requested with{Attempted=requested.Requested};readVisit=requested;
                 }
-                var result=await client!.InvokeAsync("messageMarkRead",new{account=requested.Selection.Account,channelId=channel,
-                    messageId=requested.Requested,watchEpoch=epoch},token);
+                var result=await client!.InvokeAsync("messageMarkRead",new JsonObject
+                {
+                    ["account"] = requested.Selection.Account,
+                    ["channelId"] = channel,
+                    ["messageId"] = requested.Requested,
+                    ["watchEpoch"] = epoch
+                },token);
                 if(!Current())return;
                 if(result.GetProperty("account").GetString()!=requested.Selection.Account ||
                     result.GetProperty("channelId").GetString()!=channel || result.GetProperty("messageId").GetString()!=requested.Requested ||

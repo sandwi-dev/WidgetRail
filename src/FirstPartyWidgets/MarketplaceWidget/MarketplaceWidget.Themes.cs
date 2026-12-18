@@ -156,7 +156,7 @@ public sealed partial class MarketplaceWidget
                 actions.Add(UI.Text("Current theme", "theme.current").Classes("page-help"));
             else if (status.Value?.AtCapacity == true)
                 actions.Add(ThemeButton("Manage installed themes", "theme.manage", "theme.manage")
-                    .OpenIntent(WidgetIntentContracts.Appearance, JsonSerializer.SerializeToElement(new {}), WidgetIntentPresentation.OpenWidget));
+                    .OpenIntent(WidgetIntentContracts.Appearance, JsonElement.Parse("{}"), WidgetIntentPresentation.OpenWidget));
             if (op is { State: "running" } && op.PackageId == selected.Id)
                 actions.Add(ThemeButton("Cancel", "theme.cancel", "theme.cancel").Busy(state.Busy));
             var overview = new List<WidgetElement>

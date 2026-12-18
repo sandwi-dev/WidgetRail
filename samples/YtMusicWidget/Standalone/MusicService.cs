@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Diagnostics;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.Samples.Shared;
@@ -69,7 +70,7 @@ public sealed partial class MusicService : IMusicService
                 ["-I", "-B", "-u", Path.Combine(_directory, "service", "service.py")]);
             try
             {
-                var result = await backend.CallAsync("status", new { restorePlayback = true }, token).ConfigureAwait(false);
+                var result = await backend.CallAsync("status", new JsonObject { ["restorePlayback"] = true }, token).ConfigureAwait(false);
                 backend.Event += OnBackendEvent;
                 _backend = backend;
                 lock (_gate)
@@ -106,7 +107,7 @@ public sealed partial class MusicService : IMusicService
         }
         if (_player is not null)
         {
-            try { await _player.CallAsync("stop", new { generation }, token).ConfigureAwait(false); }
+            try { await _player.CallAsync("stop", new JsonObject { ["generation"] = generation }, token).ConfigureAwait(false); }
             catch (IOException) { /* A retired player cannot invalidate the new account. */ }
         }
         PlaybackChanged();
@@ -151,8 +152,8 @@ public sealed partial class MusicService : IMusicService
         await InitializeAsync(token).ConfigureAwait(false);
         long epoch;
         lock (_gate) epoch = _ratingEpoch;
-        var result = await _backend!.CallAsync("browse", new { kind, value }, token).ConfigureAwait(false);
-        var page = result.Deserialize<MusicPage>(JsonProcess.Json) ?? throw new IOException("The music page is unavailable.");
+        var result = await _backend!.CallAsync("browse", new JsonObject { ["kind"] = kind, ["value"] = value }, token).ConfigureAwait(false);
+        var page = result.Deserialize(MusicWireJson.Default.MusicPage) ?? throw new IOException("The music page is unavailable.");
         var changed = false;
         lock (_gate)
             if (epoch == _ratingEpoch && _state.Connected && !_ratingAccountChanging)
@@ -260,7 +261,7 @@ public sealed partial class MusicService : IMusicService
         }
         // A late stop cannot silence a newer selection. The player advances its
         // generation even when empty, rejecting delayed loads from the removed song.
-        if (_player is not null) await _player.CallAsync("stop", new { generation }, _lifetime.Token).ConfigureAwait(false);
+        if (_player is not null) await _player.CallAsync("stop", new JsonObject { ["generation"] = generation }, _lifetime.Token).ConfigureAwait(false);
         if (resume) await SelectAsync(_lifetime.Token, generation).ConfigureAwait(false);
     }
 
@@ -332,7 +333,7 @@ public sealed partial class MusicService : IMusicService
                     {
                         try
                         {
-                            var reply = await _backend!.CallAsync("player_origin", new { origin = value }, token).ConfigureAwait(false);
+                            var reply = await _backend!.CallAsync("player_origin", new JsonObject { ["origin"] = value }, token).ConfigureAwait(false);
                             _analysisAvailable = reply.ValueKind == JsonValueKind.Object &&
                                 reply.TryGetProperty("accepted", out var accepted) && accepted.ValueKind == JsonValueKind.True;
                         }
@@ -403,7 +404,7 @@ public sealed partial class MusicService : IMusicService
             // Starting WebView2 and resolving the stream do not depend on each
             // other. Observe both tasks before admitting this generation's load.
             var playerReady = EnsurePlayerAsync(selectionToken);
-            var streamReady = _backend!.CallAsync("resolve", new { videoId = current.Id, refresh }, selectionToken);
+            var streamReady = _backend!.CallAsync("resolve", new JsonObject { ["videoId"] = current.Id, ["refresh"] = refresh }, selectionToken);
             try { await Task.WhenAll(playerReady, streamReady).ConfigureAwait(false); }
             catch when (playerReady.IsFaulted)
             {
@@ -419,10 +420,17 @@ public sealed partial class MusicService : IMusicService
             }
             // Generation travels to the player; stale audio events cannot replace the selected song.
             failure = MusicFailure.PlayerLoadFailed;
-            await _player!.CallAsync("load", new
+            await _player!.CallAsync("load", new JsonObject
             {
-                url = stream.GetProperty("url").GetString(), generation, trackId = current.Id, analyze = _analysisAvailable,
-                title = current.Title, artist = current.Subtitle, artwork = current.Artwork, volume = State.Player.Volume, position,
+                ["url"] = stream.GetProperty("url").GetString(),
+                ["generation"] = generation,
+                ["trackId"] = current.Id,
+                ["analyze"] = _analysisAvailable,
+                ["title"] = current.Title,
+                ["artist"] = current.Subtitle,
+                ["artwork"] = current.Artwork,
+                ["volume"] = State.Player.Volume,
+                ["position"] = position
             }, selectionToken).ConfigureAwait(false);
             var next = State;
             if (next.Index + 1 < next.Queue.Count)
@@ -452,7 +460,7 @@ public sealed partial class MusicService : IMusicService
 
     private async Task PrefetchAsync(string id, CancellationToken token)
     {
-        try { await _backend!.CallAsync("prefetch", new { videoId = id }, token).ConfigureAwait(false); }
+        try { await _backend!.CallAsync("prefetch", new JsonObject { ["videoId"] = id }, token).ConfigureAwait(false); }
         catch (Exception error) when (error is IOException or OperationCanceledException) { }
     }
 
@@ -497,7 +505,7 @@ public sealed partial class MusicService : IMusicService
             if (generation.GetInt64() != _generation) return;
             if (kind == "state")
             {
-                var observed = value.GetProperty("state").Deserialize<PlayerState>(JsonProcess.Json) ?? _state.Player;
+                var observed = value.GetProperty("state").Deserialize(MusicWireJson.Default.PlayerState) ?? _state.Player;
                 // A newly created audio element reports zero before metadata arrives.
                 // Keep the bookmark through that transient state and a URL retry.
                 if (_state.Player is { Position: > 0, Duration: > 0 } prior && observed.TrackId == prior.TrackId &&
@@ -635,7 +643,7 @@ public sealed partial class MusicService : IMusicService
         else if (_player is not null && command is "toggle" or "play" or "pause" or "seek" or "volume")
         {
             if (value is { } number && !double.IsFinite(number)) return;
-            await _player.CallAsync(command, new { value }, token).ConfigureAwait(false);
+            await _player.CallAsync(command, new JsonObject { ["value"] = value }, token).ConfigureAwait(false);
         }
     }
 

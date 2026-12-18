@@ -273,6 +273,95 @@ public sealed class PlayniteSetupTests
     }
 
     [TestMethod]
+    public async Task SameVersionRebuildPreservesConnectionAndNeverReplacesFiles()
+    {
+        using var fixture = new Fixture();
+        fixture.Install(PlayniteSetupPackage.Version, Fixture.Original);
+        fixture.Platform.Running = true;
+        fixture.Credentials.Value = Fixture.Token;
+        new PlayniteLocalConnectionStore(fixture.State).Save(new(1, Guid.NewGuid().ToString("D"),
+            Fixture.Profile, fixture.Program, fixture.Data));
+        var original = PlayniteSetupPackage.InstalledDigest(fixture.Extension);
+        Assert.AreNotEqual(fixture.Package.PayloadDigest, original);
+
+        var offer = await fixture.Service.CheckSetupAsync(default);
+        Assert.IsFalse(offer.NeedsAttention);
+        Assert.AreEqual(PlayniteSetupAction.Connect, offer.Plan!.Action);
+        Assert.AreEqual(0, fixture.Connection.LibraryChecks);
+        var result = await fixture.Service.ApplyAsync(offer.Plan, _ => { }, default);
+        Assert.IsTrue(result.Connected, result.Message);
+        Assert.AreEqual(0, fixture.Platform.Starts + fixture.Platform.Stops);
+        Assert.AreEqual(original, PlayniteSetupPackage.InstalledDigest(fixture.Extension));
+    }
+
+    [TestMethod]
+    public async Task OlderHealthyBuildGetsVersionUpdateEvenBeforeHealthCheck()
+    {
+        using var fixture = new Fixture();
+        fixture.Install("1.3.10", Fixture.Replacement);
+        fixture.Platform.Running = true;
+        var plan = await fixture.Service.InspectAsync(fixture.RunningInstallation, default);
+        Assert.IsTrue(plan.IsVersionUpdate);
+        Assert.AreEqual("Update integration and reconnect", plan.ActionLabel);
+        Assert.AreEqual(0, fixture.Connection.Reads);
+        var result = await fixture.Service.ApplyAsync(plan, _ => { }, default);
+        Assert.IsTrue(result.Connected, result.Message);
+        Assert.AreEqual(fixture.Package.PayloadDigest, PlayniteSetupPackage.InstalledDigest(fixture.Extension));
+    }
+
+    [TestMethod]
+    [DataRow("WidgetRail.Playnite.dll")]
+    [DataRow("WidgetRail.Playnite.Core.dll")]
+    [DataRow("WidgetRail.Playnite.Contracts.dll")]
+    [DataRow("LICENSE")]
+    public async Task MissingFileOffersRepairForRecognizedCurrentBuild(string missing)
+    {
+        using var fixture = new Fixture();
+        fixture.Install(PlayniteSetupPackage.Version, Fixture.Original);
+        File.Delete(Path.Combine(fixture.Extension, missing));
+        var plan = await fixture.Service.InspectAsync(fixture.Installation, default);
+        Assert.AreEqual(PlayniteSetupAction.Repair, plan.Action);
+        Assert.IsFalse(plan.IsVersionUpdate);
+        Assert.AreEqual("Repair integration and reconnect", plan.ActionLabel);
+        Assert.AreEqual(0, fixture.Platform.Starts + fixture.Platform.Stops);
+        var result = await fixture.Service.ApplyAsync(plan, _ => { }, default);
+        Assert.IsTrue(result.Connected, result.Message);
+        Assert.AreEqual(fixture.Package.PayloadDigest, PlayniteSetupPackage.InstalledDigest(fixture.Extension));
+    }
+
+    [TestMethod]
+    [DataRow("modified")]
+    [DataRow("missing-record")]
+    [DataRow("broken-record")]
+    [DataRow("version-mismatch")]
+    [DataRow("incomplete-newer")]
+    [DataRow("modified-and-missing")]
+    public async Task AmbiguousOrNewerDamagedBuildIsNeverReplaced(string scenario)
+    {
+        using var fixture = new Fixture();
+        fixture.Install(scenario == "incomplete-newer" ? "9.0.0" : PlayniteSetupPackage.Version, Fixture.Original);
+        fixture.Platform.Running = true;
+        var record = Path.Combine(fixture.Extension, "WidgetRail.Build.json");
+        if (scenario is "modified" or "modified-and-missing") File.WriteAllBytes(fixture.Dll, [8, 9]);
+        if (scenario is "modified-and-missing" or "incomplete-newer")
+            File.Delete(Path.Combine(fixture.Extension, "WidgetRail.Playnite.Contracts.dll"));
+        if (scenario == "missing-record") File.Delete(record);
+        if (scenario == "broken-record") File.WriteAllText(record, "{");
+        if (scenario == "version-mismatch")
+        {
+            var build = PlayniteSetupFiles.ReadObject(record);
+            build["version"] = "0.1.0";
+            PlayniteSetupFiles.WriteObject(record, build);
+        }
+        var before = PlayniteSetupPackage.InstalledDigest(fixture.Extension);
+        var plan = await fixture.Service.InspectAsync(fixture.RunningInstallation, default);
+        Assert.AreEqual(PlayniteSetupAction.Manual, plan.Action);
+        Assert.IsFalse((await fixture.Service.ApplyAsync(plan, _ => { }, default)).Connected);
+        Assert.AreEqual(0, fixture.Platform.Stops + fixture.Platform.Starts);
+        Assert.AreEqual(before, PlayniteSetupPackage.InstalledDigest(fixture.Extension));
+    }
+
+    [TestMethod]
     public async Task HealthyUnknownBuildIsReusedWithoutRestartOrOverwrite()
     {
         using var fixture = new Fixture();
@@ -542,7 +631,7 @@ public sealed class PlayniteSetupTests
             foreach (var (name, bytes) in files.Where(item => item.Key.EndsWith(".dll"))) hashes[name] = Convert.ToHexString(SHA256.HashData(bytes));
             files["WidgetRail.Build.json"] = Encoding.UTF8.GetBytes(new JsonObject
             {
-                ["pluginId"] = IntegrationIdentity.PluginId, ["extensionId"] = IntegrationIdentity.ExtensionId, ["files"] = hashes,
+                ["pluginId"] = IntegrationIdentity.PluginId, ["extensionId"] = IntegrationIdentity.ExtensionId, ["version"] = version, ["files"] = hashes,
             }.ToJsonString());
             return files;
         }

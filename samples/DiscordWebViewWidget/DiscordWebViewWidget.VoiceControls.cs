@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using System.Globalization;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -75,10 +76,10 @@ public sealed partial class DiscordWebViewWidget
     {
         var dialog=voiceControls.Value.Dialog;
         if(dialog is null||!VoiceDialogCurrent(dialog))throw new OperationCanceledException();
-        var result=await client!.InvokeAsync("voiceSettings",new{account=dialog.Account},token);
+        var result=await client!.InvokeAsync("voiceSettings",new JsonObject { ["account"] = dialog.Account },token);
         token.ThrowIfCancellationRequested();
         if(!VoiceDialogCurrent(dialog))throw new OperationCanceledException();
-        var settings=result.Deserialize<DiscordVoiceSettings>(DiscordWebSessionClient.Json)??throw new InvalidDataException("Missing voice settings.");
+        var settings=result.Deserialize(DiscordWireJson.Default.DiscordVoiceSettings)??throw new InvalidDataException("Missing voice settings.");
         settings.Validate();return new(dialog,settings);
     }
 
@@ -132,10 +133,10 @@ public sealed partial class DiscordWebViewWidget
     // Bind device choices to the observed device set as well as the dialog visit.
     // Re-enumeration cannot retarget an old native Select option by its row index.
     private static string DeviceIntent(DiscordVoiceSettings settings,string method,string id)=>
-        JsonSerializer.Serialize(new{id,selected=method=="voiceInputDevice"?settings.InputDeviceId:settings.OutputDeviceId,
-            devices=(method=="voiceInputDevice"?settings.InputDevices:settings.OutputDevices).Select(device=>device.Id)});
+        JsonSerializer.Serialize(new DeviceTarget(id,method=="voiceInputDevice"?settings.InputDeviceId:settings.OutputDeviceId,
+            (method=="voiceInputDevice"?settings.InputDevices:settings.OutputDevices).Select(device=>device.Id).ToArray()),DiscordLocalJson.Default.DeviceTarget);
 
-    private async ValueTask WriteVoiceSettingsAsync(VoiceDialog dialog,string method,object value,CancellationToken token)
+    private async ValueTask WriteVoiceSettingsAsync(VoiceDialog dialog,string method,JsonNode value,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();if(!VoiceDialogCurrent(dialog))return;
         var before=voiceSettings.Snapshot.Value;
@@ -143,8 +144,8 @@ public sealed partial class DiscordWebViewWidget
         voiceControls.Update(current=>current with{Notice=""});
         try
         {
-            var result=await client!.InvokeAsync(method,new{account=dialog.Account,value},token);
-            var settings=result.Deserialize<DiscordVoiceSettings>(DiscordWebSessionClient.Json)??throw new InvalidDataException("Missing voice settings acknowledgment.");
+            var result=await client!.InvokeAsync(method,new JsonObject { ["account"] = dialog.Account, ["value"] = value },token);
+            var settings=result.Deserialize(DiscordWireJson.Default.DiscordVoiceSettings)??throw new InvalidDataException("Missing voice settings acknowledgment.");
             settings.Validate();
             if(!VoiceDialogCurrent(dialog))return;
             // A device refresh may observe unplug/replacement while a write's

@@ -391,7 +391,7 @@ This repository uses executable test harnesses for this area:
 
 ```powershell
 dotnet build tests/WidgetIntents.Tests/WidgetIntents.Tests.csproj -c Release -bl:artifacts/game-help/intents-check.binlog -m:1 -nr:false
-& tests/WidgetIntents.Tests/bin/Release/net8.0/WidgetIntents.Tests.exe
+& tests/WidgetIntents.Tests/bin/Release/net10.0/WidgetIntents.Tests.exe
 ```
 
 Use a fresh binlog path for subsequent builds. Checks are synthetic and do not

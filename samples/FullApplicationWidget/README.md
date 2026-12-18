@@ -42,7 +42,7 @@ Export a self-contained external repository from a complete `wrail` distribution
 
 ```powershell
 pwsh -NoProfile -File .\samples\FullApplicationWidget\Export-ExternalReference.ps1 `
-  -Wrail .\tools\WrailCli\bin\Release\net8.0\wrail.exe `
+  -Wrail .\tools\WrailCli\bin\Release\net10.0\wrail.exe `
   -Output .\scratch\ExternalFullApplication
 ```
 
@@ -62,7 +62,7 @@ Validate and package the already-built payload with the public CLI workflow:
 
 ```powershell
 New-Item -ItemType Directory -Force .\artifacts\full-application\payload | Out-Null
-Copy-Item .\samples\FullApplicationWidget\bin\Release\net8.0\FullApplicationWidget.dll .\artifacts\full-application\payload\
+Copy-Item .\samples\FullApplicationWidget\bin\Release\net10.0\FullApplicationWidget.dll .\artifacts\full-application\payload\
 Copy-Item .\samples\FullApplicationWidget\manifest.json .\artifacts\full-application\
 Copy-Item .\samples\FullApplicationWidget\styles .\artifacts\full-application\styles -Recurse
 dotnet run --project .\tools\WrailCli\WrailCli.csproj -c Release -- validate .\artifacts\full-application

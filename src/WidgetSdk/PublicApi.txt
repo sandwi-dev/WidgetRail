@@ -127,7 +127,7 @@ ctor WidgetRail.WidgetSdk.WidgetMediaSessionsChanged(System.Collections.Generic.
 ctor WidgetRail.WidgetSdk.WidgetModal(string Id, string Title, WidgetRail.WidgetSdk.WidgetElement Content, string InitialFocusId, string DismissActionId)
 ctor WidgetRail.WidgetSdk.WidgetModelChangedEventArgs<TState>(WidgetRail.WidgetSdk.WidgetModelSnapshot<TState> previous, WidgetRail.WidgetSdk.WidgetModelSnapshot<TState> current)
 ctor WidgetRail.WidgetSdk.WidgetModelSnapshot<TState>(TState Value, long Revision)
-ctor WidgetRail.WidgetSdk.WidgetModelUpdate<TState,TResult>(TState Previous, TState Current, TResult Result, long Revision, bool Changed)
+ctor WidgetRail.WidgetSdk.WidgetModelUpdate<TState,TResult>(TState Previous, TState Current, TResult? Result, long Revision, bool Changed)
 ctor WidgetRail.WidgetSdk.WidgetModelUpdate<TState>(TState Previous, TState Current, long Revision, bool Changed)
 ctor WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>(TRoute Route, TRoute RootRoute, int Depth, string InputScopeId, string? InitialFocusId, string? BackActionId, long Revision, System.Threading.CancellationToken RouteCancellationToken)
 ctor WidgetRail.WidgetSdk.WidgetNavigatorOptions<TRoute>()
@@ -1971,6 +1971,7 @@ method WidgetRail.WidgetSdk.WidgetWebSession.NavigateAsync(string destination, S
 method WidgetRail.WidgetSdk.WidgetWebSession.PostMessageAsync<T>(T? message, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetWebSession.ReadMessagesAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<System.Text.Json.JsonElement>
 method WidgetRail.WidgetSdk.WidgetWebSession.RequestAsync<TRequest,TResponse>(string method, TRequest? payload, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<TResponse?>
+method WidgetRail.WidgetSdk.WidgetWebSession.RequestJsonAsync(string method, System.Text.Json.Nodes.JsonNode? payload, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement>
 method WidgetRail.WidgetSdk.WidgetWebSession.RequestMicrophoneAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebSessionMicrophoneResult>
 method WidgetRail.WidgetSdk.WidgetWebSession.RequestPermissionAsync(WidgetRail.WidgetProtocol.WebSessionPermissionKind kind, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebSessionPermissionResult>
 method WidgetRail.WidgetSdk.WidgetWebSessionService.OpenAsync(WidgetRail.WidgetProtocol.WebSessionDefinition definition, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetSdk.WidgetWebSession>

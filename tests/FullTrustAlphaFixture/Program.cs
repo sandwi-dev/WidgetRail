@@ -113,7 +113,18 @@ file sealed class ProbeWidget(ProbeResult probe) : Widget
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (action.ActionId == "crash")
+        {
+            // The restart test explicitly exercises a crash after admission.
+            // Other callers still exercise an immediate crash racing the reply.
+            if (OperatingSystem.IsWindows() && EventWaitHandle.TryOpenExisting(
+                    $@"Local\WidgetRail.AlphaCrash.{Environment.ProcessId}", out var gate))
+            {
+                using (gate)
+                    if (!gate.WaitOne(TimeSpan.FromSeconds(5)))
+                        throw new TimeoutException("Test did not release the admitted crash.");
+            }
             Environment.FailFast("deterministic full-trust restart fixture");
+        }
         return ValueTask.CompletedTask;
     }
 }

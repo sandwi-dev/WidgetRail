@@ -246,7 +246,7 @@ public sealed partial class YouTubeVideoWidget
                         "youtube.setup.instructions").Classes("youtube-copy"),
                     UI.Button("Open Google Cloud Console", SetupOpenConsoleActionId, "youtube.setup.console")
                         .OpenIntent(WidgetIntentContracts.Web,
-                            JsonSerializer.SerializeToElement(new { url = "https://console.cloud.google.com/apis/library/youtube.googleapis.com" }),
+                            WidgetIntentPayload.Web("https://console.cloud.google.com/apis/library/youtube.googleapis.com"),
                             WidgetIntentRouting.Windows)
                         .Disabled(busy).FocusDown("youtube.setup.key").Classes("youtube-secondary"))
                 .Classes("youtube-card", "youtube-setup-step"),
@@ -527,7 +527,7 @@ public sealed partial class YouTubeVideoWidget
 
     private static WidgetIntentRequest? ExternalVideoIntent(string? videoId) => videoId is null ? null :
         WidgetIntentRequest.Create(WidgetIntentContracts.Web,
-            JsonSerializer.SerializeToElement(new { url = "https://www.youtube.com/watch?v=" + videoId }), WidgetIntentRouting.Windows);
+            WidgetIntentPayload.Web("https://www.youtube.com/watch?v=" + videoId), WidgetIntentRouting.Windows);
 
     private bool TryHandleApplicationAction(WidgetActionEvent action)
     {

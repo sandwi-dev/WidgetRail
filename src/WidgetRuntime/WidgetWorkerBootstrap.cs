@@ -99,7 +99,7 @@ public static class WidgetWorkerBootstrap
                     launch.WidgetInstanceId,
                     launch.WidgetPipeName,
                     launch.MaximumMessageBytes,
-                    capabilityConnection.Client,
+                    hostServices: services,
                     launch.SessionNonce,
                     diagnostics)
                 .RunAsync(shutdown.Token).ConfigureAwait(false);

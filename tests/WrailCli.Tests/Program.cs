@@ -588,7 +588,7 @@ static async Task GitHubThemeUpdateWorkflow()
     Assert.Equal(0, (await RunCliWithHandler(handler, "theme", "update", id, "--tag", "v2", "--asset", "sample.wrtheme",
         "--sha256", Convert.ToHexString(SHA256.HashData(payloads["2.0.0"])), "--apply", "--settings-root", root)).Code);
     Assert.Equal(2, new ThemeCatalog(new PlatformSettingsPaths(root)).Discover().Themes.Count(theme => theme.Descriptor.Id == id));
-    Assert.True(selectionBytes.SequenceEqual(await File.ReadAllBytesAsync(paths.SettingsFile)), "Theme update changed the user's appearance selection.");
+    Assert.True(Enumerable.SequenceEqual(selectionBytes, await File.ReadAllBytesAsync(paths.SettingsFile)), "Theme update changed the user's appearance selection.");
     Assert.Equal("1.0.0", (await store.LoadAsync()).Appearance.ThemeVersion);
     var newTheme = await ThemePackage.InspectSourceAsync(Path.Combine(root, "themes", id, "2.0.0"), default);
     Assert.True(PackageSources.Find(root, "theme", id, "2.0.0", ThemePackageDigest.Compute(newTheme)) is not null, "New theme source was not recorded.");
@@ -1368,7 +1368,7 @@ static async Task EmbeddedMediaTemplateEndToEnd()
     Assert.Equal(0, ViewSnapshotValidator.Validate(result.Snapshot).Count);
     await EmbeddedMediaAdapterConformanceGate.VerifyAsync(
         result.Snapshot,
-        Path.Combine(destination, "bin", "Release", "net8.0", "media", "adapter.html"),
+        Path.Combine(destination, "bin", "Release", "net10.0", "media", "adapter.html"),
         EmbeddedMediaFakePlayerProfile.HtmlMediaElement,
         Enum.GetValues<EmbeddedMediaPlaybackCommandKind>());
 
@@ -1584,13 +1584,13 @@ static async Task ExternalVersionedSdkConsumer()
         Assert.SequenceEqual(
             new[]
             {
-                "lib/net8.0/WidgetApplicationRuntime.dll",
-                "lib/net8.0/WidgetBrokerTransport.dll",
-                "lib/net8.0/WidgetProtocol.dll",
-                "lib/net8.0/WidgetSdk.dll",
+                "lib/net10.0/WidgetApplicationRuntime.dll",
+                "lib/net10.0/WidgetBrokerTransport.dll",
+                "lib/net10.0/WidgetProtocol.dll",
+                "lib/net10.0/WidgetSdk.dll",
             },
             entries.Where(entry =>
-                    entry.StartsWith("lib/net8.0/", StringComparison.Ordinal) &&
+                    entry.StartsWith("lib/net10.0/", StringComparison.Ordinal) &&
                     entry.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                 .Order(StringComparer.Ordinal));
     }
@@ -1606,7 +1606,7 @@ static async Task ExternalVersionedSdkConsumer()
         "widgetrail.widgetsdk",
         sdkVersion.ToLowerInvariant(),
         "lib",
-        "net8.0");
+        "net10.0");
     Assert.True(File.Exists(Path.Combine(restoredSdk, "WidgetSdk.dll")),
         "The exact generated SDK version was not restored into the isolated package root.");
     Assert.True(File.Exists(Path.Combine(restoredSdk, "WidgetProtocol.dll")),
@@ -1642,7 +1642,7 @@ static async Task ExternalVersionedSdkConsumer()
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
             <OutputType>Exe</OutputType>
-            <TargetFramework>net8.0</TargetFramework>
+            <TargetFramework>net10.0</TargetFramework>
             <RuntimeIdentifier>win-x64</RuntimeIdentifier>
             <UseAppHost>true</UseAppHost>
             <ImplicitUsings>enable</ImplicitUsings>
@@ -1670,7 +1670,7 @@ static async Task ExternalVersionedSdkConsumer()
         "external full-trust build: " + externalApplicationBuild.Output +
         externalApplicationBuild.Error);
     var externalApplicationOutput = Path.Combine(
-        externalApplication, "bin", "Release", "net8.0", "win-x64");
+        externalApplication, "bin", "Release", "net10.0", "win-x64");
     var externalApplicationExecutable = Path.Combine(
         externalApplicationOutput, "ExternalFullTrustConsumer.exe");
     Assert.True(File.Exists(externalApplicationExecutable),
@@ -2443,11 +2443,11 @@ static async Task DevBuildsProjectGraph()
     var library = Path.Combine(temp.Path, "Library");
     Directory.CreateDirectory(contracts); Directory.CreateDirectory(library);
     await File.WriteAllTextAsync(Path.Combine(contracts, "Contracts.csproj"),
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>");
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
     await File.WriteAllTextAsync(Path.Combine(contracts, "Contract.cs"),
         "namespace GraphContracts; public sealed class Contract { public int Value => 42; }");
     await File.WriteAllTextAsync(Path.Combine(library, "Library.csproj"),
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Contracts/Contracts.csproj\" /></ItemGroup></Project>");
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Contracts/Contracts.csproj\" /></ItemGroup></Project>");
     await File.WriteAllTextAsync(Path.Combine(library, "Api.cs"),
         "namespace GraphLibrary; public static class Api { public static GraphContracts.Contract Create() => new(); }");
     var project = Path.Combine(sourceRoot, "GraphPanel.csproj");

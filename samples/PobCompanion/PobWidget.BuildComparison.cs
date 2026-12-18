@@ -142,7 +142,7 @@ public sealed partial class PobWidget
         if (BuildComparisonCurrent && buildComparisonReading?.ImpactText is { } impactText)
         {
             var rows = new List<WidgetElement> { Text(buildComparisonReading.Label, "build-comparison.impact.title", "pob-heading") };
-            AddFormatted(rows, JsonSerializer.SerializeToElement(new { text = impactText }), "text", "runs", "build-comparison.impact.text");
+            AddFormatted(rows, TextPayload(impactText), "text", "runs", "build-comparison.impact.text");
             return UI.Stack("pob.build-comparison.page",
                 UI.Stack("pob.build-comparison.tools", ManagementHeader("PoB calculated impact")).RememberChildFocus("pob.back"),
                 UI.VerticalScroll("pob.build-comparison.detail-scroll", rows.ToArray()).Classes("pob-scroll")).Classes("pob-workspace");
@@ -300,7 +300,7 @@ public sealed partial class PobWidget
                 "\nCalculation detail context: " + context.CalculationSkill + "\nTree version " + context.TreeVersion + " · Engine " + context.EngineVersion,
                 "build-comparison.context." + key + ".value", "pob-small"));
             if (context.SkillOptions.Length > 0)
-                AddFormatted(rows, JsonSerializer.SerializeToElement(new { text = context.SkillOptions }), "text", "runs", "build-comparison.context." + key + ".options");
+                AddFormatted(rows, TextPayload(context.SkillOptions), "text", "runs", "build-comparison.context." + key + ".options");
         }
         return UI.Stack("pob.build-comparison.context." + key, rows.ToArray()).Classes("pob-build-comparison-context");
     }
@@ -314,7 +314,7 @@ public sealed partial class PobWidget
                 rows.Add(Text(BuildComparisonStat(entry), "build-comparison.detail." + key + ".value", "pob-heading"));
             if(difference.Category==PobBuildComparisonCategory.Equipment&&entry is not null)rows.Add(SimilarEntry(key));
             // Preserve long item/modifier text without relying on Text's display truncation.
-            AddFormatted(rows, JsonSerializer.SerializeToElement(new { text }), "text", "runs", "build-comparison.detail." + key + ".text");
+            AddFormatted(rows, TextPayload(text), "text", "runs", "build-comparison.detail." + key + ".text");
             return UI.Stack("pob.build-comparison.detail." + key, rows.ToArray()).Classes("pob-card");
         }
         return UI.Stack("pob.build-comparison.page", UI.Stack("pob.build-comparison.tools", ManagementHeader(difference.Category == PobBuildComparisonCategory.Statistics ? BuildComparisonStatLabel(difference.Label) : difference.Label)).RememberChildFocus("pob.back"),

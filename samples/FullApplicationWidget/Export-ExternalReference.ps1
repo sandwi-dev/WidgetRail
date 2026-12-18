@@ -82,7 +82,7 @@ public static class ExternalScenarios
 @'
 {
   "version": 1,
-  "assembly": "bin/Release/net8.0/ExternalFullApplication.dll",
+  "assembly": "bin/Release/net10.0/ExternalFullApplication.dll",
   "providerType": "WidgetRail.Samples.FullApplicationWidget.ExternalScenarios",
   "scenarios": [
     { "name": "ready", "factory": "Ready", "description": "Bounded application-scale library" }

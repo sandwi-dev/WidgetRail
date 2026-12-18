@@ -17,6 +17,7 @@ public static class SnapshotJson
 
     public static ViewSnapshot Deserialize(ReadOnlySpan<byte> payload)
     {
+        PresentationUtf8.Validate(payload);
         var snapshot = JsonSerializer.Deserialize(payload, Context.ViewSnapshot)
             ?? throw new JsonException("The snapshot payload was null.");
         var errors = ViewSnapshotValidator.Validate(snapshot);
@@ -40,8 +41,22 @@ public static class SnapshotJson
             WriteIndented = false,
         };
         options.Converters.Add(new EmbeddedMediaCommandJsonConverter());
-        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+            options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        else
+            ProtocolEnumConverters.Add(options, allowIntegers: true);
         return options;
+    }
+}
+
+internal static class PresentationUtf8
+{
+    // A JsonElement can contain invalid bytes in a deferred string value.
+    // Preserve strict decoding even when reading the envelope without GetRawText.
+    internal static void Validate(ReadOnlySpan<byte> payload)
+    {
+        if (!System.Text.Unicode.Utf8.IsValid(payload))
+            throw new JsonException("The presentation contains invalid UTF-8.");
     }
 }
 

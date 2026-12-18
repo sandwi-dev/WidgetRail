@@ -41,7 +41,27 @@ A stopped widget offers **Start widget**. Open a widget to access controls that
 require its full interface. The controller's Commands menu and radial shortcuts
 remain available separately.
 
+## Open the overlay in Xbox mode
+
+If your controller can send keyboard input from an onboard hardware profile,
+you can use a controller button to open and close WidgetRail in Xbox mode.
+This works independently of WidgetRail’s Controller Mapper, which pauses in
+Xbox mode.
+
+1. In **Settings → Controllers → Overlay keyboard shortcut**, enable the
+   shortcut and check its binding. The default is **Shift + F1**.
+2. In your controller’s configuration app, assign a spare button or paddle
+   to send that same shortcut. If the controller can only send one key,
+   choose an available function key in WidgetRail and assign it to the button.
+3. Save the profile to the controller, select it and try the button in Xbox mode.
+
+Hardware support varies by controller. If yours cannot store keyboard mappings,
+use a keyboard or the desktop dock.
+
 ## Remap game controls
+
+In [Xbox mode](known-limitations.md#xbox-mode), remapping pauses with Exclusive
+control. Return to the Windows desktop to use your layouts.
 
 Open **Controller Mapper → Remap button**. Press and release the button you
 want to change, then press and release the one the game should receive.

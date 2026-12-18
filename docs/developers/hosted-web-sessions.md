@@ -397,6 +397,16 @@ await foreach (var message in session.ReadMessagesAsync(cancellationToken))
 }
 ```
 
+For Native AOT, send explicit JSON with `RequestJsonAsync`. Use the returned
+`JsonElement` directly or deserialize it with a source-generated `JsonTypeInfo<T>`.
+The generic `RequestAsync` and `PostMessageAsync` methods use runtime serialization.
+
+```csharp
+var payload = new System.Text.Json.Nodes.JsonObject { ["amount"] = 1 };
+var result = await session.RequestJsonAsync("increment", payload, cancellationToken);
+int count = result.GetProperty("count").GetInt32();
+```
+
 Requests are correlated, capped at 16 in flight and expire after 30 seconds. Caller
 cancellation sends a best-effort cancellation signal to the page. Handlers should
 observe `signal`; cancellation cannot undo effects already performed. Late responses

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -5,14 +6,17 @@ using System.Text.Json;
 namespace WidgetRail.Samples.SpotifyWidget;
 
 /// <summary>Optional page storage. Every IO runs outside presentation locks and fails open.</summary>
-internal sealed class SpotifyPlaylistDiskCache(string root, string partition,
+internal sealed partial class SpotifyPlaylistDiskCache(string root, string partition,
     long maximumBytes = 50L * 1024 * 1024, int maximumPlaylists = 100)
 {
     internal const int MaximumPageBytes = 2 * 1024 * 1024;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _retired;
     private int _pendingWrites;
-    private static readonly JsonSerializerOptions JsonOptions = new() { MaxDepth = 16 };
+    private static readonly StorageJson Storage = new(new JsonSerializerOptions() { MaxDepth = 16 });
+    [JsonSerializable(typeof(Document))]
+    private sealed partial class StorageJson : JsonSerializerContext;
+
     private sealed record Document(int Version, string Partition, string PlaylistId,
         string SnapshotId, int Offset, int Limit, SpotifyPlaylistItemsPageSummary Page);
 
@@ -41,7 +45,7 @@ internal sealed class SpotifyPlaylistDiskCache(string root, string partition,
         if (!json.RootElement.TryGetProperty("Page", out var pageNode) ||
             !pageNode.TryGetProperty("Items", out var itemNodes) ||
             itemNodes.ValueKind != JsonValueKind.Array || itemNodes.GetArrayLength() > 100) return null;
-        var document = json.RootElement.Deserialize<Document>(JsonOptions);
+        var document = json.RootElement.Deserialize(Storage.Document);
         if (document is null || document.Version != 1 || document.Partition != partition ||
             document.PlaylistId != playlistId || document.SnapshotId != version ||
             document.Offset != offset || document.Limit != limit || !ValidPage(document.Page))
@@ -72,7 +76,7 @@ internal sealed class SpotifyPlaylistDiskCache(string root, string partition,
         if (!ValidPage(page) || string.IsNullOrWhiteSpace(version) || version.Length > 256 ||
             playlistId.Length > 256 || offset < 0 || limit is < 1 or > 100) return false;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new Document(1, partition,
-            playlistId, version, offset, limit, page), JsonOptions);
+            playlistId, version, offset, limit, page), Storage.Document);
         if (bytes.Length > MaximumPageBytes || bytes.Length > maximumBytes) return false;
         Directory.CreateDirectory(root);
         if (IsReparse(root)) return false;

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using WidgetRail.Samples.DiscordWebView;
@@ -138,7 +139,7 @@ internal sealed partial class SyntheticDiscordSession:IDiscordSession
         ValueTask.FromResult(new WebSessionPermissionResult(WebSessionPermissionState.Unavailable));
     public ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)
     {token.ThrowIfCancellationRequested();ObserveMicrophoneRequest();return ValueTask.FromResult(new WebSessionMicrophoneResult(WebSessionMicrophoneState.Granted));}
-    public ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+    public ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();var value=JsonSerializer.SerializeToElement(args);
         if(callsAuditPath is not null && method is "callStart" or "callAnswer" or "callDecline")

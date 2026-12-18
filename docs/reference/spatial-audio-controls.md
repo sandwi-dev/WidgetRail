@@ -11,7 +11,7 @@ and control capabilities. Existing device/output/session payload shapes do not
 change, preserving installed application-worker compatibility. Settings exposes
 Read spatial sound settings and Change spatial sound. No grants are auto-added.
 
-WindowsAudioProvider now targets net8.0-windows10.0.19041.0 to consume documented
+WindowsAudioProvider now targets net10.0-windows10.0.19041.0 to consume documented
 WinRT spatial APIs; its two consumers are the Windows bridge and provider tests.
 The provider-owned WindowsSpatialAudioAdapter tracks only the current endpoint,
 observes ConfigurationChanged, and releases the old subscription when the output

@@ -4,6 +4,7 @@ param(
     [string]$Configuration = 'Release',
     [string]$OutputDirectory,
     [string]$Catalog,
+    [switch]$Managed,
     [switch]$Install
 )
 
@@ -72,7 +73,9 @@ foreach ($generatedDirectory in @($stagingRoot, $publishRoot)) {
 New-Item -ItemType Directory -Force -Path $mediaRoot, `
     (Join-Path $stagingRoot 'styles'), (Join-Path $stagingRoot 'assets\icons') | Out-Null
 
-& dotnet publish $applicationProject --configuration $Configuration --no-self-contained --nologo `
+$native = $Configuration -eq 'Release' -and !$Managed
+[string[]]$runtimeArguments = if ($native) { @('--self-contained','true','-p:WidgetRailNativeApplication=true') } else { @('--no-self-contained') }
+& dotnet publish $applicationProject --configuration $Configuration @runtimeArguments --nologo `
     --property:UseSharedCompilation=false --property:BuildInParallel=false "-bl:$artifactsRoot/publish-{}.binlog" --output $publishRoot
 if ($LASTEXITCODE -ne 0) { throw "YouTube application publish failed with exit code $LASTEXITCODE." }
 
@@ -100,17 +103,21 @@ $requiredFiles = @(
     'assets\icons\search.svg',
     'assets\icons\Lucide-LICENSE.txt',
     'payload\YouTubeApplication.exe',
-    'payload\YouTubeApplication.dll',
-    'payload\YouTubeWidget.dll',
-    'payload\WidgetApplicationRuntime.dll',
-    # Shared host-service client protocol used by WidgetApplicationRuntime.
-    'payload\WidgetBrokerTransport.dll',
-    'payload\WidgetSdk.dll',
-    'payload\WidgetProtocol.dll',
     'payload\media\adapter.html',
     'payload\media\adapter-runtime.js',
     'styles\default.wrss'
 )
+if (!$native) {
+    $requiredFiles += @(
+        'payload\YouTubeApplication.dll',
+        'payload\YouTubeWidget.dll',
+        'payload\WidgetApplicationRuntime.dll',
+        # Shared host-service client protocol used by WidgetApplicationRuntime.
+        'payload\WidgetBrokerTransport.dll',
+        'payload\WidgetSdk.dll',
+        'payload\WidgetProtocol.dll'
+    )
+}
 $stagedFiles = @(Get-ChildItem -LiteralPath $stagingRoot -File -Recurse | ForEach-Object {
     [System.IO.Path]::GetRelativePath($stagingRoot, $_.FullName)
 })
@@ -140,7 +147,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $packagePath)) {
 
 if ($Install) {
     & (Join-Path $repositoryRoot 'scripts/Install-CommunityPackage.ps1') `
-        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net8.0/wrail.dll") `
+        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net10.0/wrail.dll") `
         -Package $packagePath -Catalog $Catalog -AcceptFullTrust
 }
 

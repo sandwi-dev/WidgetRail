@@ -1,5 +1,7 @@
+using System.Text.Json.Nodes;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
@@ -37,7 +39,18 @@ public sealed partial class DiscordWebViewWidget
     // navigator. No provider await or input-routing policy runs under this gate.
     private readonly object messageAdmissionGate=new();
     private static DiscordPendingMessageKey PendingKey(MessageSelection selected)=>new(selected.Account,selected.Session.Id,selected.Channel);
-    private static readonly JsonSerializerOptions MessageJson=new(JsonSerializerDefaults.Web);
+    [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
+    [JsonSerializable(typeof(ConversationLocation))]
+    [JsonSerializable(typeof(DiscordConversationPage))]
+    [JsonSerializable(typeof(DiscordMessageChanges))]
+    [JsonSerializable(typeof(DiscordMessagePage))]
+    [JsonSerializable(typeof(DiscordMessageRecovery))]
+    [JsonSerializable(typeof(DiscordMessageSendResult))]
+    [JsonSerializable(typeof(DiscordMessagingState))]
+    [JsonSerializable(typeof(DiscordOpenConversation))]
+    [JsonSerializable(typeof(DiscordUploadBatch))]
+    [JsonSerializable(typeof(MessageNotificationTarget))]
+    private sealed partial class MessageWireJson : JsonSerializerContext;
     private long observedCatalogRevision=-1,observedMessageRevision=-1;
     // A first disconnected snapshot is ambiguous while Discord hydrates its
     // stores. Once an account was verified, losing it is never a cold start.
@@ -51,8 +64,15 @@ public sealed partial class DiscordWebViewWidget
             Load=async(query,token)=>
             {
                 DemandMessageAccount(query.Account,query.Session);
-                var json=await client!.InvokeAsync("messageConversations",new{account=query.Account,query=query.Search,offset=0,version=(string?)null,limit=40},token);
-                var page=json.Deserialize<DiscordConversationPage>(MessageJson)??throw DiscordMessageValues.Invalid();
+                var json=await client!.InvokeAsync("messageConversations",new JsonObject
+                {
+                    ["account"] = query.Account,
+                    ["query"] = query.Search,
+                    ["offset"] = 0,
+                    ["version"] = (string?)null,
+                    ["limit"] = 40
+                },token);
+                var page=json.Deserialize(MessageWireJson.Default.DiscordConversationPage)??throw DiscordMessageValues.Invalid();
                 page.Validate(query.Account,0,40);
                 DemandMessageAccount(query.Account,query.Session);
                 return page;
@@ -100,8 +120,16 @@ public sealed partial class DiscordWebViewWidget
         var before=direction==WidgetCursorDirection.Before?cursor?.Value:null;
         var after=direction==WidgetCursorDirection.After?cursor?.Value:null;
         var around=cursor is null?messages.Value.HistoryAnchor:null;
-        var json=await client!.InvokeAsync("messageHistory",new{account=selected.Account,channelId=selected.Channel,before,after,around,limit=count},token);
-        var page=json.Deserialize<DiscordMessagePage>(MessageJson)??throw DiscordMessageValues.Invalid();
+        var json=await client!.InvokeAsync("messageHistory",new JsonObject
+        {
+            ["account"] = selected.Account,
+            ["channelId"] = selected.Channel,
+            ["before"] = before,
+            ["after"] = after,
+            ["around"] = around,
+            ["limit"] = count
+        },token);
+        var page=json.Deserialize(MessageWireJson.Default.DiscordMessagePage)??throw DiscordMessageValues.Invalid();
         page.Validate(selected.Account,selected.Channel,before,count,after,around);
         if(!MessageSelectionCurrent(selected))throw new OperationCanceledException();
         if(cursor is null && around is null && messages.Value.InitialReveal is {SentMessage:true,MessageId:{} sentId} sent &&
@@ -110,8 +138,14 @@ public sealed partial class DiscordWebViewWidget
             // A busy channel can already have a full page of newer messages.
             // Keep the explicit send destination rather than revealing a different row.
             around=sentId;
-            json=await client.InvokeAsync("messageHistory",new{account=selected.Account,channelId=selected.Channel,around,limit=count},token);
-            page=json.Deserialize<DiscordMessagePage>(MessageJson)??throw DiscordMessageValues.Invalid();
+            json=await client.InvokeAsync("messageHistory",new JsonObject
+            {
+                ["account"] = selected.Account,
+                ["channelId"] = selected.Channel,
+                ["around"] = around,
+                ["limit"] = count
+            },token);
+            page=json.Deserialize(MessageWireJson.Default.DiscordMessagePage)??throw DiscordMessageValues.Invalid();
             page.Validate(selected.Account,selected.Channel,null,count,around:around);
             if(!CurrentMessageEntry(sent))throw new OperationCanceledException();
         }
@@ -120,8 +154,8 @@ public sealed partial class DiscordWebViewWidget
         {
             // A deleted/stale unread identity is not a usable entry boundary.
             // One latest read replaces it; no read receipt or repeated probing.
-            json=await client.InvokeAsync("messageHistory",new{account=selected.Account,channelId=selected.Channel,limit=count},token);
-            page=json.Deserialize<DiscordMessagePage>(MessageJson)??throw DiscordMessageValues.Invalid();
+            json=await client.InvokeAsync("messageHistory",new JsonObject { ["account"] = selected.Account, ["channelId"] = selected.Channel, ["limit"] = count },token);
+            page=json.Deserialize(MessageWireJson.Default.DiscordMessagePage)??throw DiscordMessageValues.Invalid();
             page.Validate(selected.Account,selected.Channel,null,count);
             if(!MessageSelectionCurrent(selected) || !CurrentMessageEntry(unread))throw new OperationCanceledException();
             around=null;
@@ -177,10 +211,10 @@ public sealed partial class DiscordWebViewWidget
         {
             try
             {
-                var json=await client!.InvokeAsync("messageObserve",new{account=query.Account,channelId=channel,active},context.CancellationToken);
+                var json=await client!.InvokeAsync("messageObserve",new JsonObject { ["account"] = query.Account, ["channelId"] = channel, ["active"] = active },context.CancellationToken);
                 if(context.IsCurrent && MessageAccountCurrent(query.Account,query.Session) && channel is not null)
                 {
-                    var observed=json.Deserialize<DiscordMessagingState>(MessageJson);
+                    var observed=json.Deserialize(MessageWireJson.Default.DiscordMessagingState);
                     if(observed is not null){observed.Validate(query.Account);ReconcileMessageUpdates(observed);}
                 }
             }
@@ -309,8 +343,8 @@ public sealed partial class DiscordWebViewWidget
         {
             if(channel is null)
             {
-                var json=await client!.InvokeAsync("messageOpenDm",new{account=query.Account,userId=item.UserId},token);
-                var opened=json.Deserialize<DiscordOpenConversation>(MessageJson)??throw DiscordMessageValues.Invalid();
+                var json=await client!.InvokeAsync("messageOpenDm",new JsonObject { ["account"] = query.Account, ["userId"] = item.UserId },token);
+                var opened=json.Deserialize(MessageWireJson.Default.DiscordOpenConversation)??throw DiscordMessageValues.Invalid();
                 if(opened.Account!=query.Account || opened.UserId!=item.UserId || !DiscordMessageValues.Id(opened.ChannelId))throw DiscordMessageValues.Invalid();
                 channel=opened.ChannelId;
             }
@@ -410,9 +444,19 @@ public sealed partial class DiscordWebViewWidget
                 if(!MessageSelectionCurrent(selected))return;
                 messages.Update(value=>value.PendingNonce==nonce?value with{Uploading=false,Notice=reconcile?"Checking delivery…":"Sending…"}:value);
                 submitted=true;
-                var json=await client!.InvokeAsync(reconcile?"messageReconcile":"messageSend",new{account=selected.Account,channelId=selected.Channel,nonce,content,
-                    attachmentBatchId=upload?.BatchId,attachments=upload?.Files.Select(file=>new{id=file.Id,fileName=file.FileName,uploadedFileName=file.UploadedFileName}).ToArray()},operation.CancellationToken);
-                var sent=json.Deserialize<DiscordMessageSendResult>(MessageJson)??throw DiscordMessageValues.Invalid();
+                var json=await client!.InvokeAsync(reconcile?"messageReconcile":"messageSend",new JsonObject
+                {
+                    ["account"] = selected.Account,
+                    ["channelId"] = selected.Channel,
+                    ["nonce"] = nonce,
+                    ["content"] = content,
+                    ["attachmentBatchId"] = upload?.BatchId,
+                    ["attachments"] = upload is null ? null : new JsonArray(upload.Files.Select(file => new JsonObject
+                    {
+                        ["id"] = file.Id, ["fileName"] = file.FileName, ["uploadedFileName"] = file.UploadedFileName
+                    }).ToArray())
+                },operation.CancellationToken);
+                var sent=json.Deserialize(MessageWireJson.Default.DiscordMessageSendResult)??throw DiscordMessageValues.Invalid();
                 sent.Validate(selected.Account,selected.Channel,nonce);
                 if(sent.Status is "sent" or "failed")pendingMessages.TryResolve(key,nonce,out _);
                 if(!MessageSelectionCurrent(selected)){if(sent.Status=="sent")ReleaseMessageFiles(captured.Files);return;}
@@ -612,7 +656,7 @@ public sealed partial class DiscordWebViewWidget
             if(mediaItems.Any(media=>media.Id=="attachment."+file.Id))continue;
             body.Add(file.Url is {} url && linkTargets.Add(url)
                 ?UI.Button(file.FileName,ids.Id("file-action-"+file.Id),ids.Id("file-"+file.Id))
-                    .OpenIntent(WidgetIntentContracts.Web,JsonSerializer.SerializeToElement(new{url})).Classes("discord-message-file-link")
+                    .OpenIntent(WidgetIntentContracts.Web,WidgetIntentPayload.Web(url)).Classes("discord-message-file-link")
                 :UI.Text(file.FileName+(file.Url is null?" · Link unavailable":""),ids.Id("file-"+file.Id)).Classes("discord-secondary"));
         }
         AddMessageExtras(line,ids,body,linkTargets,cardTargets);
@@ -686,7 +730,7 @@ public sealed partial class DiscordWebViewWidget
             if(part.Url is not null)classes.Add("discord-text-link");
             spans.Add(part.Url is {} destination && linkCount<8 && links.Add(destination)
                 ?UI.Button(part.Text,ids.Id("inline-link-"+linkCount++),id)
-                    .OpenIntent(WidgetIntentContracts.Web,JsonSerializer.SerializeToElement(new{url=destination})).Classes(classes.ToArray())
+                    .OpenIntent(WidgetIntentContracts.Web,WidgetIntentPayload.Web(destination)).Classes(classes.ToArray())
                 :UI.Text(part.Text,id).Classes(classes.ToArray()));
         }
         return spans.Count==0?null:UI.RichText(ids.Id("text"),spans.ToArray()).Classes("discord-message-text");

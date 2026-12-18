@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Diagnostics;
 using WidgetRail.Samples.SpotifyWidget;
 using WidgetRail.SpotifyPlayback;
@@ -103,10 +105,10 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
         {
             // Reuse the widget's adaptive refresh loop, but query the SDK rather
             // than Spotify's Web API. Events remain the immediate update path.
-            var response = await client.SendAsync("get_current_state", new { }, cancellationToken)
+            var response = await client.SendAsync("get_current_state", new JsonObject(), cancellationToken)
                 .ConfigureAwait(false);
             if (response.Type == "current_state")
-                state = SpotifyPlaybackProtocolCodec.DecodePayload<WidgetRail.SpotifyPlayback.SpotifyLocalPlaybackState>(response.Payload);
+                state = SpotifyPlaybackProtocolCodec.DecodePayload(response.Payload, PlaybackPayloadJson.Default.SpotifyLocalPlaybackState);
         }
         catch (Exception exception) when (exception is SpotifyPlaybackHostClientException or SpotifyPlaybackProtocolException)
         {
@@ -331,7 +333,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                 {
                     await connect.ConfigureAwait(false);
                 }
-                await client.SendAsync("activate_element", new { }, readyLifetime.Token)
+                await client.SendAsync("activate_element", new JsonObject(), readyLifetime.Token)
                     .ConfigureAwait(false);
                 Record("local-playback-start", "element-activated", started);
                 SetState(identity, SpotifyLocalPlaybackState.Ready,
@@ -422,7 +424,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
             lock (_stateGate)
                 if (expectedDevice is not null && (!_routingEligible || _spotifyDeviceId != expectedDevice))
                     throw new SpotifyProviderException("resource_not_found", "The local Spotify device changed.");
-            await client.SendAsync("set_volume", new { volume = volumePercent / 100d },
+            await client.SendAsync("set_volume", new JsonObject { ["volume"] = volumePercent / 100d },
                 cancellationToken).ConfigureAwait(false);
             lock (_stateGate)
             {
@@ -477,8 +479,8 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
         };
         if (operation is null) return false;
         var payload = operation == "seek"
-            ? new { positionMilliseconds = command.PositionMilliseconds }
-            : (object)new { };
+            ? new JsonObject { ["positionMilliseconds"] = command.PositionMilliseconds }
+            : new JsonObject();
         try
         {
             await client.SendAsync(operation, payload, cancellationToken).ConfigureAwait(false);
@@ -520,7 +522,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                     sender as ISpotifyPlaybackHostClient, value, started);
                 break;
             case "ready":
-                var ready = SpotifyPlaybackProtocolCodec.DecodePayload<PageDevice>(value.Payload);
+                var ready = SpotifyPlaybackProtocolCodec.DecodePayload(value.Payload, PlaybackPayloadJson.Default.PageDevice);
                 lock (_stateGate)
                 {
                     if (!ReferenceEquals(sender, _client) ||
@@ -549,8 +551,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                 break;
             case "player_state_changed":
                 var playback = SpotifyPlaybackProtocolCodec
-                    .DecodePayload<WidgetRail.SpotifyPlayback.SpotifyLocalPlaybackState>(
-                        value.Payload);
+                    .DecodePayload(value.Payload, PlaybackPayloadJson.Default.SpotifyLocalPlaybackState);
                 lock (_stateGate)
                 {
                     if (!ReferenceEquals(sender, _client) ||
@@ -599,7 +600,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                 }
                 break;
             case "sdk_error":
-                var error = SpotifyPlaybackProtocolCodec.DecodePayload<PageError>(value.Payload);
+                var error = SpotifyPlaybackProtocolCodec.DecodePayload(value.Payload, PlaybackPayloadJson.Default.PageError);
                 if (started != 0) Record("local-playback-sdk", error.Code, started);
                 var state = error.Code switch
                 {
@@ -640,7 +641,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
         SpotifyIntegrationIdentity? owner = null;
         try
         {
-            var request = SpotifyPlaybackProtocolCodec.DecodePayload<PageTokenRequest>(value.Payload);
+            var request = SpotifyPlaybackProtocolCodec.DecodePayload(value.Payload, PlaybackPayloadJson.Default.PageTokenRequest);
             lock (_stateGate) owner = ReferenceEquals(source, _client) ? _owner : null;
             if (source is null || owner is null) return;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -761,7 +762,15 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
             boundary, code, elapsedMilliseconds: Math.Max(
                 0, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds));
 
-    private sealed record PageDevice(string DeviceId);
-    private sealed record PageError(string Code, string Message);
-    private sealed record PageTokenRequest(string TokenRequestId);
+    internal sealed record PageDevice(string DeviceId);
+    internal sealed record PageError(string Code, string Message);
+    internal sealed record PageTokenRequest(string TokenRequestId);
 }
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(WidgetRail.SpotifyPlayback.SpotifyLocalPlaybackState))]
+[JsonSerializable(typeof(SpotifyLocalPlaybackManager.PageDevice))]
+[JsonSerializable(typeof(SpotifyLocalPlaybackManager.PageError))]
+[JsonSerializable(typeof(SpotifyLocalPlaybackManager.PageTokenRequest))]
+internal sealed partial class PlaybackPayloadJson : JsonSerializerContext;

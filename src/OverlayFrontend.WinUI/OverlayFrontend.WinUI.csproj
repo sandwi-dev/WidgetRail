@@ -9,7 +9,7 @@
     <!-- Self-contained publishes use the serviced ComWrappers implementation.
          Keep the SDK's minimum runtime for framework-dependent development. -->
     <KnownFrameworkReference Update="Microsoft.NETCore.App">
-      <LatestRuntimeFrameworkVersion Condition="'%(TargetFramework)' == 'net10.0' and $([MSBuild]::VersionLessThan('%(LatestRuntimeFrameworkVersion)', '10.0.15'))">10.0.15</LatestRuntimeFrameworkVersion>
+      <LatestRuntimeFrameworkVersion Condition="'%(TargetFramework)' == 'net10.0' and $([MSBuild]::VersionLessThan('%(LatestRuntimeFrameworkVersion)', '10.0.16'))">10.0.16</LatestRuntimeFrameworkVersion>
     </KnownFrameworkReference>
   </ItemGroup>
   <PropertyGroup>

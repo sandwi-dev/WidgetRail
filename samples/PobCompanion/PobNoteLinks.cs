@@ -30,8 +30,8 @@ internal static class PobNoteLinks
             var caption=titles.GetValueOrDefault(url) is {Length:>0} title?title:destination;
             var label=(video?"Watch video · ":"Open link · ")+Limit(caption,160);
             var intent=video?WidgetIntentRequest.Create(WidgetIntentContracts.Video,seconds is {} start
-                ? JsonSerializer.SerializeToElement(new{provider="youtube",videoId=id,startTimeSeconds=start})
-                : JsonSerializer.SerializeToElement(new{provider="youtube",videoId=id})) with {ReportsResult=true,Fallback=web}:web;
+                ? WidgetIntentPayload.Video("youtube", id, start)
+                : WidgetIntentPayload.Video("youtube", id)) with {ReportsResult=true,Fallback=web}:web;
             // Repeated authored titles or truncated paths must remain distinguishable.
             if(result.Any(link=>link.Label==label))label+=" · "+(result.Count+1).ToString(CultureInfo.InvariantCulture);
             result.Add(new(url,label,intent));

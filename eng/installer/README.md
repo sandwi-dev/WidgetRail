@@ -57,7 +57,7 @@ outputs cannot be replaced. Build metadata records application and packaging
 source revisions separately. Temporary build evidence is retained.
 
 Setup requires Windows 10 build 19041 or later and x64 app compatibility. Each
-edition contains private .NET 8 base and Windows Desktop runtimes, selected through process-local
+edition contains private .NET 10 base and Windows Desktop runtimes, selected through process-local
 DOTNET_ROOT/DOTNET_ROOT_X64 by the WinUI frontend's Bridge launcher. Isolated workers inherit that
 selection and receive read/execute access only to the private runtime actually
 hosting the bridge. Global .NET permissions and environment variables are not

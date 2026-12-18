@@ -10,6 +10,8 @@ internal static class WidgetPresentationUpdateTests
     internal static Task Run()
     {
         PropertyNoOpAndRoundTrip();
+        SparseFieldComparisonsPreserveWireValues();
+        BorrowedJsonPreservesEncodingAndRejectsInvalidUtf8();
         ScrollbarUpdatesAtomically();
         FocusRetentionUpdatesAtomically();
         SelectOptionsUpdateAtomically();
@@ -377,6 +379,60 @@ internal static class WidgetPresentationUpdateTests
             newerGeneration.Snapshot.Root.VirtualCollectionWindow!.Change);
     }
 
+    private static void BorrowedJsonPreservesEncodingAndRejectsInvalidUtf8()
+    {
+        const string title = "TRACK_夜🎧 \"quoted\" \\";
+        var previous = Snapshot(1, "earlier");
+        var next = Snapshot(2, title);
+        var publication = WidgetPresentationDiff.Create(previous, next, Generation, 1,
+            PresentationUpdateCapabilities.Current, WidgetPresentationTransactionKind.IncrementalUpdate);
+        True(publication.IsUpdate, "Expected the text change to use a delta.");
+        var full = SnapshotJson.Serialize(next);
+        var delta = publication.EncodedPayload.ToArray();
+        ViewSnapshot checkpoint, materialized;
+        using (var document = JsonDocument.Parse(Encoding.UTF8.GetString(full)))
+            checkpoint = SnapshotJson.Deserialize(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(document.RootElement));
+        using (var document = JsonDocument.Parse(delta))
+            materialized = PresentationUpdateMaterializer.Apply(previous, PresentationUpdateJson.Deserialize(
+                System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(document.RootElement)), Generation);
+        Equal(title, checkpoint.Root.Children[0].Text);
+        Equal(title, materialized.Root.Children[0].Text);
+        True(full.AsSpan().SequenceEqual(SnapshotJson.Serialize(materialized)), "Text changed after envelope disposal.");
+
+        full[full.AsSpan().IndexOf("TRACK_"u8)] = 0xff;
+        delta[delta.AsSpan().IndexOf("TRACK_"u8)] = 0xff;
+        Throws<JsonException>(() => SnapshotJson.Deserialize(full));
+        Throws<JsonException>(() => PresentationUpdateJson.Deserialize(delta));
+    }
+
+    private static void SparseFieldComparisonsPreserveWireValues()
+    {
+        var previous = Snapshot(1, "same");
+        for (int step = 1; step <= 64; step++)
+        {
+            // Recreate equal strings, share some nodes, and change both directions
+            // across null, empty, escaped text and explicitly supplied values.
+            var cells = previous.Root.Children.ToArray();
+            var index = step % 5;
+            cells[index] = cells[index] with
+            {
+                Text = new string(cells[index].Text!.ToCharArray()),
+                AccessibilityLabel = step % 2 == 0 ? null : "A \"quoted\" label " + step,
+                StyleClasses = step % 3 == 0 ? ["accent"] : []
+            };
+            var current = SnapshotWithChildren(step + 1, cells);
+            var publication = WidgetPresentationDiff.Create(previous, current, Generation,
+                previous.Sequence, PresentationUpdateCapabilities.Current,
+                WidgetPresentationTransactionKind.IncrementalUpdate);
+            True(publication.Update != null, "Sparse changes should fit in a delta.");
+            var restored = PresentationUpdateMaterializer.Apply(previous,
+                PresentationUpdateJson.Deserialize(publication.EncodedPayload.Span), Generation);
+            True(SnapshotJson.Serialize(restored).SequenceEqual(SnapshotJson.Serialize(current)),
+                "A sparse update changed the serialized view.");
+            previous = restored;
+        }
+    }
+
     private static void PropertyNoOpAndRoundTrip()
     {
         var previous = Snapshot(1, "old");
@@ -501,6 +557,8 @@ internal static class WidgetPresentationUpdateTests
             PresentationUpdateCapabilities.Current,
             WidgetPresentationTransactionKind.IncrementalUpdate);
         True(publication.IsUpdate, "Stable keyed children should use structural operations.");
+        True(publication.EncodedPayload.Span.SequenceEqual(PresentationUpdateJson.Serialize(publication.Update!)),
+            "The wire payload must be exactly the validated update.");
         True(publication.Update!.Operations.Any(operation =>
             operation.Kind == PresentationUpdateOperationKind.RemoveChild &&
             operation.ChildId == "charlie"), "Missing child should be removed by stable ID.");
@@ -577,9 +635,11 @@ internal static class WidgetPresentationUpdateTests
             PresentationUpdateCapabilities.Current,
             WidgetPresentationTransactionKind.OrdinaryCheckpoint).FallbackReason);
         var tiny = PresentationUpdateCapabilities.Current with { MaximumBatchBytes = 1 };
-        Equal("checkpoint_smaller", WidgetPresentationDiff.Create(
-            previous, current, Generation, 20, tiny,
-            WidgetPresentationTransactionKind.IncrementalUpdate).FallbackReason);
+        var checkpoint = WidgetPresentationDiff.Create(previous, current, Generation, 20, tiny,
+            WidgetPresentationTransactionKind.IncrementalUpdate);
+        Equal("checkpoint_smaller", checkpoint.FallbackReason);
+        True(!checkpoint.IsUpdate && checkpoint.EncodedPayload.Span.SequenceEqual(SnapshotJson.Serialize(checkpoint.Snapshot)),
+            "The losing update must be discarded in favor of the validated checkpoint.");
 
         var moved = SnapshotWithChildren(22,
             new ViewNode

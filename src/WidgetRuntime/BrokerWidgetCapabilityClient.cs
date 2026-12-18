@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using WidgetRail.PlatformBroker;
 using WidgetRail.WidgetSdk;
+using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.WidgetRuntime;
 
@@ -80,7 +81,7 @@ internal sealed class BrokerWidgetCapabilityClient :
             response = await _client.RequestWithActionAsync(
                 operation.CapabilityId,
                 operation.OperationId,
-                request,
+                JsonSerializer.SerializeToElement(request, TypeInfo<TRequest>()),
                 activatedGesture?.InputSequence,
                 activatedGesture?.SnapshotSequence,
                 effectRequest?.ExecutionId,
@@ -166,7 +167,7 @@ internal sealed class BrokerWidgetCapabilityClient :
     {
         try
         {
-            return payload.Deserialize<T>(JsonOptions)
+            return payload.Deserialize(TypeInfo<T>())
                 ?? throw CapabilityFailure(errorCode);
         }
         catch (WidgetCapabilityException)
@@ -222,6 +223,9 @@ internal sealed class BrokerWidgetCapabilityClient :
     private static WidgetCapabilityException CapabilityFailure(string errorCode) =>
         new(errorCode, $"The platform capability request failed ({errorCode}).");
 
+    internal static System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> TypeInfo<T>() =>
+        (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)JsonOptions.GetTypeInfo(typeof(T));
+
     private static JsonSerializerOptions CreateJsonOptions()
     {
         var options = new JsonSerializerOptions
@@ -230,9 +234,20 @@ internal sealed class BrokerWidgetCapabilityClient :
             PropertyNameCaseInsensitive = false,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             MaxDepth = BrokerWireJson.MaximumDepth,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
-        options.Converters.Add(new JsonStringEnumConverter(
-            JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            options.TypeInfoResolver = JsonSerializerOptions.Default.TypeInfoResolver;
+            options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        }
+        else
+        {
+            options.TypeInfoResolver = WorkerJsonContext.Default;
+            ProtocolEnumConverters.Add(options, allowIntegers: false);
+            WorkerEnumConverters.Add(options, allowIntegers: false);
+        }
+        options.MakeReadOnly();
         return options;
     }
 }

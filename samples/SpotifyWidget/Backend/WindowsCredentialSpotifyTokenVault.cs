@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -5,7 +6,7 @@ using System.Text.Json;
 
 namespace WidgetRail.WindowsSpotifyProvider;
 
-internal sealed class WindowsCredentialSpotifyTokenVault : ISpotifyTokenVault
+internal sealed partial class WindowsCredentialSpotifyTokenVault : ISpotifyTokenVault
 {
     private const int GenericCredential = 1;
     private const int MaximumRefreshTokenUtf8Bytes = 4096;
@@ -33,21 +34,7 @@ internal sealed class WindowsCredentialSpotifyTokenVault : ISpotifyTokenVault
             Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
             try
             {
-                var json = new UTF8Encoding(false, true).GetString(bytes);
-                var document = JsonSerializer.Deserialize<CredentialDocument>(json)
-                    ?? throw new JsonException("Credential was null.");
-                ValidateClientId(document.ClientId);
-                ValidateToken(document.RefreshToken);
-                if (document.GrantedScopes is null ||
-                    document.GrantedScopes.Length > MaximumGrantedScopes ||
-                    document.GrantedScopes.Any(scope => string.IsNullOrWhiteSpace(scope) ||
-                        scope.Length > 128 || scope.Any(character => character is < '!' or > '~')))
-                    throw new JsonException("Credential scopes were invalid.");
-                return Task.FromResult<SpotifyRefreshCredential?>(new(
-                    document.ClientId,
-                    document.RefreshToken,
-                    document.GrantedScopes.ToHashSet(StringComparer.Ordinal),
-                    Guid.TryParseExact(document.CachePartitionId, "N", out _) ? document.CachePartitionId : null));
+                return Task.FromResult<SpotifyRefreshCredential?>(DecodeCredential(bytes));
             }
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }
@@ -64,25 +51,7 @@ internal sealed class WindowsCredentialSpotifyTokenVault : ISpotifyTokenVault
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(credential);
-        ValidateClientId(credential.ClientId);
-        ValidateToken(credential.RefreshToken);
-        if (credential.GrantedScopes.Count > MaximumGrantedScopes ||
-            credential.GrantedScopes.Any(scope =>
-                string.IsNullOrWhiteSpace(scope) || scope.Length > 128 ||
-                scope.Any(character => character is < '!' or > '~')))
-            throw new SpotifyProviderException(
-                "credential_invalid", "Spotify authorization scopes are invalid.");
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new CredentialDocument(
-            credential.ClientId,
-            credential.RefreshToken,
-            credential.GrantedScopes.Order(StringComparer.Ordinal).ToArray(), credential.CachePartitionId));
-        if (bytes.Length > MaximumRefreshTokenUtf8Bytes)
-        {
-            CryptographicOperations.ZeroMemory(bytes);
-            throw new SpotifyProviderException(
-                "credential_invalid", "Spotify authorization token is too large.");
-        }
+        var bytes = EncodeCredential(credential);
         var blob = Marshal.AllocCoTaskMem(bytes.Length);
         try
         {
@@ -110,6 +79,50 @@ internal sealed class WindowsCredentialSpotifyTokenVault : ISpotifyTokenVault
                 Marshal.FreeCoTaskMem(blob);
             }
         }
+    }
+
+    // Keep the persisted v1 format independently testable without touching the Windows vault.
+    internal static SpotifyRefreshCredential DecodeCredential(ReadOnlySpan<byte> bytes)
+    {
+        var json = new UTF8Encoding(false, true).GetString(bytes);
+        var document = JsonSerializer.Deserialize(json, StorageJson.Default.CredentialDocument)
+            ?? throw new JsonException("Credential was null.");
+        ValidateClientId(document.ClientId);
+        ValidateToken(document.RefreshToken);
+        if (document.GrantedScopes is null ||
+            document.GrantedScopes.Length > MaximumGrantedScopes ||
+            document.GrantedScopes.Any(scope => string.IsNullOrWhiteSpace(scope) ||
+                scope.Length > 128 || scope.Any(character => character is < '!' or > '~')))
+            throw new JsonException("Credential scopes were invalid.");
+        return new(
+            document.ClientId,
+            document.RefreshToken,
+            document.GrantedScopes.ToHashSet(StringComparer.Ordinal),
+            Guid.TryParseExact(document.CachePartitionId, "N", out _) ? document.CachePartitionId : null);
+    }
+
+    internal static byte[] EncodeCredential(SpotifyRefreshCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        ValidateClientId(credential.ClientId);
+        ValidateToken(credential.RefreshToken);
+        if (credential.GrantedScopes.Count > MaximumGrantedScopes ||
+            credential.GrantedScopes.Any(scope =>
+                string.IsNullOrWhiteSpace(scope) || scope.Length > 128 ||
+                scope.Any(character => character is < '!' or > '~')))
+            throw new SpotifyProviderException(
+                "credential_invalid", "Spotify authorization scopes are invalid.");
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new CredentialDocument(
+            credential.ClientId,
+            credential.RefreshToken,
+            credential.GrantedScopes.Order(StringComparer.Ordinal).ToArray(), credential.CachePartitionId), StorageJson.Default.CredentialDocument);
+        if (bytes.Length > MaximumRefreshTokenUtf8Bytes)
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            throw new SpotifyProviderException(
+                "credential_invalid", "Spotify authorization token is too large.");
+        }
+        return bytes;
     }
 
     public Task DeleteAsync(
@@ -155,6 +168,9 @@ internal sealed class WindowsCredentialSpotifyTokenVault : ISpotifyTokenVault
     private static SpotifyProviderException CredentialFailure(string operation, int error) =>
         new("credential_unavailable",
             $"Windows Credential Manager could not {operation} Spotify authorization (error {error}).");
+
+    [JsonSerializable(typeof(CredentialDocument))]
+    private sealed partial class StorageJson : JsonSerializerContext;
 
     private sealed record CredentialDocument(
         string ClientId, string RefreshToken, string[] GrantedScopes, string? CachePartitionId = null);

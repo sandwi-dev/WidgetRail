@@ -6,7 +6,7 @@ $repository=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(Test-Path -LiteralPath $output){throw 'Use a fresh output directory.'}
 New-Item -ItemType Directory -Path $output|Out-Null
-$bridge=Join-Path $repository 'tests/WidgetBridge.Tests/bin/Release/net8.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe'
+$bridge=Join-Path $repository 'tests/WidgetBridge.Tests/bin/Release/net10.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe'
 $pipe='collection-return-'+[guid]::NewGuid().ToString('N')
 $fixtureProcess=$null
 try {

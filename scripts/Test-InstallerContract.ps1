@@ -41,7 +41,7 @@ Require ($taskPage.Contains("WizardSelectTasks('!startup')") -and
     $installer.Contains('Check: CanConfigureStartup') -and $installer.Contains('Result := not ForeignStartup;')) 'Foreign startup entries must remain unselected and unavailable without disabling other tasks.'
 Write-Output 'PASS task initialization timing and startup selection contracts'
 
-Require (!$installer.Contains("function HasNet8")) "Setup must not require global .NET."
+Require (($installer -notmatch 'function HasNet\d+')) "Setup must not require global .NET."
 Require ($installer.Contains("Code = 3010") -and $installer.Contains("NeedsRestart := True")) "Prerequisite restart must be handled."
 Require ($installer.Contains("CompatibleGameInputFile") -and $installer.Contains("HKLM32, 'SOFTWARE\Microsoft\GameInput'")) "GameInput must use compatible redistributable detection."
 Require ($installer.Contains("/passive /norestart") -and $installer.Contains("/silent /install")) "Signed vendor installers must own runtime setup."

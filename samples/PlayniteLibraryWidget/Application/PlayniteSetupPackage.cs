@@ -11,7 +11,7 @@ internal sealed class PlayniteSetupPackage(string directory)
     internal const string Version = IntegrationIdentity.Version;
     internal static readonly string[] Files = [IntegrationIdentity.ModuleName, "WidgetRail.Playnite.Core.dll", "WidgetRail.Playnite.Contracts.dll", "extension.yaml", "LICENSE", "WidgetRail.Build.json"];
     internal string PackagePath => Path.Combine(directory, "WidgetRail.Playnite.pext");
-    internal string DllDigest => Metadata()["dllSha256"]!.GetValue<string>();
+    internal void CheckMetadata() => _ = Metadata();
     internal string PayloadDigest
     {
         get { var metadata = Metadata(); return Aggregate(Files.Select(name => (name, metadata["files"]![name]!.GetValue<string>()))); }
@@ -34,28 +34,53 @@ internal sealed class PlayniteSetupPackage(string directory)
         if (!string.Equals(PlayniteSetupFiles.Digest(PackagePath), metadata["sha256"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase))
             throw new PlayniteSetupException("The bundled integration failed its integrity check. Reinstall the Playnite widget.");
     }
-    internal static string? InstalledDigest(string target)
-    {
-        if (!File.Exists(Path.Combine(target, IntegrationIdentity.ModuleName))) return null;
-        return Aggregate(Files.Select(name => (name, File.Exists(Path.Combine(target, name)) ? PlayniteSetupFiles.Digest(Path.Combine(target, name)) : "missing")));
-    }
+    private static (string Name, string Digest)[] InstalledFiles(string target) =>
+        Files.Select(name => (name, File.Exists(Path.Combine(target, name))
+            ? PlayniteSetupFiles.Digest(Path.Combine(target, name)) : "missing")).ToArray();
+
+    internal static string? InstalledDigest(string target) =>
+        Directory.Exists(target) ? Aggregate(InstalledFiles(target)) : null;
+
     private static string Aggregate(IEnumerable<(string Name, string Digest)> files) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", files.OrderBy(item => item.Name, StringComparer.Ordinal)
             .Select(item => item.Name + "=" + item.Digest.ToUpperInvariant())))));
-    internal static bool OwnedBuild(string target)
+    internal enum BuildState { Intact, Incomplete, Unrecognized }
+
+    // Compare binaries to their own installation record, never to another build of
+    // the same version. Keep the exact tree digest for stale plans and rollback.
+    internal static BuildState InspectBuild(string target, string version, out string digest)
     {
+        var files = InstalledFiles(target);
+        digest = Aggregate(files);
         var path = Path.Combine(target, "WidgetRail.Build.json");
-        if (!File.Exists(path)) return false;
+        if (!File.Exists(path)) return BuildState.Unrecognized;
         try
         {
             var record = PlayniteSetupFiles.ReadObject(path, 16384);
-            return record["pluginId"]?.GetValue<string>() == IntegrationIdentity.PluginId &&
-                record["extensionId"]?.GetValue<string>() == IntegrationIdentity.ExtensionId &&
-                Files.Where(name => name.EndsWith(".dll", StringComparison.Ordinal)).All(name => File.Exists(Path.Combine(target, name)) &&
-                    string.Equals(record["files"]?[name]?.GetValue<string>(), PlayniteSetupFiles.Digest(Path.Combine(target, name)), StringComparison.OrdinalIgnoreCase));
+            if (record["pluginId"]?.GetValue<string>() != IntegrationIdentity.PluginId ||
+                record["extensionId"]?.GetValue<string>() != IntegrationIdentity.ExtensionId ||
+                record["version"]?.GetValue<string>() != version || record["files"] is not JsonObject hashes)
+                return BuildState.Unrecognized;
+            var matched = 0;
+            foreach (var (name, actual) in files)
+            {
+                if (!name.EndsWith(".dll", StringComparison.Ordinal)) continue;
+                var expected = hashes[name]?.GetValue<string>();
+                if (expected is not { Length: 64 } || !expected.All(char.IsAsciiHexDigit))
+                    return BuildState.Unrecognized;
+                if (actual == "missing") continue;
+                if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                    return BuildState.Unrecognized;
+                matched++;
+            }
+            // A record alone cannot establish ownership of an empty or custom installation.
+            if (matched == 0) return BuildState.Unrecognized;
+            return files.Any(file => file.Digest == "missing") ? BuildState.Incomplete : BuildState.Intact;
         }
-        catch (Exception error) when (error is IOException or System.Text.Json.JsonException or InvalidOperationException or PlayniteSetupException) { return false; }
+        catch (Exception error) when (error is IOException or System.Text.Json.JsonException or InvalidOperationException
+            or ArgumentException or PlayniteSetupException) { return BuildState.Unrecognized; }
     }
+
     internal void Extract(string target)
     {
         Validate(); var metadata = Metadata();

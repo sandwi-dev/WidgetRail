@@ -4,6 +4,14 @@ Use the ordinary sandboxed widget model unless your integration requires an
 application with normal Windows user access. These are separate trust choices,
 not a way to silently upgrade a denied capability.
 
+A full-access application may be managed or compiled with Native AOT.
+The release builders for Spotify, Discord, YouTube, YouTube Music and Game Help
+produce Windows x64 native executables by default. Full-access approval is still
+required. Pass `-Managed` to their `Build-CommunityPackage.ps1` scripts for a
+framework-dependent build. This is a build choice. The host uses the executable
+declared in the installed package. Sandboxed [native workers](widget-packaging.md#worker-runtimes) use
+a different manifest runtime and keep their AppContainer.
+
 ## The public bootstrap
 
 A full-access package declares the `full-trust-application-v1` runtime and its

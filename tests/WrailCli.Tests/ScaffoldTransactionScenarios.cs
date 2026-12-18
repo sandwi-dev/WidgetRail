@@ -35,8 +35,8 @@ internal static class ScaffoldTransactionScenarios
     {
         await AssertRejectedAsync(
             "unsupported-version",
-            fixture => fixture.Manifest["templateVersion"] = 3,
-            "version 3 is unsupported");
+            fixture => fixture.Manifest["templateVersion"] = 2,
+            "version 2 is unsupported");
         await AssertRejectedAsync(
             "unknown-property",
             fixture => fixture.Manifest["hook"] = "run-me",

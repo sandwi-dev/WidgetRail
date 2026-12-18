@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -41,7 +42,7 @@ internal static class SyntheticMessagesContractCheck
             Check(Node("discord.message.history")!.IndexedCollection!.Count<=40,"Synthetic newer cursor reverses the bounded window");
             Check(Audit().GetProperty("mutationAttempts").GetInt32()==0,"Fixture provider received no send, upload or DM-creation mutation");
             var account=(await provider.ReadAsync(CancellationToken.None)).Account!;
-            var around=(await provider.InvokeAsync("messageHistory",new{account,channelId="10",around="1065",limit=40},CancellationToken.None))
+            var around=(await provider.InvokeAsync("messageHistory",new JsonObject { ["account"] = account, ["channelId"] = "10", ["around"] = "1065", ["limit"] = 40 },CancellationToken.None))
                 .Deserialize<DiscordMessagePage>(DiscordWebSessionClient.Json)!;
             around.Validate(account,"10",null,40,around:"1065");
             Check(around.Items.Any(item=>item.Id=="1065")&&around.Items.Length==40,

@@ -1301,7 +1301,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
 
     internal static bool IsTrustedControllerMapper(ConfiguredWidget configured) =>
         configured.Id == "controller-mapper" && configured.PackageId == "widgetrail.firstparty.controller-mapper" &&
-        configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&
+        configured.RequiresAppContainer && (configured.UsesGenericWorkerHost || configured.UsesNativeWorker) &&
         configured.ExecutionTrust == WidgetExecutionTrust.Sandboxed && configured.VerifiedPackageFiles.Count > 0 &&
         configured.PackageContentDigest.Length == 64 &&
         (configured.GrantsBundledPermissionDefaults && configured.PublisherId == "widgetrail.firstparty" ||
@@ -1309,7 +1309,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
             (WidgetPackagePolicy.ReleaseFingerprint is { } signer ? $"signed.{signer}" : $"unsigned.{configured.PackageContentDigest}"));
 
     internal static bool IsTrustedMarketplace(ConfiguredWidget configured) =>
-        configured.GrantsBundledPermissionDefaults && configured.RequiresAppContainer && configured.UsesGenericWorkerHost &&
+        configured.GrantsBundledPermissionDefaults && configured.RequiresAppContainer && (configured.UsesGenericWorkerHost || configured.UsesNativeWorker) &&
         configured.ExecutionTrust == WidgetExecutionTrust.Sandboxed && configured.VerifiedPackageFiles.Count > 0 &&
         configured.PackageContentDigest.Length == 64 && configured.PackageId == "widgetrail.firstparty.marketplace" &&
         configured.PublisherId == "widgetrail.firstparty";
@@ -1324,6 +1324,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         var client = new WidgetProcessClient(new WidgetProcessOptions
         {
             ExecutablePath = configured.WorkerExecutable,
+            NativePackageWorker = configured.UsesNativeWorker,
             Arguments = configured.WorkerArguments,
             WidgetInstanceId = configured.InstanceId,
             ConnectTimeout = TimeSpan.FromSeconds(3),

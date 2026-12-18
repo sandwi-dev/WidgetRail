@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -95,7 +96,7 @@ public sealed partial class DiscordWebViewWidget : Widget
                 var current=view.Value;
                 foreach(var slot in watches)
                 if(slot.State.Value.Receiver is { } relay && ReceiverWanted(slot))
-                    try{await client.InvokeAsync("keep",new{account=relay.Account,lease=relay.Lease},context.CancellationToken);}
+                    try{await client.InvokeAsync("keep",new JsonObject { ["account"] = relay.Account, ["lease"] = relay.Lease },context.CancellationToken);}
                     catch(Exception) when(!context.CancellationToken.IsCancellationRequested){ }
                 var delay=LifecycleState==WidgetLifecycleState.Background && !HasVisiblePin &&
                     current.Outgoing is null && current.PreparingShare is null?TimeSpan.FromSeconds(5):refreshInterval;
@@ -113,7 +114,7 @@ public sealed partial class DiscordWebViewWidget : Widget
         if(messages.Value.Query is not {} query || client is null)return;
         using var cleanup=CancellationTokenSource.CreateLinkedTokenSource(transitionToken);
         cleanup.CancelAfter(TimeSpan.FromSeconds(3));
-        try{await client.InvokeAsync("messageObserve",new{account=query.Account,active=false},cleanup.Token);}catch(Exception){ }
+        try{await client.InvokeAsync("messageObserve",new JsonObject { ["account"] = query.Account, ["active"] = false },cleanup.Token);}catch(Exception){ }
     }
 
     private void ProviderInvalidated(WebSessionReference session)
@@ -240,11 +241,11 @@ public sealed partial class DiscordWebViewWidget : Widget
         }
         if(data.ChannelId is null)return ValueTask.CompletedTask;
         if(action.ActionId==CallAction("mute",data,session)&&data.Capabilities.Mute)
-            _ = CommandAsync("mute",new{account=data.Account,channelId=data.ChannelId,value=!data.Muted},session);
+            _ = CommandAsync("mute",new JsonObject { ["account"] = data.Account, ["channelId"] = data.ChannelId, ["value"] = !data.Muted },session);
         else if(action.ActionId==CallAction("deafen",data,session)&&data.Capabilities.Deafen)
-            _ = CommandAsync("deafen",new{account=data.Account,channelId=data.ChannelId,value=!data.Deafened},session);
+            _ = CommandAsync("deafen",new JsonObject { ["account"] = data.Account, ["channelId"] = data.ChannelId, ["value"] = !data.Deafened },session);
         else if(action.ActionId==CallAction("leave",data,session))
-            _ = CommandAsync("leave",new{account=data.Account,channelId=data.ChannelId},session);
+            _ = CommandAsync("leave",new JsonObject { ["account"] = data.Account, ["channelId"] = data.ChannelId },session);
         return ValueTask.CompletedTask;
     }
     // Ordinary actions are opaque IDs, so bind domain intent into that ID. A
@@ -252,7 +253,7 @@ public sealed partial class DiscordWebViewWidget : Widget
     // or turn an intended Mute into Unmute. Hashing keeps long stream IDs within
     // the protocol's 128-character action limit without retaining callbacks.
     private static string DomainAction(string method,params string?[] identity)=>method+"."+
-        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(identity)));
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(identity,DiscordLocalJson.Default.StringArray)));
     private string CallAction(string method,DiscordState data)=>CallAction(method,data,client?.Reference);
     private static string CallAction(string method,DiscordState data,WebSessionReference? session)=>DomainAction(method,session?.Id,data.Account,data.ChannelId,
         method=="mute"?data.Muted.ToString():method=="deafen"?data.Deafened.ToString():null);
@@ -288,8 +289,14 @@ public sealed partial class DiscordWebViewWidget : Widget
         {
             try
             {
-                var response = await client!.InvokeAsync("reconnectVideo", new { account = relay.Account, channelId = relay.Channel,
-                    key = stream.Key, lease = relay.Lease, videoView = relay.Receiver.Reference.Id }, token);
+                var response = await client!.InvokeAsync("reconnectVideo", new JsonObject
+                {
+                    ["account"] = relay.Account,
+                    ["channelId"] = relay.Channel,
+                    ["key"] = stream.Key,
+                    ["lease"] = relay.Lease,
+                    ["videoView"] = relay.Receiver.Reference.Id
+                }, token);
                 if (response.ValueKind == JsonValueKind.Object && response.TryGetProperty("reconnected", out var result) &&
                     result.ValueKind == JsonValueKind.True) return;
             }
@@ -385,7 +392,7 @@ public sealed partial class DiscordWebViewWidget : Widget
                 {
                     try
                     {
-                        var enabled=await client.InvokeAsync("enableNotifications",new{account},context.CancellationToken);
+                        var enabled=await client.InvokeAsync("enableNotifications",new JsonObject { ["account"] = account },context.CancellationToken);
                         if(!Current())return;
                         if(enabled.TryGetProperty("state",out var desktop)&&desktop.GetString()=="enabled")
                             notice="Discord desktop notifications enabled.";
@@ -442,8 +449,14 @@ public sealed partial class DiscordWebViewWidget : Widget
                 }
                 var current=CurrentState();
                 if(!context.IsCurrent||client!.Reference!=session||current is null||current.Account!=account||current.ChannelId!=before.ChannelId||!Available(current))return;
-                if(activityUserId is null)await client.InvokeAsync("join",new{account,target,channelId=current.ChannelId},ct);
-                else await client.InvokeAsync("joinActivity",new{account,target,userId=activityUserId,channelId=current.ChannelId},ct);
+                if(activityUserId is null)await client.InvokeAsync("join",new JsonObject { ["account"] = account, ["target"] = target, ["channelId"] = current.ChannelId },ct);
+                else await client.InvokeAsync("joinActivity",new JsonObject
+                {
+                    ["account"] = account,
+                    ["target"] = target,
+                    ["userId"] = activityUserId,
+                    ["channelId"] = current.ChannelId
+                },ct);
             }
             catch(Exception) when(!context.CancellationToken.IsCancellationRequested)
             {if(context.IsCurrent)view.Update(current=>current with{Notice="Discord could not join the channel. Check microphone setup and connection, then try again."});return;}
@@ -456,7 +469,7 @@ public sealed partial class DiscordWebViewWidget : Widget
         await op.Completion.WaitAsync(token);
         return joinedChannel;
     }
-    private async ValueTask<TrayActionResult> CommandAsync(string method, object args, WebSessionReference? session,
+    private async ValueTask<TrayActionResult> CommandAsync(string method, JsonObject args, WebSessionReference? session,
         bool notifyInWidget = true, CancellationToken token = default)
     {
         const string unconfirmed = "Discord could not confirm the action. Check its current state before trying again.";
@@ -522,8 +535,26 @@ public sealed partial class DiscordWebViewWidget : Widget
             token.ThrowIfCancellationRequested();
             if(client.Reference!=current.StreamSession)return;
             var attached=current.StreamActivityUserId is { } userId
-                ?await client.InvokeAsync("watchActivity",new{account=data.Account,channelId=data.ChannelId,target=data.ChannelId,userId,key=current.StreamKey,lease,slot=slot.Number,videoView=receiver.Reference.Id},token)
-                :await client.InvokeAsync("watch",new{account=data.Account,channelId=data.ChannelId,key=current.StreamKey,lease,slot=slot.Number,videoView=receiver.Reference.Id},token);
+                ?await client.InvokeAsync("watchActivity",new JsonObject
+                {
+                    ["account"] = data.Account,
+                    ["channelId"] = data.ChannelId,
+                    ["target"] = data.ChannelId,
+                    ["userId"] = userId,
+                    ["key"] = current.StreamKey,
+                    ["lease"] = lease,
+                    ["slot"] = slot.Number,
+                    ["videoView"] = receiver.Reference.Id
+                },token)
+                :await client.InvokeAsync("watch",new JsonObject
+                {
+                    ["account"] = data.Account,
+                    ["channelId"] = data.ChannelId,
+                    ["key"] = current.StreamKey,
+                    ["lease"] = lease,
+                    ["slot"] = slot.Number,
+                    ["videoView"] = receiver.Reference.Id
+                },token);
             if(client.Reference!=current.StreamSession)return;
             if(attached.GetProperty("lease").GetString()!=lease || attached.GetProperty("videoView").GetString()!=receiver.Reference.Id)
                 throw new InvalidDataException("Video attachment belongs to another selection.");
@@ -565,7 +596,7 @@ public sealed partial class DiscordWebViewWidget : Widget
         try
         {
             using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            var reply=await client!.InvokeAsync("unwatch",new{account,lease},cleanup.Token);
+            var reply=await client!.InvokeAsync("unwatch",new JsonObject { ["account"] = account, ["lease"] = lease },cleanup.Token);
             return reply.ValueKind==JsonValueKind.Object && reply.TryGetProperty("reason",out var reason) &&
                 reason.ValueKind==JsonValueKind.String ? reason.GetString() : null;
         }

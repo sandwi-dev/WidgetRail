@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 
 public sealed partial class MusicService
@@ -43,9 +44,9 @@ public sealed partial class MusicService
                 lock (_gate)
                     if (epoch != _ratingEpoch || _ratingAccountChanging || !_state.Connected ||
                         desired is null && _state.SongLikes.ContainsKey(item.Id)) return;
-                object parameters = desired is { } liked
-                    ? new { videoId = item.Id, accountGeneration = account, liked }
-                    : new { videoId = item.Id, accountGeneration = account };
+                var parameters = desired is { } liked
+                    ? new JsonObject { ["videoId"] = item.Id, ["accountGeneration"] = account, ["liked"] = liked }
+                    : new JsonObject { ["videoId"] = item.Id, ["accountGeneration"] = account };
                 var response = await _backend!.CallAsync("song_like", parameters, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!response.TryGetProperty("liked", out var rating) ||

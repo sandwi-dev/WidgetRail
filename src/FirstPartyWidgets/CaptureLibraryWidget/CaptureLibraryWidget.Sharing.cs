@@ -13,7 +13,7 @@ public sealed partial class CaptureLibraryWidget
     private static string CaptureShareKey(CaptureAttachment media)=>"share."+media.Id;
     private static string PreviewShareKey(CaptureLibraryItem item) => $"share.preview.{item.Id}.{item.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
     private static ButtonElement SharePreviewButton(CaptureLibraryItem item, string id) => UI.Button("Share", "capture-library.preview.share", id).Icon(WidgetGlyph.Share,"Share capture")
-        .OpenIntent(WidgetIntentContracts.Files, JsonSerializer.SerializeToElement(new { offerId = new string('0', 32) }), WidgetIntentPresentation.OpenWidget)
+        .OpenIntent(WidgetIntentContracts.Files, JsonSerializer.SerializeToElement(new OfferPayload(new string('0', 32)), CaptureJson.Default.OfferPayload), WidgetIntentPresentation.OpenWidget)
         .PrepareIntent(PreviewShareKey(item)).WithIntentFeedback();
     private static SavedCaptureMediaReference? PreviewShareReference(string key)
     {
@@ -25,7 +25,7 @@ public sealed partial class CaptureLibraryWidget
             ? new(parts[0], revision) : null;
     }
     private ButtonElement ShareCaptureButton(State state)=>UI.Button("Share","capture-library.share","capture-library.share").Icon(WidgetGlyph.Share,"Share capture")
-        .OpenIntent(WidgetIntentContracts.Files,JsonSerializer.SerializeToElement(new{offerId=new string('0',32)}),WidgetIntentPresentation.OpenWidget)
+        .OpenIntent(WidgetIntentContracts.Files,JsonSerializer.SerializeToElement(new OfferPayload(new string('0',32)), CaptureJson.Default.OfferPayload),WidgetIntentPresentation.OpenWidget)
         .PrepareIntent(CaptureShareKey(state.Preview!)).WithIntentFeedback().Busy(state.Busy).Classes("capture-primary");
 
     private string SelectionKey(string operation)
@@ -40,15 +40,15 @@ public sealed partial class CaptureLibraryWidget
     private string SelectionShareKey() => SelectionKey("share");
 
     private static System.Text.Json.JsonElement AssociationPayload(IEnumerable<CaptureLibraryItem> captures) =>
-        JsonSerializer.SerializeToElement(new { captures = captures.Select(item => new { id = item.Id, revision = item.Revision }) });
+        JsonSerializer.SerializeToElement(new Association(captures.Select(item => new CaptureRef(item.Id, item.Revision)).ToArray()), CaptureJson.Default.Association);
 
     private ButtonElement AssociateSelectedButton(State state) => UI.Button("Link to game…", "capture-library.batch.link", "capture-library.batch.link")
-        .OpenIntent(WidgetIntentContracts.CaptureAssociation, JsonSerializer.SerializeToElement(new {
-            captures = new[] { new { id = new string('0', 32), revision = 0L } } }), WidgetIntentPresentation.OpenWidget)
+        .OpenIntent(WidgetIntentContracts.CaptureAssociation, JsonSerializer.SerializeToElement(
+            new Association([new CaptureRef(new string('0', 32), 0L)]), CaptureJson.Default.Association), WidgetIntentPresentation.OpenWidget)
         .PrepareIntent(SelectionKey("associate")).WithIntentFeedback().Busy(state.Busy).Disabled(gallery.Selection!.Count is < 1 or > 64);
 
     private ButtonElement ShareSelectionButton(State state) => UI.IconButton(WidgetGlyph.Share, "capture-library.batch.share", "capture-library.batch.share", "Share selected captures")
-        .OpenIntent(WidgetIntentContracts.Files, JsonSerializer.SerializeToElement(new { offerId = new string('0', 32) }), WidgetIntentPresentation.OpenWidget)
+        .OpenIntent(WidgetIntentContracts.Files, JsonSerializer.SerializeToElement(new OfferPayload(new string('0', 32)), CaptureJson.Default.OfferPayload), WidgetIntentPresentation.OpenWidget)
         .PrepareIntent(SelectionShareKey()).WithIntentFeedback().Busy(state.Busy)
         .Disabled(gallery.Selection!.Count is < 1 or > MaximumSharedCaptures).Classes("capture-primary");
 
@@ -132,7 +132,7 @@ public sealed partial class CaptureLibraryWidget
                 if(ReferenceEquals(captureShare,pending))await ReleaseCaptureShareAsync(pending,operation.CancellationToken);
             },WidgetOperationLifetime.Widget);
             files.Clear();offer=null;owned.Clear();
-            return JsonSerializer.SerializeToElement(new{offerId=pending.Offer.Id});
+            return JsonSerializer.SerializeToElement(new OfferPayload(pending.Offer.Id), CaptureJson.Default.OfferPayload);
         }
         catch(Exception) when(!cancellationToken.IsCancellationRequested)
         {if(Current())UpdateFeedback(value=>value with{Message=batch ? "Could not prepare the selected captures. Refresh the library and select them again." : "Could not prepare this capture for sharing. Try opening it again."});return null;}

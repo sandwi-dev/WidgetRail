@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -308,7 +309,7 @@ sealed class FakeSession:IDiscordSession
     }
     public async ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)
     {Interlocked.Increment(ref MicrophoneRequests);if(MicrophoneGate is { } gate)await gate.Task.WaitAsync(token);return new(Microphone);}
-    public async ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+    public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();var payload=JsonSerializer.SerializeToElement(args);Commands.Enqueue(new(method,payload));
         if(method=="unwatch" && FailedWatchReason is { } reason)return JsonSerializer.SerializeToElement(new{reason});

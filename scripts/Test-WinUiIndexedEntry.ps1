@@ -8,7 +8,7 @@ if (Get-Process -Name OverlayFrontend.WinUI -ErrorAction SilentlyContinue) { thr
 $null = New-Item -ItemType Directory -Path $output
 $pipe = 'indexed-validation-' + [guid]::NewGuid().ToString('N')
 $resultPath = Join-Path $output 'result.json'
-$server = Start-Process -FilePath (Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net8.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe') `
+$server = Start-Process -FilePath (Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net10.0-windows10.0.19041.0/win-x64/WidgetBridge.Tests.exe') `
     -ArgumentList @('--serve-indexed-validation', $pipe) -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $output 'server.stdout.log') -RedirectStandardError (Join-Path $output 'server.stderr.log')
 $owned = 0

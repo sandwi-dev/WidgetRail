@@ -15,6 +15,28 @@ public sealed class SpotifyCommunityApplicationTests
         new("widgetrail.samples", "widgetrail.samples.spotify");
 
     [TestMethod]
+    public void CredentialSerializationPreservesExistingDocuments()
+    {
+        var legacy = """{"ClientId":"Client123456789","RefreshToken":"fixture-only","GrantedScopes":["read","edit"]}"""u8;
+        var credential = WindowsCredentialSpotifyTokenVault.DecodeCredential(legacy);
+        Assert.IsNull(credential.CachePartitionId);
+        Assert.AreEqual("fixture-only", credential.RefreshToken);
+        Assert.IsTrue(credential.GrantedScopes.SetEquals(["edit", "read"]));
+
+        const string partition = "0123456789abcdef0123456789abcdef";
+        var bytes = WindowsCredentialSpotifyTokenVault.EncodeCredential(credential with { CachePartitionId = partition });
+        var original = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            credential.ClientId, credential.RefreshToken, GrantedScopes = new[] { "edit", "read" }, CachePartitionId = partition
+        });
+        CollectionAssert.AreEqual(original, bytes);
+        Assert.AreEqual(partition, WindowsCredentialSpotifyTokenVault.DecodeCredential(bytes).CachePartitionId);
+        Assert.ThrowsExactly<JsonException>(() => WindowsCredentialSpotifyTokenVault.DecodeCredential("null"u8));
+        Assert.ThrowsExactly<JsonException>(() => WindowsCredentialSpotifyTokenVault.DecodeCredential(
+            """{"ClientId":"Client123456789","RefreshToken":"fixture-only","GrantedScopes":["invalid scope"]}"""u8));
+    }
+
+    [TestMethod]
     public async Task ExistingPackageConfigurationFormatSurvivesApplicationRestart()
     {
         var root = Path.Combine(Path.GetTempPath(),
@@ -464,7 +486,7 @@ internal sealed class NullPlaybackHostClient : ISpotifyPlaybackHostClient
         CancellationToken cancellationToken) => throw new AssertFailedException();
     public Task<WidgetRail.SpotifyPlayback.SpotifyPlaybackEventEnvelope> SendAsync(
         string type,
-        object? payload,
+        System.Text.Json.Nodes.JsonObject? payload,
         CancellationToken cancellationToken) => throw new AssertFailedException();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

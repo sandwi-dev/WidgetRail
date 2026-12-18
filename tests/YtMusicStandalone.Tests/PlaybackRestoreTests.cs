@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.YtMusicWidget.Standalone;
 
@@ -103,8 +104,8 @@ internal static class PlaybackRestoreTests
             }).ToArray();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await using (var helper = Backend(Path.Combine(payload, "python", "python.exe"), []))
-                await helper.CallAsync("save_playback", new { revision = 1, accountGeneration = 0,
-                    playback = new { songs, index = 450, position = 50, duration = 100, repeat = "all" } }, timeout.Token);
+                await helper.CallAsync("save_playback", JsonSerializer.SerializeToNode(new { revision = 1, accountGeneration = 0,
+                    playback = new { songs, index = 450, position = 50, duration = 100, repeat = "all" } })!.AsObject(), timeout.Token);
             await using (var service = Start())
             {
                 await service.InitializeAsync(timeout.Token);
@@ -141,7 +142,7 @@ internal static class PlaybackRestoreTests
             @event = "state", generation, state = new PlayerState(track, Playing: true, Position: position, Duration: 200)
         }, JsonProcess.Json));
 
-        public Task<JsonElement> CallAsync(string method, object? args, CancellationToken token)
+        public Task<JsonElement> CallAsync(string method, JsonObject? args, CancellationToken token)
         {
             var data = JsonSerializer.SerializeToElement(args, JsonProcess.Json);
             if (method == "save_playback")

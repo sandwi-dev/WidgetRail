@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using System.Globalization;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -67,9 +68,15 @@ public sealed partial class DiscordWebViewWidget
             if(offset<first.Items.Length)
             {result.AddRange(first.Items.Skip(offset).Take(count-result.Count));continue;}
             var size=Math.Min(50,count-result.Count);
-            var json=await InvokeConversationQueryAsync(query,"messageConversations",new{account=query.Account,query=query.Search,
-                offset,limit=size,version=first.Context.Version},token);
-            var page=json.Deserialize<DiscordConversationPage>(MessageJson)??throw DiscordMessageValues.Invalid();
+            var json=await InvokeConversationQueryAsync(query,"messageConversations",new JsonObject
+            {
+                ["account"] = query.Account,
+                ["query"] = query.Search,
+                ["offset"] = offset,
+                ["limit"] = size,
+                ["version"] = first.Context.Version
+            },token);
+            var page=json.Deserialize(MessageWireJson.Default.DiscordConversationPage)??throw DiscordMessageValues.Invalid();
             page.Validate(query.Account,offset,size);
             if(page.Context.Version!=first.Context.Version || page.Context.TotalCount!=first.Context.TotalCount || page.Items.Length!=size)
                 throw DiscordMessageValues.Invalid();
@@ -85,9 +92,14 @@ public sealed partial class DiscordWebViewWidget
         DemandConversationQuery(query);
         var cached=Array.FindIndex(first.Items,item=>item.Id==key.Value);
         if(cached>=0)return cached;
-        var json=await InvokeConversationQueryAsync(query,"messageLocateConversation",new{account=query.Account,query=query.Search,
-            version=first.Context.Version,key=key.Value},token);
-        var location=json.Deserialize<ConversationLocation>(MessageJson)??throw DiscordMessageValues.Invalid();
+        var json=await InvokeConversationQueryAsync(query,"messageLocateConversation",new JsonObject
+        {
+            ["account"] = query.Account,
+            ["query"] = query.Search,
+            ["version"] = first.Context.Version,
+            ["key"] = key.Value
+        },token);
+        var location=json.Deserialize(MessageWireJson.Default.ConversationLocation)??throw DiscordMessageValues.Invalid();
         if(location.Account!=query.Account || location.Version!=first.Context.Version || location.TotalCount!=first.Context.TotalCount ||
             location.Key!=key.Value || location.Index is {} index && (index<0 || index>=first.Context.TotalCount))throw DiscordMessageValues.Invalid();
         DemandConversationQuery(query);return location.Index;
@@ -96,7 +108,7 @@ public sealed partial class DiscordWebViewWidget
     private void DemandConversationQuery(ConversationQuery query)
     {DemandMessageAccount(query.Account,query.Session);if(messages.Value.Query!=query)throw new OperationCanceledException();}
 
-    private async ValueTask<JsonElement> InvokeConversationQueryAsync(ConversationQuery query,string method,object args,CancellationToken token)
+    private async ValueTask<JsonElement> InvokeConversationQueryAsync(ConversationQuery query,string method,JsonObject args,CancellationToken token)
     {
         try{return await client!.InvokeAsync(method,args,token);}
         catch(DiscordCommandException error)when(error.Code=="conversation_catalog_changed")

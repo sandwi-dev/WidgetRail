@@ -123,7 +123,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $packagePath)) {
 
 if ($Install) {
     & (Join-Path $repositoryRoot 'scripts/Install-CommunityPackage.ps1') `
-        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net8.0/wrail.dll") `
+        -CliDll (Join-Path $repositoryRoot "tools/WrailCli/bin/$Configuration/net10.0/wrail.dll") `
         -Package $packagePath -Catalog $Catalog
 }
 

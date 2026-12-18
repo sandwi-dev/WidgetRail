@@ -61,10 +61,14 @@ internal sealed class GameHelpRequestDiagnostics(bool grounding, string? directo
                     if (error is GameHelpException { HttpStatus: { } status }) json.WriteNumber("httpStatus", status);
                     // Method identity is useful for unexpected failures; no messages, arguments or source paths.
                     json.WriteStartArray("frames");
-                    foreach (var frame in new StackTrace(error, false).GetFrames().Take(8))
+                    // Native builds retain the explicit request stage even when method metadata was trimmed.
+                    if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
                     {
-                        var method = frame.GetMethod();
-                        json.WriteStringValue($"{method?.DeclaringType?.FullName}.{method?.Name}");
+                        foreach (var frame in new StackTrace(error, false).GetFrames().Take(8))
+                        {
+                            var method = frame.GetMethod();
+                            json.WriteStringValue($"{method?.DeclaringType?.FullName}.{method?.Name}");
+                        }
                     }
                     json.WriteEndArray();
                 }

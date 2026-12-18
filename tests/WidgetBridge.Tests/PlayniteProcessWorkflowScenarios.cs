@@ -15,7 +15,7 @@ internal static partial class FullTrustCommunityScenarios
         using var temporary = new ScenarioDirectory();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var output = Path.Combine(RepositoryRoot(), "tests", "PlayniteLibraryApplicationFixture",
-            "bin", VerificationInstallation.Configuration, "net8.0-windows10.0.19041.0", "win-x64");
+            "bin", VerificationInstallation.Configuration, "net10.0-windows10.0.19041.0", "win-x64");
         Check(File.Exists(Path.Combine(output, "PlayniteLibraryApplicationFixture.exe")), "Build the process fixture first.");
         var package = CreatePackage(temporary.Path, output, "PlayniteLibraryApplicationFixture.exe",
             "dev.widgetrail.playnite-process-fixture", "1.0.0");

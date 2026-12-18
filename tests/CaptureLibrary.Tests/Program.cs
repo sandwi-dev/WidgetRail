@@ -55,7 +55,7 @@ if (args is ["--video-thumbnail", var syntheticClip, var output])
     var bytes = await File.ReadAllBytesAsync(output);
     Check(new CaptureLibraryThumbnail(dimensions.Width, dimensions.Height, bytes).IsWellFormed(), "Windows video thumbnail is not a bounded PNG");
     using var original = File.OpenRead(syntheticClip);
-    Check(before.SequenceEqual(await System.Security.Cryptography.SHA256.HashDataAsync(original)), "Thumbnail changed its original video");
+    Check(Enumerable.SequenceEqual(before, await System.Security.Cryptography.SHA256.HashDataAsync(original)), "Thumbnail changed its original video");
     Console.WriteLine($"PASS Windows video thumbnail {dimensions.Width}x{dimensions.Height}, {bytes.Length} bytes; original unchanged");
     return 0;
 }

@@ -185,6 +185,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Null protocol collections report validation errors", NullCollectionsAreRejected),
     ("Valid manifest passes", ValidManifestPasses),
     ("Full-trust entrypoint is versioned strict and schema-only", FullTrustEntrypointIsStrict),
+    ("Native entrypoints stay sandboxed and have one x64 executable", NativeEntrypointIsStrict),
     ("Manifest pinning is explicit and defaults closed", ManifestPinningIsExplicit),
     ("Manifest presentation uses only closed semantic host icons", ManifestPresentationIsSemantic),
     ("Manifest permission declarations are bounded ASCII-safe and unambiguous", ManifestPermissionsAreBounded),
@@ -3302,6 +3303,28 @@ static Task ValidManifestPasses()
     }).Count);
     var roundTrip = ManifestJson.Deserialize(ManifestJson.Serialize(manifest));
     Assert.Equal(manifest.Id, roundTrip.Id);
+    return Task.CompletedTask;
+}
+
+static Task NativeEntrypointIsStrict()
+{
+    var entry = new WidgetEntrypoint(WidgetEntrypointRuntimes.NativeWorkerV1, Executable: "payload/Worker.exe");
+    var manifest = ValidManifest() with { Entrypoint = entry, Architectures = ["x64"] };
+    Assert.Equal(0, WidgetManifestValidator.Validate(manifest).Count);
+    Assert.Equal(WidgetExecutionTrust.Sandboxed, WidgetManifestTrust.Resolve(manifest));
+    Assert.Equal("payload/Worker.exe", WidgetEntrypointRuntimes.ResolvePackagePath(
+        ManifestJson.Deserialize(ManifestJson.Serialize(manifest)).Entrypoint));
+    foreach (var invalid in new[]
+    {
+        entry with { Type = "Another.Widget" }, entry with { Assembly = "payload/Other.dll" },
+        entry with { Executable = null }, entry with { Executable = "Worker.exe" },
+        entry with { Executable = "payload/Worker.dll" }, entry with { Executable = "payload/../outside.exe" },
+        entry with { Runtime = "native-worker-v2" }
+    })
+        Assert.True(WidgetManifestValidator.Validate(manifest with { Entrypoint = invalid }).Count > 0,
+            "Invalid native executable declaration passed validation.");
+    Assert.True(WidgetManifestValidator.Validate(manifest with { Architectures = ["x64", "arm64"] }).Count > 0,
+        "One native executable cannot claim multiple architectures.");
     return Task.CompletedTask;
 }
 

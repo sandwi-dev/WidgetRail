@@ -154,7 +154,7 @@ public sealed partial class CaptureLibraryWidget
                 var id = DestinationId(destination);
                 WidgetElement entry = destination.HasRelatedAction
                     ? UI.Button(destination.Label ?? destination.Kind, id, id).OpenIntent(WidgetIntentContracts.RelatedItem,
-                        JsonSerializer.SerializeToElement(new { packageId = destination.PackageId, kind = destination.Kind, id = destination.Id }))
+                        JsonSerializer.SerializeToElement(new LinkPayload(destination.PackageId, destination.Kind, destination.Id), CaptureJson.Default.LinkPayload))
                     : UI.Text(destination.Label ?? destination.Kind,id).Classes("capture-heading");
                 if (destination.HasRelatedAction && selectedCapture is { Available: true } item)
                 {

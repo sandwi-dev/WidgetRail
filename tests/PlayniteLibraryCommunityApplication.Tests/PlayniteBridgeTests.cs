@@ -437,6 +437,7 @@ public sealed class PlayniteBridgeTests
         Assert.AreEqual(bundleMetadata.RootElement.GetProperty("sha256").GetString(),
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bridgeBytes)));
         using var bridgeStream = new MemoryStream(bridgeBytes);
+        Assert.AreEqual(PlayniteSetupPackage.Version, bundleMetadata.RootElement.GetProperty("version").GetString());
         using var bridgeArchive = new ZipArchive(bridgeStream, ZipArchiveMode.Read);
         CollectionAssert.AreEquivalent(PlayniteSetupPackage.Files,
             bridgeArchive.Entries.Select(entry => entry.FullName).ToArray());

@@ -6,7 +6,7 @@ and isolated managed widget services.
 ## Development tools
 
 - Windows x64 and PowerShell 7.
-- .NET SDK 10.0.302 selected by `global.json`, and .NET 8 Core and Desktop runtimes for the current widget-service and distribution payload.
+- .NET SDK 10.0.302 selected by `global.json`, and .NET 10 Core and Desktop runtimes for the current widget-service and distribution payload.
 - Visual Studio or Build Tools with Desktop development with C++, MSVC x64 tools, and a Windows SDK.
 - Network access for audited NuGet restore.
 
@@ -27,7 +27,7 @@ policy checks, and publishes the trimmed, self-contained .NET 10 frontend to a
 fresh directory under `artifacts/winui-verification`. Its receipt verifies that
 the published native DLLs match those just built. A metadata-only check also
 rejects the known linker regression that removes async session lock cleanup.
-Self-contained frontend builds bundle .NET 10.0.15 or a newer .NET 10 patch.
+Self-contained frontend builds bundle .NET 10.0.16 or a newer .NET 10 patch.
 This includes the [COM wrapper fix](https://github.com/dotnet/runtime/pull/133292)
 for repeated references to long-lived WinUI controls.
 The targeted optimizer workaround and removal criteria are documented in
@@ -72,7 +72,7 @@ Do not copy a single executable out of its runtime directory.
 
 ```powershell
 dotnet build .\tools\WrailCli\WrailCli.csproj -c Release "-bl:cli-$([guid]::NewGuid().ToString('N')).binlog"
-& .\tools\WrailCli\bin\Release\net8.0\wrail.exe help
+& .\tools\WrailCli\bin\Release\net10.0\wrail.exe help
 ```
 
 Keep the complete output directory. Widget authors can continue with

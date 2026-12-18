@@ -78,6 +78,7 @@ internal sealed record ConfiguredWidget
     /// </summary>
     [JsonIgnore]
     public bool UsesGenericWorkerHost { get; init; }
+    internal bool UsesNativeWorker { get; init; }
     /// <summary>
     /// Optional author guidance used only for bounded diagnostics. It never
     /// configures Job containment or host admission.
@@ -588,11 +589,11 @@ public sealed class BridgeCatalog
                 continue;
             }
             var executionTrust = WidgetManifestTrust.Resolve(manifest);
-            if (executionTrust == WidgetExecutionTrust.Sandboxed &&
-                !File.Exists(workerHost))
+            var generic = manifest.Entrypoint.Runtime == WidgetEntrypointRuntimes.DotNetWorker;
+            if (generic && !File.Exists(workerHost))
             {
                 warnings.Add("Installed widgets are enabled, but the generic worker host is not packaged.");
-                break;
+                continue;
             }
             var packageRoot = widget.ActiveVersion.InstallPath;
             var entrypoint = Path.GetFullPath(
@@ -650,10 +651,10 @@ public sealed class BridgeCatalog
                 PackageIcon = packageIcon,
                 PinningSupported = manifest.PinningSupported,
                 FullWidgetPinningSupported = manifest.FullWidgetPinningSupported,
-                WorkerExecutable = executionTrust == WidgetExecutionTrust.Sandboxed
+                WorkerExecutable = generic
                     ? workerHost
                     : entrypoint,
-                WorkerArguments = executionTrust == WidgetExecutionTrust.Sandboxed
+                WorkerArguments = generic
                     ?
                     [
                         "--package-root", packageRoot,
@@ -677,7 +678,8 @@ public sealed class BridgeCatalog
                     installedRoot,
                     widget.ActiveVersion,
                     cancellationToken),
-                UsesGenericWorkerHost = executionTrust == WidgetExecutionTrust.Sandboxed,
+                UsesGenericWorkerHost = generic,
+                UsesNativeWorker = manifest.Entrypoint.Runtime == WidgetEntrypointRuntimes.NativeWorkerV1,
                 StyleFile = styleFile,
                 MemoryRequestMb = manifest.ResourceRequest.MemoryMb,
                 ResidencyPolicy = manifest.ResidencyPolicy ??
@@ -1037,6 +1039,7 @@ public sealed class BridgeCatalog
                 $"Bundled widget '{source.Id}' is incompatible with this host.");
         var executionTrust = WidgetManifestTrust.Resolve(manifest);
         var sandboxed = executionTrust == WidgetExecutionTrust.Sandboxed;
+        var generic = manifest.Entrypoint.Runtime == WidgetEntrypointRuntimes.DotNetWorker;
 
         var declaredCapabilities = manifest.Permissions
             .Concat(manifest.OptionalPermissions)
@@ -1056,6 +1059,11 @@ public sealed class BridgeCatalog
                 "entrypoint_missing",
                 $"Bundled widget '{source.Id}' entrypoint is missing.");
         EnsureNoReparsePoints(packageRoot, assembly, "bundled entrypoint");
+        try { NativeWorkerImage.Validate(manifest, assembly); }
+        catch (WidgetPackageException error)
+        {
+            throw new BridgeCatalogException("invalid_native_worker", "Invalid bundled native worker.", error);
+        }
 
         var styleFile = File.Exists(Path.Combine(packageRoot, "styles", "default.wrss"))
             ? "styles/default.wrss"
@@ -1067,7 +1075,7 @@ public sealed class BridgeCatalog
             PublisherId = manifest.Publisher,
             Name = manifest.Name,
             InstanceId = source.InstanceId,
-            WorkerExecutable = sandboxed ? workerHost : assembly,
+            WorkerExecutable = generic ? workerHost : assembly,
             StyleFile = styleFile,
         }, packageRoot, verification.WrssDigests);
         IReadOnlyDictionary<string, ResolvedPackageIconMetadata> iconAssets;
@@ -1097,8 +1105,8 @@ public sealed class BridgeCatalog
             PackageIcon = packageIcon,
             PinningSupported = manifest.PinningSupported,
             FullWidgetPinningSupported = manifest.FullWidgetPinningSupported,
-            WorkerExecutable = sandboxed ? workerHost : assembly,
-            WorkerArguments = sandboxed ?
+            WorkerExecutable = generic ? workerHost : assembly,
+            WorkerArguments = generic ?
             [
                 "--package-root", packageRoot,
                 "--widget-assembly", assembly,
@@ -1114,7 +1122,8 @@ public sealed class BridgeCatalog
             IsolationKey = sandboxed ? BundledIsolationKey(manifest.Publisher, manifest.Id) : null,
             GrantsBundledPermissionDefaults = manifest.Publisher == "widgetrail.firstparty",
             ReadOnlyPaths = sandboxed ? [packageRoot] : [],
-            UsesGenericWorkerHost = sandboxed,
+            UsesGenericWorkerHost = generic,
+            UsesNativeWorker = manifest.Entrypoint.Runtime == WidgetEntrypointRuntimes.NativeWorkerV1,
             StyleFile = styleFile,
             MemoryRequestMb = manifest.ResourceRequest.MemoryMb,
             ResidencyPolicy = residency,

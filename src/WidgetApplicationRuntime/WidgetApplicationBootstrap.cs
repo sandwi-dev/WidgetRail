@@ -3,9 +3,9 @@ using WidgetRail.WidgetSdk;
 namespace WidgetRail.WidgetRuntime;
 
 /// <summary>
-/// Narrow worker-side bootstrap for an explicitly approved full-trust Community
-/// application. It connects to the same authenticated, permission-checked host services
-/// as sandboxed widgets, without restricting its ordinary current-user APIs.
+/// Static worker bootstrap shared by packaged native workers and approved
+/// full-access applications. The host selects the isolation policy before
+/// launch. Both routes use the authenticated, permission-checked broker.
 /// </summary>
 public static class WidgetApplicationBootstrap
 {
@@ -55,7 +55,8 @@ public static class WidgetApplicationBootstrap
             startupPhase = "capability";
             await using var connection = await WorkerCapabilityConnection.ConnectAsync(launch.Broker, shutdown.Token).ConfigureAwait(false);
             startupPhase = "factory";
-            var widget = widgetFactory(new WidgetHostServices(connection.Client), diagnostics) ?? throw new InvalidOperationException(
+            var services = new WidgetHostServices(connection.Client);
+            var widget = widgetFactory(services, diagnostics) ?? throw new InvalidOperationException(
                 "The widget factory returned no widget.");
             startupPhase = "session";
             await new WidgetWorkerServer(
@@ -63,7 +64,7 @@ public static class WidgetApplicationBootstrap
                     launch.WidgetInstanceId,
                     launch.WidgetPipeName,
                     launch.MaximumMessageBytes,
-                    capabilityClient: connection.Client,
+                    hostServices: services,
                     sessionNonce: launch.SessionNonce,
                     diagnostics: diagnostics)
                 .RunAsync(shutdown.Token).ConfigureAwait(false);

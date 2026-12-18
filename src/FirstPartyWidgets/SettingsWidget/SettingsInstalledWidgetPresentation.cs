@@ -25,7 +25,7 @@ internal static class SettingsInstalledWidgetPresentation
             UI.Text("Widgets", "installed.heading").Classes("page-heading"),
             UI.Row("installed.actions",
                 UI.Button("Browse catalogue", "open.marketplace", "installed.marketplace")
-                    .OpenIntent(WidgetIntentContracts.Marketplace, System.Text.Json.JsonSerializer.SerializeToElement(new { }), WidgetIntentPresentation.OpenWidget)
+                    .OpenIntent(WidgetIntentContracts.Marketplace, System.Text.Json.JsonElement.Parse("{}"), WidgetIntentPresentation.OpenWidget)
                     .FocusUp("settings.back").FocusDown(tab),
                 UI.Button("Install local widget", "host.install-local-widget", "installed.install-local")
                     .Disabled(!state.CatalogValid).Busy(busy).FocusUp("settings.back").FocusDown("installed.add-webapp"),

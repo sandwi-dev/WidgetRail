@@ -10,7 +10,7 @@ using System.Xml;
 
 namespace WidgetRail.Samples.YouTubeWidget;
 
-internal sealed class YouTubeApplicationService : IYouTubeApplicationService
+internal sealed partial class YouTubeApplicationService : IYouTubeApplicationService
 {
     private const int MaximumResponseBytes = 512 * 1024;
     private const int MaximumCachedPages = 12;
@@ -92,7 +92,7 @@ internal sealed class YouTubeApplicationService : IYouTubeApplicationService
                 (pageToken is null ? string.Empty : "&pageToken=" + Uri.EscapeDataString(pageToken));
             var searchBytes = await SendAsync(searchPath, apiKey, false, cancellationToken)
                 .ConfigureAwait(false);
-            var search = JsonSerializer.Deserialize<SearchResponse>(searchBytes)
+            var search = JsonSerializer.Deserialize(searchBytes, ApiJson.Default.SearchResponse)
                 ?? throw InvalidResponse();
             var raw = search.Items ?? [];
             var priorIds = new HashSet<string>(StringComparer.Ordinal);
@@ -162,7 +162,7 @@ internal sealed class YouTubeApplicationService : IYouTubeApplicationService
         var path = "videos?part=contentDetails&id=" + string.Join(',', ids) +
             "&fields=items(id,contentDetails(duration))";
         var bytes = await SendAsync(path, apiKey, false, cancellationToken).ConfigureAwait(false);
-        var response = JsonSerializer.Deserialize<VideosResponse>(bytes) ?? throw InvalidResponse();
+        var response = JsonSerializer.Deserialize(bytes, ApiJson.Default.VideosResponse) ?? throw InvalidResponse();
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in response.Items ?? [])
         {
@@ -256,6 +256,10 @@ internal sealed class YouTubeApplicationService : IYouTubeApplicationService
 
     private static YouTubeApplicationException InvalidResponse() =>
         new("youtube_response_invalid", "YouTube returned an invalid response. Try again.");
+
+    [JsonSerializable(typeof(SearchResponse))]
+    [JsonSerializable(typeof(VideosResponse))]
+    private sealed partial class ApiJson : JsonSerializerContext;
 
     private sealed record SearchResponse(
         [property: JsonPropertyName("nextPageToken")] string? NextPageToken,

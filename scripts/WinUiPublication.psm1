@@ -5,7 +5,7 @@ Import-Module (Join-Path $PSScriptRoot 'ReleasePackaging.psm1') -DisableNameChec
 # Publish the unpackaged WinUI application and the private services used by Inno Setup.
 function New-WinUiPublishedPayload {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$PrepareSigning)
+    param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$PrepareSigning, [string]$SigningInputs)
     $repository=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $output=Assert-ReleasePath $OutputDirectory
     if(Test-Path -LiteralPath $output){throw 'Choose a fresh publication directory.'}
@@ -37,24 +37,26 @@ function Copy-Publication([string]$Source,[string]$Destination,[switch]$Widget,[
         Copy-Item -LiteralPath (Join-Path $Source $relative) -Destination $to
     }
 }
-function Copy-Assets([string]$Source,[string]$Destination) {
-    foreach($name in @('manifest.json','styles')){
-        $path=Join-Path $Source $name
-        if(Test-Path -LiteralPath $path){
-            $null=Assert-ReleasePath $path -Within $repository
-            if(Test-Path -LiteralPath $path -PathType Container){$null=Get-ReleaseFiles $path}
-            Copy-Item -LiteralPath $path -Destination $Destination -Recurse
+function Copy-Assets([string]$Source,[string]$Destination,[switch]$NoticesOnly) {
+    if (!$NoticesOnly) {
+        foreach($name in @('manifest.json','styles')){
+            $path=Join-Path $Source $name
+            if(Test-Path -LiteralPath $path){
+                $null=Assert-ReleasePath $path -Within $repository
+                if(Test-Path -LiteralPath $path -PathType Container){$null=Get-ReleaseFiles $path}
+                Copy-Item -LiteralPath $path -Destination $Destination -Recurse
+            }
         }
-    }
-    # Encoded artwork compiled into a widget assembly is not a loose package
-    # asset. Copy only declared icon resources, matching the package contract.
-    $manifest=Get-Content -LiteralPath (Join-Path $Source 'manifest.json') -Raw | ConvertFrom-Json
-    if($manifest.PSObject.Properties.Name -contains 'iconAssets'){
-        foreach($icon in $manifest.iconAssets.PSObject.Properties){
-            $from=Assert-ReleasePath (Join-Path $Source $icon.Value.path) -Within $Source
-            $to=Assert-ReleasePath (Join-Path $Destination $icon.Value.path) -Within $Destination
-            New-Item -ItemType Directory -Path (Split-Path $to) -Force | Out-Null
-            Copy-Item -LiteralPath $from -Destination $to
+        # Encoded artwork compiled into a widget assembly is not a loose package
+        # asset. Copy only declared icon resources, matching the package contract.
+        $manifest=Get-Content -LiteralPath (Join-Path $Source 'manifest.json') -Raw | ConvertFrom-Json
+        if($manifest.PSObject.Properties.Name -contains 'iconAssets'){
+            foreach($icon in $manifest.iconAssets.PSObject.Properties){
+                $from=Assert-ReleasePath (Join-Path $Source $icon.Value.path) -Within $Source
+                $to=Assert-ReleasePath (Join-Path $Destination $icon.Value.path) -Within $Destination
+                New-Item -ItemType Directory -Path (Split-Path $to) -Force | Out-Null
+                Copy-Item -LiteralPath $from -Destination $to
+            }
         }
     }
     # Redistribution notices accompany the declared artwork even though they
@@ -77,6 +79,15 @@ foreach($manifest in Get-ChildItem -LiteralPath (Join-Path $repository 'src/Firs
     $sources[$definition.id]=$manifest.DirectoryName
 }
 $sources['widgetrail.samples.embedded-media']=Join-Path $repository 'samples/EmbeddedMediaWidget'
+$nativeIds = @(Get-Content (Join-Path $repository 'eng/native-workers.json') -Raw | ConvertFrom-Json)
+if ($SigningInputs) {
+    $SigningInputs = Assert-ReleasePath $SigningInputs
+    $proof = Assert-ReleasePath (Join-Path (Split-Path $SigningInputs) 'provenance.json')
+    $previous = Get-Content -LiteralPath $proof -Raw | ConvertFrom-Json
+    if ($previous.dirty -or $previous.sourceCommit -cne $sourceCommit -or $previous.version -cne $version) {
+        throw 'Native signing inputs must come from the same clean release commit.'
+    }
+}
 function Package([string]$Source,[string]$Root,[string]$Relative,[string]$Name){
     $manifest=Get-Content -LiteralPath (Join-Path $Source 'manifest.json') -Raw | ConvertFrom-Json
     $application=$manifest.entrypoint.runtime -eq 'full-trust-application-v1'
@@ -84,6 +95,31 @@ function Package([string]$Source,[string]$Root,[string]$Relative,[string]$Name){
     $assembly=[IO.Path]::GetFileNameWithoutExtension($entry)
     $project=if($application){Join-Path $Source "Application/$assembly.csproj"}else{Join-Path $Source "$assembly.csproj"}
     $published=Join-Path $output "published/$Name";$package=Assert-ReleasePath (Join-Path $Root $Relative) -Within $Root
+    if ($manifest.id -cin $nativeIds) {
+        if ($SigningInputs -and $Name -ne 'marketplace') {
+            # A second link can produce different PE bytes. Reuse the exact
+            # signing tree. Seal below still verifies the signature over it.
+            $prepared = Assert-ReleasePath (Join-Path $SigningInputs $manifest.id) -Within $SigningInputs
+            Copy-ReleaseTree $prepared $package $Root -SealedPackage
+        } else {
+            if ($env:WidgetRailReleaseKey -and !$PrepareSigning -and $Name -ne 'marketplace') {
+                throw 'The original native signing inputs are required.'
+            }
+            $compiler = Join-Path $output 'native-compiler'
+            if (!(Test-Path (Join-Path $compiler 'wrail.exe'))) {
+                Publish 'tools/WrailCli/WrailCli.csproj' $compiler 'native-compiler'
+            }
+            & (Join-Path $compiler 'wrail.exe') publish-native $project --output $package *> (Join-Path $logs "$Name-native.txt")
+            if ($LASTEXITCODE) { throw "Native publication failed: $Name. See $logs/$Name-native.txt" }
+            # Include attribution files governed by the normal release filter.
+            Copy-Assets $Source $package -NoticesOnly
+        }
+        $built = Get-Content -LiteralPath (Join-Path $package 'manifest.json') -Raw | ConvertFrom-Json
+        if ($built.id -cne $manifest.id -or $built.version -cne $manifest.version -or
+            $built.entrypoint.runtime -cne 'native-worker-v1') { throw "Wrong native signing input for $Name." }
+        if (!$PrepareSigning) { Seal $Root $package $Name }
+        return $built
+    }
     Publish ([IO.Path]::GetRelativePath($repository,$project)) $published $Name
     New-Item -ItemType Directory -Path (Join-Path $package 'payload') -Force | Out-Null
     Copy-Publication $published (Join-Path $package 'payload') -Widget:(!$application) -SkipAssets

@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
 using WidgetRail.WidgetProtocol;
@@ -17,7 +19,7 @@ internal interface IDiscordSession : IAsyncDisposable
     event Action<WebSessionReference>? MainViewVisibilityChanged { add { } remove { } }
     WebSessionReference? Reference { get; }
     ValueTask<DiscordState> ReadAsync(CancellationToken token);
-    ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token);
+    ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token);
     ValueTask<IDiscordReceiver> OpenReceiverAsync(CancellationToken token);
     ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token);
     ValueTask<WebSessionPermissionResult> RequestNotificationsAsync(CancellationToken token);
@@ -55,21 +57,21 @@ internal sealed class DiscordWebSessionClient(WidgetWebSessionService sessions) 
         try
         {
         var current=await EnsureAsync(token);
-        var response=await current.RequestAsync<object,JsonElement>("snapshot",new{owner},token);
+        var response=await current.RequestJsonAsync("snapshot",new JsonObject { ["owner"] = owner },token);
         var context=response.GetProperty("context");
         var version=context.GetProperty("channelVersion").GetString();
         var count=context.GetProperty("channelCount").GetInt32();
         if(count is <0 or >1000)throw new InvalidDataException("Invalid channel count.");
         if(!Guid.TryParseExact(version,"N",out _))throw new InvalidDataException("Invalid channel catalog version.");
-        var state=context.Deserialize<DiscordState>(Json)??throw new InvalidDataException("Missing Discord snapshot.");
+        var state=context.Deserialize(DiscordWireJson.Default.DiscordState)??throw new InvalidDataException("Missing Discord snapshot.");
         var participants=new List<DiscordParticipant>();var streams=new List<DiscordStream>();var activities=new List<DiscordFriendActivity>();
         foreach(var item in response.GetProperty("items").EnumerateArray())
         {
             switch(item.GetProperty("kind").GetString())
             {
-                case "participant" when participants.Count<100:participants.Add(item.GetProperty("value").Deserialize<DiscordParticipant>(Json)??throw new InvalidDataException("Invalid participant."));break;
-                case "stream" when streams.Count<50:streams.Add(item.GetProperty("value").Deserialize<DiscordStream>(Json)??throw new InvalidDataException("Invalid stream."));break;
-                case "activity" when activities.Count<50:activities.Add(item.GetProperty("value").Deserialize<DiscordFriendActivity>(Json)??throw new InvalidDataException("Invalid activity."));break;
+                case "participant" when participants.Count<100:participants.Add(item.GetProperty("value").Deserialize(DiscordWireJson.Default.DiscordParticipant)??throw new InvalidDataException("Invalid participant."));break;
+                case "stream" when streams.Count<50:streams.Add(item.GetProperty("value").Deserialize(DiscordWireJson.Default.DiscordStream)??throw new InvalidDataException("Invalid stream."));break;
+                case "activity" when activities.Count<50:activities.Add(item.GetProperty("value").Deserialize(DiscordWireJson.Default.DiscordFriendActivity)??throw new InvalidDataException("Invalid activity."));break;
                 default:throw new InvalidDataException("Invalid status item.");
             }
         }
@@ -82,11 +84,11 @@ internal sealed class DiscordWebSessionClient(WidgetWebSessionService sessions) 
             if(count==0)nextChannels=[];
             else
             {
-                var catalog=await current.RequestAsync<object,JsonElement>("channels",new{owner,account=state.Account,channelVersion=version},token);
+                var catalog=await current.RequestJsonAsync("channels",new JsonObject { ["owner"] = owner, ["account"] = state.Account, ["channelVersion"] = version },token);
                 var catalogContext=catalog.GetProperty("context");
                 if(catalogContext.GetProperty("channelVersion").GetString()!=version || catalogContext.GetProperty("account").GetString()!=state.Account)
                     throw new InvalidDataException("Discord account or channel catalog changed during loading.");
-                nextChannels=catalog.GetProperty("items").Deserialize<DiscordChannel[]>(Json)??throw new InvalidDataException("Missing channels.");
+                nextChannels=catalog.GetProperty("items").Deserialize(DiscordWireJson.Default.DiscordChannelArray)??throw new InvalidDataException("Missing channels.");
             }
         }
         if(nextChannels.Length!=count)throw new InvalidDataException("Discord channel count changed without its contents.");
@@ -102,14 +104,14 @@ internal sealed class DiscordWebSessionClient(WidgetWebSessionService sessions) 
 
     public ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)=>(session??throw new InvalidOperationException("Discord is not connected.")).RequestMicrophoneAsync(token);
 
-    public async ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+    public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
     {
         // Commands never reopen/replay on transport failure. A later read can recover the connection.
         var current=session??throw new InvalidOperationException("Discord is not connected.");
-        var response=await current.RequestAsync<object,JsonElement>("command",new{owner,method,args},token);
+        var response=await current.RequestJsonAsync("command",new JsonObject { ["owner"] = owner, ["method"] = method, ["args"] = args },token);
         if(method is "messageConversations" or "messageHistory" or "messageChanges" or "messageRecover" && response.TryGetProperty("context",out var batch) &&
             batch.TryGetProperty("ok",out var batchOk) && batchOk.ValueKind==JsonValueKind.True)
-            return JsonSerializer.SerializeToElement(new{context=batch.GetProperty("value"),items=response.GetProperty("items")},Json);
+            return JsonSerializer.SerializeToElement(new DiscordBatch(batch.GetProperty("value"),response.GetProperty("items")),DiscordWireJson.Default.DiscordBatch);
         if(!response.TryGetProperty("ok",out var ok)||ok.ValueKind!=JsonValueKind.True)
         {
             var exception=new DiscordCommandException(response.TryGetProperty("code",out var failure) &&
@@ -206,3 +208,26 @@ internal sealed class DiscordWebSessionClient(WidgetWebSessionService sessions) 
         }
     }
 }
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(DiscordBatch))]
+[JsonSerializable(typeof(DiscordChannel[]))]
+[JsonSerializable(typeof(DiscordFriendActivity))]
+[JsonSerializable(typeof(DiscordParticipant))]
+[JsonSerializable(typeof(DiscordState))]
+[JsonSerializable(typeof(DiscordStream))]
+[JsonSerializable(typeof(DiscordStreamAudio))]
+[JsonSerializable(typeof(DiscordVoiceSettings))]
+internal sealed partial class DiscordWireJson : JsonSerializerContext;
+
+internal sealed record DiscordBatch(JsonElement Context, JsonElement Items);
+internal sealed record CallTarget(string sessionId, string account, string invitationId);
+internal sealed record DeviceTarget(string id, string? selected, string[] devices);
+
+// Action hashes and summary contracts use the original case-sensitive property names.
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(CallTarget))]
+[JsonSerializable(typeof(DeviceTarget))]
+[JsonSerializable(typeof(WidgetRail.Samples.Integrations.DiscordActivitySummary))]
+[JsonSerializable(typeof(DiscordWebViewWidget.ShareCadenceSample))]
+internal sealed partial class DiscordLocalJson : JsonSerializerContext;

@@ -1,9 +1,17 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 
 public sealed partial class MusicService
 {
+    [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
+    [JsonSerializable(typeof(MusicPage))]
+    [JsonSerializable(typeof(PlaybackSnapshot))]
+    [JsonSerializable(typeof(PlayerState))]
+    private sealed partial class MusicWireJson : JsonSerializerContext;
+
     // Only catalogue metadata crosses restarts. Neither a resolved audio URL
     // nor a WebView generation is valid evidence of a playable selection.
     private sealed record SavedSong(string Id, string Title, string Subtitle, string Artwork);
@@ -34,7 +42,7 @@ public sealed partial class MusicService
             songs.GetArrayLength() is < 1 or > MusicQueue.MaximumItems) return;
         try
         {
-            if (value.Deserialize<PlaybackSnapshot>(JsonProcess.Json) is not { Songs: { } saved } snapshot) return;
+            if (value.Deserialize(MusicWireJson.Default.PlaybackSnapshot) is not { Songs: { } saved } snapshot) return;
             var valid = new List<(int Slot, MusicItem Song)>();
             for (var slot = 0; slot < saved.Length; slot++)
             {
@@ -123,8 +131,12 @@ public sealed partial class MusicService
             try
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                await _backend!.CallAsync("save_playback", new { accountGeneration = account, revision,
-                    playback = Snapshot(state, original) }, deadline.Token).ConfigureAwait(false);
+                await _backend!.CallAsync("save_playback", new JsonObject
+                {
+                    ["accountGeneration"] = account,
+                    ["revision"] = revision,
+                    ["playback"] = JsonSerializer.SerializeToNode(Snapshot(state, original), MusicWireJson.Default.PlaybackSnapshot)
+                }, deadline.Token).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or JsonException or ArgumentException)
             { /* A checkpoint failure must not interrupt playback or shutdown. */ }

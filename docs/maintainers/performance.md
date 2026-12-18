@@ -4,6 +4,9 @@ Measure the operation that feels slow before choosing an optimization. Smooth
 right-stick scrolling, D-pad response, and a resize transition can exercise
 different paths even when they show the same content.
 
+For worker startup, memory, GC safety and Native AOT experiments, follow the
+[widget worker performance plan](widget-worker-performance-plan.md).
+
 ## Reproduce one workload
 
 Record the build, widget, display scale, controller input, and whether content

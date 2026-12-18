@@ -47,6 +47,7 @@ internal sealed partial class OverlayShellPage
         // This fixture uses --shell-no-controller. Advertise controller setup
         // with simulated driver readiness, without touching physical devices.
         var mapperListing = Environment.GetCommandLineArgs().Contains("--mapper-listing");
+        var taskFocus = Environment.GetCommandLineArgs().Contains("--verify-mapper-task-focus");
         var profileOptions = mapperListing || Environment.GetCommandLineArgs().Contains("--study-profile-options");
         if (!Environment.GetCommandLineArgs().Contains("--study-dock"))
             ControllerControlStatusRequested = _ => Task.FromResult(new ControllerControlStatus(
@@ -317,7 +318,7 @@ internal sealed partial class OverlayShellPage
                     File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks }));
                     return;
                 }
-                if (profileOptions || Environment.GetCommandLineArgs().Contains("--study-mapper-layout"))
+                if (taskFocus || profileOptions || Environment.GetCommandLineArgs().Contains("--study-mapper-layout"))
                 {
                     var store = new ControllerProfileStore(new(options.SettingsRoot));
                     var appName = mapperListing ? "Browser" : "ChatGPT";
@@ -332,6 +333,12 @@ internal sealed partial class OverlayShellPage
                         if (await ExchangeMappingAsync(fixtureTarget) is null)
                             throw new InvalidOperationException("Profile validation target was rejected");
                     }
+                    if (taskFocus)
+                    {
+                        await owner!.Session.ExchangeControllerControlAsync(new(ControllerControlState.Active, true, true, true));
+                        if (await ExchangeMappingAsync(new(null, null, null, null, true)) is null)
+                            throw new InvalidOperationException("Unknown foreground target was rejected");
+                    }
                     await SelectAsync("controller-mapper", true);
                     await Focus("row.A");
                     await Task.Delay(300);
@@ -341,6 +348,22 @@ internal sealed partial class OverlayShellPage
                         surface!.MoveFocus(direction, false);
                         await Until(() => Focused() == "Widget." + id);
                         await Task.Delay(185);
+                    }
+                    if (taskFocus)
+                    {
+                        await Focus("mapper.tasks");
+                        await Move(FocusNavigationDirection.Down, "row.A");
+                        await Move(FocusNavigationDirection.Down, "row.B");
+                        await Move(FocusNavigationDirection.Up, "row.A");
+                        await Move(FocusNavigationDirection.Up, "mapper.tasks");
+                        await Move(FocusNavigationDirection.Down, "row.A");
+                        checks.Add("Task switcher enters the first mapping and can be revisited");
+                        await Move(FocusNavigationDirection.Down, "row.B");
+                        await Move(FocusNavigationDirection.Left, "mapper.refresh");
+                        await Move(FocusNavigationDirection.Right, "row.B");
+                        checks.Add("Toolbar returns to the last mapping when Task switcher is present");
+                        File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks }));
+                        return;
                     }
                     if (mapperListing)
                     {

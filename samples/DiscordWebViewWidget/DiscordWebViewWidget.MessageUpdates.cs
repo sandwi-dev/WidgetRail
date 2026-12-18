@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Numerics;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -55,9 +56,15 @@ public sealed partial class DiscordWebViewWidget
                 for(var pageIndex=0;pageIndex<3 && Current();pageIndex++)
                 {
                     var after=liveMessageRevision;
-                    var json=await client!.InvokeAsync("messageChanges",new{account=selected.Account,channelId=selected.Channel,
-                        watchEpoch=epoch,afterRevision=after,limit=50},context.CancellationToken);
-                    var batch=json.Deserialize<DiscordMessageChanges>(MessageJson)??throw DiscordMessageValues.Invalid();
+                    var json=await client!.InvokeAsync("messageChanges",new JsonObject
+                    {
+                        ["account"] = selected.Account,
+                        ["channelId"] = selected.Channel,
+                        ["watchEpoch"] = epoch,
+                        ["afterRevision"] = after,
+                        ["limit"] = 50
+                    },context.CancellationToken);
+                    var batch=json.Deserialize(MessageWireJson.Default.DiscordMessageChanges)??throw DiscordMessageValues.Invalid();
                     batch.Validate(selected.Account,selected.Channel,epoch,after);
                     if(!Current())return;
                     if(batch.Context.ResetRequired)
@@ -107,9 +114,14 @@ public sealed partial class DiscordWebViewWidget
                 }
                 liveRecoveryBlocked=true;
                 var keys=retained.Items.Select(item=>item.Id).ToArray();
-                var json=await client!.InvokeAsync("messageRecover",new{account=selected.Account,channelId=selected.Channel,
-                    watchEpoch=epoch,ids=keys},context.CancellationToken);
-                var recovered=json.Deserialize<DiscordMessageRecovery>(MessageJson)??throw DiscordMessageValues.Invalid();
+                var json=await client!.InvokeAsync("messageRecover",new JsonObject
+                {
+                    ["account"] = selected.Account,
+                    ["channelId"] = selected.Channel,
+                    ["watchEpoch"] = epoch,
+                    ["ids"] = new JsonArray(keys.Select(id => (JsonNode?)id).ToArray())
+                },context.CancellationToken);
+                var recovered=json.Deserialize(MessageWireJson.Default.DiscordMessageRecovery)??throw DiscordMessageValues.Invalid();
                 recovered.Validate(selected.Account,selected.Channel,epoch,keys);
                 if(!Current())return false;
                 var result=history.ApplyMutations(scope,recovered.Items.Select(change=>new WidgetCursorMutation<DiscordMessage>(

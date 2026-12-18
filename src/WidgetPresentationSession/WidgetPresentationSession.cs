@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using WidgetRail.WidgetBridge;
 using WidgetRail.WidgetProtocol;
@@ -1208,7 +1209,7 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
             workerRun = new(ReadInt64(receipt, "registryGeneration", 1), (int)ordinal);
         }
         var snapshot = SnapshotJson.Deserialize(
-            System.Text.Encoding.UTF8.GetBytes(payload.GetProperty("snapshot").GetRawText()));
+            JsonMarshal.GetRawUtf8Value(payload.GetProperty("snapshot")));
         if (!string.Equals(snapshot.WidgetInstanceId, descriptor.InstanceId, StringComparison.Ordinal))
             throw new BridgeProtocolException("WidgetBridge returned a mismatched widget instance.");
         var renderStyles = payload.GetProperty("renderStyles")

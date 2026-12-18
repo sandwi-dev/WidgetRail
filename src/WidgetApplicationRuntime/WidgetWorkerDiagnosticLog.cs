@@ -17,10 +17,10 @@ internal sealed class WidgetWorkerDiagnosticLog
 
     private readonly object _gate = new();
     private readonly string _path;
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly WorkerJsonContext FailureJson = new(new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
+    });
 
     private WidgetWorkerDiagnosticLog(string path) => _path = path;
 
@@ -139,7 +139,7 @@ internal sealed class WidgetWorkerDiagnosticLog
 
     private void Write(WorkerFailureRecord failure)
     {
-        var record = JsonSerializer.Serialize(failure, JsonOptions);
+        var record = JsonSerializer.Serialize(failure, FailureJson.WorkerFailureRecord);
         lock (_gate)
         {
             try
@@ -252,7 +252,7 @@ internal sealed class WidgetWorkerDiagnosticLog
         _ => null,
     };
 
-    private sealed record WorkerFailureRecord(
+    internal sealed record WorkerFailureRecord(
         DateTimeOffset Timestamp,
         int ProcessId,
         string Stage,

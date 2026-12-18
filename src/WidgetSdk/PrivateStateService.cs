@@ -44,7 +44,9 @@ public sealed class WidgetPrivateStateService
         var snapshot = await ReadJsonAsync(cancellationToken).ConfigureAwait(false);
         if (!snapshot.Exists)
             return new WidgetPrivateStateValue<T>(false, default, snapshot.Revision);
-        var value = JsonSerializer.Deserialize<T>(snapshot.Json!, serializerOptions);
+        var value = JsonSerializer.IsReflectionEnabledByDefault
+            ? JsonSerializer.Deserialize<T>(snapshot.Json!, serializerOptions)
+            : JsonSerializer.Deserialize(snapshot.Json!, StateType<T>(serializerOptions));
         return new WidgetPrivateStateValue<T>(true, value, snapshot.Revision);
     }
 
@@ -72,9 +74,18 @@ public sealed class WidgetPrivateStateService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var json = JsonSerializer.Serialize(value, serializerOptions);
+        var json = JsonSerializer.IsReflectionEnabledByDefault
+            ? JsonSerializer.Serialize(value, serializerOptions)
+            : JsonSerializer.Serialize(value, StateType<T>(serializerOptions));
         return WriteJsonAsync(json, expectedRevision, cancellationToken);
     }
+
+    // Native callers supply their generated context's Options. The SDK
+    // cannot infer private application DTOs from the transport contracts.
+    private static System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> StateType<T>(JsonSerializerOptions? options) =>
+        (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)(options ??
+            throw new NotSupportedException("Pass the generated private-state JSON context's Options."))
+            .GetTypeInfo(typeof(T));
 
     public async ValueTask<WidgetPrivateStateMutation> ClearAsync(
         long? expectedRevision = null,

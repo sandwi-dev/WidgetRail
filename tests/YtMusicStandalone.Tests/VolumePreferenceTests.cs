@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.YtMusicWidget.Standalone;
 
@@ -59,7 +60,7 @@ internal static class VolumePreferenceTests
         internal long Generation;
         internal double LoadVolume;
         internal void Emit(object value) => Event?.Invoke(JsonSerializer.SerializeToElement(value, JsonProcess.Json));
-        public Task<JsonElement> CallAsync(string method, object? arguments, CancellationToken token)
+        public Task<JsonElement> CallAsync(string method, JsonObject? arguments, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (method == "load")

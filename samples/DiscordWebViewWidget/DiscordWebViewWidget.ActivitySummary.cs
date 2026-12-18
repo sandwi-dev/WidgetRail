@@ -87,7 +87,7 @@ public sealed partial class DiscordWebViewWidget
             if (Environment.TickCount64 < retrySummaryAfter) return;
             var summary = data is null ? new DiscordActivitySummary(summaryVisit, "unavailable", "Discord unavailable", 0, false, []) { ConnectionFailed = true }
                 : BuildActivitySummary(data, client?.Reference);
-            var value = JsonSerializer.SerializeToElement(summary);
+            var value = JsonSerializer.SerializeToElement(summary, DiscordLocalJson.Default.DiscordActivitySummary);
             var json = value.GetRawText();
             if (json == queuedSummary) return;
             var revision = ++summarySequence;

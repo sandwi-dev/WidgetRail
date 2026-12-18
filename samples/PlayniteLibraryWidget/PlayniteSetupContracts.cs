@@ -13,13 +13,15 @@ internal sealed record PlayniteSetupPlan(PlayniteSetupInstallation Installation,
 {
     internal PlayniteOptionalAddon MissingAddons { get; init; }
     internal PlayniteOptionalAddon UncheckedAddons { get; init; }
+    internal bool IsVersionUpdate { get; init; }
     internal bool CanApply => Action != PlayniteSetupAction.Manual;
     internal string ActionLabel => Action switch
     {
         PlayniteSetupAction.Start => "Start Playnite and connect",
         PlayniteSetupAction.Restart => "Restart Playnite and connect",
         PlayniteSetupAction.Install => Installation.Running ? "Install integration and restart Playnite" : "Install integration and connect",
-        PlayniteSetupAction.Repair => "Update integration and reconnect",
+        PlayniteSetupAction.Repair when IsVersionUpdate => "Update integration and reconnect",
+        PlayniteSetupAction.Repair => "Repair integration and reconnect",
         PlayniteSetupAction.Enable => "Enable integration and reconnect",
         _ => "Connect Playnite",
     };

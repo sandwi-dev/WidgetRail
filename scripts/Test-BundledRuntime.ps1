@@ -6,7 +6,7 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('wrail-runtime-' + [guid]::NewG
 $worker = Join-Path $fixture 'runtime/Tests'
 New-Item -ItemType Directory -Path $worker -Force | Out-Null
 Copy-Item -LiteralPath $RuntimeRoot -Destination (Join-Path $fixture 'dotnet') -Recurse
-$output = Join-Path $repository 'tests/WidgetRuntime.Tests/bin/Release/net8.0'
+$output = Join-Path $repository 'tests/WidgetRuntime.Tests/bin/Release/net10.0'
 Get-ChildItem -LiteralPath $output | Copy-Item -Destination $worker -Recurse
 foreach ($prefix in @('Bundled runtime', 'Community workers have package-specific AppContainer authority')) {
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $worker 'WidgetRuntime.Tests.exe'))

@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a fresh fixture output directory.' }
-$fixture = Join-Path $root 'tests/WidgetSwitchFixture/bin/Debug/net8.0-windows10.0.19041.0/win-x64'
+$fixture = Join-Path $root 'tests/WidgetSwitchFixture/bin/Debug/net10.0-windows10.0.19041.0/win-x64'
 if (-not (Test-Path (Join-Path $fixture 'WidgetSwitchFixture.exe'))) { throw 'Build WidgetSwitchFixture first.' }
 $installation = Join-Path $OutputDirectory 'installation'
 $null = New-Item -ItemType Directory -Path (Join-Path $installation 'runtime') -Force

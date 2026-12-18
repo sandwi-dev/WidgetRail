@@ -67,7 +67,13 @@ internal static partial class FullTrustCommunityScenarios
         var failed = new TaskCompletionSource<WidgetFailure>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         alphaClient.Failed += (_, failure) => failed.TrySetResult(failure);
+        // Admission replies and the queued action run independently. Release
+        // this fixture only after the client has received the admission reply.
+        using var crash = new EventWaitHandle(false, EventResetMode.ManualReset,
+            $@"Local\WidgetRail.AlphaCrash.{alphaClient.WorkerProcessId!.Value}", out var created);
+        Check(created, "Crash gate must be unique to the test worker.");
         await alphaClient.SendActionAsync(new WidgetActionEvent("crash", "alpha-crash"));
+        crash.Set();
         var failure = await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Check(failure.CanRestart && failure.Reason is
                 WidgetFailureReason.ProcessExited or WidgetFailureReason.TransportFailure,
@@ -142,7 +148,7 @@ internal static partial class FullTrustCommunityScenarios
         var root = RepositoryRoot();
         var applicationOutput = Path.Combine(
             root, "samples", "SpotifyWidget", "Application", "bin", VerificationInstallation.Configuration,
-            "net8.0", "win-x64");
+            "net10.0", "win-x64");
         var hostOutput = VerificationInstallation.Root;
         AssertHostRuntimeArtifacts(root, hostOutput);
         Check(File.Exists(Path.Combine(applicationOutput, "SpotifyApplication.exe")),
@@ -260,7 +266,7 @@ internal static partial class FullTrustCommunityScenarios
         var root = RepositoryRoot();
         var applicationOutput = Path.Combine(
             root, "samples", "PlayniteLibraryWidget", "Application",
-            "bin", VerificationInstallation.Configuration, "net8.0-windows10.0.19041.0", "win-x64");
+            "bin", VerificationInstallation.Configuration, "net10.0-windows10.0.19041.0", "win-x64");
         Check(File.Exists(Path.Combine(applicationOutput, "PlayniteLibraryApplication.exe")),
             "The package-owned Playnite Library application was not built.");
         Check(File.Exists(Path.Combine(applicationOutput, "Microsoft.Windows.SDK.NET.dll")) &&
@@ -399,7 +405,7 @@ internal static partial class FullTrustCommunityScenarios
         {
             var source = Path.Combine(
                 repositoryRoot, "src", Path.GetFileNameWithoutExtension(assembly),
-                "bin", VerificationInstallation.Configuration, "net8.0", assembly);
+                "bin", VerificationInstallation.Configuration, "net10.0", assembly);
             foreach (var runtime in new[] { "Bridge", "WidgetWorkerHost", "Settings" })
                 CheckFilesEqual(source, Path.Combine(runtimeRoot, runtime, assembly));
         }
@@ -415,7 +421,7 @@ internal static partial class FullTrustCommunityScenarios
             var payload = Path.Combine(runtimeRoot, runtime, "payload");
             CheckFilesEqual(
                 Path.Combine(repositoryRoot, "src", "FirstPartyWidgets", project,
-                    "bin", VerificationInstallation.Configuration, "net8.0", "win-x64", assembly),
+                    "bin", VerificationInstallation.Configuration, "net10.0", "win-x64", assembly),
                 Path.Combine(payload, assembly));
             Check(!File.Exists(Path.Combine(payload, "WidgetProtocol.dll")) &&
                   !File.Exists(Path.Combine(payload, "WidgetSdk.dll")),
@@ -424,11 +430,11 @@ internal static partial class FullTrustCommunityScenarios
 
         CheckFilesEqual(
             Path.Combine(repositoryRoot, "src", "FirstPartyWidgets", "SettingsWidget.Worker",
-                "bin", VerificationInstallation.Configuration, "net8.0", "win-x64", "SettingsWidget.Worker.dll"),
+                "bin", VerificationInstallation.Configuration, "net10.0", "win-x64", "SettingsWidget.Worker.dll"),
             Path.Combine(runtimeRoot, "Settings", "SettingsWidget.Worker.dll"));
         CheckFilesEqual(
             Path.Combine(repositoryRoot, "src", "FirstPartyWidgets", "SettingsWidget",
-                "bin", VerificationInstallation.Configuration, "net8.0", "SettingsWidget.dll"),
+                "bin", VerificationInstallation.Configuration, "net10.0", "SettingsWidget.dll"),
             Path.Combine(runtimeRoot, "Settings", "payload", "SettingsWidget.dll"));
     }
 
@@ -590,7 +596,7 @@ internal static partial class FullTrustCommunityScenarios
 
     private static string FixtureOutput(string root, string name) => Path.Combine(
         root, "tests", name, "bin", VerificationInstallation.Configuration,
-        "net8.0", "win-x64");
+        "net10.0", "win-x64");
 
     private static string RepositoryRoot()
     {

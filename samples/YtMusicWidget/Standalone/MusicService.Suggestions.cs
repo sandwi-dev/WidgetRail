@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 
 namespace WidgetRail.Samples.YtMusicWidget.Standalone;
@@ -18,7 +19,7 @@ public sealed partial class MusicService
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         JsonElement response;
-        try { response = await _backend!.CallAsync("search_suggestions", new { query, accountGeneration = account }, deadline.Token).ConfigureAwait(false); }
+        try { response = await _backend!.CallAsync("search_suggestions", new JsonObject { ["query"] = query, ["accountGeneration"] = account }, deadline.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return []; }
         token.ThrowIfCancellationRequested();
         lock (_gate)

@@ -75,7 +75,7 @@ internal static class RecordingCodecConsumers
                 }
                 catch(Exception error) { trimError=Error(error); }
             }
-            if(!initial.SequenceEqual(await Hash(source)))throw new InvalidOperationException("Consumer changed original media.");
+            if(!Enumerable.SequenceEqual(initial, await Hash(source)))throw new InvalidOperationException("Consumer changed original media.");
             results.Add(new {name,media.Width,media.Height,media.DurationSeconds,inspectionError,thumbnailBytes,thumbnailError,frameCenter,frameError,trimmedDuration,trimError,originalUnchanged=true});
         }
         if(results.Count==0)throw new InvalidOperationException("No owned codec fixtures found.");

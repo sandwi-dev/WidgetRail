@@ -63,11 +63,11 @@ internal static class LocalWidgetSdkPackage
             WriteText(archive, $"{contract.PackageId}.nuspec", Nuspec(contract.PackageId, version));
             WriteText(archive, "[Content_Types].xml", ContentTypes);
             WriteText(archive, "_rels/.rels", Relationships(contract.PackageId));
-            WriteBytes(archive, "lib/net8.0/WidgetSdk.dll", sdk);
-            WriteBytes(archive, "lib/net8.0/WidgetProtocol.dll", protocol);
-            WriteBytes(archive, "lib/net8.0/WidgetApplicationRuntime.dll",
+            WriteBytes(archive, "lib/net10.0/WidgetSdk.dll", sdk);
+            WriteBytes(archive, "lib/net10.0/WidgetProtocol.dll", protocol);
+            WriteBytes(archive, "lib/net10.0/WidgetApplicationRuntime.dll",
                 applicationRuntime);
-            WriteBytes(archive, "lib/net8.0/WidgetBrokerTransport.dll", brokerTransport);
+            WriteBytes(archive, "lib/net10.0/WidgetBrokerTransport.dll", brokerTransport);
             WriteBytes(archive, AdapterRuntimePackagePath, adapterRuntime);
             WriteBytes(archive, WebSessionRuntimePackagePath, webSessionRuntime);
         }

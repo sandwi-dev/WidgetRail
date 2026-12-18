@@ -20,7 +20,7 @@ Window previews use Windows Graphics Capture and Direct3D through
 are published explicitly with the matching frontend build.
 
 The frontend ships self-contained .NET 10. Managed widget services retain their
-private .NET 8 Core runtime. Spotify and YouTube Music use the host WebView2
+private .NET 10 Core runtime. Spotify and YouTube Music use the host WebView2
 environment for playback instead of separate Windows Desktop playback helpers.
 The distribution still carries its existing Desktop runtime payload.
 

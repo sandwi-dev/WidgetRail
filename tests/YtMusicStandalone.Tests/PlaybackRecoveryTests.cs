@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using WidgetRail.Samples.YtMusicWidget.Standalone;
 
@@ -129,7 +130,7 @@ internal static class PlaybackRecoveryTests
         internal TaskCompletionSource<JsonElement>? BlockRefresh;
         internal void Emit(object value) => Event?.Invoke(JsonSerializer.SerializeToElement(value, JsonProcess.Json));
         internal void Fail(long generation, string reason = "unsupported") => Emit(new { @event = "playback-failed", generation, reason });
-        public Task<JsonElement> CallAsync(string method, object? args, CancellationToken token)
+        public Task<JsonElement> CallAsync(string method, JsonObject? args, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             var value = JsonSerializer.SerializeToElement(args, JsonProcess.Json);

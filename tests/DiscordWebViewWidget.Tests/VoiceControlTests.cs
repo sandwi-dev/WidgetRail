@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView.Domain;
@@ -170,7 +171,7 @@ internal static class VoiceControlTests
         public ValueTask<WebSessionPermissionResult> RequestNotificationsAsync(CancellationToken token)=>Core.RequestNotificationsAsync(token);
         public ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)=>Core.RequestMicrophoneAsync(token);
         public ValueTask DisposeAsync()=>Core.DisposeAsync();
-        public async ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+        public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();var input=JsonSerializer.SerializeToElement(args);Commands.Enqueue(new(method,input));
             if(input.GetProperty("account").GetString()!=Core.State.Account)throw new InvalidDataException("Wrong account");

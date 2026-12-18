@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using WidgetRail.Samples.DiscordWebView;
@@ -385,7 +386,7 @@ internal static partial class MessagingTests
         public ValueTask<DiscordState> ReadAsync(CancellationToken token)=>ValueTask.FromResult(Inner.State with
         {Messaging=new(Inner.State.Account,"ready",true,true,true,2000,50,MessageRevision:MessageRevision,ObservedChannelId:ObservedChannel,
             CatalogRevision:CatalogRevision,ObservedSinceRevision:ObservedSinceRevision,WatchEpoch:WatchEpoch,CanMarkRead:CanMarkRead,HasUnreadConversations:HasUnread)});
-        public async ValueTask<JsonElement> InvokeAsync(string method,object? args,CancellationToken token)
+        public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
         {
             var request=JsonSerializer.SerializeToElement(args);
             Calls.Enqueue((method,request));
