@@ -111,13 +111,16 @@ internal sealed partial class OverlayShellPage
         var activity = decorate && ready is null
             ? reportedActivities.GetValueOrDefault(descriptor.Id) : null;
         var image = activity?.Activity.Icon?.ImageNode();
+        // The desktop handoff reuses the outgoing rail pixels. Decode a background
+        // once at the destination size instead of magnifying a compact thumbnail.
+        var background = (desktop || dock.DesktopDock) && activity?.Activity.Icon?.TallArtworkBackground == true;
         var borrowed = image != null && activity != null
-            ? retainedSurfaces.GetValueOrDefault(descriptor.Id)?.Presenter.BorrowDockArtwork(image, activity) : null;
+            ? retainedSurfaces.GetValueOrDefault(descriptor.Id)?.Presenter.BorrowDockArtwork(image, activity, background ? WidgetCatalogItemContent.BackgroundTarget : null) : null;
         if (desktop && borrowed == null && image != null && activity != null)
-            borrowed = statusTiles.FirstOrDefault(source => source.Descriptor?.Id == descriptor.Id)?.BorrowLiveCover(activity);
+            borrowed = statusTiles.FirstOrDefault(source => source.Descriptor?.Id == descriptor.Id)?.BorrowLiveCover(activity, background);
         tile.AnimationBrowser = browserOwner;
         var live = tile.PresentDockIcon(activity, borrowed, Appearance, systemUi.AnimationsEnabled,
-            QueueWidgetStatusRefresh, owner?.Session);
+            QueueWidgetStatusRefresh, owner?.Session, background);
         var name = folder == null ? descriptor.Name : folder.Name + " group";
         var description = status.Describe(name);
         // A complete report owns its labels and layout immediately. Only

@@ -126,7 +126,9 @@ internal sealed partial class WidgetCatalogItemContent
                 decoration.SetAutomaticFocusEnabled(false);
                 decoration.SetPresentationInputEnabled(false);
                 clip = new Border { Child = decoration, CornerRadius = new(9), IsHitTestVisible = false };
-                art.Children.Insert(0, clip);
+                // ClearLiveIcon removes the presenter but keeps the cover for reuse.
+                // On the next reveal the new caption must still paint above the shade.
+                art.Children.Insert(coverFrame == null ? 0 : art.Children.IndexOf(coverFrame) + 1, clip);
             }
             decoration.AnimationBrowser = AnimationBrowser;
             decoration.SuspendElementMotion(false);

@@ -822,3 +822,22 @@ One 3840 × 2160 display at 225% and 120 Hz. Windows retained bottom auto-hide. 
 ## Relationship to native drawing
 
 Proceed with the [native drawing pilot](native-drawing-plan.md) independently. Controller Mapper and Performance Monitor give repeatable tests for geometry, live data and accessibility. The desktop dock can later use the same renderer for activity contours or progress indicators if it beats the existing implementation. Window management, focus, layout, text, hit targets and dock motion stay native. The drawing API is not a prerequisite for proving any desktop behavior.
+
+### Full-bleed artwork lifecycle
+
+The host owns cover resolution and layer order. In
+[the rail renderer](../../src/OverlayFrontend.WinUI/Shell/WidgetCatalogItemContent.Live.cs),
+clearing a live fragment left a reusable cover frame. Reinserting the
+caption at the back could hide its text. The presenter now inserts the
+caption above the retained frame. The [artwork path](../../src/OverlayFrontend.WinUI/Shell/WidgetCatalogItemContent.Artwork.cs)
+also accounts for the destination while preparing the outgoing rail.
+A small borrowed thumbnail cannot replace a full-size background.
+
+| Consumer | Evidence |
+| --- | --- |
+| Playnite | Uses the existing tall background declaration. Hidden native dock checks at both edges exercise handoff, repaint and reopening. The same decoded cover survives, and the caption stays in front. |
+| Music, Discord and other ordinary live icons | Retain compact decoding. The adjacent short card remains centered in the two-height fixture. |
+| SDK, templates and other widgets | No new contract or widget workaround. The host applies the resolution check to any declared tall background. |
+
+The native checks use a controlled image. A small original image still
+limits the sharpness available to the host.

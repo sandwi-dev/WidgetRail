@@ -196,6 +196,14 @@ namespace WidgetRail.OverlayFrontend.WinUI
                             "Handoff and subsequent repaint reuse the same decoded pixels");
                         await OverlayShellPage.CaptureDesktopDockAsync(strip.Panel, path, "cover");
                         Check(outgoing.CoverForValidation == null, "Overlay retired its copy of the artwork");
+                        Check(pixels is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: >= 256 },
+                            "The full-bleed game card uses the cover resolution rather than a rail thumbnail");
+                        game.ClearCaptionForValidation();
+                        strip.Refresh?.Invoke();
+                        await Until(() => game.TestCoverLoaded && game.HasLiveFragment, "reopened card");
+                        Check(game.CaptionAboveCover && ReferenceEquals(pixels, game.CoverForValidation),
+                            "Reopening the dock paints the caption above the retained full-size image");
+                        await OverlayShellPage.CaptureDesktopDockAsync(strip.Panel, path, "cover-reopened");
                         Check(!AppWindow.IsVisible && !bench.IsVisible && GetForegroundWindow() == original,
                             "Hidden test kept foreground untouched");
                         var shortSlot = strip.Layout.Slots.Single(s => s.Id == "replay-approval");
@@ -1172,6 +1180,9 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
     {
         internal bool TestRingLoaded => replayRing != null;
         internal bool TestCoverLoaded => artworkBackground && coverImage?.Source != null && coverShade?.Visibility == Visibility.Visible;
+        internal bool CaptionAboveCover => clip != null && coverFrame != null &&
+            art.Children.IndexOf(clip) > art.Children.IndexOf(coverFrame);
+        internal void ClearCaptionForValidation() => ClearLiveIcon();
     }
 
     internal sealed partial class OverlayShellPage

@@ -119,15 +119,26 @@ internal sealed partial class WidgetViewPresenter
     internal ImageSource? DockArtwork { get; set; }
     internal Action<string>? ArtworkReady { get; set; }
 
-    internal ImageSource? BorrowDockArtwork(ViewNode image, WidgetPresentationActivity report)
+    internal ImageSource? BorrowDockArtwork(ViewNode image, WidgetPresentationActivity report, ArtworkPixelSize? backgroundTarget)
     {
         if (disposed || frame is null || frame.Authority.WorkerRun != report.WorkerRun ||
             frame.Authority.RuntimeGeneration != report.Authority.RuntimeGeneration ||
             frame.Authority.WidgetInstanceId != report.Authority.WidgetInstanceId ||
             frame.Authority.SessionGeneration != report.Authority.SessionGeneration) return null;
-        if (image.ArtworkHandle is { } handle)
-            return imageDemands.Values.FirstOrDefault(d => d.Identity == "handle::" + handle && d.Completed)?.Native?.LastDecode?.Image;
-        return imageDemands.Values.FirstOrDefault(d => (d.Identity == image.ImageSource || d.Identity == "public:" + image.ImageSource) && d.Completed)?.Native?.LastDecode?.Image;
+        var identity = image.ArtworkHandle is { } handle ? "handle::" + handle : image.ImageSource;
+        foreach (var demand in imageDemands.Values)
+        {
+            if (!demand.Completed || (demand.Identity != identity &&
+                (image.ArtworkHandle != null || demand.Identity != "public:" + identity)) ||
+                demand.Native?.LastDecode is not { } decoded) continue;
+            if (backgroundTarget is { } target)
+            {
+                var required = NativeArtworkDecoder.SizeFor(decoded.Source, target, ImageFit.Cover);
+                if (decoded.Decoded.Width < required.Width || decoded.Decoded.Height < required.Height) continue;
+            }
+            return decoded.Image;
+        }
+        return null;
     }
 
     private void UpdateImage(Binding binding, WidgetArtworkView image, ViewNode node)

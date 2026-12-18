@@ -14,10 +14,12 @@ internal sealed partial class WidgetCatalogItemContent
     // Bound fallback paint to a real image request. A replacement arriving
     // during the same handoff inherits its deadline, even on rapid skips.
     private const int HandoffMilliseconds = 180;
-    private sealed class Cover(WidgetPresentationActivity report, ViewNode image)
+    internal static readonly ArtworkPixelSize BackgroundTarget = new(448, 288);
+    private sealed class Cover(WidgetPresentationActivity report, ViewNode image, bool background)
     {
         internal readonly WidgetPresentationActivity Owner = report;
         internal readonly ViewNode Image = image;
+        internal readonly bool Background = background;
         internal CancellationTokenSource? Pending;
         internal ImageSource? Pixels;
         internal long FallbackAt;
@@ -32,11 +34,11 @@ internal sealed partial class WidgetCatalogItemContent
 
     private Cover? cover;
     internal bool AwaitingLiveVisual => cover is { Pending: not null, Pixels: null, FallbackAt: > 0 };
-    internal ImageSource? BorrowLiveCover(WidgetPresentationActivity report) =>
+    internal ImageSource? BorrowLiveCover(WidgetPresentationActivity report, bool background = false) =>
         // A progress update can replace the report during the handoff.
         // Only reuse pixels belonging to the current source and worker.
         report.Activity.Icon?.ImageNode() is { } image && cover != null &&
-        cover.Owner.CanLoadPublicIcon == report.CanLoadPublicIcon && cover.Matches(report, image)
+        (!background || cover.Background) && cover.Owner.CanLoadPublicIcon == report.CanLoadPublicIcon && cover.Matches(report, image)
             ? cover.Pixels : null;
 
     private void ReleaseCover()
@@ -62,7 +64,7 @@ internal sealed partial class WidgetCatalogItemContent
     }
 
     internal bool PresentDockIcon(WidgetPresentationActivity? report, ImageSource? borrowed,
-        AppearanceSettings appearance, bool animations, Action refresh, Session? session)
+        AppearanceSettings appearance, bool animations, Action refresh, Session? session, bool background)
     {
         var image = report?.Activity.Icon?.ImageNode();
         if (report?.WorkerRun is null || report.IconStyles is null || report.Activity.Icon is null ||
@@ -82,20 +84,20 @@ internal sealed partial class WidgetCatalogItemContent
 
         var deadline = cover is { Pending: not null } loading && loading.Owner.Authority == report.Authority &&
             loading.Owner.WorkerRun == report.WorkerRun ? loading.FallbackAt : Environment.TickCount64 + HandoffMilliseconds;
-        if (cover is not null && !cover.Matches(report, image)) ReleaseCover();
+        if (cover is not null && (!cover.Matches(report, image) || (background && !cover.Background))) ReleaseCover();
         if (borrowed != null && cover?.Pixels is null)
         {
             ReleaseCover();
             // Retain the same immutable pixels after the outgoing rail retires.
             // A later status repaint must not replace them with a pending icon.
-            cover = new(report, image) { Pixels = borrowed };
+            cover = new(report, image, background) { Pixels = borrowed };
             return SetLiveIcon(report, borrowed, appearance, animations);
         }
         if (cover is null || cover.RetryAfter > 0 && Environment.TickCount64 >= cover.RetryAfter &&
             report.Sequence > cover.Owner.Sequence)
         {
             var previous = lastReport;
-            cover = new(report, image)
+            cover = new(report, image, background)
             {
                 FallbackAt = deadline,
                 HoldPrevious = decoration?.DockArtwork != null && previous?.WorkerRun == report.WorkerRun &&
@@ -129,8 +131,8 @@ internal sealed partial class WidgetCatalogItemContent
             payload = new(ReadOnlyMemory<byte>.Empty, new Uri(node.ImageSource!, UriKind.Absolute), IsPublicMedia: true);
         else
             payload = new(await Task.Run(() => WidgetViewPresenter.DecodeInlineArtwork(node.ImageSource!), token));
-        if (DesktopCard && request.Owner.Activity.Icon?.TallArtworkBackground == true)
-            return await NativeArtworkDecoder.DecodeAsync(payload, new(448, 288), ImageFit.Cover, token, autoPlay: false);
+        if (request.Background)
+            return await NativeArtworkDecoder.DecodeAsync(payload, BackgroundTarget, ImageFit.Cover, token, autoPlay: false);
         return await NativeArtworkDecoder.DecodeAsync(payload, new(192, 192), ImageFit.Contain, token, autoPlay: false);
     }
 
