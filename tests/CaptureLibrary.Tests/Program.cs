@@ -229,6 +229,15 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Capture Library theme compiles with supported logical text alignment", Style),
 };
 var failures = 0;
+// Spread the disk-heavy fixtures across workers. An unfiltered local run
+// still executes the complete suite in declaration order.
+if (args is ["--group", var group])
+{
+    string[] groups = ["part-1", "part-2", "part-3"];
+    var part = Array.IndexOf(groups, group);
+    if (part < 0) throw new ArgumentException($"Unknown CaptureLibrary test group: {group}");
+    tests = tests.Where((_, index) => index % groups.Length == part).ToArray();
+}
 if(args is ["--test-prefix",var prefix])
 {
     tests=tests.Where(test=>test.Name.StartsWith(prefix,StringComparison.Ordinal)).ToArray();
