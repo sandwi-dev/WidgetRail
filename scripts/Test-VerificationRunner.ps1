@@ -126,6 +126,7 @@ $expectedDefaultStepIds = @(
     'playnite-library-package',
     'playnite-library-community-application-tests',
     'full-application-widget-tests',
+    'media-player-widget-tests',
     'media-sessions-tests',
     'display-profiles-build',
     'display-profiles-tests',
@@ -144,6 +145,7 @@ $expectedDefaultStepIds = @(
     'widget-ui-state-tests',
     'winui-motion-tests',
     'winui-shell-tests',
+    'native-media-playback-tests',
     'web-capture-policy-build',
     'web-capture-quality-policy',
     'web-capture-audio-policy',
@@ -176,6 +178,7 @@ foreach ($shard in $shards.Values) {
 }
 if ([string]::Join("`n", @($nativeDefaults | ForEach-Object id)) -cne
     [string]::Join("`n", @(
+        'native-media-playback-tests',
         'web-capture-policy-build',
         'web-capture-quality-policy',
         'web-capture-audio-policy',
