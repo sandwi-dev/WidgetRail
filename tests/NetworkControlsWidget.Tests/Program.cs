@@ -258,6 +258,8 @@ static async Task ConnectionDetailsFailureIsIsolated()
         !Nodes(Snapshot(widget, 4).Root).Any(n => n.Id == "network.details.retry"));
     Assert.SequenceEqual(["system.network.details.read.v1"], denied.LastPermissionCheck);
     Assert.SequenceEqual(["system.network.details.read.v1"], denied.Requests.Single());
+    // The replacement can render before the old async enumerators run their finally blocks.
+    await WaitUntil(() => denied.CanceledConnectionDetailsSubscriptions >= 2);
     Assert.Equal(2, denied.CanceledConnectionDetailsSubscriptions);
     var reads = denied.ConnectionDetailsCalls;
     denied.EmitConnectionDetailsChanged(3);
