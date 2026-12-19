@@ -6,6 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\PlaybackScrubber.cs" Link="Shared\PlaybackScrubber.cs" />
     <Compile Include="..\Shared\PlaybackRailIcon.cs" Link="Shared\PlaybackRailIcon.cs" />
     <ProjectReference Include="..\..\src\WidgetSdk\WidgetSdk.csproj" />
   </ItemGroup>

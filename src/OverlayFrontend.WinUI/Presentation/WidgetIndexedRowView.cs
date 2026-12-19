@@ -31,6 +31,9 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
     private WidgetIndexedRow? appliedRow;
     private WidgetPresentationBinding? appliedPresentation;
     private object? appliedStyles;
+#if ENABLE_WIDGET_VALIDATION
+    internal static Action? ObservePaint { get; set; }
+#endif
     internal int ContentApplyCount { get; private set; }
     internal int SkippedContentApplyCount { get; private set; }
     internal IReadOnlyList<WidgetStaticArtworkPaint>? CaptureStaticArtworkPaint(WidgetIndexedRow row) =>
@@ -118,6 +121,9 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
             presenter.SeedStaticArtworkPaint(row.RetainedArtwork);
             appliedRow = row; appliedPresentation = presentation; appliedStyles = styles;
             ++ContentApplyCount;
+#if ENABLE_WIDGET_VALIDATION
+            ObservePaint?.Invoke();
+#endif
         }
         if (contentRoot is null)
         {

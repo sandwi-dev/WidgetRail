@@ -9,5 +9,13 @@ public sealed partial class PowerWidget
     {
         return action.ActionId switch { "sleep" or "confirm.shutdown" or "confirm.restart" => ["system.power.control.v1"], "check" => ["system.power.read.v1"], _ => [] };
     }
-    private void PermissionFeedback(string text) { lock (_gate) ShowToastLocked(text, ToastTone.Warning); Invalidate(); }
+    private void PermissionFeedback(long generation, string text)
+    {
+        lock (_gate)
+        {
+            if (!IsActive || generation != _generation) return;
+            ShowToastLocked(text, ToastTone.Warning);
+        }
+        Invalidate();
+    }
 }

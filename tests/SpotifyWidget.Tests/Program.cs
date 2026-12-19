@@ -6,6 +6,13 @@ using WidgetRail.WidgetStyling;
 using System.Security.Cryptography;
 using System.Text;
 
+if (args is ["--export-player-layout", var playerDirectory])
+{
+    Environment.SetEnvironmentVariable("WRAIL_COLLECTION_LAYOUT_OUTPUT", playerDirectory);
+    await SpotifyResponsiveLayoutTests.PersistentPlayerNavigationAndMetadataContract();
+    return;
+}
+
 if (args is ["--export-queue-layout" or "--export-liked-layout", var queueDirectory])
 {
     var liked = args[0] == "--export-liked-layout";
@@ -58,6 +65,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Spotify Connect restores artwork and motion without a post-write read", SpotifyNotificationTests.BackgroundConnect),
     ("Spotify background local events publish without additional polling and retire safely", SpotifyNotificationTests.BackgroundPlayback),
     ("Spotify notifications deduplicate and activity distinguishes local and remote playback", SpotifyNotificationTests.Run),
+    ("Player publication follows confirmed local Spotify transport only", SpotifyNotificationTests.PublishedPlayer),
     ("Discovered Spotify sources retain prefixes captured actions and route return", SpotifyDiscoveredTests.PrefixAndReturn),
     ("Discovered Spotify search preserves occurrence identity and rejects replacement", SpotifyDiscoveredTests.Search),
     ("Search preserves the Spotify queue and skips a confirmed next track", SpotifyDiscoveredTests.SearchQueue),
@@ -96,6 +104,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Background tray keeps a revalidated toggle after pause and play", TrayToggleAfterAcknowledgement),
     ("Tray playback pins the account and device and rejects a changed device", TrayDevice),
     ("Unconfigured state provides safe exact setup guidance", UnconfiguredSetup),
+    ("Pin and flyout waveform preference persists independently of the main player", PinnedWaveformPreference),
     ("Setup is a nested B-dismissible input scope", NestedSetupBack),
     ("Setup uses a bounded controller-native scroll surface", SetupUsesVerticalScroll),
     ("Reopening setup starts a fresh scroll entry", SetupReopenResetsScrollIdentity),
@@ -489,6 +498,42 @@ static async Task UnconfiguredSetup()
     Assert.NotNull(Find(snapshot.Root, "spotify.setup.open"));
     Assert.Equal(0, harness.ConnectCalls);
     await StopAsync(widget);
+}
+
+static async Task PinnedWaveformPreference()
+{
+    var store = new WidgetTestPrivateState();
+    foreach (var enabled in new[] { true, false })
+    {
+        var widget = WidgetTestHost.Attach(new SpotifyWidget(SpotifyHarness.Ready()),
+            new WidgetTestHostServicesBuilder().WithPrivateState(store).Build());
+        try
+        {
+            await WidgetTestHost.InitializeAsync(widget);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
+            await widget.OnActionAsync(new("spotify.setup.open", "spotify.setup.open"));
+            CheckState(enabled);
+            await widget.OnActionAsync(new("spotify.setup.waveform", "spotify.setup.waveform"));
+            CheckState(!enabled);
+
+            void CheckState(bool on)
+            {
+                var view = widget.RenderSnapshot("spotify.preference", 1);
+                Assert.Equal(on, Find(view.Root, "spotify.setup.waveform").IsSelected == true);
+                Assert.True(ContainsId(view.Root, "spotify.seek.wave"), "Main player lost its waveform");
+                Assert.Equal(2, view.PinnedLayouts.Count);
+                foreach (var pin in view.PinnedLayouts)
+                {
+                    var prefix = pin.Id == SpotifyPresentation.UpNextPinnedLayoutId ? "spotify.player.pinned-up-next" : "spotify.player.pinned-compact";
+                    Assert.Equal(on, ContainsId(pin.Root!, prefix + ".seek.wave"));
+                    Assert.Equal("spotify.seek", Find(pin.Root!, prefix + ".seek.slider").ValueChangedActionId);
+                }
+                Assert.Equal(0, ViewSnapshotValidator.Validate(view).Count);
+            }
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
 }
 
 static async Task NestedSetupBack()
@@ -1340,7 +1385,7 @@ static async Task FatalRefreshFailuresSelectSafeState()
     var failures = new (string Code, SpotifyWidgetViewState State, string ExpectedText)[]
     {
         ("forbidden", SpotifyWidgetViewState.PermissionDenied,
-            "Spotify permission is off"),
+            "Spotify did not allow this action for the current account."),
         ("authorization_expired", SpotifyWidgetViewState.Disconnected,
             "Connect Spotify"),
         ("invalid_configuration", SpotifyWidgetViewState.Error,
@@ -2319,7 +2364,7 @@ static async Task LocalPlaybackSummaryRevisionFence()
             local.IsDisabled is not true && local.IsBusy is not true;
     }, "The successful local operation did not settle after stale-poll retirement.");
     var retained = widget.RenderSnapshot("spotify.local.retained", 4);
-    Assert.True(ContainsTextFragment(retained.Root, "Playing here"),
+    Assert.True(ContainsTextFragment(retained.Root, "Active device"),
         "A pre-operation local summary replaced the accepted operation result.");
     Assert.True(!ContainsTextFragment(retained.Root, "Stale ready summary"),
         "A stale local summary crossed the operation revision fence.");
@@ -2361,8 +2406,15 @@ static async Task PermissionDenied()
     var widget = await StartAsync(harness);
     await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.PermissionDenied);
     var snapshot = widget.Render().CreateSnapshot("spotify.denied", 1);
+    if (Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+        File.WriteAllBytes(Path.Combine(fixtureOutput, "spotify.json"), SnapshotJson.Serialize(snapshot));
     Assert.Equal("spotify.retry", snapshot.InitialFocusId);
     Assert.NotNull(Find(snapshot.Root, "spotify.retry"));
+    Assert.True(!ContainsTextFragment(snapshot.Root, "Settings"), "A provider refusal offered WidgetRail permissions.");
+    harness.ConfigurationError = null;
+    await widget.OnActionAsync(new("spotify.retry", "spotify.retry"));
+    await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
+    Assert.True(!ContainsTextFragment(widget.RenderSnapshot("spotify.denied", 2).Root, "Spotify declined"), "Refusal remained after recovery.");
     await StopAsync(widget);
 }
 
@@ -3081,6 +3133,12 @@ internal sealed class SpotifyHarness : ISpotifyApplicationService, ISpotifyLocal
     public event EventHandler? LocalTransportChanged;
     public SpotifyLocalTransportObservation? Transport { get; set; }
     public SpotifyLocalTransportObservation? GetLocalTransport() => Transport;
+    public List<WidgetPlayerRequest> PlayerRequests { get; } = [];
+    public ValueTask<bool> ControlLocalPlayerAsync(WidgetPlayerRequest request, CancellationToken token)
+    {
+        PlayerRequests.Add(request);
+        return ValueTask.FromResult(request.Key == Transport?.PlayerKey);
+    }
     public void PublishTransport(SpotifyLocalTransportObservation? value)
     {
         Transport = value;

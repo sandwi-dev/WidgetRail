@@ -121,7 +121,9 @@ public sealed class EmbeddedMediaSampleWidget : Widget
                 UI.Row("media-shell.controls", previous, seekBack, play, seekForward, next).Classes("media-shell-controls"),
                 UI.Row("media-shell.preferences", rate, mute, loopButton).Classes("media-shell-preferences"))
                 .Classes("media-shell-root"),
-            InitialFocusId: "media-shell.play", ActiveInputScopeId: "media-shell.root",
+            InitialFocusId: "media-shell.play",
+            QuickActions: pending is null ? Transport(playbackState, MediaItems[activeMediaIndex].Key) : null,
+            ActiveInputScopeId: "media-shell.root",
             Surface: new WidgetSurfaceHints
             {
                 Mode = WidgetSurfaceMode.Standard,
@@ -132,6 +134,34 @@ public sealed class EmbeddedMediaSampleWidget : Widget
                 MinimumHeight = 410,
             })
         { EmbeddedMediaSession = media };
+    }
+
+    private static WidgetQuickAction[] Transport(EmbeddedMediaPlaybackState state, string key)
+    {
+        if (state is not (EmbeddedMediaPlaybackState.Playing or EmbeddedMediaPlaybackState.Paused)) return [];
+        var pause = state == EmbeddedMediaPlaybackState.Playing;
+        return [WidgetQuickAction.ForTray(pause ? "Pause" : "Play",
+            new TrayActionOffer("play-pause", key + (pause ? ".pause" : ".resume")) { EmbeddedSessionId = SessionId })
+            with { DockSelected = pause }];
+    }
+
+    protected override ValueTask<TrayActionResult> OnTrayActionAsync(TrayActionOffer offer, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (_pendingCommand is not null || Transport(_state, _mediaKey).SingleOrDefault()?.TrayOffer != offer)
+                return ValueTask.FromResult(TrayActionResult.Unavailable("The local video changed."));
+            _pendingCommand = new EmbeddedMediaPlaybackCommand
+            {
+                Sequence = ++_commandSequence,
+                MediaKey = _mediaKey,
+                Kind = _state == EmbeddedMediaPlaybackState.Playing
+                    ? EmbeddedMediaPlaybackCommandKind.Pause : EmbeddedMediaPlaybackCommandKind.Resume,
+            };
+        }
+        Invalidate();
+        return ValueTask.FromResult(TrayActionResult.Success);
     }
 
     public override ValueTask OnActionAsync(

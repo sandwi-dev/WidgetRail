@@ -20,6 +20,8 @@ public sealed class WindowsMediaPlatformBackend : IMediaPlatformBrokerBackend, I
     private IReadOnlyList<MediaSessionSummary> _snapshot = [];
     private Task? _refreshLoop;
     private long _nextOpaqueId;
+    private long _nextRefresh;
+    private long _publishedRefresh;
     private int _refreshRequested;
     private int _refreshRunning;
     private bool _started;
@@ -174,11 +176,18 @@ public sealed class WindowsMediaPlatformBackend : IMediaPlatformBrokerBackend, I
         bool publish,
         CancellationToken cancellationToken)
     {
-        var mapped = Map(await adapter.ReadSessionsAsync(cancellationToken).ConfigureAwait(false));
+        // A command-triggered read can finish before a pending event read.
+        // Drop the old result before Map can prune newer opaque targets.
+        var revision = Interlocked.Increment(ref _nextRefresh);
+        var observed = await adapter.ReadSessionsAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         bool changed;
+        IReadOnlyList<MediaSessionSummary> mapped;
         lock (_gate)
         {
-            if (_disposed || !ReferenceEquals(adapter, _adapter)) return;
+            if (_disposed || !ReferenceEquals(adapter, _adapter) || revision <= _publishedRefresh) return;
+            mapped = Map(observed);
+            _publishedRefresh = revision;
             changed = !_snapshot.SequenceEqual(mapped);
             _snapshot = mapped;
         }

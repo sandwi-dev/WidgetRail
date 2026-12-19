@@ -243,8 +243,9 @@ public sealed partial class SpotifyWidget : Widget
         return targets.First().Id;
     }
 
-    protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
+    protected override async ValueTask OnActivatedAsync(CancellationToken activeLifetime)
     {
+        await LoadPlayerPreferencesAsync(activeLifetime).ConfigureAwait(false);
         lock (_gate)
         {
             if (!_observingLocalTransport && _spotify is ISpotifyLocalTransport transport)
@@ -267,7 +268,6 @@ public sealed partial class SpotifyWidget : Widget
             },
             invalidateAfterTick: false);
         EnsureDemandedQueueLoaded();
-        return ValueTask.CompletedTask;
     }
 
     protected override async ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
@@ -354,6 +354,12 @@ public sealed partial class SpotifyWidget : Widget
     {
         ArgumentNullException.ThrowIfNull(action);
         cancellationToken.ThrowIfCancellationRequested();
+        if (action.ActionId == "spotify.setup.waveform")
+        {
+            if (action.Phase == ControllerEventPhase.Pressed && _navigation.Value.Route == SpotifyRoute.Setup)
+                await TogglePinnedWaveformAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
         if (action.ActionId == "spotify.notifications.configure")
         {
             ConfigureSongNotifications();
@@ -1150,7 +1156,8 @@ public sealed partial class SpotifyWidget : Widget
             if (navigation.Route == SpotifyRoute.LikedSongs)
                 result = result with { LikedSongs = new(UI.CollectionList(LikedScrollId, _likedSongs, 82,
                     "Liked Songs").Classes("spotify-page-scroll")) };
-            return result with { PlaybackAccount = _savedAccountPartition, RecheckTrayToggle = recheckToggle, SavedSong = _playback?.Item is { Uri: not null } current
+            return result with { WaveformInPins = _playerPreferences.WaveformInPins, PlaybackAccount = _savedAccountPartition,
+                RecheckTrayToggle = recheckToggle, SavedSong = _playback?.Item is { Uri: not null } current
                 ? new(_savedLibrary.Get(current.Uri), _savedBusy.Contains(current.Uri)) : null };
         }
     }

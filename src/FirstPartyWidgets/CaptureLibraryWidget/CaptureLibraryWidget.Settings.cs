@@ -184,7 +184,7 @@ public sealed partial class CaptureLibraryWidget
         WidgetElement Section(SettingsSection section, string label, Func<IReadOnlyList<WidgetElement>> content) =>
             UI.Disclosure(SectionAction + section, label, state.ExpandedSettings.HasFlag(section), SectionAction + section + ".open",
                 SectionAction + section + ".close", content).Classes("capture-settings-section");
-        var replaySummary = state.Replay is { } replay ? replay.Settings.Enabled ? $"{replay.Settings.ReplayDurationSeconds} s buffer" : "Off" : "Checking…";
+        var replaySummary = state.Replay is { } replay ? replay.Settings.Enabled ? $"{replay.Settings.ReplayDurationSeconds} s buffer" : "Off" : state.ReplayAccessRequired ? "Access needed" : "Checking…";
         items.Add(Section(SettingsSection.Replay, "Replay recording · " + replaySummary, () => ReplaySettings(state)));
         if (state.Replay is { Phase: CaptureReplayPhase.Error } failedReplay)
         {
@@ -261,8 +261,9 @@ public sealed partial class CaptureLibraryWidget
         else if(recordingCatalog.Snapshot.Error is {} error)
         {
             heading.Add(UI.Alert("Recording options unavailable", error.Message, AlertTone.Warning, "capture-library.settings.loading"));
-            heading.Add(UI.Button("Check recording options","capture-library.recording.refresh","capture-library.recording.refresh"));
-            if(error.Code=="permission_denied" && !state.PermissionRequired)heading.Add(PermissionsButton());
+            heading.Add(UI.Button(AccessBlocked(error.Code) ? "Allow capture access" : "Check recording options",
+                "capture-library.recording.refresh","capture-library.recording.refresh"));
+            if(AccessBlocked(error.Code) && !state.PermissionRequired)heading.Add(PermissionsButton());
         }
         else items.Add(UI.Text("Checking supported capture options…", "capture-library.settings.loading").Classes("capture-help"));
         if (state.Capabilities is not null) items.Add(UI.Button("Reset capture settings", "capture-library.option.reset", "capture-library.settings.reset").Disabled(state.Busy||pendingManual));
@@ -281,7 +282,7 @@ public sealed partial class CaptureLibraryWidget
             Surface: Surface(WidgetSurfaceAppearance.DesktopAcrylic)) { FocusGroupEntryRequest = state.SettingsFocus };
     }
 
-    private static WidgetElement PermissionsButton() => UI.Button("Open permissions", "unused", "capture-library.permissions")
+    private static WidgetElement PermissionsButton(string id = "capture-library.permissions") => UI.Button("Open permissions", "unused", id)
         .OpenIntent(WidgetIntentContracts.WidgetPermissions, JsonSerializer.SerializeToElement(new PackagePayload("widgetrail.firstparty.capture-library"), CaptureJson.Default.PackagePayload),
             WidgetIntentPresentation.OpenWidget);
 

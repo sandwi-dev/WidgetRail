@@ -76,6 +76,9 @@ public sealed partial class PlayniteLibraryWidget
             }
             var games = ids?.ToHashSet(StringComparer.Ordinal);
             _model.Update(state => state with { RunningGames = games, RunningSince = since, RunningNames = names, RunningProcesses = processes,
+                WindowAccess = state.WindowAccess is { } access && games?.Contains(access.GameId) == true &&
+                    processes?.GetValueOrDefault(access.GameId) == access.Process &&
+                    since?.GetValueOrDefault(access.GameId) == access.Started ? access : null,
                 PlayingEntry = games is { Count: 0 } ? null : state.PlayingEntry,
                 DiscordPanelGame = state.DiscordPanelGame is { } panelGame && games?.Contains(panelGame) == true ? panelGame : null,
                 PlayingGame = games is { Count: > 0 } ? state.PlayingGame is { } selected && games.Contains(selected) ? selected : games.Min(StringComparer.Ordinal) : null,

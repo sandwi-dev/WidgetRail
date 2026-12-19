@@ -55,9 +55,10 @@ public sealed partial class MediaSessionsWidget : Widget
     private readonly WidgetModel<State> _model;
     private readonly WidgetOptimisticCommand<
         State,
-        WidgetMediaSessionCommand,
+        TransportRequest,
         CommandExecution,
         bool> _transportCommand;
+    private readonly WidgetToastSlot _toast;
     private Task? _progressLoop;
     private long _runGeneration;
 
@@ -71,6 +72,9 @@ public sealed partial class MediaSessionsWidget : Widget
         bool LiveUpdatesAvailable,
         bool ReloadInFlight)
     {
+        public bool FollowWindows { get; init; } = true;
+        public Dictionary<string, int> SourceOrdinals { get; init; } = new(StringComparer.Ordinal);
+        public string? Feedback { get; init; }
         internal static State Initial { get; } = new(
             [],
             null,
@@ -85,6 +89,7 @@ public sealed partial class MediaSessionsWidget : Widget
     public MediaSessionsWidget(TimeProvider? timeProvider = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _toast = CreateToastSlot();
         _model = CreateModel(State.Initial);
         _model.Changed += (_, _) => UpdateSessionTile();
         _transportCommand = CreateOptimisticCommand(
@@ -92,7 +97,7 @@ public sealed partial class MediaSessionsWidget : Widget
             _model,
             new WidgetOptimisticCommandOptions<
                 State,
-                WidgetMediaSessionCommand,
+                TransportRequest,
                 CommandExecution,
                 bool>
             {
@@ -130,26 +135,24 @@ public sealed partial class MediaSessionsWidget : Widget
     public override WidgetView Render()
     {
         var model = _model.Value;
-        var sessions = model.Sessions;
         var selectedId = model.SelectedSessionId;
+        var sessions = model.Sessions;
+        var canFollow = sessions.Count > 1 && sessions.Any(item => item.WidgetPlayerId == null);
         var pending = model.PendingCommand;
         var state = model.ViewState;
-        var status = model.Status;
         var reloadInFlight = model.ReloadInFlight;
-
+        var heading = new List<WidgetElement>
+        {
+            UI.Text("Now Playing", "media.title", "Now Playing").Classes("media-title")
+        };
+        if (canFollow)
+            heading.Add(UI.Button(model.FollowWindows ? "Following Windows" : "Follow Windows",
+                    "media.follow", "media.follow").Selected(model.FollowWindows)
+                .FocusDown(SessionElementId(selectedId!)).Classes("media-follow"));
+        else if (sessions.Count == 1 && TrackTitle(sessions[0]) != SourceName(sessions[0]))
+            heading.Add(UI.Text(SourceName(sessions[0]), "media.source").Classes("media-source"));
         var header = UI.Stack("media.header",
-                UI.Text("CONTROL CENTER", "media.eyebrow", "Control Center")
-                    .Classes("media-eyebrow"),
-                UI.Row("media.heading",
-                        UI.Text("Now Playing", "media.title", "Windows media sessions")
-                            .Classes("media-title"),
-                        UI.Text(status, "media.status", status).Classes(
-                            "media-status",
-                            state == MediaSessionsViewState.Ready ? "is-live" :
-                            state is MediaSessionsViewState.PermissionDenied or
-                                MediaSessionsViewState.Error ? "is-error" : "is-neutral"))
-                    .Classes("media-heading"))
-            .Classes("media-header");
+            UI.Row("media.heading", heading.ToArray()).Classes("media-heading")).Classes("media-header");
 
         if (state != MediaSessionsViewState.Ready || sessions.Count == 0)
             return RenderState(header, state, reloadInFlight);
@@ -158,16 +161,27 @@ public sealed partial class MediaSessionsWidget : Widget
             string.Equals(item.SessionId, selectedId, StringComparison.Ordinal)) ?? sessions[0];
         var selectedPill = SessionElementId(selected.SessionId);
         var pillIds = sessions.Select(item => SessionElementId(item.SessionId)).ToArray();
+        var headerAction = canFollow ? "media.follow" : null;
         var pills = new WidgetElement[sessions.Count];
-        for (var index = 0; index < sessions.Count; index++)
+        for (var index = 0; sessions.Count > 1 && index < sessions.Count; index++)
         {
             var session = sessions[index];
             var id = pillIds[index];
-            pills[index] = UI.Button(session.AppName, "media.select", id)
+            var source = SourceName(session);
+            var occurrence = model.SourceOrdinals[PlayerIdentity(session)];
+            var name = occurrence == 1 ? source : $"{source} {occurrence}";
+            var title = TrackTitle(session);
+            // These are presentation clues only. A Windows session and a
+            // widget may share a timeline without sharing command authority.
+            var generic = session.WidgetPlayerId == null && source is "Browser audio" or "Media player";
+            if (generic && session.DurationMilliseconds > 0)
+                name = $"{name} · {FormatTime(session.DurationMilliseconds)}";
+            var description = title == source ? name : $"{name}. {title}";
+            var pill = UI.Button(name, "media.select", id)
                 .Icon(session.PlaybackStatus == WidgetMediaPlaybackStatus.Playing
                     ? WidgetGlyph.Pause : WidgetGlyph.Music,
-                    $"{session.AppName}. {session.Title}. Select this session.")
-                .PersistFocusAs(id + ".focus")
+                    $"{description}. Select this session.")
+                .PersistFocusAs(SessionElementId(PlayerIdentity(session)) + ".focus")
                 .Selected(string.Equals(session.SessionId, selected.SessionId, StringComparison.Ordinal))
                 .FocusLeft(pillIds[Math.Max(0, index - 1)])
                 .FocusRight(pillIds[Math.Min(sessions.Count - 1, index + 1)])
@@ -175,20 +189,23 @@ public sealed partial class MediaSessionsWidget : Widget
                 .Classes("media-session-pill",
                     session.PlaybackStatus == WidgetMediaPlaybackStatus.Playing
                         ? "is-playing" : "is-idle");
+            pills[index] = headerAction == null ? pill : pill.FocusUp(headerAction);
         }
         var position = ProjectPosition(selected);
         var duration = Math.Max(0, selected.DurationMilliseconds);
         var toggleEnabled = CanToggle(selected);
         var toggleLabel = selected.PlaybackStatus == WidgetMediaPlaybackStatus.Playing
             ? "Pause" : "Play";
-        var togglePending = pending is WidgetMediaSessionCommand.TogglePlayPause or
-            WidgetMediaSessionCommand.Play or WidgetMediaSessionCommand.Pause;
+        // A one-way player reports the inverse action only after playback changes.
+        // Keep its focused button in place until then. SingleFlight guards repeat presses.
+        var togglePending = CanProjectToggle(selected) && pending is (WidgetMediaSessionCommand.TogglePlayPause or
+            WidgetMediaSessionCommand.Play or WidgetMediaSessionCommand.Pause);
         var reconnectId = model.LiveUpdatesAvailable ? null : "media.retry.live";
         var previous = UI.Button("", "media.previous", "media.previous")
             .Icon(WidgetGlyph.Previous, selected.CanPrevious ? "Previous track" : "Previous unavailable")
             .Disabled(!selected.CanPrevious || pending == WidgetMediaSessionCommand.Previous)
             .Busy(pending == WidgetMediaSessionCommand.Previous)
-            .FocusUp(selectedPill).FocusRight("media.play-toggle")
+            .FocusRight("media.play-toggle")
             .Classes("media-transport", "media-previous");
         var toggle = UI.Button("", "media.toggle", "media.play-toggle")
             .Icon(selected.PlaybackStatus == WidgetMediaPlaybackStatus.Playing
@@ -196,15 +213,22 @@ public sealed partial class MediaSessionsWidget : Widget
                 toggleEnabled ? toggleLabel : "Play or pause unavailable")
             .Disabled(!toggleEnabled || togglePending)
             .Busy(togglePending)
-            .FocusUp(selectedPill).FocusLeft("media.previous").FocusRight("media.next")
+            .FocusLeft("media.previous").FocusRight("media.next")
             .Classes("media-play", selected.PlaybackStatus == WidgetMediaPlaybackStatus.Playing
                 ? "is-playing" : "is-paused");
         var next = UI.Button("", "media.next", "media.next")
             .Icon(WidgetGlyph.Next, selected.CanNext ? "Next track" : "Next unavailable")
             .Disabled(!selected.CanNext || pending == WidgetMediaSessionCommand.Next)
             .Busy(pending == WidgetMediaSessionCommand.Next)
-            .FocusUp(selectedPill).FocusLeft("media.play-toggle")
+            .FocusLeft("media.play-toggle")
             .Classes("media-transport", "media-next");
+        var up = sessions.Count > 1 ? selectedPill : headerAction;
+        if (up != null)
+        {
+            previous = previous.FocusUp(up);
+            toggle = toggle.FocusUp(up);
+            next = next.FocusUp(up);
+        }
         if (reconnectId is not null)
         {
             previous = previous.FocusDown(reconnectId);
@@ -214,41 +238,36 @@ public sealed partial class MediaSessionsWidget : Widget
 
         WidgetElement artwork = string.IsNullOrWhiteSpace(selected.ArtworkPngBase64)
             ? UI.Icon(WidgetGlyph.Music, "media.artwork-placeholder",
-                    $"No artwork available for {selected.Title}")
+                    $"No artwork available for {TrackTitle(selected)}")
                 .Classes("media-artwork", "media-artwork-placeholder")
             : UI.InlinePngImage(
                     selected.ArtworkPngBase64,
                     "media.artwork",
-                    $"Artwork for {selected.Title}",
+                    $"Artwork for {TrackTitle(selected)}",
                     ImageFit.Cover)
                 .Classes("media-artwork", "media-artwork-image");
 
-        var content = new List<WidgetElement>
+        var details = new List<WidgetElement>
         {
-                header,
-                UI.HorizontalScroll("media.session-scroll", pills)
-                    .RememberChildFocus(selectedPill)
-                    .Classes("media-session-list"),
-                UI.Row("media.now-playing",
-                        artwork,
-                        UI.Stack("media.track-details",
-                                UI.Text(selected.Title, "media.track-title", $"Track {selected.Title}")
-                                    .Classes("media-track-title"),
-                                UI.Text(selected.Artist, "media.track-artist", $"Artist {selected.Artist}")
-                                    .Classes("media-track-artist"),
-                                UI.Row("media.timeline",
-                                        UI.Text(FormatTime(position), "media.position", "Current position")
-                                            .Classes("media-time"),
-                                        UI.Progress(position, Math.Max(1, duration), "media.progress",
-                                                $"{FormatTime(position)} of {FormatTime(duration)}")
-                                            .Classes("media-progress"),
-                                        UI.Text(FormatTime(duration), "media.duration", "Duration")
-                                            .Classes("media-time", "is-duration"))
-                                    .Classes("media-timeline"))
-                            .Classes("media-track-details"))
-                    .Classes("media-now-playing"),
-                UI.Row("media.controls", previous, toggle, next).Classes("media-controls"),
+            UI.Text(TrackTitle(selected), "media.track-title").Classes("media-track-title"),
+            UI.Text(TrackDetail(selected), "media.track-artist").Classes("media-track-artist")
         };
+        if (duration > 0)
+            details.Add(UI.Row("media.timeline",
+                    UI.Text(FormatTime(position), "media.position", "Current position").Classes("media-time"),
+                    UI.Progress(position, duration, "media.progress", $"{FormatTime(position)} of {FormatTime(duration)}")
+                        .Classes("media-progress"),
+                    UI.Text(FormatTime(duration), "media.duration", "Duration").Classes("media-time", "is-duration"))
+                .Classes("media-timeline"));
+        var content = new List<WidgetElement> { header };
+        if (sessions.Count > 1)
+            content.Add(UI.HorizontalScroll("media.session-scroll", pills)
+                .RememberChildFocus(selectedPill).Classes("media-session-list") with { ShowScrollbar = false });
+        content.Add(UI.Row("media.now-playing", artwork,
+                UI.Stack("media.track-details", details.ToArray()).Classes("media-track-details"))
+            .Classes("media-now-playing"));
+        content.Add(UI.Row("media.controls", previous, toggle, next).Classes("media-controls"));
+        if (_toast.Current is { } notice) content.Add(notice);
         if (reconnectId is not null)
             content.Add(UI.Button(state == MediaSessionsViewState.PermissionDenied ? "Allow access" : "Try again", "media.retry", reconnectId)
                 .Icon(WidgetGlyph.Refresh, "Reconnect live media updates")
@@ -261,7 +280,7 @@ public sealed partial class MediaSessionsWidget : Widget
             root = root.Shortcut(
                 ControllerButton.LeftBumper, "media.previous", label: "Previous track");
         if (toggleEnabled)
-            root = root.Shortcut(ControllerButton.X, "media.toggle", label: toggleLabel);
+            root = root.Shortcut(ControllerButton.X, "media.toggle", label: "Play or pause");
         if (selected.CanNext)
             root = root.Shortcut(
                 ControllerButton.RightBumper, "media.next", label: "Next track");
@@ -272,9 +291,14 @@ public sealed partial class MediaSessionsWidget : Widget
                 ControllerButton.LeftBumper, "media.previous", "Previous track",
                 DashboardMediaControl) { TrayOffer = Offer("previous") });
         if (toggleEnabled)
-            quickActions.Add(new(
-                ControllerButton.X, "media.toggle", toggleLabel,
-                DashboardMediaControl) { TrayOffer = Offer("play-pause") });
+        {
+            var offer = Offer("play-pause");
+            quickActions.Add(new(ControllerButton.X, "media.toggle", toggleLabel, DashboardMediaControl)
+            {
+                TrayOffer = offer,
+                DockSelected = offer is null ? null : selected.PlaybackStatus == WidgetMediaPlaybackStatus.Playing
+            });
+        }
         if (selected.CanNext)
             quickActions.Add(new(
                 ControllerButton.RightBumper, "media.next", "Next track",
@@ -286,7 +310,13 @@ public sealed partial class MediaSessionsWidget : Widget
                 ? new(id, selected.SessionId) { MediaCommand = new(selected.SessionId, exact.ToString()) } : null;
         }
         return new WidgetView(root, "media.play-toggle", QuickActions: quickActions,
-            Surface: CompactSurface).WithUnavailableTrayActions(pending is null
+            Surface: CompactSurface)
+        {
+            PinnedLayouts = [WidgetView.PinnedLayout("media.player", "Player",
+                CompactSurface with { PreferredWidth = 420, MinimumHeight = 180 },
+                UI.Stack("media.player.body", content.Where(item => item is not ToastElement).ToArray())
+                    .InputScope("media-sessions").Classes("media-sessions-widget"), "media.play-toggle", "media-sessions")]
+        }.WithUnavailableTrayActions(pending is null
                 ? "The selected player does not support this control." : "Wait for the current playback command to finish.",
                 "play-pause", "previous", "next");
     }
@@ -305,8 +335,42 @@ public sealed partial class MediaSessionsWidget : Widget
             TrayCommand(offer.Id, session) is not { } exact || !Supports(session, exact) ||
             offer.MediaCommand != new TrayMediaCommand(session.SessionId, exact.ToString()))
             return TrayActionResult.Unavailable("The selected media session changed or stopped supporting this control.");
-        await HostServices.Media.ControlAsync(session.SessionId, exact, token).ConfigureAwait(false);
-        return TrayActionResult.Success;
+        try
+        {
+            var generation = Interlocked.Read(ref _runGeneration);
+            await HostServices.Media.ControlAsync(session.SessionId, exact, token).ConfigureAwait(false);
+            // A background tray gesture authorizes one explicit operation, not a
+            // session read. Some players also acknowledge without sending events.
+            // Reflect that acknowledgement only while this exact observation is
+            // current. A provider event or lifecycle transition takes precedence.
+            if (exact is WidgetMediaSessionCommand.Play or WidgetMediaSessionCommand.Pause)
+                _model.Update(current =>
+                {
+                    if (generation != Interlocked.Read(ref _runGeneration) || current.SnapshotRevision != state.SnapshotRevision ||
+                        current.PendingCommand != null || Selected(current) != session) return current;
+                    var projection = PrepareCommand(current, new(session.SessionId, exact, session.PlaybackStatus));
+                    return projection.ShouldExecute ? current with { Sessions = projection.State.Sessions } : current;
+                });
+            return TrayActionResult.Success;
+        }
+        catch (WidgetCapabilityException error)
+        {
+            // A refused dock gesture is a normal command result. Propagating it
+            // as a worker exception hides the provider's recovery route.
+            return TrayActionResult.Unavailable(error.ErrorCode switch
+            {
+                "permission_denied" or "capability_revoked" or "consent_required" or "capability_not_granted" =>
+                    "Allow playback control in Now Playing.",
+                "lifecycle_denied" => "Open Now Playing to control this player.",
+                "resource_not_found" => "That player closed. Choose another player.",
+                "not_supported" => "The player no longer supports this action.",
+                _ => "Couldn’t confirm playback. Open Now Playing to check."
+            });
+        }
+        catch (WidgetCapabilityUnavailableException)
+        {
+            return TrayActionResult.Unavailable("Windows media controls are unavailable.");
+        }
     }
 
     protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
@@ -329,12 +393,14 @@ public sealed partial class MediaSessionsWidget : Widget
     protected override ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
         _progressLoop = null;
+        _toast.Clear();
         return ClearSessionTile();
     }
 
     protected override ValueTask OnDestroyingAsync(CancellationToken shutdownToken)
     {
         _progressLoop = null;
+        _toast.Clear();
         return ValueTask.CompletedTask;
     }
 
@@ -349,18 +415,49 @@ public sealed partial class MediaSessionsWidget : Widget
         return ValueTask.CompletedTask;
     }
 
-    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default) =>
-        WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken);
+    private readonly record struct TransportRequest(string SessionId, WidgetMediaSessionCommand Command,
+        WidgetMediaPlaybackStatus Status);
 
-    private async ValueTask OnAuthorizedActionAsync(
-        WidgetActionEvent action,
-        CancellationToken cancellationToken = default)
+    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        // Selection and direction can change while a consent prompt is open.
+        // Only the original request can cross that boundary.
+        var selected = Selected(_model.Value);
+        var command = action.ActionId switch
+        {
+            "media.previous" => WidgetMediaSessionCommand.Previous,
+            "media.next" => WidgetMediaSessionCommand.Next,
+            "media.toggle" => ResolveToggleCommand(selected),
+            _ => (WidgetMediaSessionCommand?)null,
+        };
+        TransportRequest? request = command is { } operation && selected != null
+            ? new(selected.SessionId, operation, selected.PlaybackStatus) : null;
+        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, request, token), PermissionFeedback, cancellationToken);
+    }
+
+    private async ValueTask OnAuthorizedActionAsync(WidgetActionEvent action,
+        TransportRequest? request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(action);
         if (action.ActionId == "media.retry")
         {
             if (IsActive) StartActiveRun();
+            return;
+        }
+        if (action.ActionId == "media.follow")
+        {
+            _model.Update(state =>
+            {
+                var windows = state.Sessions.Where(item => item.WidgetPlayerId == null).ToArray();
+                return state.Sessions.Count < 2 || windows.Length == 0 ? state : state with
+                {
+                    FollowWindows = !state.FollowWindows,
+                    SelectedSessionId = state.FollowWindows ? state.SelectedSessionId : WindowsChoice(windows),
+                    PendingCommand = null
+                };
+            });
             return;
         }
         if (action.ActionId == "media.select")
@@ -373,29 +470,30 @@ public sealed partial class MediaSessionsWidget : Widget
                 return selected is null ? state : state with
                 {
                     SelectedSessionId = selected.SessionId,
+                    FollowWindows = false,
+                    PendingCommand = null,
                     Status = $"Selected {selected.AppName}",
                 };
             });
             return;
         }
 
-        var command = action.ActionId switch
-        {
-            "media.previous" => WidgetMediaSessionCommand.Previous,
-            "media.next" => WidgetMediaSessionCommand.Next,
-            "media.toggle" => ResolveToggleCommand(),
-            _ => (WidgetMediaSessionCommand?)null,
-        };
-        if (command is null) return;
-        var handle = _transportCommand.Run(command.Value);
+        if (request is not { } issued) return;
+        cancellationToken.ThrowIfCancellationRequested();
+        var handle = _transportCommand.Run(issued);
         if (handle.Admission != WidgetOperationAdmission.Joined)
+        {
             await handle.Completion.ConfigureAwait(false);
+            if (IsActive && _model.Value.Feedback is { } message)
+                _toast.Show(UI.Toast("Now Playing", message, ToastTone.Warning, "media.toast"));
+        }
     }
 
     private WidgetCommandProjection<State, CommandExecution> PrepareCommand(
         State state,
-        WidgetMediaSessionCommand command)
+        TransportRequest request)
     {
+        var command = request.Command;
         var generation = Interlocked.Read(ref _runGeneration);
         var session = Selected(state);
         var execution = new CommandExecution(
@@ -405,16 +503,17 @@ public sealed partial class MediaSessionsWidget : Widget
             state.SnapshotRevision);
         if (state.PendingCommand is not null)
             return new(state, execution, ShouldExecute: false);
-        if (session is null || !Supports(session, command))
+        if (session == null || session.SessionId != request.SessionId ||
+            command is WidgetMediaSessionCommand.Play or WidgetMediaSessionCommand.Pause or WidgetMediaSessionCommand.TogglePlayPause &&
+                session.PlaybackStatus != request.Status || !Supports(session, command))
             return new(state with
             {
                 Status = "That action is not available for this media session",
             }, execution, ShouldExecute: false);
 
         var sessions = state.Sessions;
-        if (command is WidgetMediaSessionCommand.Play or
-            WidgetMediaSessionCommand.Pause or
-            WidgetMediaSessionCommand.TogglePlayPause)
+        if (CanProjectToggle(session) && command is (WidgetMediaSessionCommand.Play or
+            WidgetMediaSessionCommand.Pause or WidgetMediaSessionCommand.TogglePlayPause))
         {
             var projected = ProjectPosition(session);
             var targetStatus = command switch
@@ -440,6 +539,7 @@ public sealed partial class MediaSessionsWidget : Widget
         {
             Sessions = sessions,
             PendingCommand = command,
+            Feedback = null,
             Status = command switch
             {
                 WidgetMediaSessionCommand.Previous => "Going to previous track…",
@@ -481,6 +581,7 @@ public sealed partial class MediaSessionsWidget : Widget
             : RollBackCommand(state, baseline, execution) with
             {
                 Status = error.Message,
+                Feedback = error.Message,
             };
 
     private bool IsCommandCurrent(State state, CommandExecution execution) =>
@@ -633,16 +734,28 @@ public sealed partial class MediaSessionsWidget : Widget
         _model.Update(state =>
         {
             if (Interlocked.Read(ref _runGeneration) != generation) return state;
-            var selectedSessionId = state.SelectedSessionId;
-            if (selectedSessionId is null ||
-                !normalized.Any(item => item.SessionId == selectedSessionId))
-                selectedSessionId = normalized.FirstOrDefault(item => item.IsCurrent)?.SessionId ??
-                    normalized.FirstOrDefault(item =>
-                        item.PlaybackStatus == WidgetMediaPlaybackStatus.Playing)?.SessionId ??
-                    normalized.FirstOrDefault()?.SessionId;
+            // Use provider priority for selection, never to reorder existing tabs.
+            var prior = Selected(state);
+            var retained = prior == null ? null : normalized.FirstOrDefault(item => SamePlayer(item, prior));
+            var windows = normalized.Where(item => item.WidgetPlayerId == null).ToArray();
+            var preferred = normalized.FirstOrDefault(item => item.WidgetPlayerId != null &&
+                item.PlaybackStatus == WidgetMediaPlaybackStatus.Playing);
+            var follow = windows.Length > 0 && (retained == null ? preferred == null : state.FollowWindows);
+            var selectedSessionId = follow ? WindowsChoice(windows) :
+                retained?.SessionId ?? preferred?.SessionId ?? normalized.FirstOrDefault()?.SessionId;
+            var byId = normalized.ToDictionary(PlayerIdentity, StringComparer.Ordinal);
+            var ordered = new List<WidgetMediaSession>(normalized.Count);
+            foreach (var old in state.Sessions)
+                if (byId.Remove(PlayerIdentity(old), out var next)) ordered.Add(next);
+            ordered.AddRange(normalized.Where(item => byId.ContainsKey(PlayerIdentity(item))));
+            // Stable partition only. Never infer shared ownership from matching metadata.
+            ordered = ordered.OrderBy(item => item.WidgetPlayerId == null).ToList();
             return state with
             {
-                Sessions = normalized,
+                Sessions = ordered,
+                SourceOrdinals = SourceOrdinals(state, ordered),
+                FollowWindows = follow,
+                Feedback = null,
                 SnapshotRevision = state.SnapshotRevision + 1,
                 LiveUpdatesAvailable = liveUpdatesAvailable,
                 SelectedSessionId = selectedSessionId,
@@ -657,6 +770,58 @@ public sealed partial class MediaSessionsWidget : Widget
             };
         });
     }
+
+    // Number matching display labels across the whole player strip. Closing the first
+    // anonymous tab must not silently give its label to a different player.
+    private static Dictionary<string, int> SourceOrdinals(State previous, List<WidgetMediaSession> ordered)
+    {
+        var result = new Dictionary<string, int>(ordered.Count, StringComparer.Ordinal);
+        foreach (var group in ordered.GroupBy(SourceName, StringComparer.OrdinalIgnoreCase))
+        {
+            var used = new HashSet<int>();
+            foreach (var item in group)
+            {
+                var id = PlayerIdentity(item);
+                if (previous.SourceOrdinals.TryGetValue(id, out var ordinal) && used.Add(ordinal))
+                    result.Add(id, ordinal);
+            }
+            var available = 1;
+            foreach (var item in group)
+            {
+                var id = PlayerIdentity(item);
+                if (result.ContainsKey(id)) continue;
+                while (!used.Add(available)) available++;
+                result.Add(id, available);
+            }
+        }
+        return result;
+    }
+
+    private static string PlayerIdentity(WidgetMediaSession session) =>
+        session.WidgetPlayerId is { } player ? "widget:" + player : session.SessionId;
+
+    private static bool SamePlayer(WidgetMediaSession current, WidgetMediaSession prior) =>
+        prior.WidgetPlayerId != null ? prior.WidgetPlayerId == current.WidgetPlayerId : prior.SessionId == current.SessionId;
+
+    private static string? WindowsChoice(IReadOnlyList<WidgetMediaSession> sessions) =>
+        (sessions.FirstOrDefault(item => item.IsCurrent) ??
+         sessions.FirstOrDefault(item => item.PlaybackStatus == WidgetMediaPlaybackStatus.Playing) ??
+         sessions.FirstOrDefault())?.SessionId;
+
+    // These are display fallbacks only. Never infer player identity from labels.
+    private static string SourceName(WidgetMediaSession session) => session.AppName.ToLowerInvariant() switch
+    {
+        "msedgewebview2" or "msedgewebview2.exe" => "Browser audio",
+        "app" or "media app" => "Media player",
+        "overlayfrontend.winui" or "overlayfrontend.winui.exe" => "WidgetRail",
+        _ => session.AppName,
+    };
+
+    private static string TrackTitle(WidgetMediaSession session) =>
+        session.Title is "Unknown title" or "A site is playing media" ? SourceName(session) : session.Title;
+
+    private static string TrackDetail(WidgetMediaSession session) =>
+        session.Artist == "Unknown artist" ? session.PlaybackStatus.ToString() : session.Artist;
 
     private static IReadOnlyList<WidgetMediaSession> Normalize(
         IReadOnlyList<WidgetMediaSession>? incoming)
@@ -711,20 +876,20 @@ public sealed partial class MediaSessionsWidget : Widget
         return Math.Clamp(position, 0, Math.Max(0, session.DurationMilliseconds));
     }
 
-    private WidgetMediaSessionCommand? ResolveToggleCommand()
+    private static WidgetMediaSessionCommand? ResolveToggleCommand(WidgetMediaSession? session)
     {
-        var session = Selected(_model.Value);
         if (session is null) return null;
-        if (session.CanTogglePlayPause) return WidgetMediaSessionCommand.TogglePlayPause;
-        if (session.PlaybackStatus == WidgetMediaPlaybackStatus.Playing && session.CanPause)
-            return WidgetMediaSessionCommand.Pause;
-        return session.CanPlay ? WidgetMediaSessionCommand.Play : null;
+        var direction = TrayCommand("play-pause", session);
+        if (direction is { } exact && Supports(session, exact)) return exact;
+        return session.CanTogglePlayPause ? WidgetMediaSessionCommand.TogglePlayPause : null;
     }
 
-    private static bool CanToggle(WidgetMediaSession session) =>
-        session.CanTogglePlayPause ||
-        session.PlaybackStatus == WidgetMediaPlaybackStatus.Playing && session.CanPause ||
-        session.PlaybackStatus != WidgetMediaPlaybackStatus.Playing && session.CanPlay;
+    // A widget acknowledgement means queued, not observed. Inverting just the
+    // status would leave the session advertising the wrong allowed direction.
+    private static bool CanProjectToggle(WidgetMediaSession session) =>
+        session.WidgetPlayerId == null && session.CanPlay && session.CanPause;
+
+    private static bool CanToggle(WidgetMediaSession session) => ResolveToggleCommand(session) != null;
 
     private static bool Supports(WidgetMediaSession session, WidgetMediaSessionCommand command) =>
         command switch
@@ -749,9 +914,9 @@ public sealed partial class MediaSessionsWidget : Widget
         var (title, help) = state switch
         {
             MediaSessionsViewState.Initial or MediaSessionsViewState.Loading =>
-                ("Listening for media", "Windows-compatible players will appear automatically."),
+                ("Listening for media", "Widget and Windows players will appear automatically."),
             MediaSessionsViewState.Empty =>
-                ("Nothing is playing", "Start media in an app that supports Windows media controls."),
+                ("Nothing is playing", "Start playback in a widget or a Windows media app."),
             MediaSessionsViewState.PermissionDenied =>
                 ("Media access is off", "Select Allow access to approve media access here."),
             MediaSessionsViewState.LifecycleDenied =>
@@ -790,7 +955,7 @@ public sealed partial class MediaSessionsWidget : Widget
         _model.Update(current =>
         {
             if (Interlocked.Read(ref _runGeneration) != generation) return current;
-            if (current.Sessions.Count != 0)
+            if (current.Sessions.Count != 0 && failure.State != MediaSessionsViewState.PermissionDenied)
                 return current with
                 {
                     ViewState = MediaSessionsViewState.Ready,
@@ -804,6 +969,8 @@ public sealed partial class MediaSessionsWidget : Widget
                 ViewState = failure.State,
                 Status = FormatFailure(failure.LoadStatus, stage, failure.Code),
                 Sessions = [],
+                SourceOrdinals = new(StringComparer.Ordinal),
+                SelectedSessionId = null,
                 PendingCommand = null,
                 LiveUpdatesAvailable = false,
                 ReloadInFlight = false,
@@ -817,6 +984,11 @@ public sealed partial class MediaSessionsWidget : Widget
         FailureStage stage)
     {
         var failure = ClassifyFailure(exception);
+        if (failure.State == MediaSessionsViewState.PermissionDenied)
+        {
+            SetLoadFailure(exception, generation, stage);
+            return;
+        }
         _model.Update(state =>
         {
             if (Interlocked.Read(ref _runGeneration) != generation) return state;
@@ -861,7 +1033,7 @@ public sealed partial class MediaSessionsWidget : Widget
                 "Current media shown · live updates unavailable");
         return capability.ErrorCode switch
         {
-            "permission_denied" or "capability_not_declared" or "capability_revoked" =>
+            "permission_denied" or "capability_revoked" or "consent_required" or "capability_not_granted" =>
                 new(MediaSessionsViewState.PermissionDenied, capability.ErrorCode,
                     "Media access is off", "Current media shown · live update access is off"),
             "lifecycle_denied" => new(MediaSessionsViewState.LifecycleDenied,

@@ -528,7 +528,7 @@ internal sealed class AudioMixerProviderSession
     private static (AudioMixerViewState State, string Status) MapRequiredFailure(
         string errorCode) => errorCode switch
         {
-            "permission_denied" =>
+            "permission_denied" or "capability_revoked" =>
                 (AudioMixerViewState.PermissionDenied, "Audio read permission denied"),
             "lifecycle_denied" =>
                 (AudioMixerViewState.LifecycleDenied, "Audio request denied by widget lifecycle"),

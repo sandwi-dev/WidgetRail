@@ -57,7 +57,7 @@ public static class CapabilityPresentation
         PlatformCapabilities.AppRunningReadV1 => "See visible running apps",
         PlatformCapabilities.AppRunningRegisterV1 => "Remember running apps",
         PlatformCapabilities.AppLibraryLaunchV1 => "Launch app library items",
-        PlatformCapabilities.MediaSessionsReadV1 => "See Windows media sessions",
+        PlatformCapabilities.MediaSessionsReadV1 => "See media sessions",
         PlatformCapabilities.MediaSessionsControlV1 => "Control media playback",
         PlatformCapabilities.PrivateSecretsV1 => "Store private connection secrets",
         _ => "Unsupported capability",
@@ -76,9 +76,9 @@ public static class CapabilityPresentation
         return id switch
         {
         PlatformCapabilities.AudioSessionsReadV1 =>
-            "See sanitized audio-session names, volume, mute, and activity state.",
+            "See names, volume, mute and activity for Windows audio sessions and participating widget players.",
         PlatformCapabilities.AudioSessionsControlV1 =>
-            "Change volume or mute for an opaque audio-session ID while the widget is interactive.",
+            "Change volume or mute for a Windows session or an individual widget player while the widget is interactive.",
         PlatformCapabilities.AudioOutputReadV1 =>
             "See volume and mute for the current default multimedia output; no device identity.",
         PlatformCapabilities.AudioOutputControlV1 =>
@@ -184,10 +184,10 @@ public static class CapabilityPresentation
             "supply paths, arguments, working directories, elevation, or foreground-window commands.",
         PlatformCapabilities.MediaSessionsReadV1 =>
             "See sanitized app, title, artist, playback, progress, and supported-control state from " +
-            "Windows media sessions. Widgets never receive package IDs, process IDs, paths, handles, or native objects.",
+            "Windows and participating widget players. Widgets never receive package IDs, process IDs, paths, handles, or native objects.",
         PlatformCapabilities.MediaSessionsControlV1 =>
-            "Use only the play, pause, previous, and next actions that Windows reports as supported " +
-            "while the widget is interactive. It cannot automate an app or access its account.",
+            "Play, pause or skip tracks on supported Windows and widget players, including through " +
+            "your dock shortcuts. This does not give the widget access to your account.",
         PlatformCapabilities.PrivateSecretsV1 =>
             "Create, replace, inspect metadata for, or delete package-scoped secrets in Windows " +
             "Credential Manager. Stored values are never returned to widget code; an exact-port " +

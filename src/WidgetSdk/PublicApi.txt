@@ -151,6 +151,7 @@ ctor WidgetRail.WidgetSdk.WidgetPerformanceEnableResult(string State)
 ctor WidgetRail.WidgetSdk.WidgetPerformanceRequest(string? TargetId = null)
 ctor WidgetRail.WidgetSdk.WidgetPerformanceSnapshot(System.DateTimeOffset SampledAtUtc, double? CpuPercent, double? GpuPercent, long? MemoryUsedBytes, long? MemoryTotalBytes, long? DedicatedGpuMemoryBytes, double? FramesPerSecond, string FpsState, string? SelectedTargetId, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetPerformanceTarget> Targets)
 ctor WidgetRail.WidgetSdk.WidgetPerformanceTarget(string Id, string ApplicationName, string Title)
+ctor WidgetRail.WidgetSdk.WidgetPlayerTimeline()
 ctor WidgetRail.WidgetSdk.WidgetPowerAvailability(bool CanShutDown, bool CanRestart, bool CanSleep)
 ctor WidgetRail.WidgetSdk.WidgetPrivateSecretExists(bool Exists)
 ctor WidgetRail.WidgetSdk.WidgetPrivateSecretMetadata(bool Exists, long? LastWrittenUnixMilliseconds)
@@ -626,6 +627,11 @@ method WidgetRail.WidgetSdk.ControllerInputEvent.Deconstruct(out WidgetRail.Widg
 method WidgetRail.WidgetSdk.ControllerInputEvent.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.ControllerInputEvent.GetHashCode() -> int
 method WidgetRail.WidgetSdk.ControllerInputEvent.ToString() -> string
+method WidgetRail.WidgetSdk.DrawingElement.AsSliderTrack(string sliderId, bool remaining = false) -> WidgetRail.WidgetSdk.DrawingElement
+method WidgetRail.WidgetSdk.DrawingElement.Equals(WidgetRail.WidgetSdk.WidgetElement? other) -> bool
+method WidgetRail.WidgetSdk.DrawingElement.Equals(object? obj) -> bool
+method WidgetRail.WidgetSdk.DrawingElement.GetHashCode() -> int
+method WidgetRail.WidgetSdk.DrawingElement.ToString() -> string
 method WidgetRail.WidgetSdk.FocusBackgroundElement.Equals(WidgetRail.WidgetSdk.WidgetElement? other) -> bool
 method WidgetRail.WidgetSdk.FocusBackgroundElement.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.FocusBackgroundElement.GetHashCode() -> int
@@ -704,6 +710,7 @@ method WidgetRail.WidgetSdk.ManageWidgetWifiProfileRequest.Deconstruct(out strin
 method WidgetRail.WidgetSdk.ManageWidgetWifiProfileRequest.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.ManageWidgetWifiProfileRequest.GetHashCode() -> int
 method WidgetRail.WidgetSdk.ManageWidgetWifiProfileRequest.ToString() -> string
+method WidgetRail.WidgetSdk.MediaPlayerElement.Duration(string id) -> WidgetRail.WidgetSdk.TextElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.Equals(WidgetRail.WidgetSdk.WidgetElement? other) -> bool
 method WidgetRail.WidgetSdk.MediaPlayerElement.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.MediaPlayerElement.FocusDown(string id) -> WidgetRail.WidgetSdk.MediaPlayerElement
@@ -711,9 +718,18 @@ method WidgetRail.WidgetSdk.MediaPlayerElement.FocusLeft(string id) -> WidgetRai
 method WidgetRail.WidgetSdk.MediaPlayerElement.FocusRight(string id) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.FocusUp(string id) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.GetHashCode() -> int
+method WidgetRail.WidgetSdk.MediaPlayerElement.Mute(string id, WidgetRail.WidgetProtocol.WidgetGlyph volume = WidgetRail.WidgetProtocol.WidgetGlyph.Volume, WidgetRail.WidgetProtocol.WidgetGlyph muted = WidgetRail.WidgetProtocol.WidgetGlyph.Muted) -> WidgetRail.WidgetSdk.ButtonElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.Mute(string id, WidgetRail.WidgetSdk.WidgetIcon volume, WidgetRail.WidgetSdk.WidgetIcon muted) -> WidgetRail.WidgetSdk.ButtonElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.PlayPause(string id, WidgetRail.WidgetProtocol.WidgetGlyph play = WidgetRail.WidgetProtocol.WidgetGlyph.Play, WidgetRail.WidgetProtocol.WidgetGlyph pause = WidgetRail.WidgetProtocol.WidgetGlyph.Pause) -> WidgetRail.WidgetSdk.ButtonElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.PlayPause(string id, WidgetRail.WidgetSdk.WidgetIcon play, WidgetRail.WidgetSdk.WidgetIcon pause) -> WidgetRail.WidgetSdk.ButtonElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.Position(string id) -> WidgetRail.WidgetSdk.TextElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.Timeline(string id) -> WidgetRail.WidgetSdk.SliderElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.ToString() -> string
+method WidgetRail.WidgetSdk.MediaPlayerElement.Volume(string id) -> WidgetRail.WidgetSdk.SliderElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.WithControls(WidgetRail.WidgetProtocol.MediaPlayerChrome chrome) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.WithPoster(WidgetRail.WidgetSdk.WidgetArtworkHandle artwork) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.WithPosterSource(string imageSource) -> WidgetRail.WidgetSdk.MediaPlayerElement
+method WidgetRail.WidgetSdk.MediaPlayerElement.WithSystemControls(string publicTitle) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method WidgetRail.WidgetSdk.MediaPlayerElement.WithThumbnailAnchor(WidgetRail.WidgetProtocol.FocusAnchorPoint itemPoint, int viewportPercent) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method WidgetRail.WidgetSdk.MediaViewportElement.Equals(WidgetRail.WidgetSdk.WidgetElement? other) -> bool
 method WidgetRail.WidgetSdk.MediaViewportElement.Equals(object? obj) -> bool
@@ -1772,6 +1788,7 @@ method WidgetRail.WidgetSdk.WidgetPinningService.RequestManageAsync(System.Threa
 method WidgetRail.WidgetSdk.WidgetPinningService.RequestManageAsync(WidgetRail.WidgetProtocol.WidgetPinCloseRequest selection, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetPinReceipt>
 method WidgetRail.WidgetSdk.WidgetPinningService.RequestOpenAsync(WidgetRail.WidgetSdk.PinnedLayoutHandle layout, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetPinReceipt>
 method WidgetRail.WidgetSdk.WidgetPinningService.RequestOpenAsync(string layoutId, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetPinReceipt>
+method WidgetRail.WidgetSdk.WidgetPlayerTimeline.Observe(WidgetRail.WidgetProtocol.WidgetPlayer? player) -> WidgetRail.WidgetProtocol.WidgetPlayer?
 method WidgetRail.WidgetSdk.WidgetPowerAvailability.<Clone>$() -> WidgetRail.WidgetSdk.WidgetPowerAvailability
 method WidgetRail.WidgetSdk.WidgetPowerAvailability.Deconstruct(out bool CanShutDown, out bool CanRestart, out bool CanSleep) -> void
 method WidgetRail.WidgetSdk.WidgetPowerAvailability.Equals(object? obj) -> bool
@@ -2042,6 +2059,8 @@ method static WidgetRail.WidgetSdk.DockIconExtensions.WithIcon(WidgetRail.Widget
 method static WidgetRail.WidgetSdk.DockIconExtensions.WithIcon(WidgetRail.WidgetProtocol.WidgetDockPanel panel, WidgetRail.WidgetSdk.WidgetIcon icon) -> WidgetRail.WidgetProtocol.WidgetDockPanel
 method static WidgetRail.WidgetSdk.DockIconExtensions.WithPlayingIcon(WidgetRail.WidgetProtocol.DockActionPresentation action, WidgetRail.WidgetSdk.WidgetIcon icon) -> WidgetRail.WidgetProtocol.DockActionPresentation
 method static WidgetRail.WidgetSdk.DockIconExtensions.WithSelectedIcon(WidgetRail.WidgetProtocol.DockActionPresentation action, WidgetRail.WidgetSdk.WidgetIcon icon) -> WidgetRail.WidgetProtocol.DockActionPresentation
+method static WidgetRail.WidgetSdk.DrawingElement.op_Equality(WidgetRail.WidgetSdk.DrawingElement? left, WidgetRail.WidgetSdk.DrawingElement? right) -> bool
+method static WidgetRail.WidgetSdk.DrawingElement.op_Inequality(WidgetRail.WidgetSdk.DrawingElement? left, WidgetRail.WidgetSdk.DrawingElement? right) -> bool
 method static WidgetRail.WidgetSdk.FocusBackgroundElement.op_Equality(WidgetRail.WidgetSdk.FocusBackgroundElement? left, WidgetRail.WidgetSdk.FocusBackgroundElement? right) -> bool
 method static WidgetRail.WidgetSdk.FocusBackgroundElement.op_Inequality(WidgetRail.WidgetSdk.FocusBackgroundElement? left, WidgetRail.WidgetSdk.FocusBackgroundElement? right) -> bool
 method static WidgetRail.WidgetSdk.FocusPresentationElement.op_Equality(WidgetRail.WidgetSdk.FocusPresentationElement? left, WidgetRail.WidgetSdk.FocusPresentationElement? right) -> bool
@@ -2193,6 +2212,7 @@ method static WidgetRail.WidgetSdk.UI.ControllerHint(WidgetRail.WidgetProtocol.C
 method static WidgetRail.WidgetSdk.UI.Disclosure(string id, string label, bool expanded, string expandActionId, string collapseActionId, System.Func<System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetElement>> content) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.DisclosureHeader(string id, string label, bool expanded, string contentId, string expandActionId, string collapseActionId) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.Divider(string id) -> WidgetRail.WidgetSdk.SpacerElement
+method static WidgetRail.WidgetSdk.UI.Drawing(WidgetRail.WidgetProtocol.DrawingDefinition drawing, string id) -> WidgetRail.WidgetSdk.DrawingElement
 method static WidgetRail.WidgetSdk.UI.EmptyState(WidgetRail.WidgetSdk.WidgetIcon icon, string title, string message, string id, WidgetRail.WidgetSdk.ComponentAction? action = null) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.EmptyState(string title, string message, string id, WidgetRail.WidgetSdk.ComponentAction? action = null, WidgetRail.WidgetProtocol.WidgetGlyph glyph = WidgetRail.WidgetProtocol.WidgetGlyph.Connection) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.FocusPresentationSurface(WidgetRail.WidgetSdk.WidgetElement content, WidgetRail.WidgetSdk.WidgetElement defaultPresentation, string id) -> WidgetRail.WidgetSdk.FocusPresentationSurfaceElement
@@ -2218,6 +2238,7 @@ method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selected
 method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selectedDestinationId, string contentEntryFocusId, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane, string? expandedPaneEntryFocusId, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.NavigationShellParts(string id, string selectedDestinationId, WidgetRail.WidgetSdk.NavigationShellContentEntry contentEntry, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment = null, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment = null) -> WidgetRail.WidgetSdk.NavigationShellParts
 method static WidgetRail.WidgetSdk.UI.NavigationShellParts(string id, string selectedDestinationId, string contentEntryFocusId, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment = null, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment = null) -> WidgetRail.WidgetSdk.NavigationShellParts
+method static WidgetRail.WidgetSdk.UI.PersistentMediaPlayer(WidgetRail.WidgetProtocol.MediaPlayerSource source, string id, string accessibleName = "Media player", WidgetRail.WidgetProtocol.MediaPlayerOptions? options = null, long revision = 1) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method static WidgetRail.WidgetSdk.UI.Picker(string title, string id, string scopeId, string backAction, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.PickerOption> options, string? description = null) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.PosterTile(string title, string stateLabel, string action, string id, WidgetRail.WidgetSdk.WidgetElement content, string? subtitle = null, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.ActionSurfaceElement
 method static WidgetRail.WidgetSdk.UI.PosterTile(string title, string stateLabel, string action, string id, string? subtitle = null, string? metadata = null, WidgetRail.WidgetSdk.TileArtwork? artwork = null, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.ActionSurfaceElement
@@ -2488,6 +2509,7 @@ method static WidgetRail.WidgetSdk.WidgetPerformanceSnapshot.op_Equality(WidgetR
 method static WidgetRail.WidgetSdk.WidgetPerformanceSnapshot.op_Inequality(WidgetRail.WidgetSdk.WidgetPerformanceSnapshot? left, WidgetRail.WidgetSdk.WidgetPerformanceSnapshot? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetPerformanceTarget.op_Equality(WidgetRail.WidgetSdk.WidgetPerformanceTarget? left, WidgetRail.WidgetSdk.WidgetPerformanceTarget? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetPerformanceTarget.op_Inequality(WidgetRail.WidgetSdk.WidgetPerformanceTarget? left, WidgetRail.WidgetSdk.WidgetPerformanceTarget? right) -> bool
+method static WidgetRail.WidgetSdk.WidgetPlayerTimeline.Label(string? value, string fallback = "") -> string
 method static WidgetRail.WidgetSdk.WidgetPowerAvailability.op_Equality(WidgetRail.WidgetSdk.WidgetPowerAvailability? left, WidgetRail.WidgetSdk.WidgetPowerAvailability? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetPowerAvailability.op_Inequality(WidgetRail.WidgetSdk.WidgetPowerAvailability? left, WidgetRail.WidgetSdk.WidgetPowerAvailability? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetPrivateSecretExists.op_Equality(WidgetRail.WidgetSdk.WidgetPrivateSecretExists? left, WidgetRail.WidgetSdk.WidgetPrivateSecretExists? right) -> bool
@@ -2541,6 +2563,7 @@ method static WidgetRail.WidgetSdk.WidgetTestHost.CreateIndexedCollectionHost(Wi
 method static WidgetRail.WidgetSdk.WidgetTestHost.CreatePinnedLayoutHost(WidgetRail.WidgetSdk.Widget widget, string widgetInstanceId, long initialSequence = 1) -> WidgetRail.WidgetSdk.WidgetPinnedLayoutTestHost
 method static WidgetRail.WidgetSdk.WidgetTestHost.DestroyAsync(WidgetRail.WidgetSdk.Widget widget, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method static WidgetRail.WidgetSdk.WidgetTestHost.InitializeAsync(WidgetRail.WidgetSdk.Widget widget, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
+method static WidgetRail.WidgetSdk.WidgetTestHost.InvokePlayerCommandAsync(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetProtocol.WidgetPlayerRequest request, System.Threading.CancellationToken token = null) -> System.Threading.Tasks.ValueTask<bool>
 method static WidgetRail.WidgetSdk.WidgetTestHost.InvokeTrayActionAsync(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetProtocol.ViewSnapshot snapshot, WidgetRail.WidgetProtocol.WidgetQuickAction action, System.Threading.CancellationToken token = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.TrayActionResult>
 method static WidgetRail.WidgetSdk.WidgetTestHost.SetLifecycleStateAsync(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetSdk.WidgetLifecycleState state, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method static WidgetRail.WidgetSdk.WidgetTestHost.ValidateWinUiPresentation(WidgetRail.WidgetProtocol.ViewSnapshot snapshot) -> System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.ProtocolValidationError>
@@ -2591,6 +2614,8 @@ method virtual WidgetRail.WidgetSdk.ControlWidgetMediaSessionRequest.Equals(Widg
 method virtual WidgetRail.WidgetSdk.ControllerGlyphElement.<Clone>$() -> WidgetRail.WidgetSdk.ControllerGlyphElement
 method virtual WidgetRail.WidgetSdk.ControllerGlyphElement.Equals(WidgetRail.WidgetSdk.ControllerGlyphElement? other) -> bool
 method virtual WidgetRail.WidgetSdk.ControllerInputEvent.Equals(WidgetRail.WidgetSdk.ControllerInputEvent? other) -> bool
+method virtual WidgetRail.WidgetSdk.DrawingElement.<Clone>$() -> WidgetRail.WidgetSdk.DrawingElement
+method virtual WidgetRail.WidgetSdk.DrawingElement.Equals(WidgetRail.WidgetSdk.DrawingElement? other) -> bool
 method virtual WidgetRail.WidgetSdk.FocusBackgroundElement.<Clone>$() -> WidgetRail.WidgetSdk.FocusBackgroundElement
 method virtual WidgetRail.WidgetSdk.FocusBackgroundElement.Equals(WidgetRail.WidgetSdk.FocusBackgroundElement? other) -> bool
 method virtual WidgetRail.WidgetSdk.FocusPresentationElement.<Clone>$() -> WidgetRail.WidgetSdk.FocusPresentationElement
@@ -3010,6 +3035,7 @@ property WidgetRail.WidgetProtocol.ControllerPrompt WidgetRail.WidgetSdk.Control
 property WidgetRail.WidgetProtocol.DirectionalScrollAnchor? WidgetRail.WidgetSdk.IndexedCollectionElement.DirectionalAnchor { get; }
 property WidgetRail.WidgetProtocol.DirectionalScrollAnchor? WidgetRail.WidgetSdk.MediaPlayerElement.ThumbnailAnchor { get; }
 property WidgetRail.WidgetProtocol.DirectionalScrollAnchor? WidgetRail.WidgetSdk.ScrollElement.DirectionalAnchor { get; }
+property WidgetRail.WidgetProtocol.DrawingDefinition WidgetRail.WidgetSdk.DrawingElement.Drawing { get; }
 property WidgetRail.WidgetProtocol.EmbeddedMediaSession WidgetRail.WidgetSdk.MediaViewportElement.Session { get; set; }
 property WidgetRail.WidgetProtocol.EmbeddedMediaSession? WidgetRail.WidgetSdk.WidgetView.EmbeddedMediaSession { get; set; }
 property WidgetRail.WidgetProtocol.FocusGroupEntryRequest? WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.FocusGroupEntryRequest { get; set; }
@@ -3046,6 +3072,7 @@ property WidgetRail.WidgetProtocol.IndexedCollectionSelection? WidgetRail.Widget
 property WidgetRail.WidgetProtocol.IndexedDirectionalEntryMode WidgetRail.WidgetSdk.IndexedCollectionElement.DirectionalEntryMode { get; }
 property WidgetRail.WidgetProtocol.LineGraphDefinition WidgetRail.WidgetSdk.LineGraphElement.Graph { get; set; }
 property WidgetRail.WidgetProtocol.LoadingIndicatorSize WidgetRail.WidgetSdk.LoadingIndicatorElement.Size { get; set; }
+property WidgetRail.WidgetProtocol.MediaPlayerChrome? WidgetRail.WidgetSdk.MediaPlayerElement.Chrome { get; set; }
 property WidgetRail.WidgetProtocol.MediaPlayerDefinition WidgetRail.WidgetSdk.MediaPlayerElement.Media { get; set; }
 property WidgetRail.WidgetProtocol.OverlayModalPresentation? WidgetRail.WidgetSdk.WidgetModal.OverlayPresentation { get; set; }
 property WidgetRail.WidgetProtocol.PinnedInteractionMode WidgetRail.WidgetSdk.PinnedLayoutHandle.Interaction { get; }
@@ -3291,6 +3318,7 @@ property bool WidgetRail.WidgetSdk.WidgetAudioOutput.IsMuted { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAudioOutputChanged.IsAvailable { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAudioSession.IsActive { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAudioSession.IsMuted { get; set; }
+property bool WidgetRail.WidgetSdk.WidgetAudioSession.IsSharedWebView { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAudioSessionsChanged.IsAvailable { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAudioSpatial.IsSupported { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAudioSpatialChanged.IsAvailable { get; set; }
@@ -3937,6 +3965,7 @@ property string? WidgetRail.WidgetSdk.WidgetLoopbackJsonRequest.BearerSecretSlot
 property string? WidgetRail.WidgetSdk.WidgetLoopbackJsonRequest.JsonBody { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetLoopbackRequestOptions.BearerSecretSlot { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetMediaSession.ArtworkPngBase64 { get; set; }
+property string? WidgetRail.WidgetSdk.WidgetMediaSession.WidgetPlayerId { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetModal.StyleClass { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.BackActionId { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.InitialFocusId { get; set; }
@@ -4038,6 +4067,7 @@ type sealed class WidgetRail.WidgetSdk.ConnectWidgetAvailableWifiNetworkRequest 
 type sealed class WidgetRail.WidgetSdk.ControlWidgetMediaSessionRequest : System.IEquatable<WidgetRail.WidgetSdk.ControlWidgetMediaSessionRequest>
 type sealed class WidgetRail.WidgetSdk.ControllerGlyphElement : System.IEquatable<WidgetRail.WidgetSdk.ControllerGlyphElement>, System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, WidgetRail.WidgetSdk.WidgetElement
 type sealed class WidgetRail.WidgetSdk.ControllerInputEvent : System.IEquatable<WidgetRail.WidgetSdk.ControllerInputEvent>
+type sealed class WidgetRail.WidgetSdk.DrawingElement : System.IEquatable<WidgetRail.WidgetSdk.DrawingElement>, System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, WidgetRail.WidgetSdk.WidgetElement
 type sealed class WidgetRail.WidgetSdk.FocusBackgroundElement : System.IEquatable<WidgetRail.WidgetSdk.FocusBackgroundElement>, System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, WidgetRail.WidgetSdk.WidgetElement
 type sealed class WidgetRail.WidgetSdk.FocusPresentationElement : System.IEquatable<WidgetRail.WidgetSdk.FocusPresentationElement>, System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, WidgetRail.WidgetSdk.WidgetElement
 type sealed class WidgetRail.WidgetSdk.FocusPresentationSurfaceElement : System.IEquatable<WidgetRail.WidgetSdk.FocusPresentationSurfaceElement>, System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, WidgetRail.WidgetSdk.WidgetElement
@@ -4242,6 +4272,7 @@ type sealed class WidgetRail.WidgetSdk.WidgetPerformanceTarget : System.IEquatab
 type sealed class WidgetRail.WidgetSdk.WidgetPermissionService
 type sealed class WidgetRail.WidgetSdk.WidgetPinnedLayoutTestHost
 type sealed class WidgetRail.WidgetSdk.WidgetPinningService
+type sealed class WidgetRail.WidgetSdk.WidgetPlayerTimeline
 type sealed class WidgetRail.WidgetSdk.WidgetPowerAvailability : System.IEquatable<WidgetRail.WidgetSdk.WidgetPowerAvailability>
 type sealed class WidgetRail.WidgetSdk.WidgetPowerService
 type sealed class WidgetRail.WidgetSdk.WidgetPrivateSecretExists : System.IEquatable<WidgetRail.WidgetSdk.WidgetPrivateSecretExists>

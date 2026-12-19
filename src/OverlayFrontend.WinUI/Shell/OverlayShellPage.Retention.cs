@@ -76,7 +76,7 @@ internal sealed partial class OverlayShellPage
                     if (reportedActivities.TryGetValue(id, out var current) &&
                         current.Activity.Icon is { } icon && icon.ImageNode() is { } image && (image.ImageSource == uri || image.ArtworkHandle == uri)) QueueWidgetStatusRefresh();
                 },
-                NativeAudioChanged = ReportNativeAudio, Session = owner.Session, MediaOwner = mediaOwner, BrowserOwner = browserOwner, WindowPreviews = previews,
+                NativeAudioChanged = ReportNativeAudio, NativePlayback = nativePlayback, Session = owner.Session, MediaOwner = mediaOwner, BrowserOwner = browserOwner, WindowPreviews = previews,
                 DispatchActionAsync = InvokeAsync, EnsureInteractionAsync = EnsureInteractionAsync,
                 Visibility = Visibility.Collapsed,
             };

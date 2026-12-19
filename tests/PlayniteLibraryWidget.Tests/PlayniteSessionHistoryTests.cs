@@ -1,6 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using WidgetRail.Samples.PlayniteLibrary;
 using WidgetRail.WidgetProtocol;
+using Library = WidgetRail.Samples.PlayniteLibrary.PlayniteLibraryWidget;
 
 namespace WidgetRail.Tests.PlayniteLibrary;
 
@@ -68,6 +69,30 @@ public sealed class PlayniteSessionHistoryTests
         Assert.AreEqual(600000L, history.Periods.Sum(p => p.Seconds));
         Assert.AreEqual(runs[^1], history.RangeRows[0].Value);
         Assert.HasCount(10000, history.RangeRows);
+    }
+
+    [TestMethod]
+    public void ExpandedStripSeparatesCollisionsByKindAndOmitsUntrustedTimes()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var run = History(new PlayniteSession(start, 120, null)).Rows.Single();
+        var award = new PlayniteAchievement("Won", "", true, start.AddSeconds(30), null, null, false);
+        var saved = new CaptureLibraryItem("copy", new("original", "image/png", 80, 80, 120, 0, long.MaxValue), 20000);
+        run.AddHighlight(new(start, false, Capture: saved));
+        run.AddHighlight(new(start.AddSeconds(120), true, Achievement: award));
+        run.AddHighlight(new(start, true, Achievement: award with { Unlocked = false }));
+        Assert.IsNull(Library.SessionStrip(run));
+        for (int i = 0; i < 1000; i++)
+            run.AddHighlight(new(start.AddSeconds(30).AddTicks(i), true, Achievement: award));
+        run.AddHighlight(new(start.AddSeconds(30).ToOffset(TimeSpan.FromHours(5)), true, Capture: saved));
+        var strip = Library.SessionStrip(run)!;
+        Assert.IsTrue(strip.IsWellFormed());
+        Assert.HasCount(3, strip.Layers);
+        Assert.HasCount(2, strip.Layers[1].Commands!);
+        Assert.HasCount(5, strip.Layers[2].Commands!);
+        Assert.AreEqual(strip.Layers[1].Commands![0].X, strip.Layers[2].Commands![0].X + 3);
+        Assert.IsNull(Library.SessionStrip(run with { End = run.Start }));
+        Assert.IsNull(Library.SessionStrip(run with { Day = null }));
     }
 
     [TestMethod]

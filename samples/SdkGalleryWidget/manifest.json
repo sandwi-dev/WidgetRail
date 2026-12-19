@@ -7,7 +7,7 @@
   "pinningSupported": true,
   "hostApi": {
     "minimum": "1.0",
-    "maximumMajor": 1
+    "maximumMajor": 1, "minimumProtocolVersion": 156
   },
   "entrypoint": {
     "runtime": "dotnet-worker",

@@ -20,6 +20,9 @@
     load: "load",
     cue: "cue",
     "arm-activate": "activate",
+    // Resume uses the provider's ordinary playback API. It never arms a
+    // browser click or confers user activation on an inactive document.
+    resume: "resume",
     pause: "pause",
     toggle: "toggle",
     seek: "seek",

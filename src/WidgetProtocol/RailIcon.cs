@@ -71,12 +71,13 @@ public sealed record RailIcon([property: JsonConverter(typeof(RailNodeJsonConver
         if (TallRoot == null ? MinimumHeight != 0 || PreferredHeight != 0 :
             WideRoot == null || MinimumHeight < 44 || PreferredHeight < MinimumHeight || PreferredHeight > 132) return false;
         int nodes = 0, combined = 0, images = 0, points = 0;
+        var drawings = new DrawingBudget();
         bool wide = false;
         bool Visit(ViewNode? node, int depth)
         {
             if (node is null || ++nodes > MaximumNodes || ++combined > MaximumCombinedNodes || depth > MaximumDepth || node.Children is null ||
                 node.Kind is not (ViewNodeKind.Grid or ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Text or
-                    ViewNodeKind.Progress or ViewNodeKind.LineGraph or ViewNodeKind.Icon or ViewNodeKind.ControllerGlyph or
+                    ViewNodeKind.Progress or ViewNodeKind.LineGraph or ViewNodeKind.Drawing or ViewNodeKind.Icon or ViewNodeKind.ControllerGlyph or
                     ViewNodeKind.Spacer or ViewNodeKind.Image) ||
                 node.ActionId is not null || node.Intent is not null || node.AnnounceChanges || node.ArtworkHandle is not null && node.Kind != ViewNodeKind.Image ||
                 node.ImageIsPublicMedia && node.Kind != ViewNodeKind.Image || node.FocusPresentation is not null || node.DefaultFocusPresentation is not null ||
@@ -84,6 +85,8 @@ public sealed record RailIcon([property: JsonConverter(typeof(RailNodeJsonConver
                 node.ContextActions is not { Count: 0 } || node.Shortcuts is not { Count: 0 } ||
                 node.AccessibilityLabel is { Length: > 96 } || node.InputScopeId is not null ||
                 node.PackageIcon?.Catalog is not null || node.Graph is { Points: null }) return false;
+            if (node.PlaybackBinding != null || node.MediaChrome != null) return false;
+            if (node.Drawing is { } drawing && !drawings.Admit(drawing, rail: true)) return false;
             if (node.Graph != null && (points += node.Graph.Points.Count) > 48) return false;
             // The ordinary snapshot validator owns HTTPS, inline PNG, handle
             // and package-icon constraints. One image can create one demand.

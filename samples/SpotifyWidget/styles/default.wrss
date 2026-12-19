@@ -616,6 +616,32 @@
 .rail-artist { text-overflow: ellipsis; color: var(--text-muted); font-size: 12px; max-lines: 1; }
 .rail-title { text-overflow: ellipsis; color: var(--text); font-weight: 600; font-size: 13px; max-lines: 1; }
 .rail-status { color: var(--text-muted); font-size: 12px; max-lines: 1; }
+/* The native scrubber stays above the passive ink and owns the full hit area. */
+.playback-seek { width: 100%; min-width: 0px; }
+.seek-band { width: 100%; height: 44px; margin: 4px 0px 0px; gap: 0; transform-origin: center; overflow: clip; }
+.seek-envelope-bass { animation: seek-bass-pulse infinite; }
+.seek-envelope-lead { animation: seek-lead-pulse infinite; }
+/* The seek target remains legible even during silence. */
+@motion seek-bass-pulse {
+    duration: 1480ms;
+    easing: ease-in-out;
+    0% { scale-y: .60; }
+    50% { scale-y: 1; }
+    100% { scale-y: .60; }
+}
+@motion seek-lead-pulse {
+    duration: 1060ms;
+    easing: ease-in-out;
+    0% { scale-y: .68; }
+    50% { scale-y: 1; }
+    100% { scale-y: .68; }
+}
+.seek-bass { color: #1ed760; }
+.seek-lead { color: #1ed760; }
+.seek-bass.remaining { color: var(--text-muted); opacity: .42; }
+.seek-lead.remaining { color: var(--text-muted); opacity: .38; }
+.seek-bass.moving { animation: wave-roll infinite; }
+.seek-lead.moving { animation: wave-return infinite; }
 .rail-wave-shade { background: rgba(0, 0, 0, .72); }
 
 @motion wave-roll {

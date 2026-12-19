@@ -3,6 +3,35 @@ using WidgetRail.WidgetSdk;
 
 internal static class MediaPlayerPresentationTests
 {
+    internal static Task PersistentContract()
+    {
+        var source = MediaPlayerSource.PackageAsset("payload/demo.mp4");
+        var player = UI.PersistentMediaPlayer(source, "main");
+        var pin = WidgetView.PinnedLayout("mini", "Mini player", new WidgetSurfaceHints(),
+            UI.PersistentMediaPlayer(source, "mini-view"), initialFocusId: "mini-view");
+        var snapshot = new WidgetView(UI.Stack("main-root", player), "main")
+            { PinnedLayouts = [pin] }.CreateSnapshot("persistent.fixture", 1);
+        Check(snapshot.ProtocolVersion == 157);
+        Check(ViewSnapshotValidator.Validate(snapshot).Count == 0);
+        Check(ViewSnapshotValidator.Validate(snapshot with { ProtocolVersion = 156 }).Count > 0);
+        Check(SnapshotJson.Deserialize(SnapshotJson.Serialize(snapshot)).Root.Children[0].MediaPlayer == player.Media);
+        var changed = pin with { Root = pin.Root! with { MediaPlayer = player.Media with { Revision = 2 } } };
+        Check(ViewSnapshotValidator.Validate(snapshot with { PinnedLayouts = [changed] }).Any(e => e.Code == "invalid_persistent_media"));
+        Check(ViewSnapshotValidator.Validate(snapshot with { Root = snapshot.Root with { Children = [] } })
+            .Any(e => e.Code == "invalid_persistent_media"));
+        Check(ViewSnapshotValidator.Validate(snapshot with { Root = snapshot.Root with
+            { Children = [snapshot.Root.Children[0], pin.Root!] } }).Any(e => e.Code == "invalid_persistent_media"));
+        Check((player.Media with { Source = MediaPlayerSource.PublicFile("https://example.org/test.mp4") }).IsWellFormed());
+        Check((player.Media with { Source = MediaPlayerSource.LocalFile(@"C:\Music\song.wav") }).IsWellFormed());
+        Check(!(player.Media with { Source = MediaPlayerSource.WebUrl("https://example.org/test.mp4") }).IsWellFormed());
+        Check(!(player.Media with { Source = MediaPlayerSource.PublicImage("https://example.org/cover.jpg") }).IsWellFormed());
+        Check(!(player.Media with { Source = MediaPlayerSource.FromSavedCapture("clip", 1) }).IsWellFormed());
+        Check(!(player.Media with { Options = new() { IsAnimation = true } }).IsWellFormed());
+        Check(!(player.Media with { Gallery = [new("a", "A", source)] }).IsWellFormed());
+        Check(UI.MediaPlayer(source,"simple").Media.Presentation == MediaPlayerPresentation.Interactive);
+        return Task.CompletedTask;
+    }
+
     internal static Task InlineVideoContract()
     {
         var video=UI.InlineVideo(MediaPlayerSource.PublicFile("https://media.example/video"),"video","Clip")

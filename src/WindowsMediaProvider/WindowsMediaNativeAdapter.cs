@@ -83,6 +83,8 @@ internal sealed class WindowsMediaNativeAdapter : IWindowsMediaNativeAdapter
                     .ConfigureAwait(false);
                 var playback = session.GetPlaybackInfo();
                 var timeline = session.GetTimelineProperties();
+                // Anchor to the actual timeline sample before awaiting artwork.
+                var capturedAt = TimelineAnchor(timeline.LastUpdatedTime, DateTimeOffset.UtcNow);
                 var duration = ClampMilliseconds(timeline.EndTime - timeline.StartTime);
                 var position = Math.Clamp(
                     ClampMilliseconds(timeline.Position - timeline.StartTime), 0, duration);
@@ -99,7 +101,7 @@ internal sealed class WindowsMediaNativeAdapter : IWindowsMediaNativeAdapter
                     MapStatus(playback.PlaybackStatus),
                     position,
                     duration,
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    capturedAt,
                     playback.PlaybackRate is { } rate && double.IsFinite(rate) && rate >= 0
                         ? Math.Min(rate, 16) : 1,
                     ReferenceEquals(session, current) || session.Equals(current),
@@ -239,6 +241,13 @@ internal sealed class WindowsMediaNativeAdapter : IWindowsMediaNativeAdapter
     private static long ClampMilliseconds(TimeSpan value) =>
         (long)Math.Clamp(value.TotalMilliseconds, 0, TimeSpan.FromDays(7).TotalMilliseconds);
 
+    internal static long TimelineAnchor(DateTimeOffset sampled, DateTimeOffset now)
+    {
+        // Some providers leave LastUpdatedTime unset or in the future.
+        return sampled.ToUnixTimeMilliseconds() > 0 && sampled <= now
+            ? sampled.ToUnixTimeMilliseconds() : now.ToUnixTimeMilliseconds();
+    }
+
     internal static string FriendlyAppName(string? sourceAppUserModelId)
     {
         if (string.IsNullOrWhiteSpace(sourceAppUserModelId)) return "Media app";
@@ -246,7 +255,12 @@ internal sealed class WindowsMediaNativeAdapter : IWindowsMediaNativeAdapter
         var bang = candidate.LastIndexOf('!');
         if (bang >= 0 && bang + 1 < candidate.Length) candidate = candidate[(bang + 1)..];
         candidate = Path.GetFileNameWithoutExtension(candidate);
-        return Sanitize(candidate, "Media app");
+        return candidate.ToLowerInvariant() switch
+        {
+            "msedgewebview2" => "Browser audio",
+            "app" => "Media player",
+            _ => Sanitize(candidate, "Media app")
+        };
     }
 
     internal static string Sanitize(string? value, string fallback)

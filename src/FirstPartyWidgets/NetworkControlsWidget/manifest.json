@@ -3,10 +3,11 @@
   "id": "widgetrail.firstparty.network-controls",
   "publisher": "widgetrail.firstparty",
   "name": "Network Controls",
-  "version": "0.1.15",
+  "version": "0.1.18",
   "hostApi": {
     "minimum": "1.0",
-    "maximumMajor": 1
+    "maximumMajor": 1,
+    "minimumProtocolVersion": 158
   },
   "entrypoint": {
     "runtime": "dotnet-worker",

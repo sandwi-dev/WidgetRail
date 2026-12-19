@@ -44,10 +44,10 @@ internal static class HostedSpotifyFixture
         for(var i=0;i<100;i++)
         {
             var paused=i%2==0;var started=Stopwatch.GetTimestamp();
-            await client.SendAsync(paused?"pause":"resume",new{},token);
+            await client.SendAsync(paused?"pause":"resume",new(),token);
             samples.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            await client.SendAsync("seek",new{positionMilliseconds=i*100},token);
-            var response=await client.SendAsync("get_current_state",new{},token);
+            await client.SendAsync("seek",new() { ["positionMilliseconds"] = i*100 },token);
+            var response=await client.SendAsync("get_current_state",new(),token);
             var state=SpotifyPlaybackProtocolCodec.DecodePayload<SpotifyLocalPlaybackState>(response.Payload);
             if(state.Paused!=paused||state.PositionMilliseconds!=i*100)throw new InvalidOperationException("Spotify command did not reach the synthetic SDK or state was lost.");
             await Task.Delay(20,token);

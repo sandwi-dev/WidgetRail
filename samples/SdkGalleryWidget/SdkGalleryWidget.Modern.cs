@@ -36,6 +36,13 @@ public sealed partial class SdkGalleryWidget
             "Adjust on focus, or use the second slider to enter with A and leave with B."),
         UI.Slider(_demo.Value.Level, 0, 100, 5, "gallery.level", "gallery.level.explicit", "Level: press A to adjust")
             .RequireControllerActivation(),
+        UI.Drawing(new(300, 24, [
+            new("track", DrawingShape.Rectangle, DrawingPaint.Muted, Opacity: .38, X: 10, Y: 10, Width: 280, Height: 4, Radius: 2),
+            new("mark", DrawingShape.Path, Stroke: DrawingPaint.Text, StrokeWidth: 2,
+                Commands: [new(DrawingVerb.Move, 220, 2), new(DrawingVerb.Line, 220, 22)]),
+            new("level", DrawingShape.Ellipse, DrawingPaint.Foreground, X: 2 + _demo.Value.Level * 2.8, Y: 4, Width: 16, Height: 16)
+        ]), "gallery.drawing").Classes("gallery-drawing"),
+        UI.Text("The dot follows Level. The vertical line marks 75%. The sliders provide the accessible value and controls.", "gallery.drawing.help"),
         UI.Row("gallery.busy.row",
             UI.Button("Run two-second task", "gallery.busy", "gallery.busy").Busy(Operations.IsBusy("gallery.busy")),
             UI.Button("Unavailable action", "gallery.unavailable", "gallery.disabled").Disabled()),

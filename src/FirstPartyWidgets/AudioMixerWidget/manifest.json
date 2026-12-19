@@ -4,7 +4,7 @@
   "publisher": "widgetrail.firstparty",
   "name": "Audio Mixer",
   "pinningSupported": true,
-  "version": "0.1.11",
+  "version": "0.1.12",
   "hostApi": {
     "minimum": "1.0",
     "maximumMajor": 1
@@ -17,7 +17,7 @@
   "presentation": {
     "icon": "volume",
     "dockPanels": [
-      { "layoutId": "mixer.levels", "name": "Mixer levels", "icon": "volume" },
+      { "layoutId": "mixer.levels", "defaultVisibility": "always", "name": "Mixer levels", "icon": "volume" },
       { "layoutId": "mixer.output", "name": "Master output", "icon": "volume" }
     ],
     "packageIcon": { "assetId": "audio-mixer.mark", "colorMode": "originalColor" }

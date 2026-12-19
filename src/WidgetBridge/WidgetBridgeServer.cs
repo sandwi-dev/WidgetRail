@@ -1016,6 +1016,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 controllerRequest.Input.Origin != ControllerInputOrigin.AccessibilityAutomation))
                 throw new BridgeProtocolException("Interactive shortcuts require a host tray invocation.");
             Task<TrayActionResult>? trayCompletion = null;
+            bool refreshTray = false;
             using var controllerPublication = await _registry.SendControllerInputAsync(
                     controllerRequest.WidgetId,
                     controllerRequest.Input,
@@ -1025,10 +1026,15 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                     controllerRequest.ExpectedActionId,
                     controllerRequest.ExpectedSelectOptionActionId,
                     controllerRequest.WorkerRun,
-                    controllerRequest.ObserveTrayCompletion ? work => trayCompletion = work : null, controllerRequest.InteractiveShortcut)
+                    controllerRequest.ObserveTrayCompletion ? work => trayCompletion = work : null, controllerRequest.InteractiveShortcut,
+                    controllerRequest.Input.Context == ControllerInputContext.TrayQuickAction ? () => refreshTray = true : null)
                 .ConfigureAwait(false);
             var handled = controllerPublication.Value;
-            await ReplyAsync(BridgeMessageTypes.ControllerInputResult, request.RequestId,
+            if (refreshTray)
+                await ReplyAsync(BridgeMessageTypes.ControllerInputResult, request.RequestId,
+                    new { handled, refreshTray }, cancellationToken).ConfigureAwait(false);
+            else
+                await ReplyAsync(BridgeMessageTypes.ControllerInputResult, request.RequestId,
                     new { handled }, cancellationToken).ConfigureAwait(false);
             if (controllerRequest.ObserveTrayCompletion && controllerRequest.WorkerRun is { } trayRun)
                 _ = PublishTrayCompletionAsync(trayCompletion ?? Task.FromResult(new TrayActionResult(handled)),
@@ -1538,7 +1544,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 _capabilityDiagnosticSink?.Invoke(configured.Id, diagnostic),
             notifications: (command, token) => PublishWidgetNotificationAsync(configured, command, token),
             activity: (value, token) => PublishWidgetActivityAsync(configured, value, token),
-            backgroundWork: idleLease?.OpenRun(),
+            backgroundWork: idleLease?.OpenRun(), playerName: configured.Name,
             webSessionWidgetId: configured.Id,
             controllerMapping: IsTrustedControllerMapper(configured) && _mapping is not null ? ExecuteControllerMappingAsync : null,
             marketplace: IsTrustedMarketplace(configured) && _marketplace is not null ? HandleMarketplaceWidgetAsync : null);

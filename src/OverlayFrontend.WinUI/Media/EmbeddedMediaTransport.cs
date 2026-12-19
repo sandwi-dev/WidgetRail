@@ -21,6 +21,8 @@ internal sealed class EmbeddedMediaTransport(string sessionId)
     private bool muted;
     private bool loop;
     private Pending? pending;
+    private bool played;
+    private EmbeddedMediaPlaybackState? lastState;
     public bool Ready { get; private set; }
     public bool Busy => pending is not null;
     public string MediaKey { get; private set; } = "";
@@ -70,15 +72,27 @@ internal sealed class EmbeddedMediaTransport(string sessionId)
         return Encode("initialize", null);
     }
 
+    // Admission is per player document and load, even if two loads share
+    // the same media key. Consume a stale resume exactly once so that a
+    // later pause cannot make the abandoned request executable.
+    public bool RejectStaleResume(EmbeddedMediaPlaybackCommand command)
+    {
+        if (command.Kind != EmbeddedMediaPlaybackCommandKind.Resume || command.Sequence <= LastPlaybackSequence ||
+            (played && lastState == EmbeddedMediaPlaybackState.Paused && command.MediaKey == MediaKey)) return false;
+        LastPlaybackSequence = command.Sequence;
+        return true;
+    }
+
     public string? Dispatch(EmbeddedMediaPlaybackCommand command)
     {
-        if (!Ready || Busy || command.Sequence <= LastPlaybackSequence) return null;
+        if (!Ready || Busy || command.Sequence <= LastPlaybackSequence || RejectStaleResume(command)) return null;
         var name = command.Kind switch
         {
             EmbeddedMediaPlaybackCommandKind.Load => "load",
             EmbeddedMediaPlaybackCommandKind.Cue => "cue",
             EmbeddedMediaPlaybackCommandKind.Play => "arm-activate",
             EmbeddedMediaPlaybackCommandKind.Pause => "pause",
+            EmbeddedMediaPlaybackCommandKind.Resume => "resume",
             EmbeddedMediaPlaybackCommandKind.Seek => "seek",
             EmbeddedMediaPlaybackCommandKind.SetVolume => "volume",
             EmbeddedMediaPlaybackCommandKind.SetPlaybackRate => "playback-rate",
@@ -86,6 +100,8 @@ internal sealed class EmbeddedMediaTransport(string sessionId)
             EmbeddedMediaPlaybackCommandKind.SetLoop => "loop",
             _ => throw new ArgumentOutOfRangeException(nameof(command)),
         };
+        if (command.Kind is EmbeddedMediaPlaybackCommandKind.Load or EmbeddedMediaPlaybackCommandKind.Cue)
+            played = false;
         LastPlaybackSequence = command.Sequence;
         return Encode(name, command);
     }
@@ -232,7 +248,16 @@ internal sealed class EmbeddedMediaTransport(string sessionId)
             else if (commandId != 0) pending = null;
             if (type == "ready") Ready = true;
             if (playback is not null && type != "armed")
-            { MediaKey = playback.MediaKey; playbackRate = playback.PlaybackRate; muted = playback.Muted; loop = playback.Loop; }
+            {
+                if (MediaKey != playback.MediaKey || playback.State is EmbeddedMediaPlaybackState.Ended or EmbeddedMediaPlaybackState.Error)
+                    played = false;
+                if (playback.State == EmbeddedMediaPlaybackState.Playing) played = true;
+                lastState = playback.State;
+                MediaKey = playback.MediaKey;
+                playbackRate = playback.PlaybackRate;
+                muted = playback.Muted;
+                loop = playback.Loop;
+            }
             observation = new(type!, commandId, focus!, x, y, width, height, type == "armed" ? null : playback);
             return true;
         }

@@ -18,7 +18,7 @@ function stopMeter() {
 async function updateMeter() {
   const a = audio;
   if (!demand || !a || !a.crossOrigin || failed || a.paused || a.ended ||
-      a.volume === 0 || a.readyState < 3) { stopMeter(); return; }
+      a.muted || a.volume === 0 || a.readyState < 3) { stopMeter(); return; }
   if (meter?.audio === a) return;
   stopMeter();
   const m = meter = {audio:a};
@@ -98,7 +98,7 @@ function state(error = null) {
   const a = audio;
   send({event:'state',generation,state:{trackId,playing:!!a && !failed && !a.paused && !a.ended && a.readyState >= 3,
     buffering:!!a && !failed && !a.paused && a.readyState < 3,position:Number.isFinite(a?.currentTime)?a.currentTime:0,
-    duration:Number.isFinite(a?.duration)?a.duration:0,volume,error}});
+    duration:Number.isFinite(a?.duration)?a.duration:0,volume,error,muted:!!a?.muted}});
   if (navigator.mediaSession) navigator.mediaSession.playbackState = a && !a.paused ? 'playing' : 'paused';
 }
 function load(p, analyze = p.analyze !== false) {
@@ -134,7 +134,7 @@ for (const method of ['ready','load','toggle','play','pause','stop','seek','volu
     p = p || {};
     if (method === 'ready') return {origin:location.origin};
     if (p.expectedGeneration !== undefined && (generation !== p.expectedGeneration || !audio || failed ||
-        (method === 'play' ? !audio.paused : method !== 'pause' || audio.paused))) return {applied:false};
+        (method === 'play' ? !audio.paused : method === 'pause' ? audio.paused : method !== 'volume'))) return {applied:false};
     switch(method) {
       case 'load': load(p); break;
       case 'toggle': if(audio) {if(audio.paused) play(audio); else audio.pause();} break;
@@ -148,7 +148,10 @@ for (const method of ['ready','load','toggle','play','pause','stop','seek','volu
         if(audio) {const previous=audio;audio=null;previous.pause();previous.removeAttribute('src');previous.load();}
         trackId=''; break;
       case 'seek': if(audio && Number.isFinite(audio.duration) && Number.isFinite(p.value)) audio.currentTime=Math.max(0,Math.min(audio.duration,p.value)); break;
-      case 'volume': if(Number.isFinite(p.value)) {volume=Math.max(0,Math.min(1,p.value));if(audio)audio.volume=volume;} break;
+      case 'volume':
+        if(Number.isFinite(p.value)) {volume=Math.max(0,Math.min(1,p.value));if(audio)audio.volume=volume;}
+        if(audio && typeof p.muted === 'boolean') audio.muted=p.muted;
+        break;
       default: throw new Error('Unknown command');
     }
     state(); return p.expectedGeneration === undefined ? {} : {applied:true};

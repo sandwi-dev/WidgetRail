@@ -5,7 +5,7 @@ namespace WidgetRail.WidgetProtocol;
 public enum MediaPlayerSourceKind { Capture, PackageAsset, WebUrl, LocalFile, SavedCapture, WebImage, EmbeddedSession }
 
 [JsonConverter(typeof(JsonStringEnumConverter<MediaPlayerPresentation>))]
-public enum MediaPlayerPresentation { Interactive, Animation, Inline }
+public enum MediaPlayerPresentation { Interactive, Animation, Inline, Persistent }
 
 /// <summary>Exact saved-library content, independent of title/favorite metadata. Contains no path or open-file grant.</summary>
 public sealed record SavedCaptureMediaReference(string Id, long Revision)
@@ -97,6 +97,9 @@ public sealed record MediaPlayerGalleryItem(string Id, string Label, MediaPlayer
 
 public sealed record MediaPlayerDefinition(MediaPlayerSource Source, MediaPlayerOptions Options, long Revision = 1)
 {
+    /// <summary>Opt into Windows transport controls using this public title, never a source path.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SystemTitle { get; init; }
     public const int MaximumGalleryItems = 16;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<MediaPlayerGalleryItem>? Gallery { get; init; }
@@ -105,6 +108,11 @@ public sealed record MediaPlayerDefinition(MediaPlayerSource Source, MediaPlayer
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public MediaPlayerPresentation Presentation { get; init; }
     public bool IsWellFormed() => Source?.IsWellFormed() == true && Options?.IsWellFormed() == true && Revision is >= 1 and <= 9_007_199_254_740_991 &&
+        (SystemTitle == null || Presentation == MediaPlayerPresentation.Persistent && SystemTitle.Length <= 160 &&
+            !string.IsNullOrWhiteSpace(SystemTitle) && !SystemTitle.Any(char.IsControl)) &&
+        (Presentation != MediaPlayerPresentation.Persistent || Gallery is null && !Options.IsAnimation &&
+            (Source.Kind is MediaPlayerSourceKind.LocalFile or MediaPlayerSourceKind.PackageAsset ||
+             Source.Kind == MediaPlayerSourceKind.WebUrl && Source.IsPublicMedia)) &&
         Enum.IsDefined(Presentation) && (Presentation!=MediaPlayerPresentation.Inline || Gallery is null &&
             Options is { AutoPlay:false,IsAnimation:false } && Source.Kind!=MediaPlayerSourceKind.WebImage) &&
         (Presentation!=MediaPlayerPresentation.Animation || Gallery is null &&
@@ -125,10 +133,10 @@ public sealed record MediaPlayerDefinition(MediaPlayerSource Source, MediaPlayer
     // Declarations cross JSON/pipe boundaries; collection reference equality
     // cannot authorize a selected item or preserve an unchanged declaration.
     public bool Equals(MediaPlayerDefinition? other) => other is not null && Source == other.Source && Options == other.Options && Presentation == other.Presentation &&
-        Revision == other.Revision && InlineCarousel == other.InlineCarousel && (Gallery is null ? other.Gallery is null : other.Gallery is not null && Gallery.SequenceEqual(other.Gallery));
+        Revision == other.Revision && SystemTitle == other.SystemTitle && InlineCarousel == other.InlineCarousel && (Gallery is null ? other.Gallery is null : other.Gallery is not null && Gallery.SequenceEqual(other.Gallery));
     public override int GetHashCode()
     {
-        var hash = new HashCode(); hash.Add(Source); hash.Add(Options); hash.Add(Revision); hash.Add(Presentation); hash.Add(InlineCarousel);
+        var hash = new HashCode(); hash.Add(Source); hash.Add(Options); hash.Add(Revision); hash.Add(Presentation); hash.Add(InlineCarousel); hash.Add(SystemTitle);
         if (Gallery is not null) foreach (var item in Gallery) hash.Add(item);
         return hash.ToHashCode();
     }

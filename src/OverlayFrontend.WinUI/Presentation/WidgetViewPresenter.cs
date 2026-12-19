@@ -75,6 +75,14 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             focused.Element is WidgetIndexedCollectionView { IsFocusParked: true, IsEntryPending: false } ||
             RememberedBinding() is { } preferred && !ReferenceEquals(preferred, focused);
         CaptureEntryOwnership(replace: true);
+        // A pin can already have foreground and an attached decoder when
+        // controller routing starts. Waiting for a low-priority callback here
+        // loses the first transport press. Keep ordinary entry ownership and
+        // layout recovery, and never redirect an existing focus choice.
+        if (restoreNativeFocus && needsEntry && presentationInputEnabled && !presentationOnly &&
+            presentation?.Selection != null && XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) == null &&
+            EntryTarget()?.Element is Media.MediaPlayerView { IsLoaded: true, HasNativeTrack: true, AcceptsPlaybackInput: true })
+            RestoreFocus();
         QueueEntryFocus();
     }
 
@@ -299,6 +307,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
                         panel.Children.Insert(index, child);
                     }
             }
+            BindNativeControls();
             RefreshRichText();
             UpdateModalGeometry();
             if (motionStage is not null) { motionStage.SetCurrent(currentRoot); motionStage.SetModal(currentModal); Content = motionStage; }
@@ -362,12 +371,11 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         if (!presentationActive || presentationOnly || !automaticFocusEnabled) return;
         if (focusQueued) return;
         focusQueued = true;
-        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { RestoreFocus(); QueueMemoryRestoration(); })) focusQueued = false;
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { focusQueued = false; RestoreFocus(); QueueMemoryRestoration(); })) focusQueued = false;
     }
 
     private void RestoreFocus()
     {
-        focusQueued = false;
         TraceFocus("restore-focus");
         if (!presentationActive || !automaticFocusEnabled || !IsLoaded || XamlRoot is null || frame is null || applying) return;
         var reassertFocus = restoreNativeFocus;
@@ -528,6 +536,13 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         if (applying || presentationOnly || frame is null || !bindings.TryGetValue(identity.Id, out var binding)
             || binding.Identity != identity || !ReferenceEquals(binding.Token, token) || !Eligible(binding)) return;
         if (TryActivatePrimaryPreview(binding.Element)) return;
+        if (declarations[identity.Id].Node.PlaybackBinding is { } native)
+        {
+            if (presentation is { } origin && await AdmitBindingAsync(origin) &&
+                bindings.GetValueOrDefault(identity.Id) == binding && declarations[identity.Id].Node.PlaybackBinding == native)
+                InvokeNativeControl(identity, native);
+            return;
+        }
         if (!CanDispatchAction || declarations[identity.Id].Node.ActionId is not { } action) return;
         if (previewOwner is { } owner && !owner.EnterFocusPreview(focusFirst: false)) return;
         CancelGroupEntry();
@@ -648,6 +663,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
                 element = label;
                 break;
             case ViewNodeKind.Progress: element = new ProgressBar(); break;
+            case ViewNodeKind.Drawing: element = new WidgetDrawing(); break;
             case ViewNodeKind.LineGraph: element = new WidgetLineGraph(IsDockFragment); break;
             case ViewNodeKind.LoadingIndicator: element = new ProgressRing { IsActive = true }; break;
             case ViewNodeKind.Spacer: element = new WidgetSpacer(); break;
@@ -693,7 +709,8 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
                 if (rememberedItem is not null && indexed.RebaseRememberedFocus(rememberedItem, node) is { } rebased)
                     RememberCollectionFocus(binding.Identity, rebased);
             }
-            indexed.Apply(presentation!, node, binding.Identity.Scope,HasNewIndexedReveal(binding,node));
+            indexed.Apply(presentation!, node, binding.Identity.Scope, HasNewIndexedReveal(binding, node),
+                RowEntrance(node));
         }
         if (element is WidgetReadingSurface readingSurface) readingSurface.SetPrimaryPresentation(DeclaresPrimaryPreview(binding.Identity.Id));
         if (element is WidgetArtworkView image) UpdateImage(binding, image, node);
@@ -743,7 +760,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             AutomationProperties.SetItemStatus(control, WidgetAccessibleState.ItemStatus(node));
             if (control is not ScrollViewer)
                 control.IsTabStop = element is not WidgetIndexedCollectionView && node.IsFocusable && binding.Identity.Scope == activeScope;
-            control.IsHitTestVisible = element is not (WidgetPackageIconView or Media.WidgetMediaViewport or Previews.WidgetWindowPreview or WidgetLineGraph) && (!node.IsFocusable || binding.Identity.Scope == activeScope);
+            control.IsHitTestVisible = element is not (WidgetPackageIconView or Media.WidgetMediaViewport or Previews.WidgetWindowPreview or WidgetLineGraph or WidgetDrawing) && (!node.IsFocusable || binding.Identity.Scope == activeScope);
         }
         if (element is WidgetDisclosureButton disclosure) disclosure.SetExpanded(node.Disclosure!.IsExpanded);
         if (element is Button button && node.Kind is ViewNodeKind.Button or ViewNodeKind.Select) UpdateButtonContent(binding, button, node);

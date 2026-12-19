@@ -261,6 +261,9 @@
         <ItemsStackPanel
             Orientation="Vertical" />
     </ItemsPanelTemplate>
+    <ItemsPanelTemplate x:Key="WidgetIndexedSectionPanel">
+        <ItemsStackPanel Orientation="Vertical" CacheLength="1" />
+    </ItemsPanelTemplate>
     <ItemsPanelTemplate
         x:Key="WidgetIndexedHorizontalPanel">
         <ItemsStackPanel

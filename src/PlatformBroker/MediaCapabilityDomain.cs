@@ -68,6 +68,8 @@ internal sealed class MediaCapabilityDomain(IPlatformBrokerBackend backend)
                 throw new BrokerException(
                     "invalid_backend_data", "Media session entry is inconsistent.");
             ContractValidation.OpaqueId(session.SessionId, "invalid_backend_data");
+            if (session.WidgetPlayerId != null)
+                ContractValidation.OpaqueId(session.WidgetPlayerId, "invalid_backend_data");
             ContractValidation.DisplayName(session.AppName);
             ContractValidation.DisplayName(session.Title);
             ContractValidation.DisplayName(session.Artist);

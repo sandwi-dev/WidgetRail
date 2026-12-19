@@ -65,7 +65,7 @@ internal sealed partial class OverlayShellPage
                         MediaCurrent = () => owner.Session.IsMediaPresentationCurrent(receipt) && ReferenceEquals(mediaOwner.GetCompact(widgetId), receipt),
                         Appearance = WidgetSurfaceAppearance.Transparent,
                         DisplayId = displayId,
-                        LogicalPlacement = PinnedPlacementPolicy.Capture(placement.Bounds, placement.Monitor, limits, CompactMediaLayout, window.OpacityPercent),
+                        LogicalPlacement = placement.Logical(saved, limits, CompactMediaLayout, window.OpacityPercent),
                     };
                     var current = created;
                     current.PopupTheme.Attach(view);

@@ -9,7 +9,25 @@
 }
 
 .media-header { gap: 1px; }
-.media-heading { gap: 12px; align: end; justify: space-between; }
+.media-follow {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  background: transparent;
+  corner-radius: 8px;
+  max-lines: 1;
+}
+.media-follow:selected { background: var(--surface-active, rgba(48, 47, 43, 0.98)); color: var(--text); }
+.media-source {
+  color: var(--text-muted);
+  min-width: 0px;
+  font-size: 13px;
+  text-align: end;
+  max-lines: 1;
+  text-overflow: ellipsis;
+}
+.media-heading { gap: 12px; align: center; justify: space-between; }
 .media-eyebrow {
   color: var(--text-muted);
   font-size: 10px;
@@ -40,9 +58,8 @@
   overflow: clip;
 }
 .media-session-pill {
-  width: 148px;
-  min-width: 148px;
-  max-width: 148px;
+  min-width: 112px;
+  max-width: 208px;
   min-height: 44px;
   padding: 9px 11px;
   color: var(--text-muted);
@@ -103,7 +120,7 @@
 .media-time { width: 42px; color: var(--text-muted); font-size: 11px; max-lines: 1; }
 .media-time.is-duration { text-align: end; }
 .media-progress {
-  min-width: 210px;
+  min-width: 32px;
   height: 4px;
   flex-grow: 1;
   color: var(--accent);

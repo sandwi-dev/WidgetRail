@@ -34,6 +34,8 @@ public static class WidgetHostCompatibility
 
         if (!Version.TryParse(manifest.HostApi?.Minimum, out var minimum))
             return new(false, "invalid_host_api", "The package host API declaration is invalid.");
+        if (manifest.HostApi!.MinimumProtocolVersion is { } version && version > ProtocolConstants.CurrentVersion)
+            return new(false, "requires_newer_protocol", $"Requires presentation protocol {version}.");
         if (minimum.Major > context.HostApiMajor)
             return new(false, "requires_newer_host_api",
                 $"Requires host API {minimum.Major}; this host provides {context.HostApiMajor}.");

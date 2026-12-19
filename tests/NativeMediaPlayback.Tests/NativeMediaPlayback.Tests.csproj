@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Generate native interfaces for WidgetRail's checked WinRT stream cursors. -->
+    <CsWinRTAotOptimizerEnabled>Auto</CsWinRTAotOptimizerEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the host adapters and their internal buffers together for this isolated probe. -->
+    <Compile Include="../../src/RemoteMediaTransport/*.cs" Link="Transport/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../src/WidgetProtocol/WidgetProtocol.csproj" />
+    <Compile Include="../../src/OverlayFrontend.WinUI/Media/NativePublicMediaSource.cs" Link="Host/NativePublicMediaSource.cs" />
+    <Compile Include="../../src/OverlayFrontend.WinUI/Media/NativePublicMediaStream.cs" Link="Host/NativePublicMediaStream.cs" />
+    <Compile Include="../../src/OverlayFrontend.WinUI/Media/NativePublicMediaTransport.cs" Link="Host/NativePublicMediaTransport.cs" />
+  </ItemGroup>
+  <Import Project="../../eng/NativeWidgetApplication.props" />
+  <!-- Scope the AOT pin to .NET. Windows SDK packs use a different version scheme. -->
+  <ItemGroup Condition="'$(WidgetRailNativeApplication)' == 'true'">
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="$(NativeRuntimePin)" />
+    <KnownFrameworkReference Update="Microsoft.NETCore.App" LatestRuntimeFrameworkVersion="$(NativeRuntimePin)" />
+  </ItemGroup>
+  <PropertyGroup>
+    <NativeRuntimePin>$(RuntimeFrameworkVersion)</NativeRuntimePin>
+    <RuntimeFrameworkVersion />
+  </PropertyGroup>
+</Project>

@@ -47,6 +47,37 @@ animation.
 widgets in Background, Visible or Interactive state. It needs no manifest
 permission, does not retain a worker, and uses no Windows notification UI.
 
+### Local playback sessions
+
+A local player can set `WidgetActivity.Player` on one activity source. This
+feeds WidgetRail’s permission-checked Now Playing and Audio Mixer readers.
+It does not create a Windows transport session, intercept keys or launch
+a separate browser. A playing-audio badge by itself does not create a player.
+
+- Use a short opaque `WidgetPlayer.Key` for the current item occurrence. Replace
+  it on a new occurrence, account, device, document or player. Keep it across
+  pause and resume. Never send credentials, URLs or private track metadata.
+- Report a display-safe title and artist, playing state and supported commands.
+  Use `WidgetPlayerTimeline.Label` to bound text. Position and duration use
+  milliseconds. Use zero for both when unknown. Include volume in [0, 1]
+  only when the player supports independent gain and mute.
+- Set the same source again on meaningful changes. The SDK coalesces ordinary
+  advancing position samples. No polling timer is required. Remove the player
+  on unload, sign-out or ownership loss. Keep paused, resumable media loaded.
+- Override `OnPlayerCommandAsync`. Recheck the key, active device and current
+  operation support at dispatch. Use the exact requested direction. Return
+  false for unsupported or replaced targets and honor cancellation. A timeout
+  does not prove an external command failed. Reconcile from the provider.
+  Use `WidgetTestHost.InvokePlayerCommandAsync` for an isolated command test.
+
+The broker accepts at most 16 simultaneous worker players. Each worker has
+one source identity for its loaded lifetime and a distinct command target
+per item. Normal session limits still apply. A consumer must never match a
+Windows session to a widget by title or timing. Older hosts can continue to
+receive the ordinary activity when the player extension is unsupported.
+
+### Activity sources
+
 Each component owns a named contribution:
 
 ```csharp
@@ -236,7 +267,7 @@ for screen readers. Compact and clipped tiles show the app name and visual
 detail on hover. Wide tiles with fully visible text show only the app name.
 Omitting `toolTip` reuses the accessible name as the visual detail.
 
-Use Grid, Stack, Row, Spacer, Text, Progress, LineGraph, Icon, ControllerGlyph
+Use Grid, Stack, Row, Spacer, Text, Progress, LineGraph, [Drawing](drawings.md), Icon, ControllerGlyph
 or one Image. Keep the normal glyph fallback for package SVG icons.
 A live icon can refer to its own declared package icons only.
 

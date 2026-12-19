@@ -165,7 +165,7 @@ public sealed partial class PlayniteLibraryWidget
             UI.Artwork(new("playnite.hub.cover." + game.Id), id + ".cover", game.Name).Classes("playnite-hub-cover"),
             UI.Stack(id + ".copy", UI.Text(game.Name, id + ".name").Classes("playnite-hub-game-name"),
                 UI.Text(game.Source + (game.Installed ? " · Installed" : ""), id + ".source").Classes("playnite-hub-meta", "playnite-ink-source"),
-                UI.Progress(game.Unlocked, game.Total, id + ".progress"),
+                UI.Progress(game.Unlocked, game.Total, id + ".progress", $"{game.Name}, {game.Unlocked} of {game.Total} achievements"),
                 UI.Text($"{game.Unlocked} / {game.Total} unlocked · {game.Completion:P0}", id + ".count").Classes("playnite-hub-meta", "playnite-ink-progress"))
                 .Classes("playnite-hub-game-copy")).Classes("playnite-hub-game");
 

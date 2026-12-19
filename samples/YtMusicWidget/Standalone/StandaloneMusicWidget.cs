@@ -231,7 +231,10 @@ public sealed partial class StandaloneMusicWidget : Widget
         {
             try
             {
-                var page = await _service.BrowseAsync(kind, value, context.CancellationToken);
+                // Keep the search tab's collection and return position even when opening a shared playlist.
+                var page = kind == "search" && PlaylistId(value) is { } playlist
+                    ? await _service.BrowseAsync("playlist", playlist, context.CancellationToken)
+                    : await _service.BrowseAsync(kind, value, context.CancellationToken);
                 lock (_gate)
                 {
                     if (!context.IsCurrent || generation != _pageGeneration) return;
@@ -301,9 +304,10 @@ public sealed partial class StandaloneMusicWidget : Widget
         if (!IsActive || action.Phase is not (ControllerEventPhase.Pressed or ControllerEventPhase.Repeated)) return ValueTask.CompletedTask;
         var id = action.ActionId;
         if (action.Phase == ControllerEventPhase.Repeated && id is not ("player.seek" or "player.volume")) return ValueTask.CompletedTask;
+        if (id == "setup.waveform")
+            return _panel == "setup" ? SaveMusicPreferencesAsync(toggleWaveform: true, cancellationToken) : ValueTask.CompletedTask;
         if (id.StartsWith("notifications.", StringComparison.Ordinal)) { NotificationSettingAction(action); return ValueTask.CompletedTask; }
         var saveSetup = _panel == "setup" && (id == "panel.back" || id.StartsWith("tab.", StringComparison.Ordinal) && id != "tab.setup");
-        if (saveSetup) lock (_gate) notificationSettings = notificationSettings with { SetupSeen = true };
         if (id == "tab.setup")
         {
             lock (_gate)
@@ -328,10 +332,25 @@ public sealed partial class StandaloneMusicWidget : Widget
         }
         else if (id == "search")
         {
+            var input = (action.CommittedText ?? "").Trim();
+            var playlist = PlaylistId(input);
+            if (playlist is null && IsLink(input))
+            {
+                SetStatus("Paste a YouTube playlist link or search by name.");
+                return ValueTask.CompletedTask;
+            }
+            if (playlist is null && input.Length > MaximumSearchLength)
+            {
+                SetStatus($"Use {MaximumSearchLength} characters or fewer for a music search.");
+                return ValueTask.CompletedTask;
+            }
             lock (_gate)
             {
-                _query = (action.CommittedText ?? "").Trim(); _kind = "search"; _value = _query;
-                if (_query.Length is > 0 and <= 96)
+                _history.Clear();
+                _query = playlist is null ? input : "https://music.youtube.com/playlist?list=" + playlist;
+                _kind = "search";
+                _value = _query;
+                if (playlist is null && _query.Length > 0)
                 {
                     _recentSearches.RemoveAll(value => string.Equals(value, _query, StringComparison.OrdinalIgnoreCase));
                     _recentSearches.Insert(0, _query);
@@ -407,8 +426,8 @@ public sealed partial class StandaloneMusicWidget : Widget
                 }, WidgetOperationLifetime.Widget);
             }
         }
-        if (saveSetup) SaveNotificationSettings();
-        return ValueTask.CompletedTask;
+        return saveSetup && HostServices.Capabilities.IsAvailable
+            ? SaveMusicPreferencesAsync(toggleWaveform: false, cancellationToken) : ValueTask.CompletedTask;
     }
 
     private ValueTask HandleBrowseActionAsync(BrowseState owner, BrowseQuery query, BrowseEntry entry,

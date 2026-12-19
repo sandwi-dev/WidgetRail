@@ -73,14 +73,16 @@ public sealed partial class CaptureLibraryWidget
         }
     }
 
-    private void WatchLibrary()
+    private void WatchLibrary(bool recovering = false)
     {
         Operations.RunLatest("capture-library.changes", async context =>
         {
+            var subscribed = false;
             try
             {
                 await using var changes = await HostServices.CaptureLibrary.OpenChangesAsync(context.CancellationToken);
                 if (!context.IsCurrent) return;
+                subscribed = true;
                 QueueGalleryRefresh(); // Reconcile after subscription acknowledgement; no initial read/event gap.
                 if (showSources) captureSources.Refresh();
                 await foreach (var change in changes.ReadAllAsync(context.CancellationToken))
@@ -91,7 +93,18 @@ public sealed partial class CaptureLibraryWidget
                 }
             }
             catch (OperationCanceledException) { }
-            catch (WidgetCapabilityException) { } // Explicit Refresh remains available after revoked access.
+            catch (WidgetCapabilityException error)
+            {
+                if (!context.IsCurrent) return;
+                if (AccessBlocked(error.ErrorCode))
+                    model.Update(s => s with { LibraryAccessRequired = true });
+                else if (recovering && !subscribed)
+                {
+                    // Older hosts can support the query without the change event.
+                    QueueGalleryRefresh();
+                    if (showSources) captureSources.Refresh();
+                }
+            }
         }, WidgetOperationLifetime.Active);
     }
 
@@ -106,7 +119,11 @@ public sealed partial class CaptureLibraryWidget
         try { await ReadGallerySnapshotAsync(context.CancellationToken); }
         catch (WidgetCapabilityException error)
         {
-            if (context.IsCurrent) UpdateFeedback(s => s with { Message = Explain(error.ErrorCode) }, error.ErrorCode == "permission_denied");
+            if (context.IsCurrent)
+            {
+                if (AccessBlocked(error.ErrorCode)) model.Update(s => s with { LibraryAccessRequired = true });
+                else UpdateFeedback(s => s with { Message = Explain(error.ErrorCode), LibraryAccessRequired = false });
+            }
             throw;
         }
     }, WidgetOperationLifetime.Active);
@@ -207,7 +224,7 @@ public sealed partial class CaptureLibraryWidget
                             ? gallery.Enter(GalleryId, returning.RequestId, gallery.FocusTarget(GalleryId,new(returnKey!),index))
                                 with { RestoreViewport = returnKey == returning.Item.ItemKey }
                             : new() { RequestId = returning.RequestId, GroupId = "capture-library.search-row", TargetId = "capture-library.search" };
-                    model.Update(s => s with { Page = new(page.Items, 0, page.TotalCount, page.StoredBytes),
+                    model.Update(s => s with { Page = new(page.Items, 0, page.TotalCount, page.StoredBytes), LibraryAccessRequired = false,
                         Message = ownsPreview ? notice ?? s.Message : s.Message,
                         PermissionRequired = ownsPreview && notice is not null ? false : s.PermissionRequired });
                     if (ownsPreview && notice is not null) PublishFeedback(notice);
@@ -470,7 +487,7 @@ public sealed partial class CaptureLibraryWidget
             .Classes("capture-clip-preview"));
     }
 
-    private string GalleryCount(State state) => state.Page is { } page
+    private string GalleryCount(State state) => state.LibraryAccessRequired ? "Library access needed" : state.Page is { } page
         ? (gallery.Selection is { IsActive: true } selection ? $"{selection.Count:N0} selected / " : "") + $"{page.TotalCount:N0} capture{(page.TotalCount == 1 ? "" : "s")}"
         : "Loading captures...";
 
@@ -482,11 +499,15 @@ public sealed partial class CaptureLibraryWidget
             yield return UI.Row("capture-library.copy.progress",
                 UI.Text("Saving copies…", "capture-library.copy.status").Classes("capture-help"),
                 UI.Button("Cancel copying", "capture-library.batch.stop", "capture-library.copy.cancel")).RememberChildFocus("capture-library.copy.cancel");
-        if (state.Message is { } message && state.PermissionRequired)
+        if (state.LibraryAccessRequired)
             yield return UI.Stack("capture-library.permission-feedback",
-                UI.Text(message, "capture-library.status").Classes("capture-help"),
-                UI.Button("Allow capture and library access", "capture-library.allow", "capture-library.allow").Busy(state.Busy),
+                UI.Text("Allow Capture Library to read saved captures.", "capture-library.status").Classes("capture-help"),
+                UI.Button("Allow library access", "capture-library.allow", "capture-library.allow")
+                    .Busy(state.Busy || Operations.IsBusy("capture-library.read-access")),
                 PermissionsButton());
+        else if (state.Message is { } message && state.PermissionRequired)
+            yield return UI.Stack("capture-library.permission-feedback",
+                UI.Text(message, "capture-library.status").Classes("capture-help"), PermissionsButton());
     }
 
     private IEnumerable<WidgetElement> GalleryControls(State state)

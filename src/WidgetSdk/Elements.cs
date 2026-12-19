@@ -28,6 +28,7 @@ public abstract record WidgetElement(string Id)
         init => _authorStyleClasses = value ??
             throw new ArgumentNullException(nameof(value));
     }
+    internal NativeMediaBinding? NativeBinding { get; init; }
     internal abstract ViewNode ToProtocolNode();
 
     /// <summary>Places this element in its direct explicit Grid parent without adding a visual node.</summary>
@@ -474,6 +475,7 @@ public sealed record TextElement : WidgetElement
         Id = Id,
         AnnounceChanges = AnnounceChanges,
         Kind = ViewNodeKind.Text,
+        PlaybackBinding = NativeBinding,
         Text = Text,
         AccessibilityLabel = AccessibilityLabel,
         StyleClasses = StyleClasses,
@@ -622,6 +624,7 @@ public sealed record ButtonElement : WidgetElement
     {
         Id = Id,
         Kind = ViewNodeKind.Button,
+        PlaybackBinding = NativeBinding,
         Disclosure = Disclosure,
         Intent = Intent,
         Text = Label,
@@ -964,6 +967,7 @@ public sealed record SliderElement : WidgetElement
     {
         Id = Id,
         Kind = ViewNodeKind.Slider,
+        PlaybackBinding = NativeBinding,
         Value = Value,
         Minimum = Minimum,
         Maximum = Maximum,

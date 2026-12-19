@@ -10,7 +10,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 internal sealed partial class OverlayShellPage
 {
     private sealed record PinnedAdjustment(PinnedSurface Surface, PinnedPlacementAdjustment Placement,
-        long Selection, long VisibleSession, IReadOnlyList<PinnedMonitor> Monitors)
+        long Selection, long VisibleSession, IReadOnlyList<PinnedMonitor> Monitors, PinnedPlacement? OriginalLogical)
     {internal bool ControllerDriven{get;set;}}
     private PinnedAdjustment? pinnedAdjustment;
     private bool savingPinnedAdjustment;
@@ -94,7 +94,7 @@ internal sealed partial class OverlayShellPage
         if (!current.Window.IsVisible) return Task.CompletedTask;
         var placement = new PinnedPlacementAdjustment(current.Window.Bounds, current.Monitor, current.Limits,
             current.LayoutId, current.Window.OpacityPercent);
-        pinnedAdjustment = new(current, placement, selectionVersion, visibleSince, PinnedDisplayAreas.Read());
+        pinnedAdjustment = new(current, placement, selectionVersion, visibleSince, PinnedDisplayAreas.Read(), current.LogicalPlacement);
         restorePinnedAdjustmentFocus = true;
         var state = lastPlacementController;
         pinnedPlacementInput.Prime(state.Buttons, state.LeftThumbX, state.LeftThumbY, state.RightThumbX, state.RightThumbY, Environment.TickCount64);
@@ -279,6 +279,8 @@ internal sealed partial class OverlayShellPage
             await transitions.WaitAsync(lifetime.Token);
             entered = true;
             if (retired || !ReferenceEquals(pinned, adjustment.Surface) || !adjustment.Surface.IsCurrent) return;
+            if (!adjustment.Placement.GeometryChanged && adjustment.OriginalLogical is { } original)
+                adjustment.Surface.LogicalPlacement = original with { OpacityPercent = adjustment.Surface.Window.OpacityPercent };
             ReconcilePinnedPlacementEnvironment(adjustment.Surface);
             await SavePinnedAsync(adjustment.Surface, required: true, preserveGeometry: !adjustment.Placement.GeometryChanged, clickThrough: clickThrough);
         }
@@ -315,12 +317,12 @@ internal sealed partial class OverlayShellPage
     {
         var current = adjustment.Surface;
         current.Window.SetOpacity(adjustment.Placement.Original.OpacityPercent);
-        var placement = PinnedPlacementPolicy.Resolve(PinnedDisplayAreas.Read(current.Window.Handle), adjustment.Placement.Original, current.Limits);
+        var original = adjustment.OriginalLogical ?? adjustment.Placement.Original;
+        var placement = PinnedPlacementPolicy.Resolve(PinnedDisplayAreas.Read(current.Window.Handle), original, current.Limits);
         if (placement is null) { current.Window.Hide(); return; }
         current.Monitor = placement.Monitor;
         current.Window.Place(placement.Bounds);
-        current.LogicalPlacement = PinnedPlacementPolicy.Capture(placement.Bounds, current.Monitor, current.Limits,
-            current.LayoutId, current.Window.OpacityPercent);
+        current.LogicalPlacement = placement.Logical(original, current.Limits, current.LayoutId, current.Window.OpacityPercent);
     }
 
     private void EndPinnedAdjustmentPresentation(PinnedAdjustment adjustment)
@@ -376,7 +378,6 @@ internal sealed partial class OverlayShellPage
         if (placement is null) { current.Window.Hide(); return; }
         current.Monitor = placement.Monitor;
         current.Window.Place(placement.Bounds);
-        current.LogicalPlacement = PinnedPlacementPolicy.Capture(placement.Bounds, current.Monitor, current.Limits,
-            current.LayoutId, current.Window.OpacityPercent);
+        current.LogicalPlacement = placement.Logical(saved, current.Limits, current.LayoutId, current.Window.OpacityPercent);
     }
 }

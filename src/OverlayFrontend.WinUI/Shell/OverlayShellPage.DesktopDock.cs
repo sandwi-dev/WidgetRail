@@ -131,7 +131,7 @@ internal sealed partial class OverlayShellPage
                     choices.Add(new("display", "Display", Value: dock.DesktopPrimaryOnly ? "Primary only" : "Follow pointer"));
                 if (dock.LiveIcons && catalogItems.Count > 0)
                     choices.Add(new("formats", "Widget appearance"));
-                choices.Add(new("panels", "Extra widget controls", Value: (dock.DesktopPanels?.Length ?? 0).ToString()));
+                choices.Add(new("panels", "Extra widget controls", Value: ConfiguredPanels().Count().ToString()));
                 choices.Add(new("exclude", "Excluded apps", Value: (dock.DesktopExclusions?.Count ?? 0).ToString()));
                 choices.Add(new("shortcut", "Keyboard access · Ctrl+Alt+F8", Value: dock.DesktopShortcut ? "On" : "Off"));
             }
@@ -193,21 +193,26 @@ internal sealed partial class OverlayShellPage
             (selection.LayoutId == panel.LayoutId || !independent && !selection.Independent));
     }
 
-    private IEnumerable<(BridgeWidgetDescriptor Item, WidgetDockPanel Panel)> ExtraPanels()
+    private IEnumerable<(BridgeWidgetDescriptor Item, WidgetDockPanel Panel, DockPanelVisibility Mode)> ConfiguredPanels()
     {
-        if (dock.DesktopPanels is not { Length: > 0 } saved) yield break;
         // Extra controls follow the same provider order as the overlay,
         // including providers represented by a collapsed group.
         foreach (var item in catalogItems)
         {
-            if (item.DockPanels == null) continue;
+            if (item.DockPanels == null || item.PackageId == null || item.PublisherId == null) continue;
             foreach (var panel in item.DockPanels)
             {
-                var key = saved.FirstOrDefault(entry => entry.WidgetId == item.Id && entry.PackageId == item.PackageId &&
-                    entry.Publisher == item.PublisherId && entry.LayoutId == panel.LayoutId);
-                if (key != null && (!key.DuringActivity || HasPanelContext(item, panel))) yield return (item, panel);
+                var mode = dock.PanelOverride(PanelKey(item, panel))?.Mode() ?? panel.DefaultVisibility;
+                if (mode != DockPanelVisibility.Off) yield return (item, panel, mode);
             }
         }
+    }
+
+    private IEnumerable<(BridgeWidgetDescriptor Item, WidgetDockPanel Panel)> ExtraPanels()
+    {
+        foreach (var (item, panel, mode) in ConfiguredPanels())
+            if (mode == DockPanelVisibility.Always || HasPanelContext(item, panel))
+                yield return (item, panel);
     }
 
     private async Task EditDesktopPanelsAsync(HostPreferencePages pages)
@@ -217,34 +222,57 @@ internal sealed partial class OverlayShellPage
         {
             var all = catalogItems.Where(item => item.PackageId != null && item.PublisherId != null)
                 .SelectMany(item => (item.DockPanels ?? []).Select(panel =>
-                (Key: PanelKey(item,panel), Name: item.Name == panel.Name ? panel.Name : item.Name + " · " + panel.Name, Context: panel.Contextual))).ToList();
+                (Key: PanelKey(item,panel), Name: item.Name == panel.Name ? panel.Name : item.Name + " · " + panel.Name, Panel: (WidgetDockPanel?)panel))).ToList();
             var saved = dock.DesktopPanels ?? [];
             foreach (var key in saved)
-                if (!all.Any(x => x.Key == (key with { DuringActivity = false })))
-                    all.Add((key with { DuringActivity = false }, key.WidgetId + " · Unavailable", false));
+                if (!all.Any(x => x.Key.Matches(key)))
+                    all.Add((key, key.WidgetId + " · Unavailable", null));
             if (all.Count == 0)
             {
                 await ShowHostPreferenceAsync("Extra widget controls", "No installed widget offers a desktop panel.",
                     (HostDialogChoice[])[new("close", "Back")], lifetime.Token, pages: pages);
                 return;
             }
-            DesktopPanelChoice? Lookup(DesktopPanelChoice key) => saved.FirstOrDefault(x => (x with { DuringActivity = false }) == key);
+            static string Label(DockPanelVisibility mode) => mode switch
+            {
+                DockPanelVisibility.Always => "Always",
+                DockPanelVisibility.DuringActivity => "During activity",
+                _ => "Off"
+            };
             var choices = all.Select((x,i) => new HostDialogChoice(i.ToString(), x.Name,
-                Value: Lookup(x.Key) is { } key ? key.DuringActivity ? "During activity" : "Always" : "Off")).ToArray();
+                Value: dock.PanelOverride(x.Key) is { } key ? Label(key.Mode()) : $"Default · {Label(x.Panel!.DefaultVisibility)}")).ToArray();
             current = await ShowHostPreferenceAsync("Extra widget controls",
                 "Add controls to the widget’s card. Grouped widgets get a card beside their group.", choices, lifetime.Token,
                 currentChoiceId: current, closeLabel: "Back", pages: pages);
             if (!int.TryParse(current, out var index) || index < 0 || index >= all.Count) return;
             var entry = all[index];
-            var existing = Lookup(entry.Key);
-            var modes = new List<HostDialogChoice> { new("off", "Off"), new("always", "Always") };
-            if (entry.Context) modes.Add(new("active", "During activity"));
+            var existing = dock.PanelOverride(entry.Key);
+            var modes = new List<HostDialogChoice>();
+            if (entry.Panel is { } panel)
+            {
+                modes.Add(new("default", "Widget default", Value: Label(panel.DefaultVisibility)));
+                modes.Add(new("off", "Off"));
+                modes.Add(new("always", "Always"));
+                if (panel.Contextual) modes.Add(new("active", "During activity"));
+            }
+            else modes.Add(new("default", "Remove saved choice"));
             var mode = await ShowHostPreferenceAsync(entry.Name, "Desktop dock only", modes.ToArray(), lifetime.Token,
-                currentChoiceId: existing == null ? "off" : existing.DuringActivity ? "active" : "always", pages: pages);
+                currentChoiceId: entry.Panel == null || existing == null ? "default" :
+                    existing.Disabled ? "off" : existing.DuringActivity ? "active" : "always", pages: pages);
             if (mode == null) continue;
-            var next = saved.Where(x => x.WidgetId != entry.Key.WidgetId || x.LayoutId != entry.Key.LayoutId).ToList();
-            if (mode != "off") next.Add(entry.Key with { DuringActivity = mode == "active" });
-            await ChangeDockAsync(dock with { DesktopPanels = next.Count == 0 ? null : next.ToArray() }, pages: pages);
+            if (existing == null && mode != "default" && saved.Length >= 32)
+            {
+                await ShowHostPreferenceAsync("Extra widget controls", "Return one saved choice to its widget default first.",
+                    (HostDialogChoice[])[new("close", "Back")], lifetime.Token, pages: pages);
+                continue;
+            }
+            await ChangeDockAsync(dock.WithPanelOverride(entry.Key, mode switch
+            {
+                "off" => DockPanelVisibility.Off,
+                "always" => DockPanelVisibility.Always,
+                "active" => DockPanelVisibility.DuringActivity,
+                _ => null
+            }), pages: pages);
         }
     }
 
@@ -339,7 +367,13 @@ internal sealed partial class OverlayShellPage
                 format is "Interactive" or "Automatic";
             // A temporarily withdrawn transport offer must never turn its
             // button into a different command on an active session.
-            var active = rich && item.DockPanels?.Any(x => HasPanelContext(item, x)) == true;
+            var active = rich && (item.DockPanels?.Any(x => HasPanelContext(item, x)) == true ||
+                // A live embedded player can be independent of all flyouts.
+                // Preserve its command slots while the worker awaits acknowledgement.
+                owner?.Session.GetState(item.Id) is { Failure: null, LastGood: { } player } &&
+                player.Snapshot.EmbeddedMediaSession?.PendingCommand is { Kind: not
+                    (EmbeddedMediaPlaybackCommandKind.Load or EmbeddedMediaPlaybackCommandKind.Cue) } &&
+                SameSurfaceOwner(item, player.Descriptor) && mediaOwner?.IsReady(item.Id) == true);
             var interactive = rich && DesktopCommands(item).Any(x => x.Presentation != null && (x.Invoke != null || active));
             var card = rich && reportedActivities.TryGetValue(item.Id, out var report) &&
                 owner?.Session.IsHostEffectAuthorityCurrent(report.Authority) == true &&
@@ -375,9 +409,16 @@ internal sealed partial class OverlayShellPage
             var (item, members, panels, _) = entries[i];
             strip.Add(tile, item, target => DesktopCommands(target), members, panels);
         }
+        void UpdateMediaVisibility(bool shown)
+        {
+            for (int i = 0; i < entries.Count; i++)
+                if (layout.Slots[i].Actions)
+                    SetDesktopMediaVisible(strip, entries[i].Item, shown && strip.InViewport(i));
+        }
         void Refresh()
         {
             if (retired || !strip.Shown) return;
+            UpdateMediaVisibility(true);
             // Expiring activity revokes the command immediately, even when
             // the slot stays under the pointer until the next reveal.
             if (desktopPanel is { Definition.Contextual: true } active &&
@@ -418,6 +459,7 @@ internal sealed partial class OverlayShellPage
         {
             DesktopTilesChanged -= Refresh;
             if (shown) DesktopTilesChanged += Refresh;
+            else UpdateMediaVisibility(false);
         };
         return strip;
     }

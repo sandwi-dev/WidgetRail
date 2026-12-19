@@ -4,10 +4,15 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Frontend,
     [switch]$PinOnly,
+    [switch]$DesktopTransport,
+    [switch]$DesktopPointer,
+    [ValidateSet('primary', 'secondary')][string]$PinMonitor,
     [switch]$RecordPassive
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+if ($DesktopPointer) { $DesktopTransport = $true }
+if ($DesktopTransport -or $PinMonitor) { $PinOnly = $true }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path $OutputDirectory) { throw 'Use a fresh output directory.' }
 New-Item -ItemType Directory $OutputDirectory | Out-Null
@@ -18,12 +23,15 @@ try {
         $arguments = @(
             ('"--shell-config='+[IO.Path]::GetFullPath($ShellConfig)+'"'),'--shell-no-controller','--validation-platform-activation','--embedded-sample-capture-ack',
             ('"--validate-embedded-sample='+$resultPath+'"'))
+        if ($PinMonitor) { $arguments += "--validate-pin-monitor=$PinMonitor" }
         if ($PinOnly) { $arguments += '--embedded-sample-pin-only' }
+        if ($DesktopPointer) { $arguments += '--validate-pinned-dock-pointer' }
+        if ($DesktopTransport) { $arguments += '--desktop-media-input','--validate-pinned-dock-transport' }
         $process=Start-Process -FilePath (Resolve-Path -LiteralPath $Frontend).Path -WindowStyle Hidden -PassThru -ArgumentList $arguments
         $launch=[pscustomobject]@{ProcessId=$process.Id}
     } else {
         $raw = winapp run (Join-Path $root 'src/OverlayFrontend.WinUI/OverlayFrontend.WinUI.csproj') --no-build --arch x64 -p Platform=x64 --detach --json `
-            --args "--shell-config=$([IO.Path]::GetFullPath($ShellConfig)) --shell-no-controller --validation-platform-activation --embedded-sample-capture-ack $(if($PinOnly){'--embedded-sample-pin-only'}) --validate-embedded-sample=$resultPath"
+            --args "--shell-config=$([IO.Path]::GetFullPath($ShellConfig)) --shell-no-controller --validation-platform-activation --embedded-sample-capture-ack $(if($PinMonitor){'--validate-pin-monitor='+$PinMonitor}) $(if($PinOnly){'--embedded-sample-pin-only'}) $(if($DesktopPointer){'--validate-pinned-dock-pointer'}) $(if($DesktopTransport){'--desktop-media-input --validate-pinned-dock-transport'}) --validate-embedded-sample=$resultPath"
         if ($LASTEXITCODE -ne 0) { throw "Sample launch failed: $raw" }
         $launch = ($raw -join "`n") | ConvertFrom-Json
     }
@@ -67,6 +75,11 @@ try {
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
     if (!$result -or !$result.passed) { throw "Sample workflow failed or timed out. See $resultPath" }
+    if ($DesktopTransport) {
+        if ($result.checks -notcontains 'Ten dock cycles kept focus on the desktop peer') { throw 'Missing playback verification.' }
+        "$($result.checks.Count) actual sample checks passed."
+        return
+    }
     if (!$captured.ContainsKey('compact-passive') -or (!$PinOnly -and !$captured.ContainsKey('compact-interactive'))) { throw 'Missing compact media pixel evidence.' }
     $result | Add-Member -NotePropertyName nativePassed -NotePropertyValue $true
     $result | Add-Member -NotePropertyName pixelFailures -NotePropertyValue @($pixelFailures)

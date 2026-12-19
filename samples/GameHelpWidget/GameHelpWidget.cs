@@ -10,7 +10,8 @@ public sealed partial class GameHelpWidget : Widget
     private sealed record State
     {
         internal long LibraryFocusRequest;
-        internal bool LibraryOpen, LibraryBusy;
+        internal bool LibraryOpen, LibraryBusy, LibraryAccessRequired;
+        internal string? LibraryError;
         internal CaptureLibraryQueryPage? LibraryPage;
         internal CaptureLibraryQuery LibraryQuery = new() { AvailableOnly = true };
         internal bool HasKey, KeyReady, Settings, Busy, Capturing, OfferContext, ReviewingDraft, PreviewReadOnly, CaptureOptions, ConfirmNew, ConfirmDelete;
@@ -41,7 +42,8 @@ public sealed partial class GameHelpWidget : Widget
     }
     protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
     {
-        if (model.Value.LibraryOpen) LoadLibrary(model.Value.LibraryQuery, model.Value.LibraryPage?.Offset ?? 0, focusResults: false);
+        if (model.Value.LibraryOpen)
+            LoadLibrary(model.Value.LibraryQuery, model.Value.LibraryPage?.Offset ?? 0, focusResults: false, requestAccess: false);
         var revision = Interlocked.Read(ref keyRevision);
         Operations.RunSingleFlight("initialize", async context =>
         {
@@ -306,7 +308,7 @@ public sealed partial class GameHelpWidget : Widget
     private static string Friendly(Exception error)=>error switch
     {
         GameHelpException help=>help.Message,
-        WidgetCapabilityException capability when capability.ErrorCode is "permission_denied" or "capability_revoked"=>"Allow Game Help's permissions in Settings, then reload the widget.",
+        WidgetCapabilityException capability when capability.ErrorCode is "permission_denied" or "capability_revoked"=>"Access was denied. Select the action again to review access.",
         WidgetCapabilityException=>"Capture is unavailable. Check capture permission or try capturing again.",
         _=>"The request could not finish. Try again.",
     };

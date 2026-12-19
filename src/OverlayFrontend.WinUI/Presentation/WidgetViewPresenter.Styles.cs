@@ -19,6 +19,15 @@ namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 
 internal sealed partial class WidgetViewPresenter
 {
+    private bool InDrawingList(string id)
+    {
+        while (declarations.TryGetValue(id, out var item) && item.ParentId is { } parent)
+        {
+            if (declarations[parent].Node.Kind == ViewNodeKind.Scroll) return true;
+            id = parent;
+        }
+        return false;
+    }
     private readonly Dictionary<Binding, NativeComputedStyleAdapter> nativeStyles = [];
     private NativeComputedStyleAdapter? controllerPressedStyle;
     private bool indexedRootStyleOnContainer;
@@ -90,6 +99,17 @@ internal sealed partial class WidgetViewPresenter
         adapter.TextContent = node.Kind is ViewNodeKind.Button or ViewNodeKind.Select or ViewNodeKind.TextEntry && binding.Element is ButtonBase button
             ? (button is WidgetDisclosureButton disclosure ? disclosure.DisplayContent : button.Content) switch { TextBlock label => label, Grid panel => panel.Children.OfType<TextBlock>().SingleOrDefault(), _ => null } : null;
         var nodeStyles = presentation?.RenderStyles.GetValueOrDefault(node.Id);
+        if (binding.Element is WidgetDrawing drawing)
+        {
+            var inList = !IsDockFragment && InDrawingList(node.Id);
+            var track = node.Drawing?.SliderTrack;
+            drawing.BindTrack(track != null && bindings.TryGetValue(track.SliderId, out var slider) &&
+                slider.Identity.Scope == binding.Identity.Scope ? slider.Element as WidgetSlider : null,
+                track?.Remaining == true);
+            drawing.DeferUntilVisible = inList;
+            drawing.SetActive(presentationActive);
+            drawing.Apply(node.Drawing!, Shell.ShellChromePalette.Resolve(presentation?.RenderStyles, appearance));
+        }
         if (binding.Element is WidgetLineGraph graph)
             graph.Apply(node.Graph!, nodeStyles?.Base.GetValueOrDefault("graph-curve")?.Text,
                 nodeStyles?.Base.GetValueOrDefault("graph-glow-opacity")?.Number ?? 0);
@@ -463,6 +483,7 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
                 ? new CornerRadius(authoredRadius) : new());
         var systemContrast = Volatile.Read(ref highContrastOverride) is var contrastOverride && (contrastOverride < 0 ? Volatile.Read(ref systemHighContrast) != 0 : contrastOverride != 0);
         var contrast = accessibility.HighContrast(systemContrast);
+        if (element is WidgetSlider slider) slider.TrackContrast(contrast);
         if ((ActionContent ?? RoundedContent) is { } face)
         {
             var sheen = styles?.Focused.GetValueOrDefault("focus-sheen")?.Text;
@@ -663,6 +684,13 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
         {
             case Media.MediaPlayerView media:
                 media.ApplyFrameStyle(background, border, padding, thickness, radius);
+                var bar = styles?.MediaTransport;
+                var play = styles?.MediaPlay;
+                var track = styles?.MediaTimeline;
+                media.SetTransportPaint(Brush(bar, "background", contrast, true), Spacing(bar, "padding"),
+                    Spacing(bar, "gap"), ShapeRadius(bar), Brush(play, "background", contrast, true),
+                    Brush(play, "color", contrast, false), ShapeRadius(play), Brush(track, "color", contrast, false),
+                    Brush(track, "background", contrast, true), Number(track, "height", true));
                 break;
             case Control:
                 Put(Control.BackgroundProperty, background); Put(Control.BorderBrushProperty, border);

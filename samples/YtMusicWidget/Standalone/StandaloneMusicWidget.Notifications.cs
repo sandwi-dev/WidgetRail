@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 
@@ -5,9 +6,16 @@ namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 
 public sealed partial class StandaloneMusicWidget
 {
-    public sealed record NotificationSettings(bool SetupSeen = false);
+    // The generated JSON reader uses the constructor default for records
+    // written before pin waveforms were introduced.
+    public sealed record NotificationSettings(bool SetupSeen = false, bool WaveformInPins = true);
+
+    [JsonSerializable(typeof(NotificationSettings))]
+    private sealed partial class PreferencesJson : JsonSerializerContext;
+
     private NotificationSettings notificationSettings = new();
     private bool notificationSettingsReady;
+    private string? _preferenceError;
     private readonly MusicNotificationPolicy notificationPolicy = new();
     private readonly WidgetNotificationPublisher trackNotifications;
 
@@ -15,7 +23,7 @@ public sealed partial class StandaloneMusicWidget
     {
         try
         {
-            var stored = await HostServices.PrivateState.ReadAsync<NotificationSettings>(cancellationToken: token);
+            var stored = await HostServices.PrivateState.ReadAsync<NotificationSettings>(PreferencesJson.Default.Options, token);
             lock (_gate) notificationSettings = stored.Value is { } value
                 ? value : new();
         }
@@ -23,18 +31,36 @@ public sealed partial class StandaloneMusicWidget
         { lock (_gate) notificationSettings = new(SetupSeen: true); }
         lock (_gate) { notificationSettingsReady = true; notificationPolicy.Observe(_service.State, false); }
     }
-    private void SaveNotificationSettings()
+    // Persist explicit preferences before advertising a changed slider. Setup
+    // completion shares this record, so leaving setup must not replay an old
+    // value or spend a write on an already acknowledged preference.
+    private async ValueTask SaveMusicPreferencesAsync(bool toggleWaveform, CancellationToken token)
     {
-        if (!HostServices.Capabilities.IsAvailable) return;
-        Operations.RunLatest("music.notification-settings", async context =>
+        NotificationSettings next;
+        lock (_gate)
         {
-            await Task.Delay(150, context.CancellationToken);
-            NotificationSettings value; lock (_gate) value = notificationSettings;
-            try { await HostServices.PrivateState.WriteAsync(value, cancellationToken: context.CancellationToken); }
-            catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException)
-            { if (context.IsCurrent) SetStatus("Notification settings could not be saved. Try again."); }
-        }, WidgetOperationLifetime.Widget);
+            if (!notificationSettingsReady || !toggleWaveform && notificationSettings.SetupSeen) return;
+            next = toggleWaveform
+                ? notificationSettings with { WaveformInPins = !notificationSettings.WaveformInPins }
+                : notificationSettings with { SetupSeen = true };
+        }
+        try
+        {
+            await HostServices.PrivateState.WriteAsync(next, serializerOptions: PreferencesJson.Default.Options,
+                cancellationToken: token).ConfigureAwait(false);
+            lock (_gate)
+            {
+                notificationSettings = next;
+                _preferenceError = null;
+            }
+        }
+        catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException)
+        {
+            lock (_gate) _preferenceError = "Music settings could not be saved. Try again.";
+        }
+        Invalidate();
     }
+
     private void ObserveTrackNotification()
     {
         lock (_gate)

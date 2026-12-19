@@ -90,6 +90,8 @@
   "src/WidgetSdk/WebSessionMicrophone.cs": "docs/developers/hosted-web-sessions.md",
   "src/WidgetSdk/WebCaptureStreams.cs": "docs/developers/hosted-web-sessions.md",
   "src/WidgetSdk/Pinning.cs": "docs/reference/pinned-layouts.md",
+  "src/WidgetSdk/WidgetPlayerTimeline.cs": "docs/reference/widget-activity.md",
+  "src/WidgetSdk/DrawingElement.cs": "docs/reference/drawings.md",
   "src/WidgetSdk/LineGraphElement.cs": "docs/reference/line-graphs.md",
   "src/WidgetSdk/DisplayControls.cs": "docs/reference/display-profiles.md",
   "src/WidgetSdk/TextSuggestions.cs": "docs/reference/text-suggestions.md",

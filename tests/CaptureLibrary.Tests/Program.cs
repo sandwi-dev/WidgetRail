@@ -223,6 +223,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Opening the capture folder is cancellable and owned by the host handoff", FolderHandoff),
     ("A damaged disposable index rebuilds without changing saved media", IndexRecovery),
     ("High-entropy thumbnails stream within broker bounds and honor library-read revocation", ThumbnailTransport),
+    ("Read recovery restricts the gallery, sources, recording options and replay to their own reads", ReadRecovery),
     ("Missing library permission offers a scoped Settings intent without prompting", PermissionLink),
     ("Capture action waits for permission then continues without a widget reload", PermissionContinuation),
     ("Capture Library theme compiles with supported logical text alignment", Style),
@@ -811,6 +812,105 @@ static async Task SettingsFlow()
     }
     finally { await WidgetTestHost.DestroyAsync(widget); }
 }
+static async Task ReadRecovery()
+{
+    var granted = false;
+    var recording = false;
+    var prompts = new List<string[]>();
+    var subscriptions = 0;
+    var replayReads = 0;
+    var replayChanges = System.Threading.Channels.Channel.CreateUnbounded<CaptureReplayStatus>();
+    var writes = 0;
+    var changes = System.Threading.Channels.Channel.CreateUnbounded<CaptureLibraryChanged>();
+    var capabilities = new CaptureCapabilities(true, [CaptureImageFormat.Png],
+        [new("1080p30-hardware",1920,1080,30,3_000_000,12_000_000,CaptureEncoderMode.Hardware)],
+        [CaptureAudioMode.None],true,120);
+    var builder = new WidgetTestHostServicesBuilder().WithPrivateState(new())
+        .WithCaptureQuery(() => granted ? new CaptureLibraryPage([],0,0,0) :
+            throw new WidgetCapabilityException("capability_revoked", "private"))
+        .WithEventStream(WidgetCaptureLibraryCapabilities.Changed, token =>
+        {
+            Interlocked.Increment(ref subscriptions);
+            return changes.Reader.ReadAllAsync(token);
+        })
+        .WithEventStream(WidgetCaptureReplayCapabilities.EncodingChanged, token => replayChanges.Reader.ReadAllAsync(token))
+        .WithHandler(WidgetCaptureReplayCapabilities.DetailedGet, (_, _) =>
+        {
+            Interlocked.Increment(ref replayReads);
+            return granted ? ValueTask.FromResult(new CaptureReplayStatus(0,0,new(),CaptureReplayPhase.Off))
+                : throw new WidgetCapabilityException("capability_revoked", "private");
+        })
+        .WithHandler(WidgetCaptureLibrarySourceCapabilities.List, (_, _) => granted
+            ? ValueTask.FromResult(new CaptureLibrarySources([]))
+            : throw new WidgetCapabilityException("permission_denied", "private"))
+        .WithHandler(WidgetCaptureCapabilities.RecordingCapabilities, (_, _) => recording
+            ? ValueTask.FromResult(capabilities)
+            : throw new WidgetCapabilityException("capability_revoked", "private"))
+        .WithHandler(WidgetPermissionCapabilities.Request, (query, _) =>
+        {
+            prompts.Add(query.CapabilityIds.ToArray());
+            if (query.CapabilityIds.Single() == WidgetCaptureCapabilities.Permission) recording = true;
+            else granted = true;
+            return ValueTask.FromResult(new WidgetPermissionRequestState(WidgetPermissionOutcome.Granted));
+        })
+        .WithHandler(WidgetCaptureCapabilities.RecordClip, (_, _) =>
+        {
+            writes++;
+            return ValueTask.FromResult(new WidgetCapabilityAcknowledgement(true));
+        })
+        .WithHandler(WidgetCaptureReplayCapabilities.DetailedStart, (_, _) =>
+        {
+            writes++;
+            throw new Exception("Recovery started replay");
+        });
+    var widget = WidgetTestHost.Attach(new CaptureLibraryWidget(), builder.Build());
+    IEnumerable<ViewNode> Walk(ViewNode node) => new[] { node }.Concat(node.Children.SelectMany(Walk));
+    ViewNode? Node(string id) => Walk(widget.RenderSnapshot("capture.test",1).Root).FirstOrDefault(n => n.Id == "capture-library." + id);
+    ValueTask Act(string id) => widget.OnActionAsync(new("capture-library." + id, "capture-library." + id));
+    async Task Wait(Func<bool> ready)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!ready()) await Task.Delay(10, timeout.Token);
+    }
+    try
+    {
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        await Wait(() => Node("allow") is { IsBusy: not true } && replayReads == 1);
+        Check(Node("allow")!.Text == "Allow library access" && prompts.Count == 0);
+        Check(Node("count")!.Text == "Library access needed");
+        if (Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+            File.WriteAllBytes(Path.Combine(fixtureOutput, "capture.json"), SnapshotJson.Serialize(widget.RenderSnapshot("capture.test",1)));
+        await Act("allow");
+        await Wait(() => Node("allow") is null && replayReads == 2);
+        Check(subscriptions == 2 && prompts.Single().SequenceEqual([WidgetCaptureLibraryCapabilities.ReadPermission]));
+        granted = false;
+        changes.Writer.TryComplete(new WidgetCapabilityException("capability_revoked", "private"));
+        await Wait(() => Node("allow") is not null);
+        changes = System.Threading.Channels.Channel.CreateUnbounded<CaptureLibraryChanged>();
+        await Act("sources.open");
+        await Wait(() => Node("sources.refresh") is { Text: "Allow library access", IsBusy: not true });
+        await Act("sources.refresh");
+        await Wait(() => Node("sources.empty") is not null && Node("allow") is null);
+        Check(prompts.Count == 2 && prompts[1].SequenceEqual([WidgetCaptureLibraryCapabilities.ReadPermission]));
+        await Act("sources.close");
+        await Act("settings");
+        await Wait(() => Node("recording.refresh")?.Text == "Allow capture access");
+        await Act("recording.refresh");
+        await Wait(() => Node("settings.reset") is not null && Node("recording.refresh") is null);
+        Check(prompts.Count == 3 && prompts[2].SequenceEqual([WidgetCaptureCapabilities.Permission]) && writes == 0);
+        granted = false;
+        replayChanges.Writer.TryComplete(new WidgetCapabilityException("capability_revoked", "private"));
+        await Act("section.Replay.show");
+        await Wait(() => Node("replay.refresh")?.Text == "Allow library access");
+        Check(Node("replay.start") is null && prompts.Count == 3);
+        replayChanges = System.Threading.Channels.Channel.CreateUnbounded<CaptureReplayStatus>();
+        await Act("replay.refresh");
+        await Wait(() => Node("replay.refresh") is null && Node("replay.start") is not null);
+        Check(prompts.Count == 4 && prompts[3].SequenceEqual([WidgetCaptureLibraryCapabilities.ReadPermission]) && writes == 0);
+    }
+    finally { await WidgetTestHost.DestroyAsync(widget); }
+}
+
 static async Task PermissionLink()
 {
     var client = new WidgetTestHostServicesBuilder().WithCaptureContinuity().WithPrivateState(new()).WithHandler(WidgetCaptureLibraryCapabilities.Query,
@@ -858,6 +958,7 @@ static async Task PermissionContinuation()
         await widget.OnActionAsync(new("capture-library.photo","capture-library.photo"));
         await Until(() => requests == 1 && Node("capture-library.photo")?.IsBusy != true);
         Check(starts == 0 && Node("capture-library.permissions") is not null, "Denied capture ran anyway or hid recovery");
+        Check(Node("capture-library.allow") is null, "Denied capture incorrectly offered unrelated library read access");
         outcome = WidgetPermissionOutcome.Pending;
         await widget.OnActionAsync(new("capture-library.photo","capture-library.photo"));
         await Until(() => polls > 0);

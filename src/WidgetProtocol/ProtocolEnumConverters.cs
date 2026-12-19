@@ -10,6 +10,10 @@ internal static class ProtocolEnumConverters
     {
         void AddEnum<T>() where T : struct, Enum =>
             options.Converters.Add(new JsonStringEnumConverter<T>(JsonNamingPolicy.CamelCase, allowIntegers));
+        AddEnum<DrawingPaint>();
+        AddEnum<DrawingShape>();
+        AddEnum<DrawingStretch>();
+        AddEnum<DrawingVerb>();
         AddEnum<ActionSurfaceOrientation>();
         AddEnum<ActionSurfacePresentation>();
         AddEnum<AnchorPlacement>();
@@ -45,6 +49,7 @@ internal static class ProtocolEnumConverters
         AddEnum<ControllerEventPhase>();
         AddEnum<ControllerPrompt>();
         AddEnum<DiscoveredCollectionStatus>();
+        AddEnum<DockPanelVisibility>();
         AddEnum<EmbeddedMediaCommand>();
         AddEnum<EmbeddedMediaPlaybackCommandKind>();
         AddEnum<EmbeddedMediaPlaybackState>();
@@ -58,9 +63,13 @@ internal static class ProtocolEnumConverters
         AddEnum<IndexedSelectionGesture>();
         AddEnum<KeyModifiers>();
         AddEnum<LoadingIndicatorSize>();
+        AddEnum<MediaControlLayout>();
+        AddEnum<MediaControlVisibility>();
         AddEnum<MediaPlayerPresentation>();
         AddEnum<MediaPlayerSourceKind>();
         AddEnum<MediaPresentationKind>();
+        AddEnum<MediaVideoFit>();
+        AddEnum<NativeMediaRole>();
         AddEnum<PinnedInteractionMode>();
         AddEnum<PresentationProperty>();
         AddEnum<PresentationPropertyImpact>();
@@ -96,6 +105,7 @@ internal static class ProtocolEnumConverters
         AddEnum<WidgetPackageIconColorMode>();
         AddEnum<WidgetPermissionOutcome>();
         AddEnum<WidgetPermissionState>();
+        AddEnum<WidgetPlayerOperation>();
         AddEnum<WidgetResidencyMode>();
         AddEnum<WidgetSurfaceAppearance>();
         AddEnum<WidgetSurfaceAxisMode>();

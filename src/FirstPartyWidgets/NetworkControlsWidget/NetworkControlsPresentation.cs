@@ -37,7 +37,7 @@ internal static class NetworkControlsPresentation
 
         if (state.ConnectionDetailsOpen)
             return RenderConnectionDetails(header, state.ConnectionDetails,
-                state.ConnectionDetailsMessage);
+                state.ConnectionDetailsMessage, state.DetailsAccessRequired);
 
         if (state.UnpairConfirmationDevice is { } removing)
         {
@@ -83,7 +83,7 @@ internal static class NetworkControlsPresentation
         var selectedBluetooth = bluetoothDevices.FirstOrDefault(device => string.Equals(
             device.DeviceId, state.SelectedBluetoothDeviceId, StringComparison.Ordinal)) ??
             bluetoothDevices.FirstOrDefault();
-        var bluetoothInitialFocus = selectedBluetooth is null
+        var bluetoothInitialFocus = state.BluetoothAccessRequired ? "network.bluetooth.retry" : selectedBluetooth is null
             ? "network.bluetooth.radio"
             : NetworkControlsElementIds.Bluetooth(selectedBluetooth.DeviceId);
         var activeInitialFocus = state.ActiveTab == NetworkControlsTab.Wifi
@@ -184,6 +184,35 @@ internal static class NetworkControlsPresentation
         return new WidgetView(root, InitialFocusId: activeInitialFocus, Surface: CompactSurface);
     }
 
+    // Five immutable descriptions cover the entire scan. Each row keeps its
+    // own identity, exact percentage, accessible label and connection action.
+    private static readonly DrawingElement[] Strength = Enumerable.Range(0, 5).Select(level =>
+    {
+        var layers = new List<DrawingLayer>();
+        AddBars(0, level, DrawingPaint.Foreground, "received", 1);
+        AddBars(level, 4, DrawingPaint.Muted, "remaining", .45);
+        return UI.Drawing(new(19, 16, layers), "signal");
+
+        void AddBars(int start, int end, DrawingPaint paint, string name, double opacity)
+        {
+            if (start == end) return;
+            var commands = new List<DrawingCommand>();
+            for (int i = start; i < end; i++)
+            {
+                int x = 5 * i, y = 12 - 4 * i;
+                commands.Add(new(DrawingVerb.Move, x, 16));
+                commands.Add(new(DrawingVerb.Line, x, y));
+                commands.Add(new(DrawingVerb.Line, x + 4, y));
+                commands.Add(new(DrawingVerb.Line, x + 4, 16));
+                commands.Add(new(DrawingVerb.Close));
+            }
+            layers.Add(new(name, DrawingShape.Path, paint, Opacity: opacity, Commands: commands));
+        }
+    }).ToArray();
+
+    private static WidgetElement Signal(string id, int percent) =>
+        (Strength[(Math.Clamp(percent, 0, 100) + 24) / 25] with { Id = id }).Classes("network-signal-bars");
+
     private static RowElement RenderConnectionCard(WidgetNetworkStatus status)
     {
         var title = status.ActiveProfileName ?? status.Transport switch
@@ -226,9 +255,9 @@ internal static class NetworkControlsPresentation
                             .Classes("network-connection-meta"))
                     .Classes("network-connection-copy"),
                 status.SignalPercent is { } signal
-                    ? UI.Text($"{signal}%", "network.signal.value",
-                            $"Signal {signal} percent")
-                        .Classes("network-signal-value")
+                    ? UI.Row("network.signal", Signal("network.signal.bars", signal),
+                        UI.Text($"{signal}%", "network.signal.value", $"Signal {signal} percent")
+                            .Classes("network-signal-value")).Classes("network-strength")
                     : UI.Text("", "network.signal.value", "Signal unavailable")
                         .Classes("network-signal-value", "is-empty"))
             .Classes("network-connection-card");
@@ -237,7 +266,7 @@ internal static class NetworkControlsPresentation
     private static WidgetView RenderConnectionDetails(
         StackElement header,
         WidgetNetworkConnectionDetails? details,
-        string message)
+        string message, bool accessRequired)
     {
         var back = UI.Button("Back", "network.details.close", "network.details.back")
             .Icon(NetworkControlsIcons.Back, "Back to Network Controls")
@@ -252,6 +281,9 @@ internal static class NetworkControlsPresentation
             UI.Text(message, "network.details.message", message)
                 .Classes("network-details-message"),
         };
+        if (accessRequired)
+            content.Add(UI.Button("Allow connection details", "network.details.open", "network.details.retry")
+                .FocusUp("network.details.back").Classes("network-retry-action"));
         if (details is { State: WidgetNetworkConnectionDetailsState.Available })
         {
             content.Add(DetailRow("Transport", details.Transport switch
@@ -285,7 +317,7 @@ internal static class NetworkControlsPresentation
             .InputScope("network-controls-details")
             .Shortcut(ControllerButton.B, "network.details.close")
             .Classes("network-controls-widget", "network-details-view");
-        return new WidgetView(root, "network.details.back", Surface: CompactSurface);
+        return new WidgetView(root, accessRequired ? "network.details.retry" : "network.details.back", Surface: CompactSurface);
     }
 
     private static StackElement DetailRow(string label, string value, string suffix) =>
@@ -330,7 +362,7 @@ internal static class NetworkControlsPresentation
             WidgetWifiRadioState.Unavailable => "Windows could not read the software radio",
             _ => "Software radio",
         };
-        var toggle = UI.Switch(label, isOn, "wifi.radio.toggle", "network.wifi.radio")
+        var toggle = UI.Switch("Wi-Fi", isOn, "wifi.radio.toggle", "network.wifi.radio")
             .Icon(WidgetGlyph.Wifi, label)
             .Busy(busy)
             .Disabled(!interactive || !radio.CanControl)
@@ -458,17 +490,18 @@ internal static class NetworkControlsPresentation
                 if (index < networks.Count - 1) ordinary = ordinary.FocusDown(ids[index + 1]);
                 button = ordinary;
             }
-            rows[index] = UI.Stack($"{id}.row",
+            rows[index] = UI.Row($"{id}.row",
                     button,
-                    UI.Row($"{id}.meta",
+                    UI.Stack($"{id}.meta",
                             UI.Text(state, $"{id}.state", state).Classes(
                                 "network-profile-state",
                                 isPending ? "is-connecting" :
                                     network.IsConnected ? "is-connected" : "is-available"),
-                            UI.Text(detail, $"{id}.detail", detail)
-                                .Classes("network-profile-detail"))
-                        .Classes("network-profile-meta"))
-                .Classes("network-profile-row", "is-unselected",
+                            UI.Row($"{id}.strength", Signal($"{id}.bars", network.SignalPercent),
+                                UI.Text(detail, $"{id}.detail", detail).Classes("network-profile-detail"))
+                                .Classes("network-strength"))
+                        .Classes("network-wifi-meta"))
+                .Classes("network-profile-row", "network-wifi-row", "is-unselected",
                     isPending ? "is-pending" : "is-ready");
         }
         return rows;
@@ -477,6 +510,15 @@ internal static class NetworkControlsPresentation
     private static IEnumerable<WidgetElement> RenderBluetoothSection(
         NetworkControlsPresentationState state)
     {
+        if (state.BluetoothAccessRequired)
+        {
+            yield return UI.Stack("network.bluetooth.state",
+                    UI.Text(state.BluetoothMessage, "network.bluetooth.summary").Classes("network-help"),
+                    UI.Button("Allow Bluetooth access", "retry", "network.bluetooth.retry")
+                        .FocusUp("network.tab.bluetooth").Classes("network-retry-action"))
+                .Classes("network-state-card", "network-bluetooth-state");
+            yield break;
+        }
         var snapshot = state.Bluetooth;
         var radioState = snapshot?.RadioState ?? WidgetBluetoothRadioState.Unavailable;
         var isOn = radioState == WidgetBluetoothRadioState.On;
@@ -493,7 +535,7 @@ internal static class NetworkControlsPresentation
         var firstDeviceId = devices.Count == 0
             ? null : NetworkControlsElementIds.Bluetooth(devices[0].DeviceId);
         var toggle = UI.Switch(
-                radioLabel, isOn, "bluetooth.radio.toggle", "network.bluetooth.radio")
+                "Bluetooth", isOn, "bluetooth.radio.toggle", "network.bluetooth.radio")
             .Icon(NetworkControlsIcons.Bluetooth, radioLabel)
             .Busy(state.BluetoothBusy)
             .Disabled(!state.Interactive || snapshot?.CanControlRadio != true)
@@ -675,8 +717,8 @@ internal static class NetworkControlsPresentation
                 "The host network provider is loading one current snapshot.",
                 "Loading…", false),
             NetworkControlsViewState.PermissionDenied => ("Network permission required",
-                "Select Retry to approve nearby Wi-Fi access here.",
-                "Try again", true),
+                "Allow Network Controls to read network status, nearby Wi-Fi networks and Wi-Fi radio status.",
+                "Allow network and Wi-Fi access", true),
             NetworkControlsViewState.LifecycleDenied => ("Network status paused",
                 "Return this widget to the foreground before requesting network status.",
                 "Try again", true),

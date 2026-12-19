@@ -111,7 +111,11 @@ public sealed record WidgetAudioSession(
     [property: JsonRequired] string DisplayName,
     [property: JsonRequired] double Volume,
     [property: JsonRequired] bool IsMuted,
-    [property: JsonRequired] bool IsActive);
+    [property: JsonRequired] bool IsActive)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSharedWebView { get; init; }
+}
 
 public sealed record SetWidgetAudioSessionVolumeRequest(
     [property: JsonRequired] string SessionId,
@@ -731,6 +735,10 @@ public sealed record WidgetMediaSession(
 {
     /// <summary>Optional host-sanitized inline PNG album artwork.</summary>
     public string? ArtworkPngBase64 { get; init; }
+    /// <summary>Opaque local widget player identity, stable across track changes only
+    /// for display selection. Commands must always use the current SessionId.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WidgetPlayerId { get; init; }
 }
 
 public sealed record ControlWidgetMediaSessionRequest(

@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.ytmusic",
   "publisher": "widgetrail.samples",
   "name": "YouTube Music",
-  "version": "0.3.57",
+  "version": "0.3.60",
   "trayActions": [
     { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
     { "id": "previous", "label": "Previous song", "dock": {"glyph": "previous", "order": 0} },
@@ -12,14 +12,15 @@
   "pinningSupported": true,
   "hostApi": {
     "minimum": "1.0",
-    "maximumMajor": 1
+    "maximumMajor": 1,
+    "minimumProtocolVersion": 158
   },
   "entrypoint": {
     "runtime": "full-trust-application-v1",
     "executable": "payload/YtMusicApplication.exe"
   },
   "presentation": {
-    "dockPanels": [{"layoutId": "music.compact", "name": "Now playing", "icon": "music", "contextual": true, "packageIcon": {"assetId": "ytmusic.mark", "colorMode": "originalColor"}}],
+    "dockPanels": [{"layoutId": "music.compact", "defaultVisibility": "duringActivity", "name": "Now playing", "icon": "music", "contextual": true, "packageIcon": {"assetId": "ytmusic.mark", "colorMode": "originalColor"}}],
     "icon": "music",
     "packageIcon": { "assetId": "ytmusic.mark", "colorMode": "originalColor" }
   },

@@ -62,6 +62,16 @@ internal static class BridgeRenderStyleResolver
             var headerStyle = node.Kind == ViewNodeKind.IndexedCollection && node.IndexedGroups is not null
                 ? ResolveState(new ViewNode { Id = node.Id + ".group-header", Kind = ViewNodeKind.Text },
                     new HashSet<string>(["wrail-section-header__title"], StringComparer.Ordinal), new HashSet<WrssPseudoState>()) : null;
+            IReadOnlyDictionary<string, BridgeComputedStyleValue>? PlayerPart(string role)
+            {
+                if (node.MediaPlayer?.Presentation != MediaPlayerPresentation.Persistent || theme == null) return null;
+                var part = ResolveState(node, classes, baseStates, role);
+                totalProperties += part.Count;
+                return part.Count > 0 ? part : null;
+            }
+            var partMediaTransport = PlayerPart("media-transport");
+            var partMediaPlay = PlayerPart("media-play-button");
+            var partMediaTimeline = PlayerPart("media-timeline");
             var ownsPreview = theme is not null && node.Kind == ViewNodeKind.FocusPresentationSurface && node.FocusPreview is not null;
             var previewFrame = ownsPreview ? ResolveState(node, classes, baseStates, "preview") : null;
             var previewFooter = ownsPreview ? ResolveState(node, classes, baseStates, "preview-footer") : null;
@@ -77,6 +87,9 @@ internal static class BridgeRenderStyleResolver
                 Pressed = pressedStyle,
                 GroupHeader = headerStyle,
                 PreviewFrame = previewFrame,
+                MediaTransport = partMediaTransport,
+                MediaPlay = partMediaPlay,
+                MediaTimeline = partMediaTimeline,
                 PreviewFooter = previewFooter,
                 Animation = baseStyle.GetValueOrDefault("animation")?.Text.Split(' ')[0] is { } name && name != "none"
                     ? theme?.Motions.GetValueOrDefault(name) : null,
@@ -159,6 +172,7 @@ internal static class BridgeRenderStyleResolver
         ViewNodeKind.RichText => "text",
         ViewNodeKind.Button => "button",
         ViewNodeKind.Progress => "progress",
+        ViewNodeKind.Drawing => "drawing",
         ViewNodeKind.LineGraph => "lineGraph",
         ViewNodeKind.Slider => "slider",
         ViewNodeKind.Spacer => "spacer",

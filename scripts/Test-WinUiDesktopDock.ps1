@@ -15,6 +15,7 @@ param(
     [switch]$Reserved,
     [switch]$Preferences,
     [switch]$Panels,
+    [switch]$WithoutShortcut,
     [switch]$Group,
     [switch]$ClickThrough,
     [switch]$Displays,
@@ -78,6 +79,10 @@ if ($Layout) { $flags += ' --desktop-dock-layout' }
 if ($Displays) { $flags += ' --desktop-dock-displays' }
 if ($Reserved) { $flags += ' --desktop-dock-reserved' }
 if ($Secondary) { $flags += ' --desktop-dock-secondary' }
+if ($WithoutShortcut) {
+    if (!$Panels -and !$Transfer -and !$Displays) { throw 'Choose Panels, Transfer or Displays to test without a global keyboard shortcut.' }
+    $flags += ' --desktop-dock-no-shortcut'
+}
 if ($ClickThrough) { $flags += ' --desktop-dock-click-through' }
 if ($Group) { $flags += ' --desktop-dock-group' }
 if ($Panels) { $flags += ' --desktop-dock-panels' }

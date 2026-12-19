@@ -40,6 +40,7 @@ internal sealed partial class WidgetViewPresenter
     private void Retire(Binding binding)
     {
         RetireElementAnimation(binding);
+        if (binding.Element is WidgetDrawing drawing) drawing.Retire();
         if (binding.Children is Motion.WidgetMotionStage stage)
             foreach (var page in retainedPages.Where(page => ReferenceEquals(page.Mount, stage)).ToArray())
                 EvictCachedPage(page);

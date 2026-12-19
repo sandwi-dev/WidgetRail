@@ -44,7 +44,7 @@ internal static class SpotifyRefreshFailurePolicy
                 SpotifyRefreshFailureDisposition.PermissionDenied,
                 SpotifyWidgetViewState.PermissionDenied,
                 "spotify_refresh_permission_denied",
-                "Spotify permission is off"),
+                "Spotify declined this request"),
             "authorization_expired" or "authorization_scope_required" => new(
                 SpotifyRefreshFailureDisposition.AuthorizationRequired,
                 SpotifyWidgetViewState.Disconnected,

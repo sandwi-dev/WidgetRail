@@ -191,9 +191,13 @@ public sealed partial class GamesAppsWidget : Widget
         return ValueTask.CompletedTask;
     }
 
-    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default) =>
-        WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken);
+    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
+    {
+        var route = _navigation.Value.RootRouteCancellationToken;
+        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
+            token => action.ActionId is RetryActionId or RefreshCatalogActionId && route.IsCancellationRequested
+                ? ValueTask.CompletedTask : OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken);
+    }
 
     private async ValueTask OnAuthorizedActionAsync(
         WidgetActionEvent action,
@@ -1527,12 +1531,20 @@ public sealed partial class GamesAppsWidget : Widget
         string fallback,
         ToastTone tone)
     {
-        var (_, status) = ErrorState(exception);
+        var (state, status) = ErrorState(exception);
         var message = status == "App library request failed" ? fallback : status;
         lock (_gate)
         {
             if (Interlocked.Read(ref _generation) != generation) return;
             _loadingMore = false;
+            if (state == GamesAppsViewState.PermissionDenied)
+            {
+                _viewState = state;
+                _status = status;
+                _items = [];
+                _catalog = GamesAppsCatalogState.Empty;
+                return;
+            }
             _viewState = GamesAppsViewState.Ready;
             _status = message;
             _toast.Show(UI.Toast(title, message, tone, "games.toast"));
@@ -2075,7 +2087,7 @@ public sealed partial class GamesAppsWidget : Widget
         lock (_gate)
         {
             if (Interlocked.Read(ref _generation) != generation) return;
-            if (_hasLibrarySnapshot)
+            if (_hasLibrarySnapshot && state != GamesAppsViewState.PermissionDenied)
             {
                 _items = _libraryItems;
                 _catalog = GamesAppsCatalogState.Empty;
@@ -2118,7 +2130,9 @@ public sealed partial class GamesAppsWidget : Widget
         {
             return capability.ErrorCode switch
             {
-                "permission_denied" or "capability_not_declared" or "capability_revoked" =>
+                "capability_not_declared" or "unsupported_capability" =>
+                    (GamesAppsViewState.ServiceUnavailable, "App library unavailable"),
+                "permission_denied" or "capability_revoked" =>
                     (GamesAppsViewState.PermissionDenied, "Allow Games & Apps access in Settings"),
                 "lifecycle_denied" =>
                     (GamesAppsViewState.LifecycleDenied, "App library is paused"),

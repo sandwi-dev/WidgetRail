@@ -13,7 +13,7 @@ start with [Your first widget](../developers/widget-quickstart.md) and
 - [Presentation composition and NavigationShell](presentation-composition.md)
 - [Identity and input helpers](identity-and-input.md), [pinned layout handles](pinned-layouts.md), and [widget tests](widget-tests.md)
 - [Collections](collections.md), [routes](routes.md), and [asynchronous work](async-work.md)
-- [Visual content](visual-content.md) and [accessibility](accessibility.md)
+- [Visual content](visual-content.md), [native drawings](drawings.md) and [accessibility](accessibility.md)
 - [WinUI authoring](winui-authoring.md) and [rich text with inline links](widget-rich-text.md)
 - [Browser and provider documents](widget-web-browser.md), [native media player](widget-media-player.md), and [capture](widget-capture-and-game-help.md)
 - [Widget intents, availability and delivery feedback](widget-intents.md)

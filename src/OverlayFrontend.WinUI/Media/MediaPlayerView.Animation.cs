@@ -81,7 +81,15 @@ internal sealed partial class MediaPlayerView
             if (Interlocked.Increment(ref residentAnimations) <= 2) { ownsAnimationSlot = true; return true; }
             Interlocked.Decrement(ref residentAnimations); return false;
         }
-        if (Interlocked.Increment(ref residentPlayers) <= 4) { ownsPlayerSlot = true; return true; }
-        Interlocked.Decrement(ref residentPlayers); return false;
+        return ownsPlayerSlot = ReservePlayer();
+    }
+
+    internal static void ReturnPlayer() => Interlocked.Decrement(ref residentPlayers);
+
+    internal static bool ReservePlayer()
+    {
+        if (Interlocked.Increment(ref residentPlayers) <= 4) return true;
+        ReturnPlayer();
+        return false;
     }
 }

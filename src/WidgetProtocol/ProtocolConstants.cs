@@ -26,7 +26,11 @@ public static class ProtocolConstants
 {
     public const int MinimumSupportedVersion = 1;
     public const int BaselineVersion = 1;
-    public const int CurrentVersion = 154;
+    public const int CurrentVersion = 158;
+    public const int NativePresentationVersion = 158;
+    public const int PersistentMediaVersion = 157;
+    public const int DrawingVersion = 156;
+    public const int EmbeddedResumeVersion = 155;
     public const int DockSelectionVersion = 154;
     public const int DockPresentationVersion = 153;
     public const int HeadphonesGlyphVersion = 152;

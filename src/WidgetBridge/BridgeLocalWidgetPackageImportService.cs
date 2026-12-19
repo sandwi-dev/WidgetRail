@@ -290,6 +290,7 @@ internal sealed class BridgeLocalWidgetPackageImportService : IAsyncDisposable
                 "permission_store_full" => "The permission store is full. The previous version remains selected. Review widget permissions in Settings.",
                 "settings_transfer_failed" or "settings_transfer_busy" => "Widget settings could not be kept. The current version is still selected. Try again, or check local-data diagnostics.",
                 "update_selection_failed" => "The new version was saved, but could not be selected. The previous version remains selected. Check storage access, then retry the update.",
+                "browser_profile_invalid" => "WidgetRail could not read this widget’s browser profile record. Restore the record from a backup before retrying.",
                 "install_activation_failed" => "The widget was saved, but could not be enabled. Open Widgets in Settings to finish installation.",
                 "package_incompatible" => "This widget needs a different WidgetRail version. Nothing was installed.",
                 _ => $"Local widget package install failed ({safeCode}).",

@@ -4,14 +4,46 @@ using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 using WidgetRail.WidgetStyling;
 
+if (args is ["--export-players", var directory])
+{
+    Directory.CreateDirectory(directory);
+    var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(ProjectDirectory(), "styles/default.wrss");
+    var browser = Session("one", "msedgewebview2", "A site is playing media", true, true)
+        with { Artist = "Unknown artist", DurationMilliseconds = 0, PositionMilliseconds = 0 };
+    var song = Session("two", "Music", "Calling You Home", true)
+        with { Artist = "Seven Lions", DurationMilliseconds = 242000, PositionMilliseconds = 65000 };
+    foreach (var (name, sessions) in new (string, WidgetMediaSession[])[]
+    {
+        ("Browser", [browser]), ("Single", [song]),
+        ("Multiple", [song, browser with { IsCurrent = false }]),
+        ("Windows-current", [song with { IsCurrent = false, WidgetPlayerId = "widget" }, browser]),
+        ("Widget-and-Windows", [browser, song with { IsCurrent = false, WidgetPlayerId = "widget", PlaybackStatus = WidgetMediaPlaybackStatus.Playing }]),
+        ("Many", [.. Enumerable.Range(0, 12).Select(i => song with { SessionId = $"player-{i}", IsCurrent = i == 0 })])
+    })
+    {
+        var widget = Create(new FakeMediaHost { Sessions = sessions });
+        await Interactive(widget);
+        await WaitUntil(() => widget.ViewState == MediaSessionsViewState.Ready);
+        var snapshot = widget.RenderSnapshot("player.sample", 1);
+        Assert.Equal(0, ViewSnapshotValidator.Validate(snapshot).Count);
+        WidgetRail.Tests.RendererFixtureExporter.Write(Path.Combine(directory, name + ".renderer.json"), snapshot, theme);
+        await Background(widget);
+    }
+    return;
+}
+
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("One widget-first strip preserves exact selection through replacement", WidgetPlayerSelection),
+    ("Directional player commands wait for confirmation and keep their guide stable", DirectionalCommands),
+    ("Generic sessions omit missing fields, duplicate labels and zero duration", GenericMetadata),
     ("Visible lifecycle subscribes before fetching the initial snapshot", SubscriptionBeforeSnapshot),
     ("Compact UI exposes honest focusable transport capability states", HonestTransportStates),
     ("X and bumpers route through the selected session from any focused control", ControllerShortcutsRoute),
     ("An in-flight play command does not flash or disable sibling transports", PendingToggleKeepsSiblingControlsStable),
     ("Quick actions expose exact media control authority while visible", DashboardQuickActions),
-    ("Dynamic session selector keeps one remembered scroll at one or many sessions", DynamicSelectorKeepsOneRememberedScroll),
+    ("Session selector appears for multiple players and remembers the selected session", DynamicSelectorKeepsOneRememberedScroll),
+    ("Anonymous browser labels survive an earlier player leaving", BrowserLabelsRemainStable),
     ("Session pills keep hashed focus identity and honest metadata through churn", SessionPillsKeepStableFocusIdentity),
     ("Removed remembered selection falls back to the current session pill", RemovedRememberedSelectionFallsBack),
     ("Session selector styles keep a bounded non-growing horizontal rail", SessionSelectorStylesStayBounded),
@@ -51,6 +83,126 @@ foreach (var (name, run) in tests)
 }
 if (failures != 0) Environment.Exit(1);
 Console.WriteLine($"MediaSessionsWidget.Tests passed ({tests.Length} tests)");
+
+static async Task WidgetPlayerSelection()
+{
+    var native = Session("windows", "Browser", "Song", current: true);
+    var local = Session("first", "Music", "Song", playing: true) with { WidgetPlayerId = "stable" };
+    var fake = new FakeMediaHost { Sessions = [native, local] };
+    var widget = Create(fake);
+    await Interactive(widget);
+    await WaitUntil(() => widget.Sessions.Count == 2);
+    var selected = widget.RenderSnapshot("media.sources", 1);
+    Assert.Equal(0, ViewSnapshotValidator.Validate(selected).Count);
+    Assert.False(Nodes(selected.Root).Any(n => n.ActionId == "media.sources"));
+    var pills = Nodes(selected.Root).Where(n => n.ActionId == "media.select").ToArray();
+    Assert.SequenceEqual(new[] { "Music", "Browser" }, pills.Select(n => n.Text!));
+    Assert.True(pills[0].IsSelected == true);
+    Assert.Equal(2, Nodes(selected.PinnedLayouts.Single().Root!).Count(n => n.ActionId == "media.select"));
+    await widget.OnActionAsync(new("media.select", pills[1].Id));
+    Assert.Equal("windows", widget.SelectedSessionId);
+    await widget.OnActionAsync(new("media.select", pills[0].Id));
+    Assert.Equal("first", widget.SelectedSessionId);
+    Assert.True(selected.PinnedLayouts.Single().Id == "media.player");
+    Assert.True(selected.QuickActions.All(x => x.TrayOffer?.MediaCommand?.SessionId == "first"));
+    fake.Publish([local with { SessionId = "second", Title = "New song" }, native]);
+    await WaitUntil(() => widget.SelectedSessionId == "second");
+    var next = widget.RenderSnapshot("media.sources", 3);
+    Assert.True(next.QuickActions.All(x => x.TrayOffer?.MediaCommand?.SessionId == "second"));
+    Assert.False((await WidgetTestHost.InvokeTrayActionAsync(widget, selected, selected.QuickActions[0])).Handled);
+    Assert.Equal(0, fake.Commands.Count);
+    await widget.OnActionAsync(new("media.follow", "media.follow"));
+    Assert.Equal("windows", widget.SelectedSessionId);
+    fake.Publish([native]);
+    await WaitUntil(() => widget.Sessions.Count == 1);
+    Assert.False(Nodes(widget.RenderSnapshot("media.sources", 4).Root).Any(n => n.ActionId == "media.sources"));
+    await Background(widget);
+}
+
+static async Task DirectionalCommands()
+{
+    var playing = Session("video", "YouTube", "Same track", playing: true) with
+    {
+        WidgetPlayerId = "stable", CanPlay = false, CanTogglePlayPause = false, CanPrevious = false, CanNext = false
+    };
+    var paused = playing with { PlaybackStatus = WidgetMediaPlaybackStatus.Paused, CanPlay = true, CanPause = false };
+    var browser = Session("windows", "YouTube", "Same track", current: true);
+    var fake = new FakeMediaHost { Sessions = [browser, playing] };
+    var widget = Create(fake);
+    await Interactive(widget);
+    await WaitUntil(() => widget.SelectedSessionId == "video");
+    var initial = widget.RenderSnapshot("media.test", 1);
+    Assert.SequenceEqual(new[] { "YouTube", "YouTube 2" }, Nodes(initial.Root)
+        .Where(n => n.ActionId == "media.select").Select(n => n.Text!));
+    var pending = new TaskCompletionSource<WidgetCapabilityAcknowledgement>(TaskCreationOptions.RunContinuationsAsynchronously);
+    fake.PendingControl = pending;
+    var action = widget.OnActionAsync(new("media.toggle", "media.play-toggle")).AsTask();
+    await WaitUntil(() => fake.Commands.Count == 1);
+    var waiting = widget.RenderSnapshot("media.test", 2);
+    var toggle = Nodes(waiting.Root).Single(n => n.Id == "media.play-toggle");
+    Assert.True(toggle.Glyph == WidgetGlyph.Pause && toggle.IsDisabled != true && toggle.IsBusy != true);
+    Assert.SequenceEqual(initial.Root.Shortcuts, waiting.Root.Shortcuts);
+    Assert.False(waiting.QuickActions.Any(q => q.TrayOffer != null));
+    pending.SetResult(new WidgetCapabilityAcknowledgement(true));
+    await action;
+    fake.PendingControl = null;
+    Assert.Equal(WidgetMediaPlaybackStatus.Playing, widget.Sessions[0].PlaybackStatus);
+    fake.Publish([paused, browser]);
+    await WaitUntil(() => widget.Sessions[0].CanPlay);
+    var confirmed = widget.RenderSnapshot("media.test", 3);
+    Assert.SequenceEqual(initial.Root.Shortcuts, confirmed.Root.Shortcuts);
+    Assert.True(Nodes(confirmed.Root).Single(n => n.Id == "media.play-toggle").Glyph == WidgetGlyph.Play);
+    await Visible(widget);
+    for (var n = 0; n < 8; n++)
+    {
+        var start = n % 2 == 0;
+        var frame = widget.RenderSnapshot("media.test", 10 + n);
+        var command = frame.QuickActions.Single();
+        Assert.True(command.DockSelected == !start);
+        Assert.Equal(start ? "Play" : "Pause", command.TrayOffer!.MediaCommand!.Command);
+        Assert.True((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, command)).Handled);
+        Assert.Equal("video", fake.Commands.Last().SessionId);
+        Assert.Equal(start ? WidgetMediaSessionCommand.Play : WidgetMediaSessionCommand.Pause, fake.Commands.Last().Command);
+        fake.Publish([browser, start ? playing : paused]);
+        await WaitUntil(() => widget.Sessions[0].CanPause == start);
+        Assert.False((await WidgetTestHost.InvokeTrayActionAsync(widget, frame, command)).Handled);
+    }
+    Assert.Equal(9, fake.Commands.Count);
+    await Background(widget);
+    fake.Sessions = [browser, playing];
+    await Visible(widget);
+    await WaitUntil(() => widget.LiveUpdatesAvailable && widget.Sessions[0].CanPause);
+    Assert.True(widget.RenderSnapshot("media.test", 22).QuickActions.Single().DockSelected == true);
+    await Background(widget);
+}
+
+static async Task GenericMetadata()
+{
+    var browser = Session("web", "msedgewebview2", "A site is playing media", current: true)
+        with { Artist = "Unknown artist", DurationMilliseconds = 0, PositionMilliseconds = 0 };
+    var fake = new FakeMediaHost { Sessions = [browser] };
+    var widget = Create(fake);
+    await Visible(widget);
+    await WaitUntil(() => widget.Sessions.Count == 1);
+    var snapshot = widget.RenderSnapshot("media.generic", 1);
+    var nodes = Nodes(snapshot.Root).ToArray();
+    Assert.Equal(1, nodes.Count(n => n.Text == "Browser audio"));
+    Assert.False(nodes.Any(n => n.Id is "media.timeline" or "media.status" or "media.eyebrow" || n.Text == "Unknown artist"));
+    fake.Publish([browser, browser with { SessionId = "other", IsCurrent = false }]);
+    await WaitUntil(() => widget.Sessions.Count == 2);
+    var labels = Nodes(widget.RenderSnapshot("media.generic", 2).Root).Where(n => n.ActionId == "media.select").ToArray();
+    Assert.Equal(2, labels.Length);
+    Assert.True(labels[0].Text != labels[1].Text);
+    fake.Publish([browser with { DurationMilliseconds = 148000 },
+        browser with { SessionId = "other", IsCurrent = false, DurationMilliseconds = 249000 },
+        Session("local", "OverlayFrontend.WinUI", "Motion study")]);
+    await WaitUntil(() => widget.Sessions.Count == 3);
+    var sources = Nodes(widget.RenderSnapshot("media.generic", 3).Root).Where(n => n.ActionId == "media.select").ToArray();
+    Assert.Equal("Browser audio · 2:28", sources.Single(n => n.Id == labels[0].Id).Text);
+    Assert.Equal("Browser audio 2 · 4:09", sources.Single(n => n.Id == labels[1].Id).Text);
+    Assert.True(sources.Any(n => n.Text == "WidgetRail"));
+    await Background(widget);
+}
 
 static async Task SubscriptionBeforeSnapshot()
 {
@@ -120,7 +272,7 @@ static async Task ControllerShortcutsRoute()
     Assert.SequenceEqual(new[]
     {
         WidgetMediaSessionCommand.Previous,
-        WidgetMediaSessionCommand.TogglePlayPause,
+        WidgetMediaSessionCommand.Play,
         WidgetMediaSessionCommand.Next,
     }, fake.Commands.Select(item => item.Command));
     Assert.True(fake.Commands.All(item => item.SessionId == "one"));
@@ -249,10 +401,8 @@ static async Task DynamicSelectorKeepsOneRememberedScroll()
     await WaitUntil(() => widget.ViewState == MediaSessionsViewState.Ready);
 
     var single = widget.RenderSnapshot("media.selector", 1);
-    var singleScroll = Nodes(single.Root).Single(node => node.Id == "media.session-scroll");
-    var singlePill = singleScroll.Children.Single();
-    Assert.Equal(singlePill.Id, singleScroll.InitialChildFocusId);
-    Assert.True(single.ProtocolVersion >= ProtocolConstants.RememberedChildFocusGroupVersion);
+    Assert.False(Nodes(single.Root).Any(node => node.Id is "media.session-scroll" or "media.follow"));
+    Assert.Equal("Player", Nodes(single.Root).Single(node => node.Id == "media.source").Text);
     Assert.Equal(0, ViewSnapshotValidator.Validate(single).Count);
 
     fake.Publish([
@@ -263,11 +413,30 @@ static async Task DynamicSelectorKeepsOneRememberedScroll()
     var multiple = widget.RenderSnapshot("media.selector", 2);
     var multipleScroll = Nodes(multiple.Root).Single(node => node.Id == "media.session-scroll");
     Assert.Equal(2, multipleScroll.Children.Count);
-    Assert.Equal(singlePill.Id, multipleScroll.InitialChildFocusId);
-    Assert.SequenceEqual(
-        single.Root.Children.Select(node => node.Id),
-        multiple.Root.Children.Select(node => node.Id));
+    Assert.True(multipleScroll.ShowScrollbar == false && multipleScroll.ScrollAxis == ScrollAxis.Horizontal);
+    Assert.True(Nodes(multiple.PinnedLayouts.Single().Root!).Single(n => n.Id == multipleScroll.Id).ShowScrollbar == false);
+    Assert.Equal(multipleScroll.Children.Single(item => item.IsSelected == true).Id, multipleScroll.InitialChildFocusId);
+    Assert.True(multiple.ProtocolVersion >= ProtocolConstants.RememberedChildFocusGroupVersion);
+    Assert.True(Nodes(multiple.Root).Any(node => node.Id == "media.follow"));
     Assert.Equal(0, ViewSnapshotValidator.Validate(multiple).Count);
+    await Background(widget);
+}
+
+static async Task BrowserLabelsRemainStable()
+{
+    var one = Session("first", "msedgewebview2", "A site is playing media", current: true);
+    var two = one with { SessionId = "second", IsCurrent = false };
+    var fake = new FakeMediaHost { Sessions = [one, two] };
+    var widget = Create(fake);
+    await Interactive(widget);
+    await WaitUntil(() => widget.Sessions.Count == 2);
+    var original = Nodes(widget.RenderSnapshot("media.source", 1).Root)
+        .Single(item => item.ActionId == "media.select" && item.Text == "Browser audio 2 · 0:10");
+    fake.Publish([one with { SessionId = "third" }, two]);
+    await WaitUntil(() => widget.Sessions.Any(item => item.SessionId == "third"));
+    var after = Nodes(widget.RenderSnapshot("media.source", 2).Root).Single(item => item.Id == original.Id);
+    Assert.Equal(original.Text, after.Text);
+    Assert.Equal(original.FocusPersistenceId, after.FocusPersistenceId);
     await Background(widget);
 }
 
@@ -330,11 +499,9 @@ static async Task RemovedRememberedSelectionFallsBack()
     fake.Publish([Session("one", current: true, title: "Current survives")]);
     await WaitUntil(() => widget.Sessions.Count == 1 && widget.SelectedSessionId == "one");
     var fallback = widget.RenderSnapshot("media.fallback", 3);
-    var fallbackScroll = Nodes(fallback.Root).Single(node => node.Id == "media.session-scroll");
-    var fallbackPill = fallbackScroll.Children.Single();
-    Assert.Equal(fallbackPill.Id, fallbackScroll.InitialChildFocusId);
-    Assert.True(fallbackPill.IsSelected is true);
-    Assert.Equal("Player. Current survives. Select this session.", fallbackPill.AccessibilityLabel);
+    Assert.False(Nodes(fallback.Root).Any(node => node.Id is "media.session-scroll" or "media.follow"));
+    Assert.Equal("Current survives", Nodes(fallback.Root).Single(node => node.Id == "media.track-title").Text);
+    Assert.True(fallback.QuickActions.All(item => item.TrayOffer?.MediaCommand?.SessionId == "one"));
     Assert.Equal(3, fallback.QuickActions.Count);
     Assert.Equal(0, ViewSnapshotValidator.Validate(fallback).Count);
     await Background(widget);
@@ -351,9 +518,8 @@ static Task SessionSelectorStylesStayBounded()
     Assert.True(list.Contains("max-height: 46px;", StringComparison.Ordinal));
     Assert.True(list.Contains("overflow: clip;", StringComparison.Ordinal));
     var pill = StyleBlock(style, ".media-session-pill");
-    Assert.True(pill.Contains("width: 148px;", StringComparison.Ordinal));
-    Assert.True(pill.Contains("min-width: 148px;", StringComparison.Ordinal));
-    Assert.True(pill.Contains("max-width: 148px;", StringComparison.Ordinal));
+    Assert.True(pill.Contains("min-width: 112px;", StringComparison.Ordinal));
+    Assert.True(pill.Contains("max-width: 208px;", StringComparison.Ordinal));
     Assert.True(pill.Contains("flex-grow: 0;", StringComparison.Ordinal));
     Assert.True(pill.Contains("text-overflow: ellipsis;", StringComparison.Ordinal));
     return Task.CompletedTask;
@@ -373,8 +539,14 @@ static async Task SelectionSurvivesChurn()
     await widget.OnActionAsync(new("media.select", second.Id));
     Assert.Equal("two", widget.SelectedSessionId);
     fake.Publish([Session("two", app: "Second", title: "Updated"), Session("one", current: true)]);
-    await WaitUntil(() => widget.Sessions.First().Title == "Updated");
+    await WaitUntil(() => widget.Sessions.Last().Title == "Updated");
+    Assert.SequenceEqual(new[] { "one", "two" }, widget.Sessions.Select(item => item.SessionId));
     Assert.Equal("two", widget.SelectedSessionId);
+    await widget.OnActionAsync(new("media.follow", "media.follow"));
+    Assert.Equal("one", widget.SelectedSessionId);
+    fake.Publish([Session("two", current: true), Session("one")]);
+    await WaitUntil(() => widget.SelectedSessionId == "two");
+    Assert.Equal("one", widget.Sessions[0].SessionId);
     await Background(widget);
 }
 
@@ -590,7 +762,8 @@ static async Task ArtworkRenders()
     await WaitUntil(() => fake.Reports.LastOrDefault()?.Icon?.WideRoot?.Children.Any(n => n.Text == "Next") == true);
     Assert.True(await widget.OnResolveArtworkAsync(handle) == null);
     fake.Publish([Session("one", title: "Next", current: true)]);
-    await WaitUntil(() => fake.Reports.LastOrDefault() == new WidgetActivity());
+    await WaitUntil(() => fake.Reports.LastOrDefault()?.Icon is { ProgressTimestamp: null } paused &&
+        paused.WideRoot!.Children.Any(n => n.Text?.StartsWith("Paused", StringComparison.Ordinal) == true));
     Assert.Equal(1, fake.GetCalls);
     Assert.Equal(0, ViewSnapshotValidator.Validate(snapshot).Count);
     await Background(widget);

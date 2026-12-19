@@ -6,7 +6,7 @@ public sealed record PlayNextResult(int AddedCount, bool QueueLimitReached);
 public sealed record MusicQueueAddition(MusicState State, MusicItem[] OriginalQueue, PlayNextResult Result);
 public sealed record MusicQueueRemoval(MusicState State, MusicItem[] OriginalQueue, bool CurrentRemoved);
 public sealed record PlayerState(string TrackId = "", bool Playing = false, bool Buffering = false,
-    double Position = 0, double Duration = 0, double Volume = .5, string? Error = null);
+    double Position = 0, double Duration = 0, double Volume = .5, string? Error = null, bool Muted = false);
 public sealed record MusicState(bool Connected, IReadOnlyList<MusicItem> Queue, int Index,
     bool Shuffle, string Repeat, PlayerState Player, string? PlaybackNotice = null)
 {
@@ -36,6 +36,9 @@ public interface IMusicService : IAsyncDisposable
     Task RadioAsync(MusicItem song, CancellationToken token);
     Task<PlayNextResult> PlayNextAsync(MusicItem item, CancellationToken token);
     Task CommandAsync(string command, double? value, CancellationToken token);
+    WidgetRail.WidgetProtocol.WidgetPlayer? GetPlayer(MusicState snapshot) => null;
+    ValueTask<bool> InvokePlayerAsync(WidgetRail.WidgetProtocol.WidgetPlayerRequest request, CancellationToken token) =>
+        ValueTask.FromResult(false);
     WidgetRail.WidgetProtocol.TrayActionOffer? GetTrayOffer(MusicState snapshot, string id) => null;
     ValueTask<bool> InvokeTrayAsync(WidgetRail.WidgetProtocol.TrayActionOffer offer, CancellationToken token) => ValueTask.FromResult(false);
 }

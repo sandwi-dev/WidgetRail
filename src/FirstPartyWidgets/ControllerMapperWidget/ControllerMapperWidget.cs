@@ -82,7 +82,7 @@ public sealed partial class ControllerMapperWidget : Widget
                     "controller_target_changed" => "The app changed. Refresh and choose it again.",
                     "controller_profile_changed" or "controller_activation_changed" => "Profiles changed. Refresh before saving.",
                     "controller_unavailable" => "Enable Exclusive control and connect your controller first.",
-                    _ => "Couldn’t access profiles. Refresh to try again."
+                    _ => "Couldn’t load controller profiles. Select Retry to reload them."
                 }});
             }
         });

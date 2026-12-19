@@ -72,7 +72,7 @@ internal sealed partial class OverlayShellPage
                     created = new(null, null, window, limits, placement.Monitor)
                     {
                         Popup = lease, PopupPlacementId=placementId, Appearance = WidgetSurfaceAppearance.Theme, DisplayId = displayId,
-                        LogicalPlacement = PinnedPlacementPolicy.Capture(placement.Bounds, placement.Monitor, limits, placementId, window.OpacityPercent),
+                        LogicalPlacement = placement.Logical(saved, limits, placementId, window.OpacityPercent),
                     };
                     var current = created;
                     current.PopupTheme.Attach(window.AutomationRoot);

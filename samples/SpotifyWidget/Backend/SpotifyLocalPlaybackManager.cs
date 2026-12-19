@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using WidgetRail.WidgetProtocol;
 using System.Text.Json.Serialization;
 using System.Diagnostics;
 using WidgetRail.Samples.SpotifyWidget;
@@ -49,6 +50,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
     private long _routingDecisionGeneration;
     private readonly WidgetRail.Samples.Shared.PlaybackVolumePreference _volumePreference;
     private int _volumePercent;
+    private bool _mutedByMixer;
     private string? _message;
     private TaskCompletionSource<string>? _ready;
     private long _startTimestamp;
@@ -185,7 +187,13 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
                 track.Name, artists.Length == 0 ? "Spotify" : artists, track.AlbumName, track.ArtworkUrl, track.Uri),
             new(blocked.Pausing, blocked.Resuming, blocked.Seeking, blocked.SkippingNext,
                 blocked.SkippingPrevious, blocked.TogglingRepeatContext, blocked.TogglingRepeatTrack,
-                blocked.TogglingShuffle), "Spotify") { DeviceId = _spotifyDeviceId, VolumePercent = _volumePercent, LocalVolume = true });
+                blocked.TogglingShuffle), "Spotify") { DeviceId = _spotifyDeviceId, VolumePercent = _volumePercent, LocalVolume = true })
+        {
+            PlayerKey = _transportObservation is { } prior && prior.Playback.DeviceId == _spotifyDeviceId &&
+                prior.Playback.Item?.Uri == track?.Uri && track?.Uri != null
+                    ? prior.PlayerKey : Guid.NewGuid().ToString("N"),
+            Muted = _mutedByMixer
+        };
     }
 
     internal SpotifyLocalPlaybackSummary GetSummary(SpotifyIntegrationIdentity identity)
@@ -297,6 +305,7 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
             client.EventReceived += OnClientEvent;
             lock (_stateGate)
             {
+                _mutedByMixer = false;
                 _client = client;
                 _owner = identity;
                 _spotifyDeviceId = null;
@@ -430,10 +439,11 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
             {
                 // Only an acknowledged write to this local player changes the startup level.
                 if (!ReferenceEquals(client, _client) || _owner != identity) return;
+                _mutedByMixer = false;
                 _volumePercent = volumePercent;
                 _volumePreference.Set(volumePercent / 100d);
                 if (_transportObservation is { } observation)
-                    _transportObservation = observation with { Playback = observation.Playback with { VolumePercent = volumePercent } };
+                    _transportObservation = observation with { Playback = observation.Playback with { VolumePercent = volumePercent }, Muted = false };
             }
         }
         catch (SpotifyPlaybackHostClientException exception)
@@ -448,6 +458,72 @@ internal sealed class SpotifyLocalPlaybackManager : IAsyncDisposable
     {
         lock (_stateGate)
             return _owner == identity ? _spotifyDeviceId : null;
+    }
+
+    // Use only the current local SDK connection. The general Spotify backend
+    // may fall back to a remote Connect device and is unsuitable for mixer input.
+    internal async ValueTask<bool> ControlLocalPlayerAsync(SpotifyIntegrationIdentity identity,
+        WidgetRail.WidgetProtocol.WidgetPlayerRequest request, CancellationToken token)
+    {
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        var notify = false;
+        try
+        {
+            ISpotifyPlaybackHostClient client;
+            string operation;
+            int gain;
+            lock (_stateGate)
+            {
+                if (GetTransport(identity) is not { } current || current.PlayerKey != request.Key ||
+                    current.Playback is not { IsAvailable: true, LocalVolume: true } player || _client is null)
+                    return false;
+                client = _client;
+                var blocked = player.DisallowedActions;
+                if (request.Value != null && request.Operation is not
+                    (WidgetPlayerOperation.SetVolume or WidgetPlayerOperation.SetMuted)) return false;
+                operation = request.Operation switch
+                {
+                    WidgetPlayerOperation.Play when !player.IsPlaying && !blocked.Resuming => "resume",
+                    WidgetPlayerOperation.Pause when player.IsPlaying && !blocked.Pausing => "pause",
+                    WidgetPlayerOperation.Previous when !blocked.SkippingPrevious => "previous_track",
+                    WidgetPlayerOperation.Next when !blocked.SkippingNext => "next_track",
+                    WidgetPlayerOperation.SetVolume when request.Value is >= 0 and <= 1 => "set_volume",
+                    WidgetPlayerOperation.SetMuted when request.Value is 0 or 1 => "set_volume",
+                    _ => ""
+                };
+                if (operation.Length == 0) return false;
+                gain = request.Operation == WidgetPlayerOperation.SetVolume
+                    ? (int)Math.Round(request.Value!.Value * 100) : _volumePercent;
+            }
+            var mute = request.Operation == WidgetPlayerOperation.SetMuted && request.Value == 1;
+            var args = new JsonObject();
+            if (operation == "set_volume") args["volume"] = mute ? 0d : gain / 100d;
+            await client.SendAsync(operation, args, token).ConfigureAwait(false);
+            if (operation == "set_volume")
+            {
+                lock (_stateGate)
+                {
+                    if (!ReferenceEquals(client, _client) || GetTransport(identity) is not { } current ||
+                        current.PlayerKey != request.Key) return false;
+                    _mutedByMixer = mute;
+                    if (request.Operation == WidgetPlayerOperation.SetVolume)
+                    {
+                        _volumePercent = gain;
+                        _volumePreference.Set(gain / 100d);
+                    }
+                    _transportObservation = current with { Muted = mute,
+                        Playback = current.Playback with { VolumePercent = _volumePercent } };
+                    notify = true;
+                }
+            }
+            return true;
+        }
+        catch (SpotifyPlaybackHostClientException) { return false; }
+        finally
+        {
+            _gate.Release();
+            if (notify) TransportChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     internal async Task<bool> TryControlAsync(

@@ -32,6 +32,7 @@ public enum ViewNodeKind
     MediaPlayer,
     RichText,
     LineGraph,
+    Drawing,
 }
 
 /// <summary>One bounded option in a host-owned anchored Select popup.</summary>
@@ -488,8 +489,14 @@ public sealed record ViewNode
     public string? SummaryProviderPackage { get; init; }
     public WebBrowserDocument? WebBrowser { get; init; }
     public MediaPlayerDefinition? MediaPlayer { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MediaPlayerChrome? MediaChrome { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NativeMediaBinding? PlaybackBinding { get; init; }
     public CaptureAttachment? CapturedMedia { get; init; }
     public LineGraphDefinition? Graph { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DrawingDefinition? Drawing { get; init; }
     public IReadOnlyList<WidgetContextAction> ContextActions { get; init; } = [];
     public ControllerButton? ContextMenuButton { get; init; }
     /// <summary>Keep an action surface's context actions available to pointer and keyboard without a controller binding.</summary>
@@ -691,7 +698,7 @@ public sealed record ViewNode
     public bool IsFocusable => (Kind is
         ViewNodeKind.Button or ViewNodeKind.Slider or ViewNodeKind.ActionSurface or
         ViewNodeKind.TextEntry or ViewNodeKind.Select or ViewNodeKind.IndexedCollection or ViewNodeKind.WebBrowser or ViewNodeKind.CapturedMedia or ViewNodeKind.MediaPlayer) &&
-        !(Kind == ViewNodeKind.MediaPlayer && MediaPlayer?.Presentation == MediaPlayerPresentation.Animation);
+        !(Kind == ViewNodeKind.MediaPlayer && (MediaPlayer?.Presentation == MediaPlayerPresentation.Animation || MediaChrome?.Layout == MediaControlLayout.None));
 }
 
 public sealed record ViewSnapshot
@@ -784,6 +791,8 @@ public enum EmbeddedMediaPlaybackCommandKind
     SetPlaybackRate,
     SetMuted,
     SetLoop,
+    /// <summary>Resume a previously playing item through the provider, without a synthetic activation.</summary>
+    Resume,
 }
 
 public enum EmbeddedMediaPlaybackState

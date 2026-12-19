@@ -49,6 +49,7 @@ internal sealed partial class WidgetIndexedRows : IAsyncDisposable
     }
 
     internal Action<Exception>? Failed { get; set; }
+    internal Task? Entrance { get; init; }
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource activity = new();
     internal bool IsPresentationActive => Items.IsPresentationActive;
@@ -258,6 +259,11 @@ internal sealed partial class WidgetIndexedRows : IAsyncDisposable
         finally { admission.Release(); }
         try
         {
+            // Fetch while the section slides. Publishing a range synchronously
+            // materializes native rows. Never hold provider capacity or trust
+            // an old lease across the wait for the incoming view to settle.
+            if (Entrance is { IsCompleted: false } entrance)
+                await entrance.WaitAsync(cancellation).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
             if (!lease.IsCurrent || !current.Binding.IsCurrent) throw new OperationCanceledException("Indexed rows retired before native admission.");
             // The lease owns this subscription; the source does not retain old

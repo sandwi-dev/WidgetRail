@@ -9,7 +9,11 @@ public sealed record NativeAudioSessionSnapshot(
     string? DisplayName,
     double Volume,
     bool IsMuted,
-    bool IsActive);
+    bool IsActive)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSharedWebView { get; init; }
+}
 
 public sealed record NativeAudioOutputSnapshot(
     double Volume,

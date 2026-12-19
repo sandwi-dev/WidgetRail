@@ -56,7 +56,7 @@ internal static class SpotifyPresentation
             presentation.ViewState != SpotifyWidgetViewState.Ready
             ? RenderSetup(
                 presentation.Status, presentation.SetupViewGeneration,
-                presentation.SetupBusy)
+                presentation.SetupBusy, presentation.WaveformInPins)
             : presentation.ViewState switch
             {
                 SpotifyWidgetViewState.Unconfigured => RenderUnconfigured(
@@ -65,8 +65,9 @@ internal static class SpotifyPresentation
                     Header(presentation.Status, presentation.ViewState), false),
                 SpotifyWidgetViewState.Authorizing => RenderAuthorizing(
                     Header(presentation.Status, presentation.ViewState)),
-                SpotifyWidgetViewState.PermissionDenied => RenderPermissionDenied(
-                    Header(presentation.Status, presentation.ViewState)),
+                SpotifyWidgetViewState.PermissionDenied => RenderError(
+                    Header(presentation.Status, presentation.ViewState),
+                    "Spotify declined this request", "Spotify did not allow this action for the current account."),
                 SpotifyWidgetViewState.ServiceUnavailable => RenderError(
                     Header(presentation.Status, presentation.ViewState),
                     "Spotify service unavailable",
@@ -82,7 +83,7 @@ internal static class SpotifyPresentation
         {
             SpotifyWidgetViewState.Unconfigured or SpotifyWidgetViewState.Disconnected or SpotifyWidgetViewState.Authorizing =>
                 "Connect your Spotify account to use playback controls.",
-            SpotifyWidgetViewState.PermissionDenied => "Open Spotify to review access.",
+            SpotifyWidgetViewState.PermissionDenied => "Spotify did not allow this action for the current account.",
             SpotifyWidgetViewState.Ready when presentation.PendingOperation is not null => "Wait for the current Spotify command to finish.",
             SpotifyWidgetViewState.Ready when presentation.Playback?.DeviceId is null => "Start playback on a Spotify device.",
             SpotifyWidgetViewState.Ready => "Spotify cannot use this control for the current playback.",
@@ -115,7 +116,7 @@ internal static class SpotifyPresentation
             : null;
         var player = PlayerPanel(
             presentation.Playback, presentation.PendingOperation, mode,
-            pinned: true, account: presentation.PlaybackAccount,
+            pinned: true, showWaveform: presentation.WaveformInPins, account: presentation.PlaybackAccount,
             adjacentFocusId: nextItemId, savedSong: presentation.SavedSong);
         var content = includeUpNext
             ? UI.Grid($"spotify.{mode}.shell", [GridTrack.Star()], [GridTrack.Star(), GridTrack.Star()],
@@ -251,16 +252,6 @@ internal static class SpotifyPresentation
             .InputScope(InputScope).Classes("spotify-widget"),
         Surface: StandardSurface);
 
-    private static WidgetView RenderPermissionDenied(StackElement header) => new(
-        UI.Stack("spotify.root", header,
-                StateCard(WidgetGlyph.Settings, "Spotify permission is off",
-                    "Allow the declared Spotify capabilities in Settings, then retry.",
-                    UI.Button("Retry", "spotify.retry", "spotify.retry")
-                        .Icon(WidgetGlyph.Refresh, "Retry Spotify")
-                        .Classes("spotify-primary")))
-            .InputScope(InputScope).Classes("spotify-widget"),
-        InitialFocusId: "spotify.retry", Surface: StandardSurface);
-
     private static WidgetView RenderError(StackElement header, string title, string detail) => new(
         UI.Stack("spotify.root", header,
                 StateCard(WidgetGlyph.Music, title, detail,
@@ -289,10 +280,10 @@ internal static class SpotifyPresentation
     private static WidgetView RenderSetup(
         string status,
         long setupViewGeneration,
-        bool setupBusy)
+        bool setupBusy, bool waveformInPins)
     {
         var setupScroll = SetupContent(
-            setupViewGeneration, setupBusy, includeDisconnect: false);
+            setupViewGeneration, setupBusy, waveformInPins, includeDisconnect: false);
         var root = UI.Stack("spotify.setup-root",
                 Header(status, SpotifyWidgetViewState.Unconfigured),
                 setupScroll)
@@ -303,6 +294,7 @@ internal static class SpotifyPresentation
     private static ScrollElement SetupContent(
         long setupViewGeneration,
         bool setupBusy,
+        bool waveformInPins,
         bool includeDisconnect)
     {
         var actions = new List<WidgetElement>
@@ -361,8 +353,10 @@ internal static class SpotifyPresentation
                 .FocusDown("spotify.notifications.configure");
         actions.Add(UI.Text("Song-change banners start on for new installations. Turn them off or adjust banner opacity in notification preferences.", "spotify.notifications.description").Classes("spotify-setup-step"));
         actions.Add(UI.Button("Manage song notifications", "spotify.notifications.configure", "spotify.notifications.configure")
-            .FocusUp(closeFocusUp).FocusDown("spotify.setup.close").Classes("spotify-secondary", "spotify-setup-action"));
-        closeFocusUp = "spotify.notifications.configure";
+            .FocusUp(closeFocusUp).FocusDown("spotify.setup.waveform").Classes("spotify-secondary", "spotify-setup-action"));
+        actions.Add(UI.Switch("Waveform in pins and flyouts", waveformInPins, "spotify.setup.waveform", "spotify.setup.waveform")
+            .FocusUp("spotify.notifications.configure").FocusDown("spotify.setup.close"));
+        closeFocusUp = "spotify.setup.waveform";
         actions.Add(UI.Button("Close setup", "spotify.setup.close",
                 "spotify.setup.close")
             .FocusUp(closeFocusUp)
@@ -390,6 +384,7 @@ internal static class SpotifyPresentation
             ? SetupContent(
                 presentation.SetupViewGeneration,
                 presentation.SetupBusy,
+                presentation.WaveformInPins,
                 includeDisconnect: true)
             : route.Route == SpotifyRoute.LikedSongs && presentation.LikedSongs is { } liked ? LikedSongsPage(liked)
             : destination == SpotifyDestination.Search ? SearchPage(presentation.Search)
@@ -567,6 +562,7 @@ internal static class SpotifyPresentation
         string? adjacentFocusId = null,
         bool docked = false,
         bool pane = false,
+        bool showWaveform = true,
         bool controlsEnabled = true, SpotifySavedPresentation? savedSong = null, string? account = null)
     {
         if (playback is not { IsAvailable: true, Item: not null })
@@ -750,9 +746,10 @@ internal static class SpotifyPresentation
                     prefix + ".volume", "Playback volume", percent + "%").RequireControllerActivation()
                     .Disabled(!controlsEnabled).Classes("spotify-volume-slider")).Classes("spotify-volume-row")]
             : [];
+        seek = seek.AddClasses(compact ? "spotify-compact-scrubber" : "spotify-wide-scrubber");
         var transport = UI.Stack($"{prefix}.transport", [
-                seek.AddClasses(compact ? "spotify-compact-scrubber" :
-                    "spotify-wide-scrubber"),
+                showWaveform && playback.DurationMilliseconds > 0
+                    ? Shared.PlaybackScrubber.Decorate(seek, playback.IsPlaying, compact: pinned) : seek,
                 UI.Row(controlsId, shuffle, previous, toggle, next, repeat)
                     .Classes("spotify-primary-controls",
                         compact ? "spotify-compact-primary-controls" :
@@ -1072,7 +1069,7 @@ internal static class SpotifyPresentation
 
     private static string LocalStateLabel(SpotifyLocalPlaybackState state) => state switch
     {
-        SpotifyLocalPlaybackState.Active => "Playing here",
+        SpotifyLocalPlaybackState.Active => "Active device",
         SpotifyLocalPlaybackState.Ready => "Ready",
         SpotifyLocalPlaybackState.Starting => "Starting",
         SpotifyLocalPlaybackState.AutoplayBlocked => "Playback blocked",

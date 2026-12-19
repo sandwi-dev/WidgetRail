@@ -75,6 +75,18 @@ internal static class ControllerProfileTests
                     reload.DesktopPanels!.SequenceEqual(priorRail.DesktopPanels!), "Desktop choices persist independently");
             }
             var call = priorRail.DesktopPanels!.Single();
+            Check(priorRail.PanelOverride(call)?.Mode() == DockPanelVisibility.DuringActivity, "Existing choices override manifest defaults");
+            var disabled = priorRail.WithPanelOverride(call, DockPanelVisibility.Off);
+            await rails.SaveAsync(disabled);
+            var restoredOff = await new RailPreferencesStore(paths).LoadAsync();
+            Check(restoredOff.PanelOverride(call)?.Mode() == DockPanelVisibility.Off, "Off survives restart");
+            Check(restoredOff.PanelOverride(call with { Publisher = "different" }) == null &&
+                restoredOff.PanelOverride(call with { PackageId = "other" }) == null &&
+                restoredOff.PanelOverride(call with { LayoutId = "different" }) == null, "No preference crosses identities");
+            var reset = restoredOff.WithPanelOverride(call, null);
+            Check(reset.DesktopPanels == null && reset.PanelOverride(call) == null, "Default clears the saved override");
+            Check(reset.WithPanelOverride(call, DockPanelVisibility.Always).PanelOverride(call)?.Mode()
+                == DockPanelVisibility.Always, "Always overrides an activity default");
             var people = call with { LayoutId = "people", DuringActivity = false };
             await rails.SaveAsync(priorRail with { DesktopPanels = [call, people] });
             var twoPanels = await new RailPreferencesStore(paths).LoadAsync();

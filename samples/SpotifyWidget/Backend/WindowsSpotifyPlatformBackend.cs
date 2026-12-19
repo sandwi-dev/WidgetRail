@@ -22,6 +22,10 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
     public SpotifyLocalTransportObservation? GetLocalTransport(SpotifyIntegrationIdentity identity) =>
         _localPlayback.GetTransport(identity);
 
+    public ValueTask<bool> ControlLocalPlayerAsync(SpotifyIntegrationIdentity identity,
+        WidgetRail.WidgetProtocol.WidgetPlayerRequest request, CancellationToken token) =>
+        _localPlayback.ControlLocalPlayerAsync(identity, request, token);
+
     public const string ExactRedirectUri = "http://127.0.0.1:43827/callback/";
     public const string PlaybackReadScope = "user-read-playback-state";
     public const string PlaybackControlScope = "user-modify-playback-state";

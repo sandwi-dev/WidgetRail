@@ -49,12 +49,12 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
     private Control PreferredFocus => embeddedReady ? PreferredEmbeddedControl : IsInlinePoster ? inlinePlay :
         rememberedControl is { IsEnabled: true, Visibility: Visibility.Visible, IsLoaded: true } remembered &&
         (IsImage ? imageControls.Contains(remembered) && imageChrome.Visible : controls.Contains(remembered) || ReferenceEquals(remembered, position))
-            ? remembered : IsImage ? (IsExpanded ? imageFit : imageViewport) : play;
+            ? remembered : IsImage ? (IsExpanded ? imageFit : imageViewport) : FirstTransportControl();
     private MediaFullscreenLayer? expandedHost;
     internal bool IsAdjustingVolume => adjustingVolume;
     internal bool IsExpanded => expandedHost is not null;
     internal bool IsMovingPresentation => changingPlacement;
-    internal bool CanExpand => IsExpanded || MediaFullscreenLayer.Find(this) is not null;
+    internal bool CanExpand => IsExpanded || Track?.AudioOnly != true && MediaFullscreenLayer.Find(this) is not null;
     private double Duration => player?.PlaybackSession.NaturalDuration.TotalSeconds is > 0 and var seconds && double.IsFinite(seconds) ? seconds : resolved?.DurationSeconds ?? 0;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer timer;
     private CancellationTokenSource lifetime = new();
@@ -122,7 +122,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
     private bool reportedAudio;
     private void ReportAudio()
     {
-        var playing = !disposed && IsPlaying && player is { IsMuted: false, Volume: > 0 };
+        var playing = Track == null && !disposed && IsPlaying && player is { IsMuted: false, Volume: > 0 };
         if (playing == reportedAudio) return;
         reportedAudio = playing; AudioChanged?.Invoke(playing);
     }
@@ -157,7 +157,6 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         mute.Content = muteIcon;
         var playContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         playContent.Children.Add(playIcon); playContent.Children.Add(playLabel); play.Content = playContent;
-        var timeline = new Grid { ColumnSpacing = 12 };
         timeline.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) }); timeline.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         timeline.Children.Add(position); Grid.SetColumn(time, 1); timeline.Children.Add(time); Grid.SetColumnSpan(timeline, 5); toolbar.Children.Add(timeline);
         controls = [play, mute, volume, playbackOptions, expand];
@@ -222,8 +221,8 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         };
         timer = DispatcherQueue.CreateTimer(); timer.Interval = TimeSpan.FromMilliseconds(250);
         timer.Tick += (_, _) => Refresh();
-        Loaded += (_, _) => { theme?.Dispose(); theme = NativePopupTheme.MediaPlayer(this); RefreshImageChrome(); RefreshLoadingActivity(); if (active && !retainedForPageExit) timer.Start(); };
-        Unloaded += (_, _) => { ForgetInlineResume(); loading.IsActive = false; timer.Stop(); StopMediaChrome(); if (!retainedForPageExit) { player?.Pause(); } theme?.Dispose(); theme = null; };
+        Loaded += (_, _) => { Track?.Place(); theme?.Dispose(); theme = NativePopupTheme.MediaPlayer(this); RefreshImageChrome(); RefreshLoadingActivity(); if (active && !retainedForPageExit) timer.Start(); };
+        Unloaded += (_, _) => { ForgetInlineResume(); loading.IsActive = false; timer.Stop(); StopMediaChrome(); if (Track != null) Track.Place(); else if (!retainedForPageExit) player?.Pause(); theme?.Dispose(); theme = null; };
     }
     internal void SetActive(bool value, bool acceptsInput)
     {
@@ -231,6 +230,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         requestedInput = acceptsInput;
         active = value; input = value && acceptsInput && !editorPreviewPaused && !PassiveAnimation;
         if (previouslyInteractive && !input) ResetMediaEntry();
+        if (active && PinViewport && previouslyInteractive != input) Track?.Place();
         RefreshLoadingActivity();
         if (!input || !previouslyInteractive) seekAcceleration.Reset();
         if (!input) ClearPendingImageViewportRestore();
@@ -239,7 +239,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         imageViewport.IsEnabled = input && IsImage;
         foreach (var control in imageControls) control.IsEnabled = input && IsImage;
         foreach (var control in controls) control.IsEnabled = input && player is not null;
-        video.IsHitTestVisible = input; video.IsTabStop = input && IsVideo;
+        video.IsHitTestVisible = input; video.IsTabStop = input && IsVideo && chrome.Layout != MediaControlLayout.None;
         if (!input) { adjustingVolume = false; ClosePlaybackOptions(); expandedHost?.Close(restoreFocus: false); }
         if (!active)
         {
@@ -260,6 +260,9 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         imageExpand.IsEnabled = input && IsImage && CanExpand;
         position.IsEnabled = input && player?.PlaybackSession.CanSeek == true;
         if (IsVideo && (previewPlayback || PassiveAnimation) && !input) { StopMediaChrome(); videoControls.Visibility = Visibility.Collapsed; }
+        // Audio has no picture to reveal. Its transport is the entire view,
+        // even in a passive pin where a pointer may never enter the controls.
+        else if (active && IsVideo && (Track?.AudioOnly == true || chrome.Visibility == MediaControlVisibility.Always) && !videoChrome.Visible) videoChrome.Enter();
         else if (IsVideo && input && !previouslyInteractive) videoChrome.Reveal();
         if (!IsVideo) videoControls.Visibility = Visibility.Collapsed;
         RefreshImageChrome();
@@ -287,12 +290,13 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         resolvePlaybackLease = resolveOwned; releasePlaybackLease = releaseOwned;
         if (next == definition)
         {
-            ApplySystemMediaPolicy(next);
+            if (next.Presentation == MediaPlayerPresentation.Persistent) Track?.Place();
+            else ApplySystemMediaPolicy(next);
             return;
         }
         ForgetInlineResume();
         if (definition is { } previous && previous.Source == next.Source && previous.Revision == next.Revision &&
-            previous.Presentation == next.Presentation && previous.Options.IsAnimation == next.Options.IsAnimation &&
+            next.Presentation != MediaPlayerPresentation.Persistent && previous.Presentation == next.Presentation && previous.Options.IsAnimation == next.Options.IsAnimation &&
             (player is not null || image.Source is not null && !imageReplacementPending))
         { definition = next; if (resolved is not null) resolved = resolved with { Media = next }; if (player is not null) { ApplySystemMediaPolicy(next); ApplyOptions(next.Options); } return; }
         if (!preserveExpanded) expandedHost?.Close(restoreFocus: false);
@@ -319,7 +323,13 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         if (retainImage) _ = ShowImageLoadingAsync(next, keepGalleryImage, lifetime.Token);
         if (!IsInlineVideo && next.Source.Kind == MediaPlayerSourceKind.SavedCapture && resolveOwned is not null && releaseOwned is not null)
         { playbackLeaseId = Guid.NewGuid().ToString("N"); currentPlaybackRelease = releaseOwned; }
-        if (next.Source.Kind == MediaPlayerSourceKind.EmbeddedSession) OpenEmbedded();
+        if (next.Presentation == MediaPlayerPresentation.Persistent)
+        {
+            if (SessionOwner != null && SessionAuthority != null && current())
+                SessionOwner.Bind(this, SessionAuthority, next, PinViewport);
+            else SessionUnavailable("Persistent playback is unavailable in this view.");
+        }
+        else if (next.Source.Kind == MediaPlayerSourceKind.EmbeddedSession) OpenEmbedded();
         else if (IsInlineVideo) RefreshInlineVideo();
         else if (PassiveAnimation) animationVisibility?.Refresh();
         else _ = LoadAsync(playbackLeaseId is { } owned ? token => resolveOwned!(owned, token) : resolve, next, current, lifetime.Token);
@@ -581,6 +591,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         }
         if (player is not { } value) return;
         RefreshEditRange();
+        NativeControlsChanged?.Invoke(this);
         var seconds = Math.Max(0, value.PlaybackSession.Position.TotalSeconds);
         var duration = Duration;
         playLabel.Text = IsEnded ? "Replay" : IsPlaying ? "Pause" : "Play"; playIcon.Symbol = IsEnded ? Symbol.Refresh : IsPlaying ? Symbol.Pause : Symbol.Play;
@@ -684,7 +695,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         if (RevealVideoControls()) return true;
         videoChrome.Reveal();
         var focused = FocusManager.GetFocusedElement(XamlRoot);
-        if (ReferenceEquals(focused, video)) return position.Focus(FocusState.Keyboard);
+        if (ReferenceEquals(focused, video)) return (timeline.Visibility == Visibility.Visible && position.IsEnabled ? (Control)position : FirstTransportControl()).Focus(FocusState.Keyboard);
         if (ReferenceEquals(focused, position))
         {
             if (direction is FocusNavigationDirection.Left or FocusNavigationDirection.Right) { SeekWithRepeat(direction == FocusNavigationDirection.Left ? -1 : 1, repeated); return true; }
@@ -693,7 +704,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
             return IsExpanded;
         }
         seekAcceleration.Reset();
-        if (direction == FocusNavigationDirection.Up && position.IsEnabled) { adjustingVolume = false; return position.Focus(FocusState.Keyboard); }
+        if (direction == FocusNavigationDirection.Up && timeline.Visibility == Visibility.Visible && position.IsEnabled) { adjustingVolume = false; return position.Focus(FocusState.Keyboard); }
         if (direction is not (FocusNavigationDirection.Left or FocusNavigationDirection.Right)) { adjustingVolume = false; return IsExpanded; }
         if (ReferenceEquals(focused, volume) && adjustingVolume)
         { volume.Value = Math.Clamp(volume.Value + (direction == FocusNavigationDirection.Left ? -5 : 5), 0, 100); return true; }
@@ -785,12 +796,16 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
     }
     private void ReflowTransport()
     {
+        var priorFocus = input && !changingPlacement && XamlRoot != null ? FocusManager.GetFocusedElement(XamlRoot) as Control : null;
         var width = fullscreenGallery?.ActualWidth ?? carousel?.Center.ActualWidth ?? card.ActualWidth;
         var textScale = Math.Max(1, time.FontSize / 14);
         // An inline player already lives inside a message. Keep accessible
         // native hit targets, but remove the surrounding panel's extra padding
         // and rounded-card treatment so chrome occupies a shallow bottom strip.
-        var inline = IsInlineVideo && !IsExpanded;
+        var audio = Track?.AudioOnly == true;
+        videoControls.VerticalAlignment = audio ? VerticalAlignment.Center : VerticalAlignment.Bottom;
+        expand.Visibility = audio ? Visibility.Collapsed : Visibility.Visible;
+        var inline = (IsInlineVideo || audio) && !IsExpanded;
         toolbar.Padding = inline ? new(6, 0, 6, 0) : new(8);
         toolbar.RowSpacing = inline ? 0 : 8;
         videoControls.Padding = inline || highContrastChrome ? new(0) : new(0, 12, 0, 0);
@@ -800,8 +815,11 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         volume.Visibility = width < 400 * textScale ? Visibility.Collapsed : Visibility.Visible;
         volume.Width = Math.Clamp(width * .18, 72, 160);
         toolbar.ColumnSpacing = width < 420 * textScale ? 6 : 12;
-        if (input && !changingPlacement && XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is Control focused &&
-            controls.Contains(focused) && focused.Visibility != Visibility.Visible) play.Focus(FocusState.Keyboard);
+        LayoutNativeChrome();
+        if (chrome.Layout != MediaControlLayout.None && priorFocus != null &&
+            (controls.Contains(priorFocus) && priorFocus.Visibility != Visibility.Visible ||
+             priorFocus == position && timeline.Visibility != Visibility.Visible))
+            FirstTransportControl().Focus(FocusState.Keyboard);
     }
     internal void ApplyTheme(Brush background, Brush foreground, Brush muted, Brush selected, Brush border, Brush focus, double fontSize,
         Windows.UI.Text.FontWeight weight, FontFamily? font, double radius, bool highContrast = false)
@@ -850,7 +868,8 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         feedback.CornerRadius = new(radius);
         if (font is not null) galleryLabel.FontFamily = font; else galleryLabel.ClearValue(TextBlock.FontFamilyProperty);
         imageZoom.Foreground = muted; status.Foreground = foreground; loading.Foreground = foreground; time.Foreground = muted;
-        position.Foreground = focus; position.Background = border;
+        defaultButtonInk = foreground;
+        defaultTimeline = position.Foreground = focus; defaultTrack = position.Background = border;
         imageZoom.FontSize = status.FontSize = time.FontSize = fontSize; imageZoom.FontWeight = status.FontWeight = time.FontWeight = weight;
         // Reserve one stable status cell for time and brief seek/audio feedback.
         time.Width = fontSize * 9;
@@ -879,6 +898,11 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
     }
     private void SuspendPlayer()
     {
+        if (definition?.Presentation == MediaPlayerPresentation.Persistent)
+        {
+            lifetime.Cancel(); ReleasePlayer(); definition = null; resolved = null;
+            return;
+        }
         if (definition is null || !previewPlayback && player is null && playbackLeaseId is null &&
             definition.Source.IsAdaptiveDash == false && galleryDeclaration?.Gallery?[0].PublicThumbnail is null) return;
         if (player is not null)
@@ -893,6 +917,11 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         // Clear owned references before calling WinRT: detach/close can deliver
         // layout and media callbacks synchronously. They must not close the same
         // player twice or mistake a retiring source for a newly admitted one.
+        if (Track is { } track)
+        {
+            track.Remove(this);
+            player = null; // The session owns the native player through handoffs.
+        }
         var retiringPlayer = player; player = null;
         var retiringSource = source; source = null;
         var retiringPublicMedia = publicMedia; publicMedia = null;
@@ -947,5 +976,5 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         { Diagnostics.FrontendFailureLog.Current.Write("media-playback-release", error); }
     }
     public void Dispose()
-    { if (disposed) return; disposed = true; active = input = false; ClearThumbnails(); ForgetInlineResume(); loading.IsActive = false; animationVisibility?.Dispose(); animationVisibility = null; ClearPendingImageViewportRestore(); expandedHost?.Close(restoreFocus: false); lifetime.Cancel(); lifetime.Dispose(); timer.Stop(); StopMediaChrome(); theme?.Dispose(); ReleasePlayer(); image.Source = null; video.PosterSource = null; }
+    { if (disposed) return; disposed = true; NativeControlsChanged = null; active = input = false; ClearThumbnails(); ForgetInlineResume(); loading.IsActive = false; animationVisibility?.Dispose(); animationVisibility = null; ClearPendingImageViewportRestore(); expandedHost?.Close(restoreFocus: false); lifetime.Cancel(); lifetime.Dispose(); timer.Stop(); StopMediaChrome(); theme?.Dispose(); ReleasePlayer(); image.Source = null; video.PosterSource = null; }
 }

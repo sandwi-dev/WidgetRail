@@ -91,6 +91,15 @@ internal sealed partial class WidgetViewPresenter
         Binding? deferredExit = null;
         if (explicitId is not null && bindings.TryGetValue(explicitId, out var authored) && !ReferenceEquals(authored, origin))
         {
+            // A tab can already name the incoming list before its first Loaded
+            // event. Indexed entry retains one intent until layout and data are
+            // ready. Never infer a geometric target or skip viewport boundaries.
+            if (!isRepeat && indexed is null && scrollOwners.Length == 0 &&
+                authored.Element is WidgetIndexedCollectionView { IsLoaded: false } &&
+                activeTransition?.ReplacedIds.Contains(explicitId) == true && Navigable(authored) &&
+                declarations[explicitId].Node.IndexedDirectionalEntry != IndexedDirectionalEntryMode.VisibleEdge &&
+                ReferenceEquals(ViewportEntryTarget(authored, origin), authored) &&
+                FocusBinding(authored, direction, origin.Element)) return true;
             var target = NavigationTarget(authored) ? authored : GroupTarget(authored);
             if(target is not null)target=ViewportEntryTarget(target,origin);
             if(target is null&&!NavigationTarget(authored))target=bindings.Values.FirstOrDefault(candidate=>

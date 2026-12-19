@@ -3,11 +3,11 @@
   "id": "widgetrail.samples.playnite-library",
   "publisher": "widgetrail.samples",
   "name": "Playnite Library",
-  "version": "0.4.119",
+  "version": "0.4.121",
   "pinningSupported": true,
   "hostApi": {
     "minimum": "1.0",
-    "maximumMajor": 1
+    "maximumMajor": 1, "minimumProtocolVersion": 156
   },
   "entrypoint": {
     "runtime": "full-trust-application-v1",

@@ -142,7 +142,7 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
     }
 
     internal void Apply(WidgetPresentationFrame frame, ViewNode declaration, string scope) => Apply(WidgetPresentationBinding.ForMain(frame), declaration, scope);
-    internal void Apply(WidgetPresentationBinding binding, ViewNode declaration, string scope, bool revealTarget = false)
+    internal void Apply(WidgetPresentationBinding binding, ViewNode declaration, string scope, bool revealTarget = false, Task? entrance = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (revealTarget)
@@ -211,7 +211,8 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
             view.ItemTemplate = (DataTemplate)resources[layout.Kind == CollectionLayoutKind.AdaptiveGrid
                 ? "WidgetIndexedGridTileTemplate" : "WidgetIndexedRowTemplate"];
             view.ItemsPanel = (ItemsPanelTemplate)resources[layout.Kind == CollectionLayoutKind.AdaptiveGrid
-                ? "WidgetIndexedGridPanel" : axis == ScrollAxis.Horizontal ? "WidgetIndexedHorizontalPanel" : "WidgetIndexedVerticalPanel"];
+                ? "WidgetIndexedGridPanel" : axis == ScrollAxis.Horizontal ? "WidgetIndexedHorizontalPanel" :
+                entrance != null ? "WidgetIndexedSectionPanel" : "WidgetIndexedVerticalPanel"];
             view.ItemClick += Clicked;
             view.ContainerContentChanging += ContainerChanged;
             view.SizeChanged += NativeViewportSizeChanged;
@@ -247,7 +248,7 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
             CancelNavigation();
             DetachItems();
             DetachContainers();
-            var replacement = new WidgetIndexedRows(session, binding, declaration, DispatcherQueue) { Failed = failed };
+            var replacement = new WidgetIndexedRows(session, binding, declaration, DispatcherQueue) { Failed = failed, Entrance = entrance };
             if ((continuity is not null || rebasedEntry is not null) && source is not null && declaration.IndexedOccurrenceKeys is { } keys)
                 replacement.Items.SeedPresentation(source.Items, keys);
             if (source is not null) RetireSource(source);

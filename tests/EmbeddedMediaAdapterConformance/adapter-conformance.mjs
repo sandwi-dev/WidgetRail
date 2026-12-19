@@ -32,6 +32,7 @@ const playbackCommands = new Map([
   ['Cue', 'cue'],
   ['Play', 'arm-activate'],
   ['Pause', 'pause'],
+  ['Resume', 'resume'],
   ['Seek', 'seek'],
   ['SetVolume', 'volume'],
   ['SetPlaybackRate', 'playback-rate'],
@@ -59,6 +60,7 @@ class FakeMedia {
     this.muted = false;
     this.loop = true;
     this.paused = true;
+    this.played = {length:0};
     this.readyState = 1;
     this.seeking = false;
     this.error = null;
@@ -79,10 +81,12 @@ class FakeMedia {
     for (const callback of [...(this.listeners.get(event.type) ?? [])]) callback(event);
   }
   load() {
+    this.played.length = 0;
     this.currentSrc = this.src;
     this.dispatchEvent({type:'loadedmetadata'});
   }
   async play() {
+    this.played.length = 1;
     this.paused = false;
   }
   pause() {
@@ -93,6 +97,9 @@ class FakeMedia {
 const pageEvents = [];
 let messageListener = null;
 let stateCallback = null;
+let blockedCallback = null;
+let resumeMode = 'normal';
+let expireResume = null;
 let playbackRateCallback = null;
 let playerErrorCallback = null;
 let playbackRateTimeout = null;
@@ -130,7 +137,12 @@ const player = {
     this.state = 5;
     stateCallback?.({data:5});
   },
-  playVideo() { this.state = 1; stateCallback?.({data:1}); },
+  playVideo() {
+    if (resumeMode === 'blocked') return blockedCallback?.();
+    if (resumeMode === 'timeout') return;
+    this.state = 1;
+    stateCallback?.({data:1});
+  },
   pauseVideo() { this.state = 2; stateCallback?.({data:2}); },
   seekTo(value) { this.currentTime = value; },
   setVolume(value) {
@@ -196,6 +208,7 @@ const context = vm.createContext({
       heldMutedPolls.push(callback);
     } else if (delay < 1_000) queueMicrotask(callback);
     else if (delay === 1_500) playbackRateTimeout = callback;
+    else if (delay === 5000) expireResume = callback;
     return 1;
   },
   clearTimeout() { playbackRateTimeout = null; },
@@ -209,6 +222,7 @@ const context = vm.createContext({
 context.window = context;
 context.YT = {Player: function Player(_id, options) {
   stateCallback = options.events.onStateChange;
+  blockedCallback = options.events.onAutoplayBlocked;
   playbackRateCallback = options.events.onPlaybackRateChange;
   playerErrorCallback = options.events.onError;
   queueMicrotask(() => options.events.onReady());
@@ -255,7 +269,31 @@ if (profile === 'state-callback') {
       fail('intent-start-time', 'load did not pass the exact requested timestamp to the provider');
   }
 }
-for (const requirement of requirements) await exercise(requirement);
+for (const requirement of requirements) {
+  if (requirement.command === 'resume') {
+    await exercise({source:'resume:start', command:'arm-activate'}, {expectedPlaybackState:'playing'});
+    await exercise({source:'resume:pause', command:'pause'}, {expectedPlaybackState:'paused'});
+  }
+  await exercise(requirement);
+}
+if (profile === 'state-callback' && request.playbackCommands.includes('Resume')) {
+  const resume = {source:'retained:resume', command:'resume'};
+  await exercise({source:'retained:start', command:'arm-activate'}, {expectedPlaybackState:'playing'});
+  await exercise(resume, {expectedErrorCode:'resume-unavailable'});
+  for (let i = 0; i < 10; i++) {
+    await exercise({source:'retained:pause', command:'pause'}, {expectedPlaybackState:'paused'});
+    if (i === 0) {
+      player.videoId = 'wrong-video';
+      await exercise(resume, {expectedErrorCode:'resume-unavailable'});
+      resumeMode = 'blocked';
+      await exercise(resume, {expectedErrorCode:'resume-unavailable'});
+      resumeMode = 'timeout';
+      await exercise(resume, {expectedErrorCode:'player-operation-timeout'});
+      resumeMode = 'normal';
+    }
+    await exercise(resume, {expectedPlaybackState:'playing'});
+  }
+}
 if (profile === 'state-callback' && request.playbackCommands.includes('SetPlaybackRate'))
   await exercisePlaybackRateContract();
 if (profile === 'state-callback' && request.playbackCommands.includes('SetMuted'))
@@ -308,6 +346,10 @@ async function exercise(requirement, options = {}) {
   holdMutedPolls = options.triggerMutedTimeout === true;
   if (holdMutedPolls) heldMutedPolls = [];
   await send(message);
+  if (resumeMode === 'timeout') {
+    expireResume();
+    await flush();
+  }
   providerErrorCode = null;
   if (options.emitSuppressedRate) {
     playbackRateCallback?.({data:message.playbackRate});

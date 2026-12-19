@@ -59,7 +59,7 @@ public sealed partial class PlayniteLibraryWidget
                     .Classes(item.Unlocked ? "playnite-library-positive" : "playnite-library-progress-count"),
                 UI.Text($"{100d * progress.Current / progress.Maximum:0}%", "playnite.progress.percent")
                     .Classes("playnite-library-progress-game")).Classes("playnite-library-progress-numbers"));
-            children.Add(UI.Progress(progress.Current, progress.Maximum, "playnite.progress.bar"));
+            children.Add(UI.Progress(progress.Current, progress.Maximum, "playnite.progress.bar", item.Name));
         }
         return page with { PinnedLayouts = [progressPin.Present(UI.Grid("playnite.progress.surface", [GridTrack.Auto(), GridTrack.Star()], [GridTrack.Star()],
             UI.Stack("playnite.progress", children.ToArray()).Classes("playnite-library-progress-pin").InGrid(row: 0))) with { IndependentSelection = true, Name = "Achievement progress · " + BoundProgress(target.GameName, 96) }] };

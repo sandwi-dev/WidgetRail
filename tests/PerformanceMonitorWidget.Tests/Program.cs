@@ -18,6 +18,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Manual application selection survives reopening before fresh readings", ReopenSelection),
     ("Manual application selection survives read failures and reconciles a closed target", FailedReadSelection),
     ("Hidden monitor stops polling and stale lifecycle results are cancelled", Lifecycle),
+    ("Tall card aligns timed plots without bridging missing samples", CardPlot),
     ("Live tile publishes CPU and GPU only during active sampling", RailPresentation),
     ("SDK rejects malformed and nonfinite metrics", Malformed),
     ("Broker scopes targets and gates FPS control behind interactive consent", BrokerAuthority),
@@ -283,6 +284,25 @@ static async Task Lifecycle()
     await Hide(widget).WaitAsync(TimeSpan.FromSeconds(2));
     fake.ReadGate.TrySetResult();
 }
+static Task CardPlot()
+{
+    var samples = new GraphPoint[] { new(-16, 0), new(-15, 50), new(-13, null), new(-8, 100), new(0, 0) };
+    ViewNode Data(GraphPoint[] points) => new WidgetView(PerformanceMonitorWidget.HistoryPlot("CPU",
+        new(points, -16, 0, 0, 100, "%"), "history")).CreateSnapshot("history.test", 1).Root;
+    var card = Data(samples).Drawing!;
+    var trace = card.Layers.Single(l => l.Id == "trace").Commands!;
+    var area = card.Layers.Single(l => l.Id == "area").Commands!;
+    Check(trace.Count == 4 && trace[2] == new DrawingCommand(DrawingVerb.Move, 76, 3) &&
+        trace[0].Y == trace[^1].Y && area.Count(c => c.Verb == DrawingVerb.Close) == 2,
+        "CPU/GPU traces must retain sample positions, zeroes and missing intervals");
+    Check(card.Layers.Last() is { Id: "latest", X: 146.5, Y: 20.5 } &&
+        Data([.. samples[..^1], new(0, null)]).Drawing!.Layers.All(l => l.Id != "latest"),
+        "Missing latest sample retained its marker");
+    Check(Data([]).Kind == ViewNodeKind.LineGraph && Data([new(0, 0)]).Drawing!.Layers.Single().Id == "latest",
+        "Empty history or lone sample lost");
+    return Task.CompletedTask;
+}
+
 static async Task RailPresentation()
 {
     var fake = new Fake();
@@ -306,7 +326,7 @@ static async Task RailPresentation()
             WidgetRail.Tests.RendererFixtureExporter.Write(path, icon.ToSnapshot(),
                 WidgetRail.Tests.RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss"));
         }
-        Check(icon.TallRoot?.Children.Count(n => n.Graph != null) == 2 && icon.PreferredHeight == 116, "Missing desktop history");
+        Check(icon.TallRoot?.Children.Count(n => n.Drawing?.Layers.Last().Id == "latest") == 2 && icon.PreferredHeight == 116, "Missing desktop history");
         Check(icon.IsValid() && icon.WideRoot?.Children.Count(n => n.Graph != null) == 2, "Missing history");
         Check(icon.WideRoot!.Children.Any(n => n.Text?.StartsWith("CPU ") == true), "CPU absent");
         Check(icon.WideRoot!.Children.Any(n => n.Text?.StartsWith("GPU ") == true), "GPU absent");
@@ -390,6 +410,8 @@ static async Task MissingMonitoringAccess()
     {
         await Until(() => Walk(Snapshot(widget).Root).Any(n => n.Id == "performance.access"));
         var snapshot = Snapshot(widget); var notice = snapshot.Root.Children[1];
+        if (Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+            File.WriteAllBytes(Path.Combine(fixtureOutput, "monitor.json"), SnapshotJson.Serialize(snapshot));
         Check(snapshot.InitialFocusId == "performance.access" && notice.Id == "performance.access.notice" &&
             Walk(notice).Any(n => n.Id == "performance.status") && Walk(notice).Any(n => n.ActionId == "performance.access"),
             "Permission explanation and action are not adjacent above monitoring controls");
@@ -426,6 +448,16 @@ static async Task MonitoringAccessApproval()
             "Monitoring approval silently enabled FPS or changed its disabled state");
         await widget.OnActionAsync(new("performance.refresh", "performance.refresh"));
         Check(fake.PermissionRequests == 1, "Granted refresh prompted again");
+        var normal = Walk(Snapshot(widget).Root).Select(n => n.Id).ToArray();
+        fake.ReadDenial = "capability_revoked";
+        fake.ReadGranted = false;
+        await widget.OnActionAsync(new("performance.refresh", "performance.refresh"));
+        Check(Snapshot(widget).InitialFocusId == "performance.access" && fake.PermissionRequests == 1,
+            "Revoked monitoring didn't offer recovery or prompted on refresh");
+        await widget.OnActionAsync(new("performance.access", "performance.access"));
+        await Until(() => Walk(Snapshot(widget).Root).Select(n => n.Id).SequenceEqual(normal));
+        Check(fake.PermissionRequests == 2 && fake.Enables == 0 && fake.LastPermissionIds.SequenceEqual(["system.performance.read.v1"]),
+            "Regrant didn't restore the read-only view");
     }
     finally { fake.PermissionGate.TrySetResult(); await Hide(widget); }
 }
@@ -455,6 +487,7 @@ file sealed class Fake
     public int Reads, Enables, Samples;
     public bool Granted = true;
     public bool ReadGranted = true;
+    public string ReadDenial = "permission_denied";
     public bool FailRead;
     public int PermissionRequests;
     public WidgetPermissionOutcome PermissionOutcome = WidgetPermissionOutcome.Denied;
@@ -486,7 +519,7 @@ file sealed class Fake
         .WithHandler(WidgetPerformanceCapabilities.Get, async (request, token) =>
         {
             Requested = request.TargetId; Interlocked.Increment(ref Reads);
-            if (!ReadGranted) throw new WidgetCapabilityException("permission_denied", "Fixture access denied.");
+            if (!ReadGranted) throw new WidgetCapabilityException(ReadDenial, "Fixture access denied.");
             if (ReadGate is { } read) await read.Task.WaitAsync(token);
             if (FailRead) throw new WidgetCapabilityException("unavailable", "Fixture read failed.");
             Interlocked.Increment(ref Samples); return Sample;

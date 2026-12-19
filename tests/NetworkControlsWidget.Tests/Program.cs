@@ -8,9 +8,9 @@ using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 using WidgetRail.WidgetStyling;
 
-if (args is ["--export-renderer-fixture", var rendererFixturePath])
+if (args is ["--export-renderer-fixture" or "--export-signal-fixture", var rendererFixturePath])
 {
-    await ExportRendererFixture(rendererFixturePath);
+    await ExportRendererFixture(rendererFixturePath, args[0] == "--export-signal-fixture");
     return 0;
 }
 
@@ -25,6 +25,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Bluetooth scanning is explicit and canceled on leaving interactive", BluetoothScanning),
     ("Bluetooth primary action opens options without removing the pairing", BluetoothOptions),
     ("Connection details use scrollable full-width wrapping values", ConnectionDetailsLayout),
+    ("A full scan keeps all 128 signal indicators and exact percentages", FullSignalScan),
     ("Only current scan results render with honest connection metadata", AvailableNetworksRender),
     ("Precise-location denial has a bounded permission state", PreciseLocationState),
     ("Available network focus graph preserves host back and tray boundaries", ControllerFocusGraph),
@@ -70,12 +71,15 @@ foreach (var test in tests)
 Console.WriteLine($"{tests.Length - failures.Count}/{tests.Length} tests passed.");
 return failures.Count == 0 ? 0 : 1;
 
-static async Task ExportRendererFixture(string outputPath)
+static async Task ExportRendererFixture(string outputPath, bool scan)
 {
-    var fake = ReadyHost(WidgetWifiScanState.NotScanned, []);
+    var fake = scan ? ReadyHost(WidgetWifiScanState.Ready, Enumerable.Range(0, 128)
+        .Select(i => Network("wifi-" + i, "Access point " + (i + 1), 100 - (i * 23 % 101), WidgetWifiSecurityKind.Open)).ToArray())
+        : ReadyHost(WidgetWifiScanState.NotScanned, []);
     var widget = Create(fake);
-    await ActivateVisible(widget);
-    await WaitUntil(() => widget.ViewState == NetworkControlsViewState.NotScanned);
+    if (scan) await ActivateInteractive(widget);
+    else await ActivateVisible(widget);
+    await WaitUntil(() => widget.ViewState == (scan ? NetworkControlsViewState.Ready : NetworkControlsViewState.NotScanned));
     var snapshot = Snapshot(widget, 1);
     Assert.Valid(snapshot);
     var project = ProjectDirectory();
@@ -241,10 +245,23 @@ static async Task ConnectionDetailsFailureIsIsolated()
     Assert.Equal(1, widget.Networks.Count);
     await widget.OnActionAsync(new("network.details.open", "network.details.open"));
     var snapshot = Snapshot(widget, 3);
-    Assert.Contains("Allow Connection details", Text(
-        snapshot.Root, "network.details.message").Text!);
+    Assert.Equal("network.details.retry", snapshot.InitialFocusId);
+    if (Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+        File.WriteAllBytes(Path.Combine(fixtureOutput, "details.json"), SnapshotJson.Serialize(snapshot));
+    Assert.Equal("Allow connection details", Nodes(snapshot.Root).Single(n => n.Id == "network.details.retry").Text);
+    Assert.Valid(snapshot);
     Assert.True(!System.Text.Encoding.UTF8.GetString(SnapshotJson.Serialize(snapshot)).Contains(
         "private provider detail", StringComparison.Ordinal));
+    denied.MissingPermission = "system.network.details.read.v1";
+    await widget.OnActionAsync(new("network.details.open", "network.details.retry"));
+    await WaitUntil(() => Snapshot(widget, 4).InitialFocusId == "network.details.back" &&
+        !Nodes(Snapshot(widget, 4).Root).Any(n => n.Id == "network.details.retry"));
+    Assert.SequenceEqual(["system.network.details.read.v1"], denied.LastPermissionCheck);
+    Assert.SequenceEqual(["system.network.details.read.v1"], denied.Requests.Single());
+    Assert.Equal(2, denied.CanceledConnectionDetailsSubscriptions);
+    var reads = denied.ConnectionDetailsCalls;
+    denied.EmitConnectionDetailsChanged(3);
+    await WaitUntil(() => denied.ConnectionDetailsCalls == reads + 1);
     await widget.OnActionAsync(new("network.details.close", "network.details.back"));
     await widget.OnActionAsync(new("wifi.scan", "network.wifi.scan"));
     Assert.Equal(1, denied.ScanCalls);
@@ -451,6 +468,25 @@ static async Task ConnectionDetailsLayout()
     Assert.Equal(addresses[0], Text(snapshot.Root, "network.details.addresses.value").Text);
     Assert.Equal(addresses[1], Text(snapshot.Root, "network.details.addresses.value.1").Text);
     Assert.Equal(ViewNodeKind.Stack, Nodes(snapshot.Root).Single(node => node.Id == "network.details.addresses.row").Kind);
+    await Background(widget);
+}
+
+static async Task FullSignalScan()
+{
+    var networks = Enumerable.Range(0, 128).Select(i =>
+        Network("wifi-" + i, "Access point " + i, i < 101 ? i : 60, WidgetWifiSecurityKind.Open)).ToArray();
+    var fake = ReadyHost(WidgetWifiScanState.Ready, networks);
+    var widget = Create(fake);
+    await ActivateInteractive(widget);
+    await WaitUntil(() => widget.ViewState == NetworkControlsViewState.Ready);
+    var snapshot = Snapshot(widget, 1);
+    var bars = Nodes(snapshot.Root).Where(n => n.Id.EndsWith(".bars") && n.Drawing != null).ToArray();
+    Assert.True(bars.Length >= 128, "Signal drawings missing");
+    Assert.True(bars.All(n => !n.IsFocusable && n.Drawing!.Layers.Count <= 2), "Signal owns focus or too many layers");
+    Assert.Equal(128, NetworkButtons(snapshot.Root).Count());
+    Assert.True(NetworkButtons(snapshot.Root).Any(n => n.AccessibilityLabel!.Contains("Signal 60 percent")), "Exact signal lost");
+    Assert.Valid(snapshot);
+    Console.WriteLine($"Full scan snapshot {SnapshotJson.Serialize(snapshot).Length} bytes");
     await Background(widget);
 }
 
@@ -739,7 +775,8 @@ static async Task CapabilityFailureStates()
     var cases = new[]
     {
         ("permission_denied", NetworkControlsViewState.PermissionDenied, "permission required"),
-        ("capability_not_declared", NetworkControlsViewState.PermissionDenied, "permission required"),
+        ("capability_revoked", NetworkControlsViewState.PermissionDenied, "permission required"),
+        ("capability_not_declared", NetworkControlsViewState.ServiceUnavailable, "unavailable"),
         ("lifecycle_denied", NetworkControlsViewState.LifecycleDenied, "paused"),
         ("channel_closed", NetworkControlsViewState.ChannelClosed, "disconnected"),
         ("platform_unavailable", NetworkControlsViewState.ServiceUnavailable, "unavailable"),
@@ -753,6 +790,16 @@ static async Task CapabilityFailureStates()
         await WaitUntil(() => widget.ViewState == expectedState);
         var snapshot = Snapshot(widget, 1);
         Assert.Contains(title, Text(snapshot.Root, "network.state.title").Text!);
+        if (code == "permission_denied" && Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+            File.WriteAllBytes(Path.Combine(fixtureOutput, "network.json"), SnapshotJson.Serialize(snapshot));
+        if (expectedState == NetworkControlsViewState.PermissionDenied)
+        {
+            Assert.Equal("Allow network and Wi-Fi access", Nodes(snapshot.Root).Single(n => n.Id == "network.retry").Text);
+            fake.ReadException = null;
+            await widget.OnActionAsync(new("retry", "network.retry"));
+            await WaitUntil(() => widget.ViewState == NetworkControlsViewState.NotScanned);
+            Assert.SequenceEqual(["system.network.read.v1", "system.network.wifi.read.v1", "system.network.wifi.radio.read.v1"], fake.LastPermissionCheck);
+        }
         Assert.True(!Nodes(snapshot.Root).Any(node =>
             node.Text?.Contains("private-provider-path", StringComparison.Ordinal) == true));
         Assert.Valid(snapshot);
@@ -800,6 +847,7 @@ static async Task WifiRadioToggle()
     Assert.True(on.IsSelected is true);
     Assert.Equal("wifi.radio.toggle", on.ActionId);
     Assert.Equal("Wi-Fi on", on.AccessibilityLabel);
+    Assert.Equal("Wi-Fi  On", on.Text);
     Assert.SequenceEqual(
         ["wrail-switch", "wrail-switch--on", "network-radio-toggle", "is-on"],
         on.StyleClasses);
@@ -974,6 +1022,7 @@ static async Task BluetoothRadioToggle()
     Assert.True(radio.IsSelected is true);
     Assert.Equal("bluetooth.radio.toggle", radio.ActionId);
     Assert.Equal("Bluetooth on", radio.AccessibilityLabel);
+    Assert.Equal("Bluetooth  On", radio.Text);
     Assert.SequenceEqual(
         ["wrail-switch", "wrail-switch--on", "network-radio-toggle",
             "network-bluetooth-toggle", "is-on"],
@@ -1015,7 +1064,17 @@ static async Task BluetoothPermissionIsolation()
         "Inactive Bluetooth content remained in the Wi-Fi tree.");
     await widget.OnActionAsync(new("network.tab.select", "network.tab.bluetooth"));
     snapshot = Snapshot(widget, 2);
-    Assert.Contains("Settings", Text(snapshot.Root, "network.bluetooth.summary").Text!);
+    Assert.Equal("Allow Bluetooth access", Nodes(snapshot.Root).Single(n => n.Id == "network.bluetooth.retry").Text);
+    if (Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+        File.WriteAllBytes(Path.Combine(fixtureOutput, "bluetooth.json"), SnapshotJson.Serialize(snapshot));
+    Assert.Valid(snapshot);
+    fake.MissingPermission = "system.network.bluetooth.read.v1";
+    await widget.OnActionAsync(new("retry", "network.bluetooth.retry"));
+    await WaitUntil(() => widget.Bluetooth?.DiscoveryState == WidgetBluetoothDiscoveryState.Ready);
+    Assert.SequenceEqual(["system.network.bluetooth.read.v1"], fake.LastPermissionCheck);
+    Assert.SequenceEqual(["system.network.bluetooth.read.v1"], fake.Requests.Single());
+    Assert.Equal(1, fake.BluetoothSubscriptionCount);
+    Assert.True(!Nodes(Snapshot(widget, 3).Root).Any(n => n.Id == "network.bluetooth.retry"));
     Assert.True(!Nodes(snapshot.Root).Any(node =>
             node.Text?.Contains("native bluetooth identifier", StringComparison.Ordinal) == true),
         "Provider detail escaped the optional Bluetooth error boundary.");
@@ -1563,6 +1622,8 @@ static ViewSnapshot Snapshot(NetworkControlsWidget widget, long sequence)
                 : ProtocolConstants.ScrollContainerVersion;
     if (Nodes(snapshot.Root).Any(node => node.PackageIcon is not null))
         expectedProtocol = Math.Max(expectedProtocol, ProtocolConstants.PackageSvgIconVersion);
+    var layers = Nodes(snapshot.Root).Sum(n => n.Drawing?.Layers.Count ?? 0);
+    if (layers > 0) expectedProtocol = Math.Max(expectedProtocol, layers > 128 ? 158 : ProtocolConstants.DrawingVersion);
     Assert.Equal(WidgetSurfaceAppearance.DesktopAcrylic, snapshot.Surface!.Appearance);
     Assert.Equal(Math.Max(expectedProtocol, ProtocolConstants.DesktopAcrylicVersion), snapshot.ProtocolVersion);
     Assert.Equal(WidgetSurfaceMode.Compact, snapshot.Surface!.Mode);
@@ -1772,9 +1833,24 @@ file sealed class FakeNetworkHost
     public int CanceledBluetoothUnpairCalls =>
         Volatile.Read(ref _canceledBluetoothUnpairCalls);
 
+    public string[] LastPermissionCheck = [];
+    public string? MissingPermission;
+    public List<string[]> Requests = [];
     public WidgetHostServices BuildServices() => new WidgetTestHostServicesBuilder()
-            .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(
-                new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id, WidgetPermissionState.Granted)).ToArray())))
+        .WithHandler(WidgetPermissionCapabilities.Check, (query, _) =>
+        {
+            LastPermissionCheck = query.CapabilityIds.ToArray();
+            return ValueTask.FromResult(new WidgetPermissionStatuses(query.CapabilityIds.Select(id =>
+                new WidgetPermissionStatus(id, id == MissingPermission ? WidgetPermissionState.Denied : WidgetPermissionState.Granted)).ToArray()));
+        })
+        .WithHandler(WidgetPermissionCapabilities.Request, (query, _) =>
+        {
+            Requests.Add(query.CapabilityIds.ToArray());
+            if (query.CapabilityIds.Contains("system.network.details.read.v1")) ConnectionDetailsException = null;
+            if (query.CapabilityIds.Contains("system.network.bluetooth.read.v1")) BluetoothException = null;
+            MissingPermission = null;
+            return ValueTask.FromResult(new WidgetPermissionRequestState(WidgetPermissionOutcome.Granted));
+        })
         .WithHandler(WidgetNetworkCapabilities.GetStatus, GetStatusAsync)
         .WithHandler(WidgetNetworkCapabilities.GetConnectionDetails, GetConnectionDetailsAsync)
         .WithHandler(WidgetNetworkCapabilities.GetSavedProfiles, ReadSavedAsync)

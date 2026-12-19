@@ -90,6 +90,14 @@ internal static class SharingTests
             harness.Capture.Permission=WidgetPermissionOutcome.Denied;
             await harness.Act("share");await Wait(()=>harness.Capture.PermissionRequests==1&&!harness.Preparing);
             check(harness.Capture.Prepares.IsEmpty&&harness.Provider.Commands.IsEmpty,"Capture consent denial cannot open a chooser or start broadcasting");
+            harness.Capture.Permission=WidgetPermissionOutcome.Cancelled;
+            await harness.Act("share");await Wait(()=>harness.Capture.PermissionRequests==2&&!harness.Preparing);
+            check(harness.Capture.Prepares.IsEmpty&&harness.Provider.Commands.IsEmpty,"Cancelled approval cannot begin sharing");
+            harness.Capture.Permission=WidgetPermissionOutcome.Granted;
+            harness.Capture.PreparePhase=WebCaptureStreamPhase.Cancelled;
+            await harness.Act("share");await Wait(()=>harness.Capture.Prepares.Count==1&&!harness.Preparing);
+            check(harness.Capture.PermissionRequests==3&&harness.ShareCalls==0,
+                "A new Share after cancellation still needs a fresh source choice");
         }
         foreach(var phase in new[]{WebCaptureStreamPhase.Cancelled,WebCaptureStreamPhase.Failed})
         {

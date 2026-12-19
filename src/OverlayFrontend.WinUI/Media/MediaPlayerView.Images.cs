@@ -43,6 +43,23 @@ internal sealed partial class MediaPlayerView
         };
         imageViewport.Loaded += CompletePendingImageViewportRestore;
         imageViewport.PreviewKeyDown += (_, _) => { if (input) ClearPendingImageViewportRestore(); };
+        // Image replacement disables the zoom toolbar while decoding. Park
+        // keyboard focus on the persistent pager so the next key still works.
+        imageFit.PreviewKeyDown += PageImage;
+        galleryControls.PreviewKeyDown += PageImage;
+        void PageImage(object sender, KeyRoutedEventArgs args)
+        {
+            if (args.Handled || !input || !IsExpanded || !HasGallery || !IsImage ||
+                imageViewport.ZoomFactor > 1 || Input.GamepadKeyBoundary.Owns(this, args) ||
+                args.Key is not (Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right)) return;
+            args.Handled = true;
+            if (args.KeyStatus.WasKeyDown) return;
+            var previous = args.Key == Windows.System.VirtualKey.Left;
+            var arrow = previous ? galleryPrevious : galleryNext;
+            if (!arrow.IsEnabled) return;
+            arrow.Focus(FocusState.Keyboard);
+            SelectGalleryOffset(previous ? -1 : 1);
+        }
         imageViewport.SizeChanged += (_, _) =>
         {
             imageCanvas.Width = Math.Max(1, imageViewport.ActualWidth);

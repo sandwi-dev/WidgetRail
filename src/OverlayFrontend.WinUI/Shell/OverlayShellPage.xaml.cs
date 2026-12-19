@@ -1153,7 +1153,11 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                 try { if (browserOwner is not null) await browserOwner.DisposeAsync(); }
                 finally
                 {
-                    try { if (mediaOwner is not null) await mediaOwner.DisposeAsync(); }
+                    try
+                    {
+                        try { if (nativePlayback is not null) await nativePlayback.DisposeAsync(); }
+                        finally { if (mediaOwner is not null) await mediaOwner.DisposeAsync(); }
+                    }
                     finally
                     {
                         try { if (previewCaptures is not null) await previewCaptures.DisposeAsync(); }

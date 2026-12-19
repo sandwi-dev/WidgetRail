@@ -591,7 +591,7 @@ public sealed class WindowsAudioPlatformBackend : IAudioPlatformBrokerBackend, I
                     SanitizeDisplayName(snapshot.DisplayName),
                     Math.Clamp(snapshot.Volume, 0, 1),
                     snapshot.IsMuted,
-                    snapshot.IsActive));
+                    snapshot.IsActive) { IsSharedWebView = snapshot.IsSharedWebView });
             }
             foreach (var missing in _opaqueIds.Keys.Where(key => !seenNativeKeys.Contains(key)).ToArray())
                 _opaqueIds.Remove(missing);

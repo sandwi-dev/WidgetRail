@@ -23,7 +23,7 @@ internal static class PlayniteAchievementPresentation
         var summary = UI.Row(Prefix + "achievements.summary-row",
             UI.Text($"{data.Unlocked} / {data.Total} unlocked · {(data.Total == 0 ? 0 : 100.0 * data.Unlocked / data.Total):0}%", Prefix + "achievements.summary")
                 .Classes("playnite-library-achievement-summary"),
-            UI.Progress(data.Unlocked, Math.Max(1, data.Total), Prefix + "achievements.progress").Classes("playnite-library-achievement-total-progress"),
+            UI.Progress(data.Unlocked, Math.Max(1, data.Total), Prefix + "achievements.progress", "Achievements unlocked").Classes("playnite-library-achievement-total-progress"),
             UI.Text(state.AchievementsLoading ? "Loading…" : data.ProviderName, Prefix + "achievements.provider").Classes("playnite-library-details-meta"))
             .Classes("playnite-library-achievement-summary-row");
         var filters = Enum.GetValues<AchievementFilter>().Select(filter => new SelectOption(filter.ToString(), filter.ToString(),
@@ -151,7 +151,7 @@ internal static class PlayniteAchievementPresentation
             text.Add(UI.Row(id + ".progress-row",
                 UI.Text($"{progress.Current:N0} / {progress.Maximum:N0}", id + ".progress-label")
                     .Classes("playnite-library-achievement-progress-label"),
-                UI.Progress(progress.Current, progress.Maximum, id + ".progress")
+                UI.Progress(progress.Current, progress.Maximum, id + ".progress", item.Name)
                     .Classes("playnite-library-achievement-total-progress"))
                 .Classes("playnite-library-achievement-summary-row"));
         }

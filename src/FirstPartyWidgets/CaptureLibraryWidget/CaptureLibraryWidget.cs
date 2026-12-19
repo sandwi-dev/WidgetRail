@@ -11,6 +11,7 @@ public sealed partial class CaptureLibraryWidget : Widget
     private sealed record State(CaptureLibraryPage? Page = null, CaptureAttachment? Preview = null,
         string? SelectedId = null, bool Detail = false, bool Busy = false, bool Copying = false, bool ConfirmDelete = false, string? Message = null,
         WidgetNavigationOperation Navigation = WidgetNavigationOperation.Forward, bool Settings = false, CapturePreferences? Preferences = null, CaptureCapabilities? Capabilities = null, long PreferencesRevision = 0,
+        bool LibraryAccessRequired = false, bool ReplayAccessRequired = false,
         CaptureReplayStatus? Replay = null, string? ReplayNotice = null, double? ReplaySavedSeconds = null, bool RecycleLinkedOriginal = false, bool PermissionRequired = false, SettingsSection ExpandedSettings = SettingsSection.None, FocusGroupEntryRequest? SettingsFocus = null);
     // Before declaring material, all library routes used the host's 1180 x 700
     // legacy extent. An appearance-only hint would otherwise select 880 x 520.
@@ -99,7 +100,9 @@ public sealed partial class CaptureLibraryWidget : Widget
         { ChangeSetting(action.ActionId); return ValueTask.CompletedTask; }
         switch (action.ActionId)
         {
-            case "capture-library.allow": Work(async token => { await RequirePermissionsAsync([WidgetCaptureLibraryCapabilities.ReadPermission], token); await RefreshAsync(token); WatchLibrary(); WatchReplay(); }); break;
+            case "capture-library.allow" when state.LibraryAccessRequired:
+                RecoverReadAccess(() => model.Value.LibraryAccessRequired && !model.Value.Settings && !showSources);
+                break;
             case "capture-library.settings":
                 model.Update(s => s with { Settings = true, Navigation = WidgetNavigationOperation.Forward });
                 Work(LoadSettingsAsync); break;
@@ -160,7 +163,10 @@ public sealed partial class CaptureLibraryWidget : Widget
         // Preference-driven presentation updates must settle before the newest
         // query captures its identity, including a post-subscription refresh.
         await LoadPreferencesAsync(token);
-        await RefreshGalleryAsync(token);
+        // Read failures already have a dedicated gallery recovery action. Keep
+        // management and capture errors on their own command feedback path.
+        try { await RefreshGalleryAsync(token); }
+        catch (WidgetCapabilityException error) when (AccessBlocked(error.ErrorCode) && model.Value.LibraryAccessRequired) { }
     }
     private void Work(Func<CancellationToken, Task> work)
     {
@@ -169,7 +175,11 @@ public sealed partial class CaptureLibraryWidget : Widget
         {
             try { await work(context.CancellationToken); }
             catch (OperationCanceledException) { }
-            catch (WidgetCapabilityException error) { if (context.IsCurrent) UpdateFeedback(s => s with { Message = Explain(error.ErrorCode), ConfirmDelete = false }, error.ErrorCode == "permission_denied"); }
+            catch (WidgetCapabilityException error)
+            {
+                if (context.IsCurrent)
+                    UpdateFeedback(s => s with { Message = Explain(error.ErrorCode), ConfirmDelete = false }, AccessBlocked(error.ErrorCode));
+            }
             finally { if (context.IsCurrent) model.Update(s => s with { Busy = false, Copying = false }); }
         }, WidgetOperationLifetime.Widget);
     }
@@ -226,7 +236,7 @@ public sealed partial class CaptureLibraryWidget : Widget
         else
         {
             items.AddRange(GalleryControls(state));
-            initial = "capture-library.photo";
+            initial = state.LibraryAccessRequired ? "capture-library.allow" : "capture-library.photo";
         }
         ContainerElement root = UI.Stack("capture-library.page", items.ToArray());
         root = root.InputScope(galleryNavigation.Value.InputScopeId).Classes("capture-library");
@@ -313,7 +323,8 @@ public sealed partial class CaptureLibraryWidget : Widget
         "capture_preferences_conflict" or "private_state_revision_conflict" => "Capture settings changed elsewhere. Reopen Capture settings and try again.",
         "permission_cancelled" => "Permission request cancelled. Nothing was changed.",
         "permission_unavailable" => "Permission approval is unavailable right now. Return to this widget and try again, or manage access in Settings.",
-        "permission_denied" or "capability_not_declared" => "Allow Capture Library's required permissions in Settings → Widgets. Deleting captures and opening the folder also need its optional manage permission.",
+        "permission_denied" or "capability_revoked" => "Access was not allowed. Select the action again to review access.",
+        "capability_not_declared" or "unsupported_capability" => "This feature is unavailable in this version of Capture Library or WidgetRail.",
         "capture_library_query_changed" => "The library changed. Refresh and try again.",
         "capture_library_metadata_conflict" => "This capture changed elsewhere. Refresh before editing it again.",
         "capture_library_not_hidden" => "This capture is already visible. Refresh the library.",
@@ -329,6 +340,33 @@ public sealed partial class CaptureLibraryWidget : Widget
         "capture_library_invalid_media" or "capture_library_not_found" => "This saved capture is missing or damaged. Its original was not changed.",
         _ => "The operation could not finish. Check permissions and free disk space, then retry. Keep your application visible during capture.",
     };
+    private static bool AccessBlocked(string? code) => code is "permission_denied" or "capability_revoked";
+
+    private void RecoverReadAccess(Func<bool> current, bool recordingOptions = false)
+    {
+        Operations.RunSingleFlight("capture-library.read-access", async context =>
+        {
+            if (!current()) return;
+            try
+            {
+                await RequirePermissionsAsync([recordingOptions ? WidgetCaptureCapabilities.Permission
+                    : WidgetCaptureLibraryCapabilities.ReadPermission], context.CancellationToken);
+                if (!context.IsCurrent || !current()) return;
+                if (recordingOptions) recordingCatalog.Refresh();
+                else
+                {
+                    // Acknowledge the watch before its one reconciliation read.
+                    WatchLibrary(recovering: true);
+                    WatchReplay();
+                }
+            }
+            catch (WidgetCapabilityException error)
+            {
+                if (context.IsCurrent && current()) PublishFeedback(Explain(error.ErrorCode));
+            }
+        });
+    }
+
     private async Task RequirePermissionsAsync(IReadOnlyList<string> ids, CancellationToken token)
     {
         var outcome = await HostServices.Permissions.RequestAsync(ids, token);

@@ -85,7 +85,7 @@ internal static class AudioMixerPresentation
             if (sessions)
             {
                 foreach (var item in state.Sessions.OrderByDescending(s => s.Starred).ThenByDescending(s => s.Session.IsActive).Take(4))
-                    rows.Add(Level(item.Controls.Row, item.Session.DisplayName, item.Session.Volume,
+                    rows.Add(Level(item.Controls.Row, item.Session.IsSharedWebView ? "WidgetRail WebView · Shared" : item.Session.DisplayName, item.Session.Volume,
                         item.Session.IsMuted, item.Controls.VolumeSet, item.Controls.Mute));
             }
         }
@@ -214,7 +214,7 @@ internal static class AudioMixerPresentation
         {
             supplemental.Add(RenderOptionalState(
                 "devices", "DEVICE NAMES", OptionalStateCopy(state.DeviceState, "device names"),
-                "devices.retry", "Retry device names", "audio.master.volume.slider",
+                "devices.retry", NeedsAccess(state.DeviceState) ? "Review mixer access" : "Retry device names", "audio.master.volume.slider",
                 inputFocusId ?? firstSessionFocusId ?? emptyRetryId));
         }
         else if (state.DeviceState is AudioOptionalSectionState.Loading or AudioOptionalSectionState.Empty)
@@ -259,7 +259,7 @@ internal static class AudioMixerPresentation
         {
             supplemental.Add(RenderOptionalState(
                 "input", "MICROPHONE", OptionalStateCopy(state.InputState, "microphone controls"),
-                "input.retry", "Retry microphone", lastDeviceId ?? "audio.master.volume.slider",
+                "input.retry", NeedsAccess(state.InputState) ? "Review mixer access" : "Retry microphone", lastDeviceId ?? "audio.master.volume.slider",
                 firstSessionFocusId ?? emptyRetryId));
         }
         else if (state.InputState is AudioOptionalSectionState.Loading or AudioOptionalSectionState.Empty)
@@ -376,6 +376,7 @@ internal static class AudioMixerPresentation
                 session.Volume, 0, 1, VolumeStep,
                 controls.VolumeSet,
                 controls.VolumeSlider,
+                (session.IsSharedWebView ? "Shared volume for all players on this WebView session. " : "") +
                 $"{session.DisplayName} volume, {(session.IsMuted ? "muted" : "audible")}. Select to {(session.IsMuted ? "unmute" : "mute")}",
                 accessibilityValue: $"{percent}%",
                 activationAction: controls.Mute)
@@ -390,7 +391,7 @@ internal static class AudioMixerPresentation
                     } : []),
                     UI.Text(session.DisplayName, controls.Name, session.DisplayName)
                         .Classes("audio-session-name"),
-                    UI.Text(session.IsActive ? "ACTIVE" : "IDLE", controls.State,
+                    UI.Text(session.IsSharedWebView ? "SHARED" : session.IsActive ? "ACTIVE" : "IDLE", controls.State,
                             session.IsActive ? $"{session.DisplayName} audio is active" : $"{session.DisplayName} audio is idle")
                         .Classes("audio-session-state", session.IsActive ? "is-active" : "is-idle")])
                     .Classes("audio-session-heading"),
@@ -426,13 +427,14 @@ internal static class AudioMixerPresentation
         }
         else
         {
-            var copy = state.SpatialState is AudioOptionalSectionState.PermissionDenied or AudioOptionalSectionState.Revoked
-                ? "Allow spatial sound information in Audio Mixer permissions, then check again."
+            var blocked = NeedsAccess(state.SpatialState);
+            var copy = blocked
+                ? "Review access to read and control spatial sound."
                 : state.SpatialState is AudioOptionalSectionState.Initial or AudioOptionalSectionState.Loading
                     ? "Loading spatial sound…"
                     : "Spatial sound information is unavailable. Other audio controls still work.";
             children.Add(UI.Text(copy, "audio.spatial.help").Classes("audio-help"));
-            children.Add(UI.Button("Check spatial sound", "spatial.retry", "audio.spatial.retry")
+            children.Add(UI.Button(blocked ? "Review spatial access" : "Check spatial sound", "spatial.retry", "audio.spatial.retry")
                 .Classes("audio-retry-action") with { FocusNeighbors = new() { Up = outputId, Down = down } });
         }
         return UI.Stack("audio.spatial.card", children.ToArray()).Classes("audio-device-copy");
@@ -479,7 +481,7 @@ internal static class AudioMixerPresentation
             AudioMixerViewState.Initial => ("Ready when you are", "Open the widget to load application audio sessions.", "Load audio sessions", false),
             AudioMixerViewState.Loading => ("Finding application audio", "The host audio provider is loading one current snapshot.", "Loading…", false),
             AudioMixerViewState.Empty => ("No application audio yet", "Start playback in an application. New sessions appear here automatically.", "Check again", false),
-            AudioMixerViewState.PermissionDenied => ("Audio access is off", "Select Allow access to approve audio access here.", "Allow access", true),
+            AudioMixerViewState.PermissionDenied => ("Audio access is off", "Review access to audio sessions, devices and microphone controls.", "Review mixer access", true),
             AudioMixerViewState.LifecycleDenied => ("Audio paused by lifecycle", "Return this widget to the foreground before requesting audio sessions.", "Try again", true),
             AudioMixerViewState.ChannelClosed => ("Audio service disconnected", "The protected host channel closed. Reopen or retry the widget.", "Reconnect", true),
             AudioMixerViewState.ServiceUnavailable => ("Audio service unavailable", "This worker was not given the host audio service.", "Try again", true),
@@ -500,9 +502,11 @@ internal static class AudioMixerPresentation
         return new WidgetView(root, InitialFocusId: "audio.retry", Surface: CompactSurface);
     }
 
-    private static bool IsRetryable(AudioOptionalSectionState state) => state is
-        AudioOptionalSectionState.PermissionDenied or AudioOptionalSectionState.Revoked or
-        AudioOptionalSectionState.Unavailable;
+    private static bool NeedsAccess(AudioOptionalSectionState state) =>
+        state is AudioOptionalSectionState.PermissionDenied or AudioOptionalSectionState.Revoked;
+
+    private static bool IsRetryable(AudioOptionalSectionState state) =>
+        NeedsAccess(state) || state == AudioOptionalSectionState.Unavailable;
 
     private static string OptionalStateCopy(AudioOptionalSectionState state, string subject) => state switch
     {
@@ -511,9 +515,9 @@ internal static class AudioMixerPresentation
             ? "No default microphone is currently available."
             : "No default audio device names are currently available.",
         AudioOptionalSectionState.PermissionDenied =>
-            $"Access to {subject} is off. Retry this section to request access.",
+            $"Access to {subject} is off. Review mixer access to restore it.",
         AudioOptionalSectionState.Revoked =>
-            $"Access to {subject} was revoked. Retry this section to request access.",
+            $"Access to {subject} was revoked. Review mixer access to restore it.",
         _ => $"{subject[..1].ToUpperInvariant()}{subject[1..]} are temporarily unavailable. Retry this section.",
     };
 

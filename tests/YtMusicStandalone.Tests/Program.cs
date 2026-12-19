@@ -171,6 +171,7 @@ var tests = new List<(string, Func<Task>)>
     ("Restart restores a paused queue, exact duplicates, playback controls and shuffle order", PlaybackRestoreTests.RoundTrip),
     ("Damaged playback state, expired art and failed writes cannot block playback", PlaybackRestoreTests.Damaged),
     ("Volume preference survives restart and rejects provider defaults", VolumePreferenceTests.Run),
+    ("Published music targets one account, player generation and queue occurrence", PublishedPlayerTests.Run),
     ("Removing next and using the background tray targets the replacement", QueueRemovalTests.BackgroundNextAfterRemoval),
     ("Queue removal preserves occurrence, shuffle, paused state and repeat semantics", QueueRemovalTests.Run),
     ("Song likes acknowledge writes, coalesce and reject old account responses", SongLikeTests.Run),
@@ -225,6 +226,7 @@ var tests = new List<(string, Func<Task>)>
     ("Library controls stay in one row, Home keeps sections, and player hides scrollbar", BrowsePresentation),
     ("Queue refreshes after background changes without resetting on playback ticks", QueueRefresh),
     ("Queue membership preserves surviving row identities and exposes occurrence removal", QueueContinuity),
+    ("Shared playlist links open through the catalogue without leaking share parameters", SharedPlaylistLinks),
     ("Music suggestions retain loaded names and recent searches as fallback without browsing", LocalSuggestions),
     ("Provider search suggestions preserve ranking, fall back, and reject cancelled or retired requests", RemoteSuggestions),
     ("Suggestion adapter binds account identity, rejects late replies and permits timeout fallback", SearchSuggestionTests.Run),
@@ -654,7 +656,10 @@ static async Task ControllerRouting()
         var view = widget.RenderSnapshot("controller", 13);
         Check(await widget.OnControllerInputAsync(new(ControllerButton.B, ControllerEventPhase.Pressed,
             ControllerInputContext.OpenWidget, "setup.primary", ActiveInputScopeId: view.ActiveInputScopeId, SnapshotSequence: view.Sequence)), "B did not return from settings");
-        await Until(() => BrowseScroll(widget).IndexedCollection is { Count: > 0 });
+        // The admitted Back action may still be queued when the first snapshot is read.
+        await Until(() => Nodes(widget.Render().CreateSnapshot("controller", 14).Root)
+            .SingleOrDefault(n => n.Id.StartsWith("music.scroll.", StringComparison.Ordinal))
+            ?.IndexedCollection is { Count: > 0 });
         Check(widget.Render().FocusGroupEntryRequest?.GroupId == BrowseScroll(widget).Id, "Settings return lost logical content focus");
     }
     finally { await WidgetTestHost.DestroyAsync(widget); }
@@ -830,6 +835,49 @@ static async Task LibraryFilterFocus()
             "Empty Library results lack a valid focus target");
     }
     finally { service.PendingLibrary?.TrySetResult(new("Canceled", [])); await WidgetTestHost.DestroyAsync(widget); }
+}
+
+static async Task SharedPlaylistLinks()
+{
+    var (widget, service) = await Start();
+    try
+    {
+        await widget.OnActionAsync(new("tab.search", "test"));
+        const string canonical = "https://music.youtube.com/playlist?list=PL_shared-123";
+        var input = "https://www.youtube.com/playlist?si=" + new string('a', 64) + "&list=PL_shared-123#share";
+        var field = Nodes(widget.Render().CreateSnapshot("links", 1).Root).Single(n => n.Id == "search");
+        Check(field.TextEntryMaximumLength >= input.Length, "Shared link could be truncated");
+        service.Suggestions = (_, _) => throw new InvalidOperationException("Link leaked to suggestions");
+        var query = new TextSuggestionQuery("search", field.TextEntrySuggestions!.Key, "11111111111111111111111111111111", 1, input);
+        Check((await widget.OnSuggestTextAsync(query, default)).Unavailable, "Suggestions enabled for link");
+
+        var calls = service.BrowseCalls.Count;
+        foreach (var invalid in new[] { canonical + "&list=other", canonical + "%26x", canonical + new string('x', 129),
+            "https://music.youtube.com.example.test/playlist?list=PL123", "https://user@youtube.com/playlist?list=PL123",
+            "http://youtube.com/playlist?list=PL123", "https://youtube.com/playlist?list=", "https://youtube.com/watch?v=test" })
+        {
+            await widget.OnActionAsync(new("search", "search") { CommittedText = invalid });
+            Check(Nodes(widget.Render().CreateSnapshot("links", 2).Root).Any(n => n.Id == "music.status" &&
+                n.Text?.Contains("playlist link", StringComparison.Ordinal) == true), "Invalid link lacked feedback");
+        }
+        await widget.OnActionAsync(new("search", "search") { CommittedText = input });
+        await Until(() => widget.Render().FocusGroupEntryRequest is not null);
+        Check(service.BrowseCalls.Count == calls + 1 && service.BrowseCalls.Contains("playlist:PL_shared-123"),
+            "Expected one playlist request using only the ID");
+        var normalized = Nodes(widget.Render().CreateSnapshot("links", 3).Root).Single(n => n.Id == "search");
+        Check(normalized.TextEntryValue == canonical, "Search field retained share parameters");
+        var before = BrowseScroll(widget).IndexedCollection;
+        await widget.OnActionAsync(new("tab.home", "test"));
+        await widget.OnActionAsync(new("tab.search", "test"));
+        Check(before != null && BrowseScroll(widget).IndexedCollection == before && service.BrowseCalls.Count == calls + 1,
+            "Tab change lost the shared playlist");
+        await widget.OnActionAsync(new("refresh", "test"));
+        await Until(() => service.BrowseCalls.Count(call => call == "playlist:PL_shared-123") == 2);
+        await widget.OnActionAsync(new("search", "search") { CommittedText = "new song" });
+        await Until(() => service.BrowseCalls.Contains("search:new song"));
+        Check(service.SearchCalls == 1, "Playlist was submitted as a keyword search");
+    }
+    finally { await WidgetTestHost.DestroyAsync(widget); }
 }
 
 static async Task RetainedSearch()
@@ -1105,6 +1153,22 @@ static async Task SeekUnits()
     var (widget, service) = await Start();
     try
     {
+        service.SetPlayback(true);
+        var initial = widget.Render().CreateSnapshot("seek", 1);
+        var bands = Nodes(initial.Root).Where(n => n.Drawing?.SliderTrack != null).ToArray();
+        Check(bands.Length == 4 && bands.Count(n => n.Drawing!.SliderTrack!.Remaining) == 2 &&
+            bands.All(n => n.Drawing!.SliderTrack!.SliderId == "player.main.seek.slider" && n.StyleClasses.Contains("moving")),
+            "Seek uses one native slider and a pair of split waveform bands");
+        var pin = initial.PinnedLayouts.Single().Root!;
+        var compact = Nodes(pin).Where(n => n.Drawing?.SliderTrack != null).ToArray();
+        Check(compact.Length == 4 && compact.Count(n => n.Drawing!.SliderTrack!.Remaining) == 2 &&
+            compact.All(n => n.Drawing!.SliderTrack!.SliderId == "player.pinned.seek.slider" && n.StyleClasses.Contains("moving")),
+            "Pin and flyout use the compact waveform and their own slider");
+        Check(Nodes(pin).Single(n => n.Id == "player.pinned.seek.slider").ValueChangedActionId == "player.seek",
+            "Pinned scrubber keeps its seek action");
+        service.PlaybackTick();
+        var tick = widget.Render().CreateSnapshot("seek", 2);
+        Check(bands.All(b => Nodes(tick.Root).Single(n => n.Id == b.Id).Drawing == b.Drawing), "Tick rebuilt waveform");
         await widget.OnActionAsync(new("player.seek", "player.main.seek.slider") { RequestedValue = 12500 });
         await Until(() => service.Commands.Contains("seek"));
         Check(service.LastValue == 12.5, "Scrubber milliseconds were not converted to player seconds");

@@ -75,6 +75,13 @@ internal sealed class DesktopDockPreview : IDisposable
     internal bool TimerActive => timer.IsRunning;
 #if ENABLE_WIDGET_VALIDATION
     internal void OpenKeyboardForTest() => ToggleKeyboard();
+    internal void RevealForPointerTest()
+    {
+        // Match the post-dwell gesture state. A raw Transition paints the
+        // window but the first real pointer event would immediately dismiss it.
+        gesture.Resume();
+        Transition(true, animate: false);
+    }
     internal int Signals => cursor.Signals;
     internal bool KeyboardReady => keyboard && buttons[index].FocusState != FocusState.Unfocused;
     internal string FocusDetails => $"keyboard={keyboard} loaded={buttons[index].IsLoaded} focus={buttons[index].FocusState} index={index} visible={Visible}";

@@ -92,7 +92,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         long baseSequence,
         WidgetPresentationTransactionKind transactionKind,
         long recoveryOriginSequence,
-        CancellationToken cancellationToken = default, string? trayAction = null)
+        CancellationToken cancellationToken = default, string? trayAction = null, int? residentStart = null)
     {
         ArgumentNullException.ThrowIfNull(capabilities);
         await _presentationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -131,7 +131,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                     RequireCheckpoint = !incrementalCurrent,
                     PrepareTrayAction = trayAction,
                 },
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, residentStart).ConfigureAwait(false);
             var response = request.Response;
             try
             {
@@ -602,15 +602,24 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
 
     private async Task<(WidgetProcessSession Session, RuntimeEnvelope Response)>
         RequestWithSessionAsync<T>(
-            string type, T payload, CancellationToken cancellationToken)
+            string type, T payload, CancellationToken cancellationToken, int? residentStart = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
-        var session = Volatile.Read(ref _session) ??
+        if (!residentStart.HasValue) await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+        var session = residentStart is { } ordinal ? DemandInputWorker(ordinal) : Volatile.Read(ref _session) ??
             throw new IOException("Widget pipe disconnected.");
         var response = await RequestConnectedAsync(session, type, payload, cancellationToken)
             .ConfigureAwait(false);
         return (session, response);
+    }
+
+    private async Task<bool> SendPlayerCommandAsync(WidgetProcessSession session, WidgetPlayerRequest request, CancellationToken token)
+    {
+        if (_disposed || session.IsTerminal || !ReferenceEquals(Volatile.Read(ref _session), session)) return false;
+        var response = await RequestConnectedAsync(session, MessageTypes.PlayerCommand,
+            new PlayerDispatch(request, Environment.TickCount64 + 1500), token).ConfigureAwait(false);
+        return response.Type == MessageTypes.PlayerResult &&
+            RuntimeJson.FromElement<ControllerInputResultPayload>(response.Payload).Handled;
     }
 
     private async Task<RuntimeEnvelope> RequestConnectedAsync<T>(
@@ -794,7 +803,10 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 var companionContext = new WidgetProcessCompanionContext(
                     _options.IsolationPolicy,
                     _options.IsolationKey,
-                    appContainer?.Sid);
+                    appContainer?.Sid)
+                {
+                    PlayerCommand = (request, cancellation) => SendPlayerCommandAsync(currentSession, request, cancellation)
+                };
                 var companion = _options.CompanionSessionFactory(companionContext)
                     ?? throw new WidgetProcessException("Companion session factory returned null.");
                 ValidateCompanionArguments(companion.WorkerArguments, companionContext);

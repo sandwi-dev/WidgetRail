@@ -63,6 +63,7 @@ internal sealed partial class WidgetViewPresenter
                 surface.ResetFragmentMotion();
                 surface.ArtworkMotion.SetSuspended(true);
             }
+            if (binding.Element is WidgetDrawing drawing) drawing.SetActive(active);
             if (binding.Element is WidgetIndexedCollectionView collection) work.Add(collection.SetPresentationActiveAsync(active));
             if (!active && binding.Element is WidgetPresentationSurface { Fragment: { } fragment }) work.Add(fragment.SetPresentationActiveAsync(false));
             if (!active)

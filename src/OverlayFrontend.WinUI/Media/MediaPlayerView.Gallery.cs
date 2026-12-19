@@ -204,11 +204,18 @@ internal sealed partial class MediaPlayerView
         RefreshThumbnails();
         RefreshCarousel();
         galleryControls.Visibility = HasGallery && (!HasThumbnails || IsExpanded) && !retainedForPageExit ? Visibility.Visible : Visibility.Collapsed;
-        galleryLabel.Visibility = IsExpanded ? Visibility.Collapsed : Visibility.Visible;
-        // In fullscreen only the two compact controls remain; an empty full-width
-        // ribbon would obscure content after the filename has been removed.
-        galleryControls.Background = highContrastChrome && !IsExpanded ? galleryChromeBackground : null;
-        galleryControls.BorderThickness = new(!IsExpanded && highContrastChrome ? 1 : 0);
+        // Keep still-image navigation within one short pointer movement even
+        // on an ultrawide. Both slots stay put at the ends. Video keeps its
+        // edge arrows so there is no toolbar across the picture while playing.
+        var pager = IsExpanded && HasGallery && (IsImage ||
+            imageReplacementPending && displayedGalleryImage is not null && image.Source is not null);
+        galleryControls.HorizontalAlignment = pager ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        galleryControls.VerticalAlignment = IsExpanded && !pager ? VerticalAlignment.Center : VerticalAlignment.Top;
+        galleryControls.Margin = pager ? new(8, 16, 8, 0) : IsExpanded ? new(24, 0, 24, 0) : new(0);
+        galleryControls.Padding = pager ? new(4) : IsExpanded ? new(0) : new(0, 0, 0, 4);
+        galleryLabel.Visibility = IsExpanded && !pager ? Visibility.Collapsed : Visibility.Visible;
+        galleryControls.Background = pager || highContrastChrome && !IsExpanded ? galleryChromeBackground : null;
+        galleryControls.BorderThickness = new((pager || !IsExpanded) && highContrastChrome ? 1 : 0);
         foreach (var button in galleryButtons)
         {
             button.Background = IsExpanded ? galleryArrowBackground : normalButtonBrush;
@@ -218,8 +225,8 @@ internal sealed partial class MediaPlayerView
         var index = GalleryIndex; var items = galleryItems;
         galleryPrevious.IsEnabled = input && index > 0;
         galleryNext.IsEnabled = input && items is not null && index + 1 < items.Count;
-        galleryPrevious.Visibility = IsExpanded && index == 0 ? Visibility.Collapsed : Visibility.Visible;
-        galleryNext.Visibility = IsExpanded && items is not null && index == items.Count - 1 ? Visibility.Collapsed : Visibility.Visible;
+        galleryPrevious.Visibility = IsExpanded && !pager && index == 0 ? Visibility.Collapsed : Visibility.Visible;
+        galleryNext.Visibility = IsExpanded && !pager && items is not null && index == items.Count - 1 ? Visibility.Collapsed : Visibility.Visible;
         var item = items is { Count: > 0 } ? items[index] : null;
         galleryLabel.Text = item is null ? "" : $"{index + 1} / {items!.Count}";
         AutomationProperties.SetName(galleryLabel, item is null ? "" : $"{index + 1} of {items!.Count}, {item.Label}");

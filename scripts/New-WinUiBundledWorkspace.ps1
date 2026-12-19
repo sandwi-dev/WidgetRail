@@ -34,7 +34,7 @@ $logs = Join-Path $output 'logs'
 $null = New-Item -ItemType Directory -Path $installation,$catalog,$profile,$logs -Force
 function Publish([string]$Project, [string]$Destination, [string]$Name) {
     & dotnet publish $Project -c $Configuration -r win-x64 --self-contained false -o $Destination `
-        -p:ContinuousIntegrationBuild=true -p:CopyOutputSymbolsToPublishDirectory=false `
+        --artifacts-path "$output/graph" -p:ContinuousIntegrationBuild=true -p:CopyOutputSymbolsToPublishDirectory=false `
         "-bl:$logs/$Name-$([guid]::NewGuid().ToString('N')).binlog" *> (Join-Path $logs "$Name.log")
     if ($LASTEXITCODE -ne 0) { throw "Publish failed: $Name. See $logs/$Name.log" }
 }

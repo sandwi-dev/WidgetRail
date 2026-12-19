@@ -138,6 +138,7 @@ public static class PresentationUpdateValidator
                 return;
             }
             var count = 0;
+            var drawings = new DrawingBudget();
             var ids = new HashSet<string>(StringComparer.Ordinal);
             Visit(root, path, 1);
             void Visit(ViewNode node, string nodePath, int depth)
@@ -145,6 +146,8 @@ public static class PresentationUpdateValidator
                 count++;
                 if (count > ProtocolConstants.MaximumNodeCount)
                     Add(path, "too_many_nodes", "Subtree exceeds the node limit.");
+                if (!DrawingBudget.ValidOwner(node) || node.Drawing is { } drawing && !drawings.Admit(drawing))
+                    Add(nodePath, "invalid_drawing", drawings.Failure ?? "Invalid drawing owner.");
                 if (depth > ProtocolConstants.MaximumTreeDepth)
                     Add(nodePath, "too_deep", "Subtree exceeds the depth limit.");
                 CheckIdentifier(node.Id, $"{nodePath}.id",
@@ -301,6 +304,7 @@ public static class PresentationUpdateMaterializer
                 PresentationProperty.MediaPlayer => Read<MediaPlayerDefinition?>(change.Value),
                 PresentationProperty.ImageIsPublicMedia => Read<bool>(change.Value),
                 PresentationProperty.CapturedMedia => Read<CaptureAttachment?>(change.Value),
+                PresentationProperty.Drawing => ReadRequired<DrawingDefinition>(change.Value),
                 PresentationProperty.Graph => Read<LineGraphDefinition?>(change.Value),
                 PresentationProperty.SelectOptions => ReadRequired<IReadOnlyList<WidgetSelectOption>>(change.Value),
                 PresentationProperty.Surface => Read<WidgetSurfaceHints?>(change.Value),
@@ -359,8 +363,7 @@ public static class PresentationUpdateMaterializer
                 PresentationProperty.Shortcuts => ReadRequired<IReadOnlyList<ControllerShortcut>>(change.Value),
                 _ => throw new JsonException(),
             };
-            _ = parsed;
-            return true;
+            return parsed is not DrawingDefinition drawing || drawing.IsWellFormed();
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException)
         {
@@ -468,6 +471,7 @@ public static class PresentationUpdateMaterializer
                 PresentationProperty.WebBrowser => node with { WebBrowser = Read<WebBrowserDocument?>(change.Value) },
                 PresentationProperty.MediaPlayer => node with { MediaPlayer = Read<MediaPlayerDefinition?>(change.Value) },
                 PresentationProperty.CapturedMedia => node with { CapturedMedia = Read<CaptureAttachment?>(change.Value) },
+                PresentationProperty.Drawing => node with { Drawing = ReadRequired<DrawingDefinition>(change.Value) },
                 PresentationProperty.Graph => node with { Graph = Read<LineGraphDefinition?>(change.Value) },
                 PresentationProperty.ContextMenuButton => node with { ContextMenuButton = Read<ControllerButton?>(change.Value) },
                 PresentationProperty.NativeContextMenuOnly => node with { NativeContextMenuOnly = Read<bool?>(change.Value) },

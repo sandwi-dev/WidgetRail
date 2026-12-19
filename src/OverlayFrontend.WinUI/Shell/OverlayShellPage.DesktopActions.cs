@@ -8,6 +8,51 @@ internal sealed partial class OverlayShellPage
 {
     private readonly HashSet<string> runningDesktopCommands = new(StringComparer.Ordinal);
 
+    // A visible transport controls a different player through the broker. Its
+    // exact offer must keep receiving provider events, even between gestures.
+    // Use the same Visible lifetime as a panel, never background read access.
+    private readonly Dictionary<string, DesktopDockStrip> desktopMediaOwners = new(StringComparer.Ordinal);
+
+    private void SetDesktopMediaVisible(DesktopDockStrip strip, BridgeWidgetDescriptor item, bool shown)
+    {
+        var id = item.Id;
+        desktopMediaOwners.TryGetValue(id, out var previous);
+        if (shown && !visible && !retired && CanOpenDesktopTile(item) && !item.IsStopped)
+        {
+            if (previous == strip) return;
+            if (owner?.Session.GetState(id) is not { Failure: null, LastGood: { } frame } ||
+                frame.Authority.WorkerRun == null || !SameSurfaceOwner(item, frame.Descriptor) ||
+                !frame.Snapshot.QuickActions.Any(action => action.TrayOffer?.MediaCommand != null &&
+                    action.Capability?.CapabilityId == WidgetMediaCapabilities.Control.CapabilityId &&
+                    action.Capability.OperationId == WidgetMediaCapabilities.Control.OperationId)) return;
+            desktopMediaOwners[id] = strip;
+            if (previous != null) return;
+        }
+        else
+        {
+            if (previous != strip) return;
+            desktopMediaOwners.Remove(id);
+        }
+        if (!retired) _ = ReconcileDesktopMediaAsync(item);
+    }
+
+    private async Task ReconcileDesktopMediaAsync(BridgeWidgetDescriptor item)
+    {
+        try
+        {
+            await transitions.WaitAsync(lifetime.Token);
+            try
+            {
+                // Re-evaluate after any concurrent selection, pin or strip change.
+                if (retired || !CanOpenDesktopTile(item) || item.IsStopped || owner == null) return;
+                await TryBackgroundAsync(item.Id);
+            }
+            finally { transitions.Release(); }
+        }
+        catch (OperationCanceledException) when (retired) { }
+        catch (Exception e) { Diagnostics.FrontendFailureLog.Current.Write("dock-media-lifecycle", e); }
+    }
+
     private DesktopDockCommand[] DesktopCommands(BridgeWidgetDescriptor item, Func<bool>? railContext = null)
     {
         if (item.IsStopped || item.AvailableTrayActions.Count == 0 ||
@@ -50,7 +95,8 @@ internal sealed partial class OverlayShellPage
             !SystemFilePickerOpen && !PinnedInputActive && generation == selectionVersion && visibility == visibleSince &&
             CanOpenDesktopTile(item);
         var unavailable = TrayActionResult.Unavailable("The action changed. Open the widget to check its current state.");
-        if (owner == null || !Current() || !runningDesktopCommands.Add(item.Id)) return unavailable;
+        if (owner == null || !Current()) return unavailable;
+        if (!runningDesktopCommands.Add(item.Id)) return TrayActionResult.Unavailable("An action is already in progress.");
         try
         {
             var current = ResolveTrayOffer(binding);
@@ -73,10 +119,14 @@ internal sealed partial class OverlayShellPage
                 ControllerInputOrigin.AccessibilityAutomation, lifetime.Token, null);
         }
         catch (OperationCanceledException) when (retired) { return unavailable; }
+        catch (WidgetRail.WidgetPresentationSession.WidgetPresentationSessionException e)
+            when (e.Code == "stale_controller_input_authority") { return unavailable; }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             Diagnostics.FrontendFailureLog.Current.Write("desktop-dock-command", e);
-            return unavailable;
+            return TrayActionResult.Unavailable(shown.Action?.TrayOffer?.MediaCommand != null
+                ? "Couldn’t confirm playback. Open the widget to check."
+                : "Couldn’t confirm the action. Open the widget to check.");
         }
         finally
         {

@@ -24,7 +24,7 @@ public sealed partial class CaptureLibraryWidget
         catch(OperationCanceledException) { }
         catch(WidgetCapabilityException error)
         {
-            if(context.IsCurrent)model.Update(state=>state with{Replay=null,ReplayNotice=error.ErrorCode=="permission_denied"?
+            if(context.IsCurrent)model.Update(state=>state with{Replay=null,ReplayAccessRequired=AccessBlocked(error.ErrorCode),ReplayNotice=AccessBlocked(error.ErrorCode)?
                 null:"Replay status is unavailable. Open Capture settings to try again."});
         }
     },WidgetOperationLifetime.Active);
@@ -32,7 +32,7 @@ public sealed partial class CaptureLibraryWidget
     private void ApplyReplay(CaptureReplayStatus status)
     {
         var change = model.Update(state=>state.Replay is {} current&&current.Revision>status.Revision?state:
-            state with{Replay=status,ReplaySavedSeconds=state.Replay?.SessionId==status.SessionId?state.ReplaySavedSeconds:null});
+            state with{Replay=status,ReplayAccessRequired=false,ReplaySavedSeconds=state.Replay?.SessionId==status.SessionId?state.ReplaySavedSeconds:null});
         if (change.Current.Settings && change.Current.ExpandedSettings.HasFlag(SettingsSection.Replay) &&
             (change.Current.Replay?.Phase != change.Previous.Replay?.Phase || change.Current.Replay?.SessionId != change.Previous.Replay?.SessionId))
             replayInterruption.EnsureLoaded(forceRefresh: true);
@@ -48,7 +48,14 @@ public sealed partial class CaptureLibraryWidget
         if(!action.ActionId.StartsWith("capture-library.replay.",StringComparison.Ordinal))return false;
         var state=RecordingState(model.Value);var status=state.Replay;
         if(Operations.IsBusy(ReplayOperation))return true;
-        if(action.ActionId=="capture-library.replay.refresh") { WatchReplay();return true; }
+        if(action.ActionId=="capture-library.replay.refresh")
+        {
+            if (state.ReplayAccessRequired)
+                RecoverReadAccess(() => model.Value is { Settings: true, ReplayAccessRequired: true } &&
+                    model.Value.ExpandedSettings.HasFlag(SettingsSection.Replay));
+            else WatchReplay();
+            return true;
+        }
         if(action.ActionId=="capture-library.replay.start"&&CurrentRecordingDraft(true,state) is null&&(status is null||status.Phase is CaptureReplayPhase.Off or CaptureReplayPhase.Waiting or CaptureReplayPhase.Error))
         {
             ReplayCommand(async token=>
@@ -240,6 +247,12 @@ public sealed partial class CaptureLibraryWidget
 
     private IReadOnlyList<WidgetElement> ReplaySettings(State state)
     {
+        if (state.ReplayAccessRequired)
+            return [
+                UI.Text("Allow Capture Library to read recording status.", "capture-library.replay.status").Classes("capture-help"),
+                UI.Button("Allow library access", "capture-library.replay.refresh", "capture-library.replay.refresh")
+                    .Busy(Operations.IsBusy("capture-library.read-access")),
+            ];
         var items=new List<WidgetElement>{ReplayToolbar(state)};
         if(state.Replay is {} status)
         {

@@ -54,11 +54,13 @@ internal static class GamesAppsPresentation
     {
         var page = state.Navigation.RootRoute;
         if (page == GamesAppsPage.Library &&
-            state.ViewState != GamesAppsViewState.Ready)
+            state.ViewState != GamesAppsViewState.Ready &&
+            (state.ViewState != GamesAppsViewState.PermissionDenied || state.Navigation.Revision == 0))
             return RenderState(state);
 
         var contentReady = state.ViewState == GamesAppsViewState.Ready;
-        var entry = contentReady ? ContentEntryFocusId(state) : null;
+        var denied = state.ViewState == GamesAppsViewState.PermissionDenied;
+        var entry = denied ? "games.state.action" : contentReady ? ContentEntryFocusId(state) : null;
         var contentEntry = entry is null
             ? NavigationShellContentEntry.Unavailable
             : NavigationShellContentEntry.Available(entry);
@@ -70,7 +72,7 @@ internal static class GamesAppsPresentation
                 GamesAppsPage.Running => RenderCatalogContent(state, running: true),
                 _ => throw new InvalidOperationException("The Games & Apps root is unsupported."),
             }
-            : RenderRouteProgress(state);
+            : denied ? AccessAlert(state) : RenderRouteProgress(state);
         var pageContent = UI.Stack(FocusGroupId(page), content)
             .Classes("games-page", PageClass(page));
         if (entry is not null)
@@ -100,7 +102,7 @@ internal static class GamesAppsPresentation
             .Shortcut(ControllerButton.RightBumper,
                 "games.section.next", "Next section")
             .Shortcut(ControllerButton.Y,
-                RefreshActionId, "Refresh current section")
+                RefreshActionId, denied ? AccessLabel(page) : "Refresh current section")
             .Classes("games-apps-widget");
         return new WidgetView(root, initialFocus, Surface: LibrarySurface);
     }
@@ -126,7 +128,7 @@ internal static class GamesAppsPresentation
                 WidgetGlyph.Refresh,
                 RefreshActionId,
                 "games.refresh-catalog",
-                RefreshAccessibilityLabel(page),
+                state.ViewState == GamesAppsViewState.PermissionDenied ? AccessLabel(page) : RefreshAccessibilityLabel(page),
                 IconButtonVariant.Quiet,
                 IconButtonSize.Small)
             .Busy(state.CatalogRefreshBusy || state.LoadingMore)
@@ -134,19 +136,15 @@ internal static class GamesAppsPresentation
                 state.LibraryMutationBusy ||
                 state.LifecycleState != WidgetLifecycleState.Interactive)
             .AddClasses("games-refresh-catalog");
-        var summary = UI.Row(
-                "games.header.summary",
-                UI.Text("Games & Apps", "games.title", "Games and Apps")
-                    .Classes("games-title"),
-                count,
-                UI.Row(
-                        "games.header.refresh",
-                        UI.ControllerHint(
-                            ControllerButton.Y,
-                            "Refresh",
-                            "games.refresh.hint"),
-                        refresh)
-                    .Classes("games-header-refresh"))
+        var title = UI.Text("Games & Apps", "games.title", "Games and Apps").Classes("games-title");
+        var denied = state.ViewState == GamesAppsViewState.PermissionDenied;
+        var actions = UI.Row("games.header.refresh",
+                UI.ControllerHint(ControllerButton.Y, denied ? "Allow access" : "Refresh", "games.refresh.hint"),
+                refresh)
+            .Classes("games-header-refresh");
+        // A denied query has no trustworthy count. Keep room for the title and shortcut.
+        var summary = (denied ? UI.Row("games.header.summary", title, actions) :
+                UI.Row("games.header.summary", title, count, actions))
             .Classes("games-header-summary");
         var expandedBumpers = UI.Row(
                 "games.section.expanded-hints",
@@ -361,6 +359,22 @@ internal static class GamesAppsPresentation
                 state.LifecycleState != WidgetLifecycleState.Interactive)
             .Classes("games-page-action");
 
+    private static string AccessLabel(GamesAppsPage page) =>
+        page == GamesAppsPage.Running ? "Allow running app access" : "Allow library access";
+
+    private static StackElement AccessAlert(GamesAppsPresentationState state)
+    {
+        var page = state.Navigation.RootRoute;
+        var running = page == GamesAppsPage.Running;
+        return ConfigureStateAction(UI.Alert(
+            running ? "Running app access is off" : "App library access is off",
+            running ? "Allow Games & Apps to check which installed apps are running."
+                    : "Allow Games & Apps to read your installed app library.",
+            AlertTone.Warning, "games.state",
+            new ComponentAction(AccessLabel(page), RetryActionId, WidgetGlyph.Refresh)),
+            state.LifecycleState == WidgetLifecycleState.Background);
+    }
+
     private static WidgetView RenderState(GamesAppsPresentationState state)
     {
         var (title, help) = state.ViewState switch
@@ -371,8 +385,6 @@ internal static class GamesAppsPresentation
                 ("Loading your library", "The host is reconciling trusted games and applications you saved."),
             GamesAppsViewState.Empty =>
                 ("No launchable apps found", "No executable Start Menu registrations were available."),
-            GamesAppsViewState.PermissionDenied =>
-                ("App library access is off", "Select Retry to approve app library access here."),
             GamesAppsViewState.LifecycleDenied =>
                 ("App library is paused", "Return to this widget to load installed apps."),
             GamesAppsViewState.ServiceUnavailable =>
@@ -400,6 +412,11 @@ internal static class GamesAppsPresentation
                 .AddClasses("games-state-surface", "games-state-progress");
             initialFocus = null;
         }
+        else if (state.ViewState == GamesAppsViewState.PermissionDenied)
+        {
+            stateSurface = AccessAlert(state);
+            initialFocus = "games.state.action";
+        }
         else if (state.ViewState == GamesAppsViewState.Empty)
         {
             stateSurface = ConfigureStateAction(UI.EmptyState(GamesAppsIcons.Application,
@@ -412,8 +429,7 @@ internal static class GamesAppsPresentation
         }
         else
         {
-            var tone = state.ViewState is GamesAppsViewState.PermissionDenied or
-                GamesAppsViewState.LifecycleDenied
+            var tone = state.ViewState == GamesAppsViewState.LifecycleDenied
                     ? AlertTone.Warning
                     : AlertTone.Danger;
             stateSurface = ConfigureStateAction(UI.Alert(

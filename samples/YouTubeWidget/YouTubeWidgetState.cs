@@ -63,7 +63,7 @@ internal sealed record YouTubePlaybackRequest(
     string? VideoId = null,
     long? SearchRevision = null,
     IndexedCollectionFocusTarget? ReturnCollectionItem = null,
-    double? StartTimeSeconds = null, string? TrayTarget = null, string? VideoTitle = null);
+    double? StartTimeSeconds = null, string? TrayTarget = null, string? VideoTitle = null, WidgetPlayerRequest? PlayerCommand = null);
 
 /// <summary>
 /// One admitted setup mutation. The secret travels with the request and its
@@ -119,6 +119,9 @@ internal sealed record YouTubePlaybackState
     public bool Muted { get; init; }
     public bool Loop { get; init; }
     public bool HasPlaybackObservation { get; init; }
+    public long LoadSequence { get; init; }
+    public bool HasPlayed { get; init; }
+    public bool CanResume => HasPlayed && State == EmbeddedMediaPlaybackState.Paused;
     public EmbeddedMediaPlaybackCommand? PendingCommand { get; init; }
     public PendingMediaControl PendingControl { get; init; }
 
@@ -178,6 +181,8 @@ internal sealed record YouTubePlaybackState
         return this with
         {
             PlaybackError = null,
+            LoadSequence = kind is EmbeddedMediaPlaybackCommandKind.Load or EmbeddedMediaPlaybackCommandKind.Cue ? sequence : LoadSequence,
+            HasPlayed = kind is not (EmbeddedMediaPlaybackCommandKind.Load or EmbeddedMediaPlaybackCommandKind.Cue) && HasPlayed,
             PreferenceError = null,
             SeekBufferingSemantic = kind == EmbeddedMediaPlaybackCommandKind.Seek
                 ? SeekBufferingSemantic
@@ -244,6 +249,18 @@ internal sealed record YouTubePlaybackState
         EmbeddedMediaPlaybackEvent playbackEvent,
         bool completesPending)
     {
+        // A refused provider resume leaves the already-loaded video usable.
+        // A subsequent ordinary Play can still use the visible player.
+        if (completesPending && PendingCommand?.Kind == EmbeddedMediaPlaybackCommandKind.Resume &&
+            playbackEvent.State == EmbeddedMediaPlaybackState.Error &&
+            playbackEvent.ErrorCode is "resume-unavailable" or "command-unsupported" or "player-operation-timeout")
+            return this with
+            {
+                HasPlayed = false,
+                PendingCommand = null,
+                PendingControl = PendingMediaControl.None,
+                PendingFeedbackVisible = false,
+            };
         var preferenceFailure = completesPending &&
             playbackEvent.State == EmbeddedMediaPlaybackState.Error &&
             PendingCommand?.Kind is EmbeddedMediaPlaybackCommandKind.SetPlaybackRate or
@@ -277,6 +294,8 @@ internal sealed record YouTubePlaybackState
         {
             SeekBufferingSemantic = seekBuffering,
             HasPlaybackObservation = true,
+            HasPlayed = playbackEvent.State == EmbeddedMediaPlaybackState.Playing ||
+                (HasPlayed && playbackEvent.State is not (EmbeddedMediaPlaybackState.Error or EmbeddedMediaPlaybackState.Ended)),
             State = playbackEvent.State,
             Position = Math.Max(0, playbackEvent.PositionSeconds),
             Duration = Math.Max(0, playbackEvent.DurationSeconds),
@@ -365,8 +384,11 @@ internal sealed record YouTubeWidgetState
     /// dispatch, not declaration.
     /// </summary>
     public bool CanDeclareTransportAction(bool isActive) =>
-        RendersLiveTransport &&
-        isActive &&
+        RendersLiveTransport && isActive && HasTransport;
+
+    // Desktop actions address the retained player. Only dashboard shortcuts
+    // are tied to the route that presents their on-screen controls.
+    public bool HasTransport =>
         Playback.VideoId is not null &&
         Playback.Error is null &&
         Playback.State != EmbeddedMediaPlaybackState.Error &&

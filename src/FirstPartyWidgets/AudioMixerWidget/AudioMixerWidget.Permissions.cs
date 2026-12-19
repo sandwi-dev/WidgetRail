@@ -13,11 +13,12 @@ public sealed partial class AudioMixerWidget
     private static readonly string[] SpatialPermissions = [
         "system.audio.spatial.read.v1", "system.audio.spatial.control.v1"];
 
-    private void RefreshApprovedAudioSections()
+    private void RefreshApprovedAudioSections(string actionId)
     {
-        RetryOptionalSection(AudioMixerProviderSection.Devices);
-        RetryOptionalSection(AudioMixerProviderSection.Input);
-        RetryOptionalSection(AudioMixerProviderSection.Spatial);
+        // The initiating retry owns its own read. Spatial approval is independent.
+        if (actionId == "retry" || actionId.StartsWith("spatial.", StringComparison.Ordinal)) return;
+        if (actionId != "devices.retry") RetryOptionalSection(AudioMixerProviderSection.Devices);
+        if (actionId != "input.retry") RetryOptionalSection(AudioMixerProviderSection.Input);
     }
 
     private string[] ActionPermissions(WidgetActionEvent action)

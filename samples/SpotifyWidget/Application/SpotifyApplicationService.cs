@@ -16,6 +16,9 @@ internal sealed class SpotifyApplicationService(
     public SpotifyLocalTransportObservation? GetLocalTransport() =>
         _backend.GetLocalTransport(_identity);
 
+    public ValueTask<bool> ControlLocalPlayerAsync(WidgetRail.WidgetProtocol.WidgetPlayerRequest request, CancellationToken token) =>
+        _backend.ControlLocalPlayerAsync(_identity, request, token);
+
     private readonly WindowsSpotifyPlatformBackend _backend = backend ??
         throw new ArgumentNullException(nameof(backend));
     private readonly SpotifyIntegrationIdentity _identity = identity;

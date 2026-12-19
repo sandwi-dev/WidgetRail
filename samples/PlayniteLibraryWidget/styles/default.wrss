@@ -587,6 +587,7 @@
 .sessions-length-track { height:7px; width:100%; background:var(--surface-muted); corner-radius:3px; }
 .sessions-length-fill { width:100%; height:100%; }
 .sessions-row { width:100%; min-width:0; padding:0; background:transparent; }
+.sessions-timeline { height:22px; color:var(--accent); }
 .sessions-row-body { width:100%; min-width:0; align:stretch; padding:8px 12px; gap:6px; }
 .sessions-clock { font-size:17px; font-weight:600; color:var(--text); }
 .sessions-length { font-size:19px; font-weight:600; color:var(--data-purple, var(--accent)); }

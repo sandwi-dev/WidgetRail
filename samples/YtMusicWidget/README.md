@@ -27,7 +27,7 @@ is running. Use **Refresh** to reload a collection from the beginning.
 1. Install YouTube Music from **Catalogue**, or install its `.wrwidget` through **Settings → Widgets → Install local widget**.
 2. Review the **full-access** prompt. A fresh reviewed installation starts enabled; updating an existing installation preserves its enabled state.
 3. Press **Y** for Settings and choose **Sign in with Google**. Complete sign-in in the separate Chrome window (Edge is the fallback).
-4. Return to the overlay and open **Library**, or search for a song.
+4. Return to the overlay and open **Library**. In **Search**, you can enter a song name or paste a YouTube or YouTube Music playlist link.
 
 Library Songs, Albums and Artists use **Recently added** order. Playlists retain
 YouTube Music’s default order because its playlist API does not expose sorting.
@@ -68,6 +68,7 @@ The standalone package currently supports Windows x64.
 - In Queue, open a song's **Menu** and choose **Remove from queue**. Only that occurrence is removed, even if the song appears more than once. Removing the next song prepares its replacement when possible. A tray shortcut that still points to the removed occurrence is rejected. Removing the playing song advances to the next; paused playback stays paused. Removing the last song stops, unless Repeat All can wrap to a remaining song.
 - Use the player on the left for playback, seeking, volume, shuffle and repeat while browsing on the right.
 - Pin **Compact now playing** to keep controls beside your game.
+- Open the widget's **Settings** with **Y** and turn off **Waveform in pins and flyouts** to use a standard seek bar on those surfaces. The waveform is on by default and stays visible in the main player regardless of this setting.
 - When connected, use the heart beside the seek slider or **Like song** in a song's Menu. An outlined heart means not liked; a filled heart confirms the saved rating. Choose it again to remove your like. This is YouTube Music's thumbs-up rating, separate from Add to library. The heart keeps focus while the request is pending.
 
 **LT / RT** changes the four browsing tabs, **X** plays or pauses, and **LB / RB**

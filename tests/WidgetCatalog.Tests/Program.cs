@@ -16,6 +16,7 @@ var allTests = new (string Name, Func<Task> Run)[]
     ("Initial bundle preserves existing selections and rejects wrong identities", InitialBundleSafety),
     ("Host utilities retire only replaced packages and cannot be seeded again", RetiredHostUtilities),
     ("Reviewed updates reuse retained bytes after rollback and reject conflicting archives", RetainedUpdateReuse),
+    ("Unreadable browser ownership fails before package commit and preserves the profile", BrowserOwnerPreflight),
     ("Malformed retention receipts cannot delete packages or block catalog use", RetentionMalformedReceipts),
     ("Updates retain current and previous versions across repeated publication", RetentionUpdates),
     ("Retention preserves selected versions and failed updates at legacy capacity", RetentionFailures),
@@ -614,6 +615,40 @@ static async Task RetainedUpdateReuse()
     Assert.Equal(stamp, File.GetLastWriteTimeUtc(payload));
     Assert.Equal(1, copies);
     Assert.Equal(2, current.Versions.Count);
+}
+
+static async Task BrowserOwnerPreflight()
+{
+    using var temp = new TemporaryDirectory();
+    var root = Path.Combine(temp.Path, "catalog");
+    const string id = "dev.test.retention";
+    var catalog = new WidgetCatalog(root);
+    var profiles = new WidgetRail.PlatformSettings.BrowserProfileLifecycleStore(temp.Path);
+    Directory.CreateDirectory(profiles.DirectoryPath);
+    var path = Path.Combine(profiles.DirectoryPath, WidgetRail.PlatformSettings.BrowserProfileLifecycleStore.OwnerKey(id) + ".json");
+    foreach (var corrupt in new[] { "unreadable", "{}", new string('x', 512 * 1024 + 1) })
+    {
+        await File.WriteAllTextAsync(path, corrupt);
+        var error = await Assert.ThrowsAsync<WidgetPackageException>(() =>
+            catalog.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "1.0.0")));
+        Assert.Equal("browser_profile_invalid", error.Code);
+        Assert.Equal(corrupt, await File.ReadAllTextAsync(path));
+        Assert.Equal(0, (await catalog.DiscoverAsync()).Widgets.Count);
+    }
+    File.Delete(path);
+    await catalog.InstallAsync(CreatePackage(temp.Path, id, "dev.test", "1.0.0"));
+    await profiles.RegisterAsync(id, "persistent-fixture", null);
+    var valid = await File.ReadAllBytesAsync(path);
+    await File.WriteAllTextAsync(path, "{");
+    var rejected = await Assert.ThrowsAsync<WidgetPackageException>(() =>
+        RetentionUpdate(catalog, CreatePackage(temp.Path, id, "dev.test", "2.0.0")));
+    Assert.Equal("browser_profile_invalid", rejected.Code);
+    var current = (await catalog.DiscoverAsync()).Widgets.Single();
+    Assert.Equal(1, current.Versions.Count);
+    Assert.Equal(new Version(1, 0, 0), current.ActiveVersion.Version);
+    await File.WriteAllBytesAsync(path, valid);
+    await RetentionUpdate(catalog, CreatePackage(temp.Path, id, "dev.test", "2.0.0"));
+    Assert.SequenceEqual(valid, await File.ReadAllBytesAsync(path));
 }
 
 static async Task RetentionMalformedReceipts()
@@ -2083,6 +2118,15 @@ static Task HostCompatibility()
         Architectures = ["x64"],
     };
     var x64V1 = new WidgetHostContext(1, "x64");
+    Assert.True(!Encoding.UTF8.GetString(ManifestJson.Serialize(manifest)).Contains("minimumProtocolVersion"),
+        "Old packages must keep their wire declaration.");
+    var current = manifest with { HostApi = manifest.HostApi with { MinimumProtocolVersion = ProtocolConstants.DrawingVersion } };
+    Assert.True(WidgetHostCompatibility.Evaluate(ManifestJson.Deserialize(ManifestJson.Serialize(current)), x64V1).IsSupported,
+        "Host rejected its own drawing protocol.");
+    var future = manifest with { HostApi = manifest.HostApi with { MinimumProtocolVersion = ProtocolConstants.CurrentVersion + 1 } };
+    Assert.True(WidgetManifestValidator.Validate(future).Any(e => e.Path == "$.hostApi.minimumProtocolVersion"),
+        "An unsupported presentation protocol was admitted.");
+    Assert.Equal("requires_newer_protocol", WidgetHostCompatibility.Evaluate(future, x64V1).Code);
     Assert.Equal(1, WidgetHostContext.Current.HostApiMajor);
     Assert.True(ProtocolConstants.CurrentVersion > WidgetHostContext.Current.HostApiMajor,
         "Optional declarative protocol features must evolve independently of package host API 1.");

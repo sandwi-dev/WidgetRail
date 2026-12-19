@@ -22,6 +22,7 @@ public sealed partial class MusicService : IMusicService
     private readonly Action<MusicFailure>? _reportFailure;
     private readonly PlaybackVolumePreference _volumePreference;
     private double _preferredVolume;
+    private long _volumeRevision;
     private IMusicProcess? _backend;
     private IMusicProcess? _player;
     private bool _analysisAvailable;
@@ -591,6 +592,7 @@ public sealed partial class MusicService : IMusicService
             value = Math.Clamp(requested, 0, 1);
             lock (_gate)
             {
+                ++_volumeRevision;
                 _preferredVolume = value.Value;
                 _state = _state with { Player = _state.Player with { Volume = _preferredVolume } };
                 _volumePreference.Set(_preferredVolume);

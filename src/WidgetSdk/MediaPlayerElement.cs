@@ -11,6 +11,33 @@ public sealed record MediaPlayerElement : WidgetElement
         Media = media; AccessibleName = accessibleName;
     }
     public MediaPlayerDefinition Media { get; init; }
+    public MediaPlayerChrome? Chrome { get; init; }
+
+    /// <summary>Set chrome for this viewport without replacing the shared player.</summary>
+    public MediaPlayerElement WithControls(MediaPlayerChrome chrome) => this with { Chrome = chrome };
+    public MediaPlayerElement WithSystemControls(string publicTitle) =>
+        this with { Media = Media with { SystemTitle = publicTitle } };
+
+    public ButtonElement PlayPause(string id, WidgetGlyph play = WidgetGlyph.Play, WidgetGlyph pause = WidgetGlyph.Pause) =>
+        UI.Button("", "native.transport", id).Icon(play, "Play") with { NativeBinding = new(Id, NativeMediaRole.PlayPause, pause) };
+    public ButtonElement Mute(string id, WidgetGlyph volume = WidgetGlyph.Volume, WidgetGlyph muted = WidgetGlyph.Muted) =>
+        UI.Button("", "native.transport", id).Icon(volume, "Mute") with { NativeBinding = new(Id, NativeMediaRole.Mute, muted) };
+    public ButtonElement PlayPause(string id, WidgetIcon play, WidgetIcon pause) =>
+        NativeButton(id, "Play", NativeMediaRole.PlayPause, play, pause);
+    public ButtonElement Mute(string id, WidgetIcon volume, WidgetIcon muted) =>
+        NativeButton(id, "Mute", NativeMediaRole.Mute, volume, muted);
+    private ButtonElement NativeButton(string id, string name, NativeMediaRole role, WidgetIcon primary, WidgetIcon alternate) =>
+        UI.Button("", "native.transport", id).Icon(primary, name) with
+        {
+            NativeBinding = new(Id, role, alternate.FallbackGlyph) { AlternateIcon = alternate.PackageIcon }
+        };
+
+    public SliderElement Timeline(string id) =>
+        UI.Slider(0, 0, 100, 0.1, "native.transport", id, "Playback position") with { NativeBinding = new(Id, NativeMediaRole.Timeline) };
+    public SliderElement Volume(string id) =>
+        UI.Slider(0, 0, 100, 1, "native.transport", id, "Volume") with { NativeBinding = new(Id, NativeMediaRole.Volume) };
+    public TextElement Position(string id) => UI.Text("0:00", id) with { NativeBinding = new(Id, NativeMediaRole.Position) };
+    public TextElement Duration(string id) => UI.Text("–:––", id) with { NativeBinding = new(Id, NativeMediaRole.Duration) };
     public string AccessibleName { get; init; }
     public DirectionalScrollAnchor? ThumbnailAnchor { get; private init; }
     private FocusNeighbors? ThumbnailExits { get; init; }
@@ -41,7 +68,7 @@ public sealed record MediaPlayerElement : WidgetElement
         return this with { PosterSource=imageSource,Poster=null };
     }
     internal override ViewNode ToProtocolNode() => new()
-    { Id = Id, Kind = ViewNodeKind.MediaPlayer, MediaPlayer = Media, AccessibilityLabel = AccessibleName, StyleClasses = StyleClasses,
+    { Id = Id, Kind = ViewNodeKind.MediaPlayer, MediaPlayer = Media, MediaChrome = Chrome, AccessibilityLabel = AccessibleName, StyleClasses = StyleClasses,
         DirectionalAnchor = ThumbnailAnchor, Focus = ThumbnailExits,
         ArtworkHandle = Poster?.Value,ImageSource=PosterSource, ImageIsPublicMedia = PosterSource is not null && Media.Source.IsPublicMedia,
         ImageFit = Poster is null && PosterSource is null ? null : WidgetProtocol.ImageFit.Contain };
@@ -82,6 +109,13 @@ public static partial class UI
         if (snapshot.Any(item => item is null)) throw new ArgumentException("Gallery items cannot be null.", nameof(items));
         return new(new(snapshot[0].Source, options ?? new(), revision) { Gallery = snapshot, InlineCarousel = inlineCarousel }, id, accessibleName);
     }
+    /// <summary>One native player shared by the main widget and matching pin. Keep the
+    /// definition stable across renders. Change revision to replay the same source
+    /// as a new occurrence. Removing it from the main view retires playback.</summary>
+    public static MediaPlayerElement PersistentMediaPlayer(MediaPlayerSource source, string id, string accessibleName = "Media player",
+        MediaPlayerOptions? options = null, long revision = 1) => new(
+            new(source, options ?? new(), revision) { Presentation = MediaPlayerPresentation.Persistent }, id, accessibleName);
+
     public static MediaPlayerElement MediaPlayer(MediaPlayerSource source, string id, string accessibleName = "Media player",
         MediaPlayerOptions? options = null, long revision = 1) => new(new(source, options ?? new(), revision), id, accessibleName);
 }

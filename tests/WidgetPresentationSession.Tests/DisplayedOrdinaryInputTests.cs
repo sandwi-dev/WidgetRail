@@ -83,6 +83,46 @@ public sealed class DisplayedOrdinaryInputTests
     }
 
     [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task ResidentRefreshFollowsCompletionAcrossCachedReads(bool success, bool replaced)
+    {
+        var command = WidgetQuickAction.ForTray("Toggle", new TrayActionOffer("toggle", "lamp"));
+        var worker = new BridgeWorkerRun(1, 1);
+        var initial = Snapshot(1) with { QuickActions = [command] };
+        var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Run(async channel =>
+        {
+            var request = await Read(channel);
+            await Reply(channel, request.RequestId, BridgeMessageTypes.ControllerInputResult,
+                new { handled = true, refreshTray = true });
+            admitted.SetResult();
+            var during = await Read(channel);
+            Assert.AreEqual(BridgeMessageTypes.GetSnapshot, during.Type);
+            await ReplySnapshot(channel, during.RequestId, replaced ? Snapshot(2) : initial, worker);
+            await cached.Task.WaitAsync(Limit);
+            await Reply(channel, 0, BridgeMessageTypes.TrayActionFinished,
+                new BridgeTrayActionFinished("ordinary", 11, worker, new TrayActionResult(success)));
+            if (!success || replaced) return;
+            var refresh = await Read(channel);
+            Assert.AreEqual(BridgeMessageTypes.GetSnapshot, refresh.Type);
+            await ReplySnapshot(channel, refresh.RequestId, Snapshot(2), worker);
+        }, async (session, displayed) =>
+        {
+            var task = session.RunTrayActionAsync(displayed, command, 11, ControllerInputOrigin.AccessibilityAutomation, default, null);
+            await admitted.Task.WaitAsync(Limit);
+            await session.RefreshAsync(displayed.Authority);
+            Assert.IsFalse(task.IsCompleted);
+            cached.SetResult();
+            Assert.AreEqual(success, (await task.WaitAsync(Limit)).Handled);
+            if (success && !replaced)
+                while (session.GetState("ordinary")?.LastGood?.Authority.SnapshotSequence != 2) await Task.Delay(5);
+        }, initial, worker);
+    }
+
+    [TestMethod]
     public async Task StaleInputRecoveryCoalescesAndNeverReplaysAction()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

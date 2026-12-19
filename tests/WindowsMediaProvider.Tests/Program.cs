@@ -8,6 +8,8 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("GSMTC manager starts lazily on first authorized read", StartsLazily),
     ("Snapshots are bounded sanitized and current-first", SanitizesAndOrders),
+    ("Delayed timeline reads cannot retire a newer control target", DelayedRead),
+    ("Timeline age survives artwork delays and invalid clocks", TimelineAge),
     ("Opaque IDs remain stable while a native session remains", OpaqueIdsAreStable),
     ("Multiple sessions from one source app remain distinct control targets", DuplicateAppSessionsRemainDistinct),
     ("Removed sessions immediately invalidate control tokens", RemovedSessionIsRejected),
@@ -70,6 +72,39 @@ static async Task OpaqueIdsAreStable()
     await WaitUntil(async () => (await provider.GetMediaSessionsAsync(default)).Single().Title == "Next song");
     var second = (await provider.GetMediaSessionsAsync(default)).Single();
     Assert.Equal(first.SessionId, second.SessionId);
+}
+
+static Task TimelineAge()
+{
+    var now = DateTimeOffset.FromUnixTimeMilliseconds(100000);
+    Assert.Equal(99000L, WindowsMediaNativeAdapter.TimelineAnchor(now.AddSeconds(-1), now));
+    Assert.Equal(100000L, WindowsMediaNativeAdapter.TimelineAnchor(now.AddHours(1), now));
+    Assert.Equal(100000L, WindowsMediaNativeAdapter.TimelineAnchor(default, now));
+    Assert.Equal("Browser audio", WindowsMediaNativeAdapter.FriendlyAppName("msedgewebview2.exe"));
+    return Task.CompletedTask;
+}
+
+static async Task DelayedRead()
+{
+    var native = new FakeNative();
+    native.Sessions.Add(Session("old", "Old player"));
+    await using var provider = new WindowsMediaPlatformBackend(new FakeFactory(native));
+    var original = (await provider.GetMediaSessionsAsync(default)).Single();
+    var delay = new TaskCompletionSource<IReadOnlyList<NativeMediaSession>>(TaskCreationOptions.RunContinuationsAsynchronously);
+    native.HeldRead = delay;
+    native.Publish();
+    await native.HeldStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    native.Sessions.Add(Session("new", "New player"));
+    await provider.ControlMediaSessionAsync(original.SessionId, MediaSessionCommand.Next, default);
+    var newest = (await provider.GetMediaSessionsAsync(default)).Single(item => item.AppName == "New player");
+    delay.SetResult([Session("old", "Old player")]);
+    // A following event drains the earlier in-flight reader. Its stale result
+    // must never prune or recreate the new opaque ID.
+    native.Sessions[1] = native.Sessions[1] with { Title = "After" };
+    native.Publish();
+    await WaitUntil(async () => (await provider.GetMediaSessionsAsync(default)).Any(item => item.Title == "After"));
+    await provider.ControlMediaSessionAsync(newest.SessionId, MediaSessionCommand.Pause, default);
+    Assert.Equal("new", native.LastControlledNativeId!);
 }
 
 static async Task DuplicateAppSessionsRemainDistinct()
@@ -253,9 +288,16 @@ file sealed class FakeNative : IWindowsMediaNativeAdapter
         StartCalls++;
         return Task.CompletedTask;
     }
+    internal TaskCompletionSource<IReadOnlyList<NativeMediaSession>>? HeldRead;
+    internal TaskCompletionSource HeldStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task<IReadOnlyList<NativeMediaSession>> ReadSessionsAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (Interlocked.Exchange(ref HeldRead, null) is { } held)
+        {
+            HeldStarted.TrySetResult();
+            return held.Task.WaitAsync(cancellationToken);
+        }
         return Task.FromResult<IReadOnlyList<NativeMediaSession>>(Sessions.ToArray());
     }
     public Task<NativeMediaControlResult> ControlAsync(

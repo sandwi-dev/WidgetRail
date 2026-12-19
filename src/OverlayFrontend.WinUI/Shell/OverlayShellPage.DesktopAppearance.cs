@@ -10,7 +10,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 internal sealed partial class OverlayShellPage
 {
     private const string DesktopAppearanceHint =
-        "Desktop dock only. Extra widget controls are set separately.";
+        "Desktop dock only. Widgets without live content show their usual icon. Set extra controls separately.";
 
     // Keep the existing on-disk values separate from the user-facing names.
     private static string DesktopModeLabel(string mode) => mode switch

@@ -100,10 +100,12 @@ public static class ViewSnapshotValidator
             Add("$.pinnedLayouts", "too_many",
                 $"A widget may expose at most {ProtocolConstants.MaximumPinnedPresentationLayoutCount} pinned layouts.");
         var pinnedLayoutIds = new HashSet<string>(StringComparer.Ordinal);
+        var drawings = new DrawingBudget();
         var aggregateNodes = 0;
         var aggregateStrings = 0;
         var aggregateResources = 0;
         var hasPinnedProjection = false;
+        MediaPlayerDefinition? primaryPlayer = null;
         Measure(snapshot.Root);
         for (var index = 0; index < pinnedLayouts.Count; index++)
         {
@@ -178,7 +180,7 @@ public static class ViewSnapshotValidator
                 Add(projectionPath, projectionError.Code, projectionError.Message,
                     projectionError.IdentifierContext);
             }
-            Measure(layout.Root);
+            Measure(layout.Root, pin: true);
         }
         if (hasPinnedProjection &&
             aggregateNodes > ProtocolConstants.MaximumPinnedPresentationAggregateNodeCount)
@@ -415,6 +417,20 @@ public static class ViewSnapshotValidator
         HashSet<string>? disclosureContentIds = null;
         foreach (var (_, entry) in ids)
         {
+            // Match the presenter's binding boundary. A matching ID alone can
+            // describe an unreachable command in another input scope.
+            if (entry.Node.PlaybackBinding is { } native &&
+                (string.IsNullOrEmpty(native.PlayerId) || !ids.TryGetValue(native.PlayerId, out var viewport) ||
+                 viewport.Node.MediaPlayer?.Presentation != MediaPlayerPresentation.Persistent ||
+                 viewport.ScopeKey != entry.ScopeKey || FragmentRoot(viewport.Path) != FragmentRoot(entry.Path)))
+                Add(entry.Path + ".playbackBinding", "invalid_media_binding",
+                    "A native control requires a persistent player on the same surface and in the same input scope.");
+            if (entry.Node.Drawing?.SliderTrack is { } track &&
+                (deferredFocusContent || string.IsNullOrEmpty(track.SliderId) ||
+                 !ids.TryGetValue(track.SliderId, out var slider) || slider.Node.Kind != ViewNodeKind.Slider ||
+                 slider.ScopeKey != entry.ScopeKey || FragmentRoot(entry.Path) != "$" || FragmentRoot(slider.Path) != "$"))
+                Add(entry.Path + ".drawing.sliderTrack", "invalid_slider_track",
+                    "A drawn track requires a slider on the same surface and in the same input scope.");
             if (entry.Node.AnnounceChanges && entry.Node.Kind != ViewNodeKind.Text)
                 Add(entry.Path+".announceChanges", "invalid_live_status", "Only a text element can announce status changes.");
             if(entry.Node.IndexedPreferredEntryKey is {} preferred &&
@@ -752,6 +768,9 @@ public static class ViewSnapshotValidator
                      playbackRate > ProtocolConstants.MaximumEmbeddedMediaPlaybackRate))
                     Add($"{path}.pendingCommand.playbackRate", "out_of_range",
                         $"Embedded media playback rate must be finite and between {ProtocolConstants.MinimumEmbeddedMediaPlaybackRate} and {ProtocolConstants.MaximumEmbeddedMediaPlaybackRate}.");
+                if (pending.Kind == EmbeddedMediaPlaybackCommandKind.Resume &&
+                    (pending.PositionSeconds is not null || pending.Volume is not null))
+                    Add($"{path}.pendingCommand", "invalid_resume", "Resume cannot seek or change the volume.");
                 if (pending.Kind == EmbeddedMediaPlaybackCommandKind.Seek &&
                     pending.PositionSeconds is null)
                     Add($"{path}.pendingCommand.positionSeconds", "required",
@@ -969,8 +988,18 @@ public static class ViewSnapshotValidator
             var isContainer = node.Kind is
                 ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Scroll or ViewNodeKind.Grid or ViewNodeKind.IndexedCollection;
             var isActionSurface = node.Kind is ViewNodeKind.ActionSurface;
+            if (node.MediaChrome is { } chrome && (!chrome.Valid || node.MediaPlayer?.Presentation != MediaPlayerPresentation.Persistent))
+                Add(path, "invalid_media_chrome", "Custom transport settings require a persistent player.");
+            if (node.PlaybackBinding is { } control && (!control.Valid(node) || deferredFocusContent ||
+                path.Contains("focusPresentation", StringComparison.OrdinalIgnoreCase) ||
+                snapshot.Root.Kind == ViewNodeKind.ModalLayer && path.StartsWith("$.root.children[1]", StringComparison.Ordinal)))
+                Add(path, "invalid_media_binding", "Use a matching native playback control on the player surface.");
             if (node.Kind == ViewNodeKind.MediaPlayer)
             {
+                if (node.MediaPlayer?.Presentation == MediaPlayerPresentation.Persistent &&
+                    (deferredFocusContent || path.Contains("focusPresentation", StringComparison.OrdinalIgnoreCase) ||
+                     snapshot.Root.Kind == ViewNodeKind.ModalLayer && path.StartsWith("$.root.children[1]", StringComparison.Ordinal)))
+                    Add(path, "invalid_persistent_media", "Persistent media belongs to the main surface, never a preview or dialog.");
                 if (node.MediaPlayer?.Gallery is { } gallery)
                 {
                     foreach (var member in gallery.Where(item => item?.Source?.Kind == MediaPlayerSourceKind.EmbeddedSession))
@@ -1455,6 +1484,8 @@ public static class ViewSnapshotValidator
                     "Interaction states apply only to buttons, sliders, action surfaces, and text entry.");
             if (node.Kind is ViewNodeKind.Slider && node.IsSelected is not null)
                 Add($"{path}.isSelected", "interaction_state_not_allowed", "Selected state does not apply to sliders.");
+            if (!DrawingBudget.ValidOwner(node))
+                Add(path, "invalid_drawing_owner", "Only a passive, decorative Drawing leaf may declare drawing data.");
             if (node.Kind == ViewNodeKind.LineGraph && (node.Graph is null || !node.Graph.IsWellFormed() ||
                 string.IsNullOrWhiteSpace(node.AccessibilityLabel)))
                 Add(path, "invalid_graph", "A graph requires a readable name, finite ordered samples and bounded axes.");
@@ -1748,6 +1779,8 @@ public static class ViewSnapshotValidator
                 Add($"{path}.packageIcon", "package_icon_not_allowed",
                     "Package icons apply only to icon and button nodes.");
             ValidatePackageIcon(node.PackageIcon, node.Glyph, path);
+            if (node.PlaybackBinding is { AlternateIcon: { } alternate } part)
+                ValidatePackageIcon(alternate, part.AlternateGlyph, path + ".playbackBinding");
             if (node.Kind is ViewNodeKind.Icon)
             {
                 if (node.Glyph is null)
@@ -2080,7 +2113,7 @@ public static class ViewSnapshotValidator
                         Add(nodePath, "preview_media_limit", "A preview may own at most one native media player.");
                     if (!(allowMedia && node.Kind == ViewNodeKind.MediaPlayer) && node.Kind is not (ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Grid or
                         ViewNodeKind.Text or ViewNodeKind.RichText or ViewNodeKind.Button or ViewNodeKind.ActionSurface or
-                        ViewNodeKind.Select or ViewNodeKind.Slider or ViewNodeKind.Scroll or ViewNodeKind.Progress or ViewNodeKind.LineGraph or
+                        ViewNodeKind.Select or ViewNodeKind.Slider or ViewNodeKind.Scroll or ViewNodeKind.Progress or ViewNodeKind.LineGraph or ViewNodeKind.Drawing or
                         ViewNodeKind.Spacer or ViewNodeKind.Image or ViewNodeKind.Icon or ViewNodeKind.LoadingIndicator or ViewNodeKind.ControllerGlyph) ||
                         node.InputScopeId is not null || node.Focus is not null || node.FocusPersistenceId is not null ||
                         node.FocusPreviewKey is not null || node.FocusPreviewSource is not null || node.FocusPresentation is not null || node.DefaultFocusPresentation is not null || node.FocusPreview is not null ||
@@ -2094,7 +2127,7 @@ public static class ViewSnapshotValidator
                     return;
                 }
                 if (node.Kind is not (ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Grid or
-                    ViewNodeKind.Text or ViewNodeKind.RichText or ViewNodeKind.Progress or ViewNodeKind.LineGraph or ViewNodeKind.Spacer or
+                    ViewNodeKind.Text or ViewNodeKind.RichText or ViewNodeKind.Progress or ViewNodeKind.LineGraph or ViewNodeKind.Drawing or ViewNodeKind.Spacer or
                     ViewNodeKind.Image or ViewNodeKind.Icon or ViewNodeKind.LoadingIndicator or ViewNodeKind.ControllerGlyph) ||
                     node.ActionId is not null || (node.ContextActions?.Count ?? 0) != 0 ||
                     (node.SelectOptions?.Count ?? 0) != 0 ||
@@ -2142,15 +2175,33 @@ public static class ViewSnapshotValidator
                     fieldKind, ProtocolValidationIdentifierState.UnsafeValue, value);
         }
 
-        void Measure(ViewNode? root)
+        void Measure(ViewNode? root, bool pin = false)
         {
             if (root is null) return;
             var pending = new Stack<ViewNode>();
+            bool foundPlayer = false;
             pending.Push(root);
             while (pending.Count != 0)
             {
                 var node = pending.Pop();
                 aggregateNodes++;
+                if (node.MediaPlayer is { Presentation: MediaPlayerPresentation.Persistent } session)
+                {
+                    if (foundPlayer || pin && primaryPlayer != session)
+                        Add(pin ? "$.pinnedLayouts" : "$.root", "invalid_persistent_media",
+                            "Declare one persistent player in the widget and reuse its exact definition in each pin.");
+                    if (!pin) primaryPlayer = session;
+                    foundPlayer = true;
+                }
+                if (node.PlaybackBinding?.AlternateIcon is { } alternate)
+                {
+                    aggregateResources++;
+                    aggregateStrings += StringLength(alternate.AssetId);
+                }
+                aggregateStrings += StringLength(node.MediaPlayer?.SystemTitle) + StringLength(node.PlaybackBinding?.PlayerId);
+                aggregateStrings += StringLength(node.Drawing?.SliderTrack?.SliderId);
+                if (node.Drawing is { } drawing && !drawings.Admit(drawing))
+                    Add(pin ? "$.pinnedLayouts" : "$.root", "invalid_drawing", drawings.Failure ?? "Invalid drawing.");
                 if (node.Intent is { } intent)
                     aggregateStrings += StringLength(intent.ContractId) + StringLength(intent.SchemaDigest) +
                         (intent.Payload.ValueKind == System.Text.Json.JsonValueKind.Undefined ? 0 : intent.Payload.GetRawText().Length);

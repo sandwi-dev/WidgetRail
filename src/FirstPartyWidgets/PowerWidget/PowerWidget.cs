@@ -8,6 +8,8 @@ public sealed partial class PowerWidget : Widget
     private readonly object _gate = new();
     private readonly WidgetToastSlot _toast;
     private WidgetPowerAvailability _availability = new(false, false, false);
+    private enum ReadFailure { None, Access, Unsupported, Transient }
+    private ReadFailure _readFailure;
     private bool _loaded;
     private bool _busy;
     private long _generation;
@@ -18,8 +20,13 @@ public sealed partial class PowerWidget : Widget
 
     protected override async ValueTask OnActivatedAsync(CancellationToken activeLifetime)
     {
-        lock (_gate) { ++_generation; _pending = null; _focus = "power.sleep"; _loaded = false; }
-        await LoadAsync(activeLifetime).ConfigureAwait(false);
+        long generation;
+        lock (_gate)
+        {
+            generation = ++_generation; _pending = null; _focus = "power.sleep";
+            _loaded = false; _readFailure = ReadFailure.None;
+        }
+        await LoadAsync(generation, activeLifetime).ConfigureAwait(false);
     }
 
     protected override ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
@@ -28,16 +35,16 @@ public sealed partial class PowerWidget : Widget
         return ValueTask.CompletedTask;
     }
 
-    private async ValueTask LoadAsync(CancellationToken token)
+    private async ValueTask LoadAsync(long generation, CancellationToken token)
     {
-        long generation;
-        lock (_gate) generation = _generation;
         try
         {
             var availability = await HostServices.Power.GetAvailabilityAsync(token).ConfigureAwait(false);
             lock (_gate)
             {
-                if (generation != _generation) return;
+                if (generation != _generation || token.IsCancellationRequested) return;
+                if (_readFailure != ReadFailure.None) _toast.Clear();
+                _readFailure = ReadFailure.None;
                 _availability = availability;
                 _focus = availability.CanSleep ? "power.sleep" :
                     availability.CanRestart ? "power.restart" : availability.CanShutDown ? "power.shutdown" : null;
@@ -49,8 +56,14 @@ public sealed partial class PowerWidget : Widget
             lock (_gate) if (generation == _generation)
             {
                 _availability = new(false, false, false);
-                _focus = null;
-                ShowToastLocked(FriendlyError(error), ToastTone.Danger);
+                _readFailure = (error as WidgetCapabilityException)?.ErrorCode switch
+                {
+                    "permission_denied" or "capability_revoked" => ReadFailure.Access,
+                    "capability_not_declared" or "unsupported_capability" => ReadFailure.Unsupported,
+                    _ => ReadFailure.Transient,
+                };
+                _focus = "power.check";
+                _toast.Clear();
             }
         }
         finally
@@ -60,18 +73,29 @@ public sealed partial class PowerWidget : Widget
         }
     }
 
-    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default) =>
-        WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken);
-
-    private async ValueTask OnAuthorizedActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
+    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
-        string? command = null;
         long generation;
         lock (_gate)
         {
-            if (_busy || !_loaded) return;
+            if (!IsActive || _busy || !_loaded ||
+                (action.ActionId == "check" && _pending is not null) ||
+                (action.ActionId == "sleep" && (_pending is not null || !_availability.CanSleep)) ||
+                (action.ActionId.StartsWith("confirm.", StringComparison.Ordinal) &&
+                    (_pending is null || action.ActionId != "confirm." + _pending)))
+                return ValueTask.CompletedTask;
             generation = _generation;
+        }
+        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, generation, token), text => PermissionFeedback(generation, text), cancellationToken);
+    }
+
+    private async ValueTask OnAuthorizedActionAsync(WidgetActionEvent action, long generation, CancellationToken cancellationToken)
+    {
+        string? command = null;
+        lock (_gate)
+        {
+            if (_busy || !_loaded || !IsActive || generation != _generation || cancellationToken.IsCancellationRequested) return;
             if (action.ActionId == "cancel" && _pending is not null)
             {
                 _focus = "power." + _pending; _pending = null;
@@ -98,7 +122,7 @@ public sealed partial class PowerWidget : Widget
             if (command == "shutdown") await HostServices.Power.ShutDownAsync(cancellationToken).ConfigureAwait(false);
             else if (command == "restart") await HostServices.Power.RestartAsync(cancellationToken).ConfigureAwait(false);
             else if (command == "sleep") await HostServices.Power.SleepAsync(cancellationToken).ConfigureAwait(false);
-            else await LoadAsync(cancellationToken).ConfigureAwait(false);
+            else await LoadAsync(generation, cancellationToken).ConfigureAwait(false);
             lock (_gate) if (generation == _generation && command is "shutdown" or "restart")
                 ShowToastLocked("Request sent to Windows. An open app may ask you to save your work.", ToastTone.Info);
         }
@@ -109,6 +133,8 @@ public sealed partial class PowerWidget : Widget
         }
         finally
         {
+            // A power command can outlive a visibility change. Keep it single-flight
+            // across reactivation until Windows returns.
             lock (_gate) _busy = false;
             Invalidate();
         }
@@ -144,6 +170,12 @@ public sealed partial class PowerWidget : Widget
                 UI.Text(_pending is null ? "Sleep, restart or shut down your PC." : "Save your work before continuing.", "power.subtitle").Classes("power-subtitle"),
             };
             string scope;
+            var checkLabel = _readFailure switch
+            {
+                ReadFailure.Access => "Allow access",
+                ReadFailure.None => "Refresh",
+                _ => "Try again",
+            };
             if (_pending is not null)
             {
                 var restart = _pending == "restart";
@@ -155,6 +187,19 @@ public sealed partial class PowerWidget : Widget
                     UI.Button(restart ? "Restart PC" : "Shut down PC", "confirm." + _pending, "power.confirm")
                         .FocusLeft("power.cancel").Classes("power-confirm")).Classes("power-actions"));
                 scope = "power.confirm." + _pending;
+            }
+            else if (_readFailure != ReadFailure.None)
+            {
+                var help = _readFailure switch
+                {
+                    ReadFailure.Access => "Allow Power to check which options are available on this PC.",
+                    ReadFailure.Unsupported => "This version of Power or WidgetRail doesn't support checking power options. Check for updates.",
+                    _ => "Power couldn't check which options are available on this PC.",
+                };
+                children.Add(UI.Text(help, "power.help").Classes("power-help"));
+                children.Add(UI.Button(checkLabel, "check", "power.check")
+                    .Busy(_busy || Operations.IsBusy("permissions.action")));
+                scope = "power";
             }
             else
             {
@@ -171,7 +216,7 @@ public sealed partial class PowerWidget : Widget
             if (_toast.Current is { } toast) children.Add(toast);
             var root = UI.Stack("power.root", children.ToArray()).InputScope(scope).Classes("power-widget");
             if (_pending is not null) root = root.Shortcut(ControllerButton.B, "cancel");
-            else root = root.Shortcut(ControllerButton.Y, "check", label: "Refresh");
+            else root = root.Shortcut(ControllerButton.Y, "check", label: checkLabel);
             return new(root.TransitionContent("power.pages", scope, _pending is null ? 0 : 1), _focus, Surface: new WidgetSurfaceHints
             {
                 Mode = WidgetSurfaceMode.Standard, PreferredWidth = 680, PreferredHeight = 380,

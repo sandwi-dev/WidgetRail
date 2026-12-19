@@ -39,6 +39,7 @@ internal sealed partial class OverlayShellPage
                 {
                     foreach(var pin in pins.Where(pin=>pin.WidgetId==id).ToArray())await RemovePinnedCoreAsync(target:pin);
                     await RetireWidgetSurfaceAsync(id);
+                    nativePlayback?.Retire(id);
                     if (browserOwner is not null) await browserOwner.RetireWidgetAsync(id);
                     if (mediaOwner is not null) await mediaOwner.RetireWidgetAsync(id);
                 }

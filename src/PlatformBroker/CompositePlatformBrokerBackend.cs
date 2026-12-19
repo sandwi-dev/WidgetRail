@@ -1,9 +1,12 @@
+using WidgetRail.WidgetProtocol;
+
 namespace WidgetRail.PlatformBroker;
 
 /// <summary>Joins independently owned host providers without exposing either one to widgets.</summary>
 public sealed class CompositePlatformBrokerBackend : IPlatformBrokerBackend,
     IProtectedWifiHostBackend, IAsyncDisposable
 {
+    internal WidgetPlayerDirectory Players { get; }
     private readonly IAudioPlatformBrokerBackend _audio;
     private readonly INetworkPlatformBrokerBackend _network;
     private readonly IActivityPlatformBrokerBackend _activity;
@@ -34,6 +37,7 @@ public sealed class CompositePlatformBrokerBackend : IPlatformBrokerBackend,
         IDisplayProfilesPlatformBackend? displays = null,
         IPerformancePlatformBackend? performance = null, CaptureLibraryStore? captureLibrary = null)
     {
+        Players = new(change => EventPublished?.Invoke(this, change));
         CaptureLibrary = captureLibrary;
         _displays = displays;
         _performance = performance;
@@ -98,16 +102,23 @@ public sealed class CompositePlatformBrokerBackend : IPlatformBrokerBackend,
         if (value.CapabilityId == PlatformCapabilities.DisplaysReadV1) EventPublished?.Invoke(this, value);
     }
 
-    public Task<IReadOnlyList<AudioSessionSummary>> GetAudioSessionsAsync(
-        CancellationToken cancellationToken) => _audio.GetAudioSessionsAsync(cancellationToken);
+    public async Task<IReadOnlyList<AudioSessionSummary>> GetAudioSessionsAsync(CancellationToken cancellationToken)
+    {
+        var version = Players.BeginRead();
+        return Players.Audio(await _audio.GetAudioSessionsAsync(cancellationToken).ConfigureAwait(false), version);
+    }
 
     public Task SetAudioSessionVolumeAsync(
         string sessionId, double volume, CancellationToken cancellationToken) =>
-        _audio.SetAudioSessionVolumeAsync(sessionId, volume, cancellationToken);
+        WidgetPlayerDirectory.Owns(sessionId)
+            ? Players.SendAsync(sessionId, WidgetPlayerOperation.SetVolume, volume, cancellationToken)
+            : _audio.SetAudioSessionVolumeAsync(sessionId, volume, cancellationToken);
 
     public Task SetAudioSessionMutedAsync(
         string sessionId, bool isMuted, CancellationToken cancellationToken) =>
-        _audio.SetAudioSessionMutedAsync(sessionId, isMuted, cancellationToken);
+        WidgetPlayerDirectory.Owns(sessionId)
+            ? Players.SendAsync(sessionId, WidgetPlayerOperation.SetMuted, isMuted ? 1 : 0, cancellationToken)
+            : _audio.SetAudioSessionMutedAsync(sessionId, isMuted, cancellationToken);
 
     public Task<AudioOutputSummary> GetAudioOutputAsync(CancellationToken cancellationToken) =>
         _audio.GetAudioOutputAsync(cancellationToken);
@@ -269,15 +280,19 @@ public sealed class CompositePlatformBrokerBackend : IPlatformBrokerBackend,
         _appLibrary.RetireRunningAppPackageRegistrationsAsync(
             packageId, cancellationToken);
 
-    public Task<IReadOnlyList<MediaSessionSummary>> GetMediaSessionsAsync(
-        CancellationToken cancellationToken) =>
-        _media.GetMediaSessionsAsync(cancellationToken);
+    public async Task<IReadOnlyList<MediaSessionSummary>> GetMediaSessionsAsync(CancellationToken cancellationToken)
+    {
+        var version = Players.BeginRead();
+        return Players.Media(await _media.GetMediaSessionsAsync(cancellationToken).ConfigureAwait(false), version);
+    }
 
     public Task ControlMediaSessionAsync(
         string sessionId,
         MediaSessionCommand command,
         CancellationToken cancellationToken) =>
-        _media.ControlMediaSessionAsync(sessionId, command, cancellationToken);
+        WidgetPlayerDirectory.Owns(sessionId)
+            ? Players.ControlAsync(sessionId, command, cancellationToken)
+            : _media.ControlMediaSessionAsync(sessionId, command, cancellationToken);
 
     public Task<PrivateSecretMetadataSummary> GetPrivateSecretMetadataAsync(
         BrokerWidgetIdentity identity, string slot, CancellationToken cancellationToken) =>
@@ -314,6 +329,13 @@ public sealed class CompositePlatformBrokerBackend : IPlatformBrokerBackend,
 
     private void ForwardAudioEvent(object? sender, BrokerPlatformEvent platformEvent)
     {
+        if (platformEvent.CapabilityId == PlatformCapabilities.AudioSessionsReadV1 &&
+            platformEvent.EventType == PlatformCapabilities.AudioSessionsChanged &&
+            platformEvent.Payload is AudioSessionsChangedEvent change)
+        {
+            Players.NativeChanged(change);
+            return;
+        }
         if (platformEvent.CapabilityId is PlatformCapabilities.AudioSessionsReadV1 or
             PlatformCapabilities.AudioOutputReadV1 or
             PlatformCapabilities.AudioSpatialReadV1 or
@@ -344,8 +366,11 @@ public sealed class CompositePlatformBrokerBackend : IPlatformBrokerBackend,
 
     private void ForwardMediaEvent(object? sender, BrokerPlatformEvent platformEvent)
     {
-        if (platformEvent.CapabilityId == PlatformCapabilities.MediaSessionsReadV1)
-            EventPublished?.Invoke(this, platformEvent);
+        if (platformEvent.CapabilityId != PlatformCapabilities.MediaSessionsReadV1) return;
+        if (platformEvent.EventType == PlatformCapabilities.MediaSessionsChanged &&
+            platformEvent.Payload is MediaSessionsChangedEvent change)
+            Players.NativeChanged(change);
+        else EventPublished?.Invoke(this, platformEvent);
     }
 
     public async ValueTask DisposeAsync()

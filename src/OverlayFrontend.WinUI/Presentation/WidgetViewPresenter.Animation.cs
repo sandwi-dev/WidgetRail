@@ -17,6 +17,8 @@ internal sealed partial class WidgetViewPresenter
 #if ENABLE_WIDGET_VALIDATION
     internal int RunningAnimations => elementAnimations?.Values.Count(a => a.Running) ?? 0;
     internal int ElementStarts { get; private set; }
+    internal string AnimationDiagnostics => elementAnimations == null ? "none" :
+        string.Join(", ", elementAnimations.Values.Select(a => a.Diagnostics));
 #endif
 
     internal void SuspendElementMotion(bool value)
@@ -46,6 +48,7 @@ internal sealed partial class WidgetViewPresenter
         // button feedback and navigation keep their native targets.
         FrameworkElement? host = node.Kind switch
         {
+            ViewNodeKind.Drawing => (binding.Element as WidgetDrawing)?.MotionLayer,
             ViewNodeKind.LineGraph => (binding.Element as WidgetLineGraph)?.MotionLayer,
             ViewNodeKind.Grid or ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Image or ViewNodeKind.Spacer => binding.MotionHost,
             _ => null
@@ -64,7 +67,7 @@ internal sealed partial class WidgetViewPresenter
         if (!elementAnimations.TryGetValue(binding, out var animation) || !animation.Matches(host, motion, settings))
         {
             RetireElementAnimation(binding);
-            animation = new(host, motion, settings, this);
+            animation = new(host, motion, settings, this, (binding.Element as WidgetDrawing)?.MotionViewport);
             elementAnimations[binding] = animation;
         }
         animation.Refresh(MotionOptions, presentationActive && !motionSuspended && !IsModalBackdrop(node.Id));
@@ -84,15 +87,19 @@ internal sealed partial class WidgetViewPresenter
         private bool allowed, driven;
         private IDisposable? signal;
         internal bool Running => target != null;
+#if ENABLE_WIDGET_VALIDATION
+        internal string Diagnostics => visibility.Diagnostics;
+#endif
 
         internal ElementAnimation(FrameworkElement layer, WrssMotionRecipe motion,
-            (bool, double, string?, string?) settings, WidgetViewPresenter owner)
+            (bool, double, string?, string?) settings, WidgetViewPresenter owner, FrameworkElement? viewport)
         {
             this.layer = layer;
             this.motion = motion;
             this.settings = settings;
             this.owner = owner;
-            visibility = new(layer, () => allowed && layer.ActualWidth > 0 && layer.ActualHeight > 0, Show);
+            visibility = new(viewport ?? layer, () => allowed && layer.ActualWidth > 0 && layer.ActualHeight > 0, Show);
+            if (viewport != null) layer.SizeChanged += MotionSizeChanged;
         }
 
         internal bool Matches(FrameworkElement host, WrssMotionRecipe other, (bool, double, string?, string?) next) =>
@@ -154,6 +161,12 @@ internal sealed partial class WidgetViewPresenter
             signal?.Dispose(); signal = null; driven = false;
             target?.Dispose(); target = null;
         }
-        public void Dispose() => visibility.Dispose();
+        private void MotionSizeChanged(object sender, SizeChangedEventArgs args) => visibility.Refresh();
+
+        public void Dispose()
+        {
+            layer.SizeChanged -= MotionSizeChanged;
+            visibility.Dispose();
+        }
     }
 }

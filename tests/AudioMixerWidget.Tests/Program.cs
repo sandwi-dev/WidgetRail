@@ -8,15 +8,16 @@ using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 using WidgetRail.WidgetStyling;
 
-if (args is ["--export-renderer-fixture", var rendererFixturePath])
+if (args is ["--export-renderer-fixture" or "--export-shared-mixer", var rendererFixturePath])
 {
-    await ExportRendererFixture(rendererFixturePath);
+    await ExportRendererFixture(rendererFixturePath, args[0] == "--export-shared-mixer");
     return 0;
 }
 
 var tests = new (string Name, Func<Task> Run)[]
 {
     ("Slider stars persist across session identities and preserve focus and mute", StarredApplications),
+    ("WebView relabeling isolates application stars and retains a pending slider target", WebViewApplicationStars),
     ("Failed star saves retain ordering and slider focus", FailedStarSave),
     ("Starred section precedes master with connected focus and no duplicate rows", StarredSectionNavigation),
     ("Mixer permission review groups core access and keeps approved controls independent", GroupedMixerPermissions),
@@ -139,6 +140,48 @@ static async Task StarredApplications()
         Assert.True(fake.PrivateState.Json?.Contains("Chat") == false, "Unstar was not persisted.");
     }
     finally { await WidgetTestHost.DestroyAsync(reopened); }
+}
+
+static async Task WebViewApplicationStars()
+{
+    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var local = Session("local", "msedgewebview2", 0.5);
+    var external = Session("external", "msedgewebview2", 0.8);
+    var fake = new FakeCapabilityClient { Sessions = [local, external], ControlGate = gate.Task };
+    var widget = Create(fake);
+    await ActivateReady(widget);
+    try
+    {
+        var other = AudioMixerSessionControlIds.For(external);
+        var own = AudioMixerSessionControlIds.For(local);
+        await widget.OnActionAsync(new(other.Star, other.VolumeSlider));
+        await widget.OnActionAsync(new(own.VolumeSet, own.VolumeSlider, RequestedValue: 0.55));
+        await WaitUntil(() => fake.VolumeRequests.Count == 1);
+        var labeled = local with { DisplayName = "WidgetRail WebView", IsSharedWebView = true };
+        fake.Emit([external, labeled]);
+        await WaitUntil(() => widget.Sessions.Any(s => s.DisplayName == labeled.DisplayName));
+        var snapshot = Snapshot(widget, 1);
+        Assert.Equal(other.Row, Node(snapshot.Root, "audio.starred.list").Children.Single().Id);
+        Assert.Equal(own.Row, Node(snapshot.Root, "audio.sessions.list").Children.Single().Id);
+        Assert.Equal("SHARED", Node(snapshot.Root, own.State).Text);
+        Assert.True(Node(snapshot.Root, own.VolumeSlider).AccessibilityLabel!.Contains("Shared volume", StringComparison.Ordinal), "A shared volume needs an explicit scope.");
+        Assert.Equal(own.VolumeSlider, snapshot.InitialFocusId);
+        Assert.Equal("local", widget.SelectedSessionId);
+        Assert.Equal("local", fake.VolumeRequests.Single().SessionId);
+        Assert.Equal(0.55D, Node(snapshot.Root, own.VolumeSlider).Value);
+        Assert.Equal(0.8D, Node(snapshot.Root, other.VolumeSlider).Value);
+        gate.SetResult();
+        fake.Emit([external, labeled with { Volume = 0.55 }]);
+        await widget.DrainCommandWorkersAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        await widget.OnActionAsync(new(own.Star, own.VolumeSlider));
+        Assert.True(fake.PrivateState.Json?.Contains("WidgetRail WebView") == true &&
+            fake.PrivateState.Json.Contains("msedgewebview2"), "WebView stars must persist independently.");
+    }
+    finally
+    {
+        gate.TrySetResult();
+        await WidgetTestHost.DestroyAsync(widget);
+    }
 }
 
 static async Task FailedStarSave()
@@ -1080,6 +1123,12 @@ static async Task SpatialSelectionFailures()
     fake.SpatialReadFailure = new InvalidOperationException("malformed private response");
     await widget.OnActionAsync(new("spatial.retry", "audio.spatial.retry"));
     await WaitUntil(() => Nodes(Snapshot(widget, 5).Root).Any(node => node.Id == "audio.spatial.retry"));
+    Assert.Equal("Check spatial sound", Node(Snapshot(widget, 5).Root, "audio.spatial.retry").Text);
+    Assert.Equal(AudioMixerViewState.Ready, widget.ViewState);
+    fake.SpatialReadFailure = new WidgetCapabilityException("capability_revoked", "private");
+    await widget.OnActionAsync(new("spatial.retry", "audio.spatial.retry"));
+    await WaitUntil(() => Nodes(Snapshot(widget, 5).Root).Any(node =>
+        node.Id == "audio.spatial.retry" && node.Text == "Review spatial access"));
     Assert.Equal(AudioMixerViewState.Ready, widget.ViewState);
     fake.SpatialReadFailure = null;
     fake.Spatial = fake.Spatial! with { Formats = [new("bad id", "Bad")] };
@@ -1157,6 +1206,8 @@ static async Task DeviceAndInputControls()
     };
     var widget = Create(fake);
     await ActivateReady(widget);
+    // The core mixer publishes Ready before the independent optional reads settle.
+    await WaitUntil(() => widget.Devices.Count == 2 && widget.Input is not null);
     var ready = Snapshot(widget, 0);
     Assert.Equal("Living room speakers", Node(ready.Root, "audio.devices.output.select").AccessibilityValue);
     Assert.Equal("USB microphone", Node(ready.Root, "audio.devices.input.select").AccessibilityValue);
@@ -1289,6 +1340,7 @@ static async Task OptionalPermissionRecoveryIsIndependent()
     Assert.Equal(AudioMixerViewState.Ready, widget.ViewState);
     Assert.Equal(0.72D, Node(denied.Root, "audio.master.volume.slider").Value);
     Assert.Equal("Working game", widget.Sessions.Single().DisplayName);
+    Assert.Equal("Review mixer access", Node(denied.Root, "audio.devices.retry").Text);
     Assert.Equal("audio.devices.retry",
         Node(denied.Root, "audio.master.volume.slider").Focus!.Down);
     Assert.Equal("audio.input.volume.slider",
@@ -1329,6 +1381,7 @@ static async Task OptionalRevocationPreservesSemanticFocus()
     var revoked = Snapshot(widget, 11);
     Assert.Equal(AudioMixerViewState.Ready, widget.ViewState);
     Assert.Equal("audio.input.retry", revoked.InitialFocusId);
+    Assert.Equal("Review mixer access", Node(revoked.Root, "audio.input.retry").Text);
     Assert.Equal("audio.devices.input.select",
         Node(revoked.Root, "audio.input.retry").Focus!.Up);
     Assert.True(Nodes(revoked.Root).Any(node => node.Id.EndsWith(".volume.slider") &&
@@ -1485,6 +1538,7 @@ static async Task CapabilityFailureStates()
     var cases = new[]
     {
         ("permission_denied", AudioMixerViewState.PermissionDenied, "Audio access is off"),
+        ("capability_revoked", AudioMixerViewState.PermissionDenied, "Audio access is off"),
         ("lifecycle_denied", AudioMixerViewState.LifecycleDenied, "paused by lifecycle"),
         ("channel_closed", AudioMixerViewState.ChannelClosed, "disconnected"),
         ("platform_unavailable", AudioMixerViewState.ServiceUnavailable, "service unavailable"),
@@ -1500,6 +1554,10 @@ static async Task CapabilityFailureStates()
         await WaitUntil(() => widget.ViewState == state);
         var snapshot = Snapshot(widget, 1);
         Assert.Contains(expectedTitle, Text(snapshot.Root, "audio.state.title").Text!);
+        if (code == "permission_denied" && Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+            File.WriteAllBytes(Path.Combine(fixtureOutput, "mixer.json"), SnapshotJson.Serialize(snapshot));
+        if (state == AudioMixerViewState.PermissionDenied)
+            Assert.Equal("Review mixer access", Node(snapshot.Root, "audio.retry").Text);
         Assert.True(!Nodes(snapshot.Root).Any(node =>
                 node.Text?.Contains("private broker detail", StringComparison.Ordinal) == true),
             "Broker details leaked into a recovery state.");
@@ -1675,6 +1733,15 @@ static async Task ShippedAssetsValidate()
     var manifest = ManifestJson.Deserialize(await File.ReadAllBytesAsync(Path.Combine(project, "manifest.json")));
     var errors = WidgetManifestValidator.Validate(manifest);
     Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
+    var panels = manifest.Presentation!.DockPanels!;
+    Assert.True(panels.Single(x => x.LayoutId == "mixer.levels").DefaultVisibility == DockPanelVisibility.Always &&
+        panels.Single(x => x.LayoutId == "mixer.output").DefaultVisibility == DockPanelVisibility.Off,
+        "Only the main mixer should have a dock shortcut by default.");
+    var activity = panels[0] with { DefaultVisibility = DockPanelVisibility.DuringActivity };
+    var invalid = manifest with { Presentation = manifest.Presentation with { DockPanels = [activity] } };
+    Assert.True(WidgetManifestValidator.Validate(invalid).Count > 0, "A permanent panel cannot declare activity.");
+    var valid = manifest with { Presentation = manifest.Presentation with { DockPanels = [activity with { Contextual = true }] } };
+    Assert.True(WidgetManifestValidator.Validate(valid).Count == 0, "Contextual defaults should be valid.");
     Assert.SequenceEqual([
         "system.audio.sessions.read.v1",
         "system.audio.output.read.v1",
@@ -1818,16 +1885,18 @@ static double HorizontalSpacing(WrssComputedValue value, double viewport)
     };
 }
 
-static async Task ExportRendererFixture(string outputPath)
+static async Task ExportRendererFixture(string outputPath, bool shared)
 {
-    var game = Session("game", "Space Game", 0.72, active: true);
-    var chat = Session("chat", "Voice Chat", 0.48);
+    WidgetAudioSession[] sessions = shared
+        ? [Session("shared", "WidgetRail WebView", .72, active: true) with { IsSharedWebView = true },
+            Session("one", "YouTube Music · Player", .36, active: true),
+            Session("two", "Spotify · Player", .48, muted: true),
+            Session("external", "msedgewebview2", .9)]
+        : [Session("game", "Space Game", .72, active: true), Session("chat", "Voice Chat", .48)];
+    var rows = sessions.Select(s => new AudioMixerSessionPresentation(s, AudioMixerSessionControlIds.For(s))).ToArray();
     var state = new AudioMixerPresentationState(
         AudioMixerViewState.Ready,
-        [
-            new(game, AudioMixerSessionControlIds.For(game)),
-            new(chat, AudioMixerSessionControlIds.For(chat)),
-        ],
+        rows,
         new WidgetAudioOutput(0.6, false),
         [
             new("output", "Speakers", WidgetAudioDeviceDirection.Output, true),
@@ -1838,7 +1907,7 @@ static async Task ExportRendererFixture(string outputPath)
         AudioOptionalSectionState.Healthy,
         AudioMixerPreferredFocusTarget.MasterOutput,
         null,
-        "Master output · 2 audio sessions · live updates",
+        $"Master output · {sessions.Length} audio sessions · live updates",
         false);
     var snapshot = AudioMixerPresentation.Render(state)
         .CreateSnapshot("audio.renderer", 1);
@@ -1861,6 +1930,7 @@ static async Task ExportRendererFixture(string outputPath)
     var payload = JsonSerializer.Serialize(new
     {
         snapshot = snapshotDocument.RootElement.Clone(),
+        sessionSliders = shared ? rows.Select(r => r.Controls.VolumeSlider).ToArray() : null,
         renderStyles,
     }, options);
     var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath));

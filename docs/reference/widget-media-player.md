@@ -176,6 +176,101 @@ Indexed animations resolve only the exact body declaration on a live row lease;
 this does not authorize ordinary interactive media in a row or relax preview,
 capture, file-access or gallery authority.
 
+## One continuous native player
+
+Protocol 157 adds `UI.PersistentMediaPlayer`. Use it when leaving the
+widget should keep a song or video playing. Ordinary `UI.MediaPlayer`,
+previews, captures and galleries keep their existing suspension rules.
+
+```csharp
+var source = MediaPlayerSource.PackageAsset("payload/demo.mp4");
+var options = new MediaPlayerOptions(Volume: 0.35);
+WidgetElement Viewport(string id) =>
+    UI.PersistentMediaPlayer(source, id, "Demo", options, revision: 1);
+
+return new WidgetView(UI.Stack("main", Viewport("full")), "full")
+{
+    PinnedLayouts = [WidgetView.PinnedLayout("mini", "Mini player",
+        new() { PreferredWidth = 480, PreferredHeight = 320 },
+        UI.Stack("pin", Viewport("small")), initialFocusId: "small")]
+};
+```
+
+- Declare `hostApi.minimumProtocolVersion` of 157 or higher. For continuous
+  playback use a suitable worker residency policy. The reference sample uses
+  `keep-alive`. Stopping the worker retires the player.
+- Keep exactly one persistent player in the main tree. A pin can omit it
+  or show the same source, options and revision under a different element ID.
+  Keep those values stable across unrelated updates. Increment the revision
+  for a new occurrence of the same track. Remove the main declaration to stop.
+- The interactive pin takes priority, followed by the visible widget and
+  then a passive pin. Only one viewport displays the video. Audio transport
+  stays visible without requiring hover. A hidden session has no active
+  viewport. Pausing and switching views does not resume a paused track.
+- Use sealed package files, full-trust local files, or public HTTPS media
+  through `PublicFile` or `PublicDash`. The host reuses its checked
+  public transport and existing decoder budget. Credentials and private
+  download links do not belong in presentation snapshots.
+- The host controls playback. Account credentials, provider-specific queues
+  and track selection remain with the widget. `WidgetActivity.Player` is for a
+  separate player owned by the widget. Do not report the native decoder again.
+
+### Custom transports and Windows integration
+
+Declare `hostApi.minimumProtocolVersion` of 158 for the following options.
+The default player keeps the existing toolbar. Each viewport can have its own
+`MediaPlayerChrome` without changing the source, playback position or revision.
+Choose `Standard`, `Compact`, `Minimal`, `Overlay` or `None`. Compact removes the
+volume slider and options menu. Minimal keeps the timeline and play button.
+Overlay centers a floating toolbar and uses normal video idle hiding. Set
+`Visibility` to `MediaControlVisibility.Always` for persistent controls. Use
+`ShowPlay`, `ShowMute`, `ShowVolume`, `ShowTimeline`, `ShowOptions` and
+`ShowExpand` to remove specific parts. The host can still hide controls
+that do not fit. Video `Fit` accepts `Uniform`, `UniformToFill`, `Fill` and `None`.
+
+```csharp
+var player = UI.PersistentMediaPlayer(source, "player", "Music")
+    .WithSystemControls("Public track title")
+    .WithControls(new(MediaControlLayout.None));
+
+return new WidgetView(
+    UI.Stack("main",
+        player.Classes("audio-status"),
+        UI.Row("time", player.Position("elapsed"), player.Timeline("seek"),
+            player.Duration("length")),
+        UI.Row("controls", player.PlayPause("play"), player.Mute("mute"),
+            player.Volume("volume").RequireControllerActivation())),
+    "play");
+```
+
+Keep the viewport in the layout even for audio. It carries loading and error
+feedback. Apply WRSS classes, focus neighbors and custom glyphs to the ordinary
+SDK elements. `PlayPause` and `Mute` also accept a pair of `WidgetIcon`
+values so both states can use manifest-declared package SVGs with fallback
+glyphs. The host refreshes their values locally while visible. Each
+binding must target a persistent viewport on the same surface and in the
+same input scope. The host disables custom controls while the source is
+unavailable and restores them when playback is ready. Use distinct element
+IDs in a pin. See the [sample](../../samples/MediaPlayerWidget/PlayerWidget.cs).
+
+WRSS uses semantic part selectors, like the preview frame. Attach `player`
+as a class on the viewport. The host maintains minimum hit targets and
+system contrast colors.
+
+```css
+media-transport.player { background: var(--surface); padding: 8px; gap: 8px; }
+media-play-button.player { background: var(--accent); color: var(--surface); corner-radius: 22px; }
+media-timeline.player { color: var(--accent); height: 4px; }
+```
+
+`WithSystemControls` opts a persistent session into Windows media controls.
+Only supply a title suitable for display outside WidgetRail (1–160 characters).
+Keep it identical in each viewport. The native player publishes on playback
+and handles directed Play and Pause requests while hidden. A paused session
+can resume. Stop, source replacement and worker retirement release it.
+Previews, calls, web players and remote playback do not use this opt-in.
+Windows decides which application receives physical media keys.
+
 ## Saved captures in a timeline
 
 `UI.CaptureStrip` builds a horizontal thumbnail row with an optional preview

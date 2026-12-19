@@ -42,6 +42,12 @@ public sealed record BridgeNodeRenderStyles
     /// <summary>Normal cascade for the anchored owner's explicitly qualified preview part.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, BridgeComputedStyleValue>? PreviewFrame { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, BridgeComputedStyleValue>? MediaTransport { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, BridgeComputedStyleValue>? MediaPlay { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, BridgeComputedStyleValue>? MediaTimeline { get; init; }
     /// <summary>Normal cascade for the same owner's preview-footer box.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, BridgeComputedStyleValue>? PreviewFooter { get; init; }

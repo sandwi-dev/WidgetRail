@@ -48,7 +48,7 @@ function Update-SignedWidget([string]$Id,[string]$Folder,[string]$Reject) {
 
 try {
     $null = New-Item -Type Directory -Path "$work/keys","$work/profile"
-    & dotnet publish "$repo/tools/WrailCli" -c Debug -o "$work/cli" -v:q *> "$work/build.log"
+    & dotnet publish "$repo/tools/WrailCli" -c Debug --artifacts-path "$work/graph" -o "$work/cli" -v:q *> "$work/build.log"
     if ($LASTEXITCODE) { throw "See $work/build.log" }
     $keys = @{}
     foreach ($name in 'root','first','next') {

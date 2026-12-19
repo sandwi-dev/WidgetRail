@@ -3,13 +3,18 @@ using WidgetRail.WidgetSdk;
 namespace WidgetRail.Samples.YtMusicWidget.Standalone;
 public sealed partial class StandaloneMusicWidget
 {
+    private readonly WidgetPlayerTimeline timeline = new();
+    protected override ValueTask<bool> OnPlayerCommandAsync(WidgetPlayerRequest request, CancellationToken token) =>
+        _service.InvokePlayerAsync(request, token);
+
     private WidgetActivity? desiredActivity;
     private (string? Url, string? Title, string? Artist) railTrack;
     private void ObservePlaybackActivity()
     {
         var state = _service.State;
         var player = state.Player;
-        var activity = new WidgetActivity(LocalAudio: player.Playing && !player.Buffering && player.Volume > 0 && player.Error is null);
+        var activity = new WidgetActivity(LocalAudio: player.Playing && !player.Buffering && !player.Muted && player.Volume > 0 && player.Error is null)
+            { Player = timeline.Observe(_service.GetPlayer(state)) };
         // The new selection is known before the stream is ready. Resolve its
         // cover without reporting audio or animating during buffering.
         var showCover = activity.LocalAudio || player.Buffering && player.Error is null && player.Volume > 0;

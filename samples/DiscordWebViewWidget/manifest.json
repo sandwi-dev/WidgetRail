@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.discord-controls",
   "publisher": "widgetrail.samples",
   "name": "Discord",
-  "version": "0.1.0.83",
+  "version": "0.1.0.84",
   "pinningSupported": true,
   "hostApi": {
     "minimum": "1.0",
@@ -14,7 +14,7 @@
     "executable": "payload/DiscordWebViewWidget.exe"
   },
   "presentation": {
-    "dockPanels": [{"layoutId": "discord.call", "name": "Voice chat", "icon": "connection", "contextual": true, "packageIcon": {"assetId": "discord.person", "colorMode": "themeTint"}}, {"layoutId": "discord.people", "name": "Participants", "icon": "connection", "contextual": true, "packageIcon": {"assetId": "discord.person", "colorMode": "themeTint"}}],
+    "dockPanels": [{"layoutId": "discord.call", "defaultVisibility": "duringActivity", "name": "Voice chat", "icon": "connection", "contextual": true, "packageIcon": {"assetId": "discord.person", "colorMode": "themeTint"}}, {"layoutId": "discord.people", "name": "Participants", "icon": "connection", "contextual": true, "packageIcon": {"assetId": "discord.person", "colorMode": "themeTint"}}],
     "packageIcon": {
       "assetId": "discord.mark",
       "colorMode": "originalColor"

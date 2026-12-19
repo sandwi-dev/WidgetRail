@@ -198,7 +198,7 @@ public sealed partial class AudioMixerWidget : Widget
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default) =>
         WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
             token => OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken,
-            granted: RefreshApprovedAudioSections,
+            granted: () => RefreshApprovedAudioSections(action.ActionId),
             requestCapabilities: action.ActionId.StartsWith("spatial.", StringComparison.Ordinal) ? SpatialPermissions : MixerPermissions);
 
     private async ValueTask OnAuthorizedActionAsync(

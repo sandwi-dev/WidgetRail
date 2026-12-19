@@ -476,6 +476,7 @@ internal sealed partial class BridgeWidgetMarketplace : IAsyncDisposable
         DistributionOperationException => "The download or release check failed. Check your connection and try again.",
         WidgetPackageException { Code: "permission_store_full" } => "The permission store is full. The previous version remains selected. Review widget permissions in Settings.",
         WidgetPackageException { Code: "update_selection_failed" } => "The new version was saved, but could not be selected. The previous version remains selected. Check storage access, then retry the update.",
+        WidgetPackageException { Code: "browser_profile_invalid" } => "WidgetRail could not read this widget’s browser profile record. Restore the record from a backup before retrying.",
         WidgetPackageException { Code: "install_activation_failed" } => "The widget was saved, but could not be enabled. Open Widgets in Settings to finish installation.",
         WidgetPackageException { Code: "package_incompatible" } => "This widget is not compatible with this WidgetRail version.",
         WidgetPackageException { Code: "retained_version_mismatch" } => "The saved version differs from the reviewed update. Its files were not changed.",

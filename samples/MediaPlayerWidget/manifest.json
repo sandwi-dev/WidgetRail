@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "id": "widgetrail.samples.media-player",
+  "publisher": "widgetrail.samples",
+  "name": "Media Player",
+  "version": "0.1.0",
+  "pinningSupported": true,
+  "hostApi": { "minimum": "1.0", "maximumMajor": 1, "minimumProtocolVersion": 158 },
+  "entrypoint": { "runtime": "full-trust-application-v1", "executable": "payload/MediaPlayerWidget.exe" },
+  "presentation": { "icon": "music" },
+  "permissions": [],
+  "optionalPermissions": [],
+  "residencyPolicy": { "schemaVersion": 1, "mode": "keep-alive" },
+  "resourceRequest": { "updateHz": 4 },
+  "architectures": ["x64"]
+}

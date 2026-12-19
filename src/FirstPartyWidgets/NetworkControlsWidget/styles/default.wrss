@@ -173,6 +173,11 @@
   background: var(--surface-active, rgba(48, 47, 43, 0.98));
 }
 
+.network-strength { align: center; gap: 5px; }
+.network-wifi-row { align: center; gap: 8px; }
+.network-wifi-meta { align: end; gap: 2px; padding: 0px 8px; }
+.network-signal-bars { width: 19px; height: 16px; color: var(--accent); }
+
 .network-signal-value {
   width: 42px;
   color: var(--text);

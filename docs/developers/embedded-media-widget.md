@@ -67,5 +67,19 @@ correlation, closed in-flight state, and rejection of unsolicited false
 acknowledgement. It uses a deterministic fake player rather than a WebView or
 live provider.
 
+## Resuming a paused player
+
+Protocol 155 adds `EmbeddedMediaPlaybackCommandKind.Resume`. Use it for a
+previously playing item that is now paused in the same live document. Keep
+the media key and load identity stable and increment the command sequence.
+Declare `hostApi.minimumProtocolVersion` of at least 155 in a package that
+requires it. The adapter receives `resume` directly. Observe playback before
+acknowledging success and return a terminal error when the provider blocks
+resumption or fails to respond. Never queue the command until the next reveal.
+
+A fresh load or cue still requires the regular activation path. A resumed
+player needs no new WebView, simulated input or foreground switch. A replaced
+document, item or load invalidates pending work.
+
 For field-level limits and fullscreen/compact behavior, continue with the
 [declarative UI embedded-media reference](../reference/declarative-ui.md).

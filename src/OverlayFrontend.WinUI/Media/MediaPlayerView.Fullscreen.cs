@@ -14,7 +14,8 @@ internal sealed partial class MediaPlayerView
     private Control? idleVideoControl;
     private void InitializeMediaChrome()
     {
-        videoChrome = new([videoControls], () => input && IsPlaying && !changingPlacement,
+        videoChrome = new([videoControls], () => input && IsPlaying && !changingPlacement && Track?.AudioOnly != true &&
+            chrome.Visibility != WidgetRail.WidgetProtocol.MediaControlVisibility.Always,
             () =>
             {
                 if (XamlRoot is null) return;
@@ -236,12 +237,8 @@ internal sealed partial class MediaPlayerView
     private void SetExpandedLayout(bool expanded)
     {
         card.ClearValue(WidthProperty); card.ClearValue(HeightProperty);
-        // Float the gallery arrows over the full media viewport. Reserving a
-        // header row here shrinks a 16:9 original and leaves a three-sided rim.
+        // The gallery owns the floating pager. Never reserve a row over the fitted original.
         Grid.SetRow(galleryControls, expanded ? 1 : 0);
-        galleryControls.VerticalAlignment = expanded ? VerticalAlignment.Center : VerticalAlignment.Top;
-        galleryControls.Margin = expanded ? new(24, 0, 24, 0) : new(0);
-        galleryControls.Padding = expanded ? new(0) : new(0, 0, 0, 4);
         if (HasGallery)
         {
             galleryPrevious.Content = Presentation.WidgetGlyphs.ToolbarIcon(Symbol.Back, expanded ? 22 : 16);

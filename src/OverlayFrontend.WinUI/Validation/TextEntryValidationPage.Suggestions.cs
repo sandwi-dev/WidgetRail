@@ -86,7 +86,7 @@ internal sealed partial class TextEntryValidationPage
         dialog.EnableSuggestions(node, (query, _) => query.Text == "no matches" ? delayedEmpty.Task : Task.FromResult(TextSuggestionResult.Empty));
         ((TextBox)Editor()).Text = "no match";
         await Task.Delay(600);
-        Check(((TextBlock)FindDialog("Widget.TextEntry.SuggestionStatus")!).Text == "No matches" && ((TextBox)Editor()).Text == "no match",
+        Check(((TextBlock)FindDialog("Widget.TextEntry.SuggestionStatus")!).Text == "No suggestions" && ((TextBox)Editor()).Text == "no match",
             "no results leaves typed text intact");
         var emptyRows = (Grid)FindDialog("Widget.TextEntry.Suggestions")!;
         Check(emptyRows.RowDefinitions.Count == 1 && emptyRows.RowDefinitions[0].Height.IsAuto && emptyRows.ActualHeight < 40,
@@ -103,8 +103,8 @@ internal sealed partial class TextEntryValidationPage
         Check(emptyStatus.Text == "Searching…" && !dialog.SuggestionsAnimatingForValidation,
             "the next search uses the existing status row without animating");
         delayedEmpty.SetResult(TextSuggestionResult.Empty);
-        for (var i = 0; i < 100 && emptyStatus.Text != "No matches"; i++) await Task.Delay(20);
-        Check(emptyStatus.Text == "No matches" && !dialog.SuggestionsAnimatingForValidation &&
+        for (var i = 0; i < 100 && emptyStatus.Text != "No suggestions"; i++) await Task.Delay(20);
+        Check(emptyStatus.Text == "No suggestions" && !dialog.SuggestionsAnimatingForValidation &&
             Math.Abs(dialog.SuggestionPositionForValidation.Top - emptyTop) <= 1,
             "consecutive empty results keep the keyboard stationary");
         await presenter.HandleControllerButtonAsync(ControllerButton.LeftStick);

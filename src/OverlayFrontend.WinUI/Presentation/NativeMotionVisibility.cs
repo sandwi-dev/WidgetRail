@@ -19,6 +19,7 @@ internal sealed class NativeMotionVisibility : IDisposable
         internal Rect? Viewport { get; private set; }
         internal bool IsAttached { get; private set; }
         internal event Action? Changed;
+        internal void VisibilityChanged(DependencyObject sender, DependencyProperty property) => Changed?.Invoke();
         internal ViewportObservation(FrameworkElement target)
         {
             // IsLoaded also reflects pending Loaded-event delivery in WinUI.
@@ -40,12 +41,51 @@ internal sealed class NativeMotionVisibility : IDisposable
     private readonly Action<bool> changed;
     private XamlRoot? root;
     private bool disposed;
+    private List<(UIElement Element, long Token)>? ancestors;
     internal NativeMotionVisibility(FrameworkElement target, Func<bool> allowed, Action<bool> changed)
     {
         this.target = target; this.allowed = allowed; this.changed = changed;
         observation = observations.GetValue(target, static element => new(element));
         observation.Changed += Refresh;
     }
+    // A collapsed ancestor can leave the descendant's effective viewport unchanged.
+    // One owner can opt the shared observation into invalidation for all its listeners.
+    internal void ObserveAncestorVisibility()
+    {
+        if (disposed || ancestors != null) return;
+        ancestors = [];
+        target.Loaded += AttachAncestors;
+        target.Unloaded += DetachAncestors;
+        if (observation.IsAttached) WatchAncestors();
+    }
+
+    private void AttachAncestors(object sender, RoutedEventArgs args) => WatchAncestors();
+
+    private void WatchAncestors()
+    {
+        ClearAncestors();
+        for (DependencyObject? parent = target; parent != null; parent = PresentationLayers.LogicalParent(parent))
+            if (parent is UIElement element)
+                ancestors!.Add((element, element.RegisterPropertyChangedCallback(
+                    UIElement.VisibilityProperty, observation.VisibilityChanged)));
+    }
+
+    private void DetachAncestors(object sender, RoutedEventArgs args)
+    {
+        if (!target.IsLoaded) ClearAncestors();
+    }
+
+    private void ClearAncestors()
+    {
+        foreach (var (element, token) in ancestors!)
+            element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+        ancestors.Clear();
+    }
+
+    // Static decorations may pre-realize an adjacent row. Animation, images and
+    // video retain the exact viewport by default.
+    internal double RealizationMargin { get; set; }
+
     internal void Refresh()
     {
         if (disposed) return;
@@ -56,18 +96,28 @@ internal sealed class NativeMotionVisibility : IDisposable
             if (root is not null) root.Changed += RootChanged;
         }
         var visible = observation.Viewport is { } viewport && viewport.Width > 0 && viewport.Height > 0 &&
-            viewport.Right > 0 && viewport.Bottom > 0 && viewport.Left < target.ActualWidth && viewport.Top < target.ActualHeight;
+            viewport.Right > -RealizationMargin && viewport.Bottom > -RealizationMargin &&
+            viewport.Left < target.ActualWidth + RealizationMargin && viewport.Top < target.ActualHeight + RealizationMargin;
         var play = visible && observation.IsAttached && root?.IsHostVisible == true && allowed();
         for (DependencyObject? parent = target; play && parent is not null; parent = PresentationLayers.LogicalParent(parent))
             if (parent is FrameworkElement { Visibility: Visibility.Collapsed }) play = false;
         changed(play);
     }
     private void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => Refresh();
+#if ENABLE_WIDGET_VALIDATION
+    internal string Diagnostics => $"attached={observation.IsAttached}, viewport={observation.Viewport}, host={root?.IsHostVisible}, allowed={allowed()}";
+#endif
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
         observation.Changed -= Refresh;
+        if (ancestors != null)
+        {
+            target.Loaded -= AttachAncestors;
+            target.Unloaded -= DetachAncestors;
+            ClearAncestors();
+        }
         if (root is not null) root.Changed -= RootChanged;
         changed(false);
     }

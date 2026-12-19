@@ -21,6 +21,40 @@ internal static class SpotifyResponsiveLayoutTests
         HasClass(player, "spotify-player-pane");
         HasClass(player, "spotify-player-card");
         Equal(1, Count(snapshot.Root, "spotify.card"));
+        var state = ReadyState();
+        var paused = SpotifyPresentation.Render(state with { Playback = state.Playback! with { IsPlaying = false } },
+            handles.Compact, handles.UpNext).CreateSnapshot("spotify.responsive-fit", 2);
+        foreach (var band in new[] { "bass", "lead" })
+        foreach (var part in new[] { "played", "remaining" })
+        {
+            var id = $"spotify.seek.wave.{band}.{part}";
+            var running = Find(player, id);
+            var stopped = Find(paused.Root, id);
+            Equal(new DrawingSliderTrack("spotify.seek.slider", part == "remaining"), running.Drawing!.SliderTrack);
+            Equal(running.Drawing, stopped.Drawing);
+            HasClass(running, "moving");
+            True(!stopped.StyleClasses.Contains("moving"), "Paused waveform is stationary");
+            foreach (var pin in snapshot.PinnedLayouts)
+            {
+                var mode = pin.Id == SpotifyPresentation.UpNextPinnedLayoutId ? "pinned-up-next" : "pinned-compact";
+                var seek = $"spotify.player.{mode}.seek";
+                var ink = Find(pin.Root!, $"{seek}.wave.{band}.{part}");
+                Equal(new DrawingSliderTrack(seek + ".slider", part == "remaining"), ink.Drawing!.SliderTrack);
+                HasClass(ink, "moving");
+                var still = Find(paused.PinnedLayouts.Single(p => p.Id == pin.Id).Root!, ink.Id);
+                Equal(ink.Drawing, still.Drawing);
+                True(!still.StyleClasses.Contains("moving"), "Paused pin keeps the waveform still");
+            }
+        }
+        var standard = SpotifyPresentation.Render(state with { WaveformInPins = false },
+            handles.Compact, handles.UpNext).CreateSnapshot("spotify.responsive-fit", 3);
+        Equal(1, Count(standard.Root, "spotify.seek.wave"));
+        foreach (var pin in standard.PinnedLayouts)
+        {
+            var mode = pin.Id == SpotifyPresentation.UpNextPinnedLayoutId ? "pinned-up-next" : "pinned-compact";
+            Equal(0, Count(pin.Root!, $"spotify.player.{mode}.seek.wave"));
+            Equal(1, Count(pin.Root!, $"spotify.player.{mode}.seek.slider"));
+        }
         Equal(1, Count(snapshot.Root, "spotify.track-title"));
         Equal("Small Hours", Find(snapshot.Root, "spotify.track-title").Text);
         Equal("Northern Lines", Find(snapshot.Root, "spotify.track-subtitle").Text);
@@ -102,6 +136,10 @@ internal static class SpotifyResponsiveLayoutTests
         WidgetRail.Tests.RendererFixtureExporter.WriteCollectionFixture("Spotify-Compact-Pin", snapshot with
         { Root = compactPin.Root!, Surface = compactPin.Surface, InitialFocusId = compactPin.InitialFocusId,
             ActiveInputScopeId = compactPin.ActiveInputScopeId!, PinnedLayouts = [], FocusGroupEntryRequest = null });
+        var upNext = snapshot.PinnedLayouts.Single(pin => pin.Id == SpotifyPresentation.UpNextPinnedLayoutId);
+        WidgetRail.Tests.RendererFixtureExporter.WriteCollectionFixture("Spotify-UpNext-Pin", snapshot with
+        { Root = upNext.Root!, Surface = upNext.Surface, InitialFocusId = upNext.InitialFocusId,
+            ActiveInputScopeId = upNext.ActiveInputScopeId!, PinnedLayouts = [], FocusGroupEntryRequest = null });
         return Task.CompletedTask;
     }
 

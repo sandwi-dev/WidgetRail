@@ -27,6 +27,57 @@ internal static class SpotifyNotificationTests
         Check(SpotifyNotificationPolicy.Activity(playback with { IsPlaying = false }, null, null) == new WidgetActivity());
         return Task.CompletedTask;
     }
+    internal static async Task PublishedPlayer()
+    {
+        var harness = SpotifyHarness.Ready();
+        harness.AccountPartition = Guid.NewGuid().ToString("N");
+        harness.Playback = harness.Playback with { DeviceId = "remote", LocalVolume = false, IsPlaying = true };
+        harness.LocalPlayback = new(SpotifyLocalPlaybackState.Ready, "This PC", 60, null);
+        var activity = new System.Collections.Concurrent.ConcurrentQueue<WidgetActivity>();
+        var widget = WidgetTestHost.Attach(new SpotifyWidget(harness), new WidgetTestHostServicesBuilder()
+            .WithHandler(WidgetActivityCapabilities.Report, (value, _) =>
+            { activity.Enqueue(value); return ValueTask.FromResult(new WidgetActivityReceipt(true)); }).Build());
+        async Task WaitFor(Func<WidgetActivity, bool> predicate)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (activity.LastOrDefault() is not { } latest || !predicate(latest))
+                await Task.Delay(10, timeout.Token);
+        }
+        try
+        {
+            await WidgetTestHost.InitializeAsync(widget);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await WaitFor(a => a.RemotePlayback && a.Player == null);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+            var remote = new SpotifyLocalTransportObservation(harness.Playback);
+            Check(!await WidgetTestHost.InvokePlayerCommandAsync(widget, new(remote.PlayerKey, WidgetPlayerOperation.Pause)));
+            harness.LocalPlayback = new(SpotifyLocalPlaybackState.Active, "This PC", 60, null);
+            var local = new SpotifyLocalTransportObservation(harness.Playback with
+            {
+                DeviceId = "fixture-local", LocalVolume = true, VolumePercent = 60,
+                Item = harness.Playback.Item! with { Title = "Fixture", Subtitle = "Artist", ArtworkUrl = null },
+                DisallowedActions = new(false, false, false, true, false, false, false, false)
+            });
+            harness.PublishTransport(local);
+            await WaitFor(a => a.Player?.Key == local.PlayerKey);
+            var published = activity.Last().Player!;
+            Check(published is { Playing: true, Title: "Fixture", Artist: "Artist", CanPause: true,
+                CanPlay: false, CanNext: false, Volume: .6, Muted: false });
+            Check(!await WidgetTestHost.InvokePlayerCommandAsync(widget, new(published.Key, WidgetPlayerOperation.Next)));
+            var mute = new WidgetPlayerRequest(published.Key, WidgetPlayerOperation.SetMuted, 1);
+            Check(await WidgetTestHost.InvokePlayerCommandAsync(widget, mute));
+            harness.PublishTransport(local with { Muted = true });
+            await WaitFor(a => !a.LocalAudio && a.Player is { Muted: true, Volume: .6 });
+            harness.PublishTransport(local with { Playback = local.Playback with { IsPlaying = false } });
+            await WaitFor(a => a.Player is { Playing: false, CanPlay: true } && a.Player.Key == published.Key);
+            harness.PublishTransport(null);
+            await WaitFor(a => a.Player == null);
+            Check(!await WidgetTestHost.InvokePlayerCommandAsync(widget, new(published.Key, WidgetPlayerOperation.Play)));
+            Check(harness.PlayerRequests.SequenceEqual([mute]));
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
     internal static async Task BackgroundConnect()
     {
         var harness = SpotifyHarness.Ready();

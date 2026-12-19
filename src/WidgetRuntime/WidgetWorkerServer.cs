@@ -646,6 +646,24 @@ internal sealed class WidgetWorkerServer
                 .ConfigureAwait(false);
             }
             break;
+        case MessageTypes.PlayerCommand:
+        {
+            var command = RuntimeJson.FromElement<PlayerDispatch>(request.Payload);
+            var remaining = command.ExpiresAt - Environment.TickCount64;
+            bool accepted = false;
+            if (remaining is > 0 and <= 1500)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter((int)remaining);
+                try { accepted = await _widget.DispatchPlayerCommandAsync(command.Request, deadline.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+                catch (WidgetCapabilityException) { }
+                catch (WidgetCapabilityUnavailableException) { }
+            }
+            await ReplyAsync(MessageTypes.PlayerResult, request.RequestId, new ControllerInputResultPayload(accepted), cancellationToken)
+                .ConfigureAwait(false);
+            break;
+        }
         case MessageTypes.EmbeddedMediaPlaybackEvent:
             var playbackEvent = RuntimeJson.FromElement<EmbeddedMediaPlaybackEvent>(request.Payload);
             await _widget.ApplyEmbeddedMediaPlaybackEventAsync(

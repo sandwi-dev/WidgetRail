@@ -67,6 +67,7 @@ public sealed partial class YouTubeVideoWidget
         var preferredVolume = _volumePreference.Read(YouTubePlaybackState.Initial.PreferredVolume);
         _model = CreateModel(YouTubeWidgetState.Initial.WithPlayback(playback => playback with
             { Volume = preferredVolume, PreferredVolume = preferredVolume }));
+        _model.Changed += (_, _) => ReportPlayer();
         _playbackCommand = CreateOutOfBandCommand(_model,
             new WidgetOutOfBandCommandOptions<
                 YouTubeWidgetState,

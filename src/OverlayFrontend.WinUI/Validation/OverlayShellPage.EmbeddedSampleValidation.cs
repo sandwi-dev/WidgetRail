@@ -11,6 +11,38 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class OverlayShellPage
 {
+    // A second app has an independent input queue. Two XAML islands on
+    // the same thread share activation state and do not model that case.
+    private static async Task WithDesktopInputQueue(Func<nint, Task> test)
+    {
+        var controller = Microsoft.UI.Dispatching.DispatcherQueueController.CreateOnDedicatedThread();
+        var ready = new TaskCompletionSource<nint>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Microsoft.UI.Windowing.AppWindow? window = null;
+        try
+        {
+            if (!controller.DispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    window = Microsoft.UI.Windowing.AppWindow.Create();
+                    window.Title = "Desktop playback validation";
+                    window.MoveAndResize(new(80, 80, 320, 180));
+                    window.Show(true);
+                    var handle = Microsoft.UI.Win32Interop.GetWindowFromWindowId(window.Id);
+                    WinUIEx.HwndExtensions.SetForegroundWindow(handle);
+                    ready.SetResult(handle);
+                }
+                catch (Exception error) { ready.SetException(error); }
+            })) throw new InvalidOperationException("Desktop test window could not start.");
+            await test(await ready.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            controller.DispatcherQueue.TryEnqueue(() => window?.Destroy());
+            await controller.ShutdownQueueAsync();
+        }
+    }
+
     // Opt-in sealed local sample only. Never drives a remote provider or user media.
     internal void EnableEmbeddedSampleValidation(string path, bool fullscreenOnly = false)
     {
@@ -33,8 +65,31 @@ internal sealed partial class OverlayShellPage
                 {
                     await Click("media-shell.play");
                     await MediaUntil("!m.paused");
+                    var placementTest = Environment.GetCommandLineArgs().FirstOrDefault(arg => arg.StartsWith("--validate-pin-monitor=", StringComparison.Ordinal));
+                    PinnedMonitor? targetMonitor = null;
+                    if (placementTest != null)
+                    {
+                        Check(pinnedPreferences.Find(id, CompactMediaLayout) == null, "No preexisting compact placement");
+                        bool primary = placementTest.EndsWith("primary", StringComparison.Ordinal);
+                        targetMonitor = PinnedDisplayAreas.Read().First(monitor => monitor.Primary == primary);
+                        var area = targetMonitor.WorkArea;
+                        App.Window.AppWindow.MoveAndResize(new(area.X, area.Y, area.Width, area.Height));
+                        await Until(() => OverlayDisplayArea.Resolve(App.Window.AppWindow.Id, default)?.WorkArea is { } work &&
+                            work.X == area.X && work.Y == area.Y);
+                        await Task.Delay(300);
+                    }
                     await PinMediaAsync(id);
                     await Until(() => pinned?.Media is not null);
+                    if (targetMonitor != null)
+                    {
+                        var area = targetMonitor.WorkArea;
+                        var actual = pinned!.Window.Bounds;
+                        Check(pinned.Monitor.Id == targetMonitor.Id && actual.X >= area.X && actual.Y >= area.Y &&
+                            actual.X + actual.Width <= area.X + area.Width && actual.Y + actual.Height <= area.Y + area.Height,
+                            "New compact pin on overlay display " + (targetMonitor.Primary ? "primary" : "secondary"));
+                        Check((actual.Y + actual.Height / 2 > area.Y + area.Height / 2) == Appearance.RailAtTop,
+                            "Placement opposite the " + (Appearance.RailAtTop ? "top" : "bottom") + " rail");
+                    }
                     Check(pinned!.IsCurrent && ReferenceEquals(browser.Parent, pinned.MediaView!.SurfaceHost),
                         "Cold compact pin retains the original playing browser");
                     Check(pinned.Window.SurfaceBackground.Background is SolidColorBrush {Color.A:0},
@@ -49,10 +104,92 @@ internal sealed partial class OverlayShellPage
                         await Task.Delay(150);
                         await Validation.NativeContextProbeInput.ClickWindowElementAsync(toolbar.Window.Handle, toolbar.Save, toolbar.Window.AutomationRoot);
                         await Until(() => foreground && !PinnedAdjustmentActive);
+                        var clickDock = Environment.GetCommandLineArgs().Contains("--validate-pinned-dock-pointer");
+                        if (clickDock) await ChangeDockAsync(dock with { DesktopDock = true, DesktopShortcut = false });
                         using var peer = CreateDesktopPeer();
                         await HideForDesktopInputAsync(peer);
                         Check(target.Window.DesktopInput, "Compact media accepts direct input after Save");
                         var view = target.MediaView!;
+                        if (Environment.GetCommandLineArgs().Contains("--validate-pinned-dock-transport"))
+                        {
+                            // Exercise production offer resolution, command admission, background
+                            // worker, sealed adapter and observation without remote media.
+                            var host = (MainWindow)App.Window;
+                            var expectedForeground = peer.Handle;
+                            if (clickDock)
+                            {
+                                await WithDesktopInputQueue(async hwnd =>
+                                {
+                                    expectedForeground = hwnd;
+                                    await Until(() => PinnedNativeForeground() == expectedForeground);
+                                    await Until(() => host.DesktopPeerForValidation != null);
+                                    await Task.Delay(400); // let first display reconciliation settle
+                                    var dockPeer = host.DesktopPeerForValidation!;
+                                    dockPeer.RevealForPointerTest();
+                                    await Until(() => dockPeer.Ready &&
+                                        dockPeer.Strip.ActionForTest("play-pause") is { ActualWidth: > 0, IsEnabled: true });
+                                    // Keep the pointer over the bar for the whole test. Returning
+                                    // to another display between individual presses dismisses it.
+                                    await Validation.NativeContextProbeInput.HoverAsync(dockPeer.Strip.ActionForTest("play-pause")!, Cycles);
+                                });
+                                expectedForeground = peer.Handle;
+                                peer.Activate();
+                                await Until(() => PinnedNativeForeground() == expectedForeground);
+                            }
+                            else await Cycles();
+                            async Task Cycles()
+                            {
+                                for (var cycle = 0; cycle < 10; ++cycle)
+                                {
+                                    await DockAction("Pause", "m.paused");
+                                    await DockAction("Play", "!m.paused");
+                                }
+                            }
+                            Check(PinnedNativeForeground() == peer.Handle && !visible && !PinnedInputActive,
+                                "Ten dock cycles kept focus on the desktop peer");
+                            async Task DockAction(string label, string observed)
+                            {
+                                DesktopDockCommand? command = null;
+                                await Until(() => (command = DesktopCommands(catalogItems.Single(x => x.Id == id))
+                                    .SingleOrDefault(action => action.Name == label))?.Invoke is not null);
+                                if (clickDock)
+                                {
+                                    var dockPeer = host.DesktopPeerForValidation!;
+                                    Button? button = null;
+                                    try
+                                    {
+                                        await Until(() => dockPeer.Ready &&
+                                            (button = dockPeer.Strip.ActionForTest(command!.Id)) is { IsLoaded: true, IsEnabled: true } &&
+                                            AutomationProperties.GetName(button) == label);
+                                    }
+                                    catch (TimeoutException)
+                                    {
+                                        throw new TimeoutException($"Expected {label}. Same peer {dockPeer == host.DesktopPeerForValidation}, ready {dockPeer.Ready}, enabled {button?.IsEnabled}.");
+                                    }
+                                    var bar = dockPeer.Strip.BarForTest(command!.Id);
+                                    var before = bar.Started;
+                                    await Validation.NativeContextProbeInput.ClickWindowElementAsync(dockPeer.Handle, button!);
+                                    if (bar.Started == before)
+                                        throw new InvalidOperationException("Click did not reach " + label + " " + Validation.NativeContextProbeInput.LastPointerTrace);
+                                    Check(true, "Clicked real desktop dock " + label);
+                                }
+                                else
+                                {
+                                    var result = await command!.Invoke!();
+                                    Check(result.Handled, "Dock admitted " + label);
+                                }
+                                await MediaUntil(observed);
+                                Check(PinnedNativeForeground() == expectedForeground, "Observed " + label + " without activation");
+                            }
+                        }
+                        await Validation.NativeContextProbeInput.HoverAsync(view, async () =>
+                        {
+                            await Until(() => view.ControlsVisible);
+                            Check(PinnedNativeForeground() == peer.Handle, "Hover reveals the controls without activating the pin");
+                            await Until(() => !view.ControlsVisible);
+                            Check(true, "Idle controls retire under a stationary pointer");
+                        });
+                        await Validation.NativeContextProbeInput.HoverAsync(view, () => Until(() => view.ControlsVisible));
                         await Validation.NativeContextProbeInput.ClickWindowElementAsync(target.Window.Handle, view, target.Window.AutomationRoot);
                         await Until(() => view.ControlsVisible);
                         var toggle = FindControl<Button>(view, "Overlay.MediaCompact.Toggle")!;

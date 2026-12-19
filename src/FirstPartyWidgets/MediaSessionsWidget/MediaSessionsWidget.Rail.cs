@@ -28,7 +28,7 @@ public sealed partial class MediaSessionsWidget
         {
             var state = _model.Value;
             if (!IsActive || !state.LiveUpdatesAvailable ||
-                Selected(state) is not { PlaybackStatus: WidgetMediaPlaybackStatus.Playing } selected)
+                Selected(state) is not { PlaybackStatus: WidgetMediaPlaybackStatus.Playing or WidgetMediaPlaybackStatus.Paused } selected)
             {
                 _ = ClearSessionTile();
                 return;
@@ -42,13 +42,15 @@ public sealed partial class MediaSessionsWidget
                     ? "media." + Convert.ToHexString(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(png))) : null;
             }
             tileSession = selected;
+            var playing = selected.PlaybackStatus == WidgetMediaPlaybackStatus.Playing;
+            var label = playing ? "Playing" : "Paused";
             WidgetElement compact = tileHandle == null
-                ? UI.Icon(WidgetGlyph.Music, "session.music", "Playing")
+                ? UI.Icon(playing ? WidgetGlyph.Music : WidgetGlyph.Pause, "session.music", label)
                 : UI.Artwork(new(tileHandle), "session.cover", "Album cover", ImageFit.Cover);
-            _ = LiveRailTile.UpdateAsync(HostServices, compact, selected.Title,
-                selected.Artist == "Unknown artist" ? selected.AppName : selected.Artist,
-                tileHandle == null ? UI.Icon(WidgetGlyph.Music, "session.note", "Playing") : null,
-                ProjectPosition(selected) / 1000d, selected.DurationMilliseconds / 1000d, selected.PlaybackRate == 1);
+            _ = LiveRailTile.UpdateAsync(HostServices, compact, TrackTitle(selected),
+                playing ? TrackDetail(selected) : "Paused · " + SourceName(selected),
+                tileHandle == null ? UI.Icon(playing ? WidgetGlyph.Music : WidgetGlyph.Pause, "session.note", label) : null,
+                ProjectPosition(selected) / 1000d, selected.DurationMilliseconds / 1000d, playing && selected.PlaybackRate == 1);
         }
     }
 

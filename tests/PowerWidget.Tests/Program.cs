@@ -14,6 +14,8 @@ var tests = new (string, Func<Task>)[]
     ("Confirmation cannot survive hiding or switch to another command", Lifecycle),
     ("Sleep acts immediately; duplicate requests do not queue", Sleep),
     ("Unavailable options and failed reads remain usable", Availability),
+    ("Read approval can be retried, revoked and restored without any power command", ReadApproval),
+    ("A delayed permission result cannot refresh a later activation", LateRead),
     ("Power failures are themed and clear the busy state", Failure),
     ("Broker requires consent, interactive state and an empty payload", Authority),
     ("Native commands are non-forcing, scoped and cancellation aware", Native),
@@ -64,6 +66,9 @@ static async Task Sleep()
     var first = Action(widget, "sleep");
     await Action(widget, "sleep"); await Action(widget, "shutdown");
     Check(fake.Commands.SequenceEqual(["sleep"]));
+    await Close(widget); await Open(widget);
+    await Action(widget, "sleep");
+    Check(fake.Commands.SequenceEqual(["sleep"]), "A pending command was repeated on reopen");
     fake.Pending.SetResult(new(true)); await first; await Close(widget);
 }
 
@@ -73,13 +78,96 @@ static async Task Availability()
     Check(Snapshot(widget).InitialFocusId == "power.restart");
     await Action(widget, "sleep"); await Action(widget, "shutdown"); Check(fake.Commands.Count == 0);
     Check(Nodes(Snapshot(widget).Root).Single(x => x.Id == "power.sleep").IsDisabled == true);
-    fake.ReadError = true; await Action(widget, "check");
+    foreach (var error in new[] { "platform_unavailable", "capability_not_declared", "unsupported_capability" })
+    {
+        fake.ReadError = error; await Action(widget, "check");
+        CheckRecovery(widget, "Try again");
+        if (error == "platform_unavailable" && Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } output)
+            File.WriteAllBytes(Path.Combine(output, "power-retry.json"), SnapshotJson.Serialize(Snapshot(widget)));
+    }
+    fake.ReadError = null; fake.Availability = new(false, false, false); await Action(widget, "check");
     Check(Snapshot(widget).InitialFocusId is null);
-    Check(!Nodes(Snapshot(widget).Root).Any(node => node.Id == "power.check"));
-    var refresh = Snapshot(widget).Root.Shortcuts.Single();
-    Check(refresh.Button == ControllerButton.Y && refresh.ActionId == "check" && refresh.Label == "Refresh");
-    fake.ReadError = false; fake.Availability = new(true, true, true); await Action(widget, "check");
-    Check(Snapshot(widget).InitialFocusId == "power.sleep"); await Close(widget);
+    Check(Nodes(Snapshot(widget).Root).Single(n => n.Id == "power.help").Text!.Contains("Windows power options are unavailable"));
+    fake.Availability = new(true, true, true); await Action(widget, "check");
+    Check(Snapshot(widget).InitialFocusId == "power.sleep");
+    Check(Snapshot(widget).Root.Shortcuts.Single().Label == "Refresh" && fake.Commands.Count == 0);
+    await Close(widget);
+}
+
+static void CheckRecovery(PowerWidget widget, string label)
+{
+    var view = Snapshot(widget);
+    Check(WidgetTestHost.ValidateWinUiPresentation(view).Count == 0);
+    var button = Nodes(view.Root).Single(node => node.Id == "power.check");
+    Check(view.InitialFocusId == button.Id && button.ActionId == "check" && button.Text == label && button.IsDisabled != true);
+    var shortcut = view.Root.Shortcuts.Single();
+    Check(shortcut.Button == ControllerButton.Y && shortcut.ActionId == button.ActionId && shortcut.Label == label);
+    Check(!Nodes(view.Root).Any(n => n.ActionId is "sleep" or "restart" or "shutdown"));
+}
+
+static async Task Until(Func<bool> ready)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    while (!ready()) await Task.Delay(10, timeout.Token);
+}
+
+static async Task ReadApproval()
+{
+    var fake = new Fake { Availability = new(false, true, true) };
+    var widget = fake.Create(); await Open(widget);
+    var normal = JsonSerializer.Serialize(Snapshot(widget));
+    var output = Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES");
+    if (output is { Length: > 0 }) File.WriteAllBytes(Path.Combine(output, "power-ready.json"), SnapshotJson.Serialize(Snapshot(widget)));
+    await Close(widget);
+    fake.ReadError = "permission_denied"; await Open(widget);
+    CheckRecovery(widget, "Allow access");
+    if (output is { Length: > 0 }) File.WriteAllBytes(Path.Combine(output, "power.json"), SnapshotJson.Serialize(Snapshot(widget)));
+    Check(fake.Requests.Count == 0);
+    foreach (var outcome in new[] { WidgetPermissionOutcome.Cancelled, WidgetPermissionOutcome.Denied,
+        WidgetPermissionOutcome.Unavailable, WidgetPermissionOutcome.Granted })
+    {
+        var count = fake.Requests.Count;
+        fake.Prompt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await widget.OnActionAsync(new("check", "power.check"));
+        await Until(() => fake.Requests.Count == count + 1);
+        await Action(widget, Snapshot(widget).Root.Shortcuts.Single().ActionId);
+        Check(fake.Requests.Count == count + 1 && fake.Reads == 2);
+        fake.Prompt.SetResult(outcome);
+        await Until(() => !Nodes(Snapshot(widget).Root).Any(n => n.Id == "power.check" && n.IsBusy == true));
+        if (outcome != WidgetPermissionOutcome.Granted) CheckRecovery(widget, "Allow access");
+    }
+    await Until(() => JsonSerializer.Serialize(Snapshot(widget)) == normal);
+    if (output is { Length: > 0 }) File.WriteAllBytes(Path.Combine(output, "power-granted.json"), SnapshotJson.Serialize(Snapshot(widget)));
+    Check(fake.Reads == 3 && fake.Requests.All(ids => ids.SequenceEqual(["system.power.read.v1"])));
+    fake.ReadError = "capability_revoked"; await Action(widget, "check");
+    CheckRecovery(widget, "Allow access");
+    fake.ReadError = null; // External grant
+    await Action(widget, "check");
+    Check(JsonSerializer.Serialize(Snapshot(widget)) == normal);
+    await Close(widget); await Open(widget);
+    Check(JsonSerializer.Serialize(Snapshot(widget)) == normal && fake.Commands.Count == 0 && fake.Requests.Count == 4);
+    await Close(widget);
+}
+
+static async Task LateRead()
+{
+    var fake = new Fake { ReadError = "permission_denied", CheckGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+    var widget = fake.Create(); await Open(widget);
+    var check = Action(widget, "check");
+    await Close(widget); fake.ReadError = null; await Open(widget);
+    fake.CheckGate.SetResult(); await check;
+    Check(fake.Reads == 2 && fake.Requests.Count == 0 && fake.Commands.Count == 0);
+    await Close(widget);
+    fake.ReadError = "permission_denied";
+    fake.Prompt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    await Open(widget); await Action(widget, "check");
+    await Until(() => fake.Requests.Count == 1);
+    await Close(widget);
+    fake.Prompt.SetResult(WidgetPermissionOutcome.Granted);
+    fake.ReadError = null;
+    await Open(widget);
+    Check(fake.Reads == 4 && fake.Commands.Count == 0 && Snapshot(widget).InitialFocusId == "power.sleep");
+    await Close(widget);
 }
 
 static async Task Failure()
@@ -188,7 +276,11 @@ static async Task<T> Throws<T>(Func<Task> run) where T : Exception
 file sealed class Fake
 {
     public WidgetPowerAvailability Availability = new(true, true, true);
-    public bool ReadError;
+    public string? ReadError;
+    public int Reads;
+    public TaskCompletionSource? CheckGate;
+    public TaskCompletionSource<WidgetPermissionOutcome>? Prompt;
+    public System.Collections.Concurrent.ConcurrentQueue<string[]> Requests = new();
     public Exception? Error;
     public TaskCompletionSource<WidgetCapabilityAcknowledgement>? Pending;
     public List<string> Commands = [];
@@ -199,10 +291,26 @@ file sealed class Fake
         return Pending is null ? ValueTask.FromResult(new WidgetCapabilityAcknowledgement(true)) : new(Pending.Task);
     }
     public PowerWidget Create() => WidgetTestHost.Attach(new PowerWidget(), new WidgetTestHostServicesBuilder()
-            .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(
-                new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id, WidgetPermissionState.Granted)).ToArray())))
-        .WithHandler(WidgetPowerCapabilities.Get, (_, _) => ReadError ?
-            throw new WidgetCapabilityException("permission_denied", "denied") : ValueTask.FromResult(Availability))
+        .WithHandler(WidgetPermissionCapabilities.Check, async (query, _) =>
+        {
+            if (CheckGate is not null) await CheckGate.Task;
+            return new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id,
+                id == "system.power.read.v1" && ReadError == "permission_denied"
+                    ? WidgetPermissionState.Denied : WidgetPermissionState.Granted)).ToArray());
+        })
+        .WithHandler(WidgetPermissionCapabilities.Request, async (query, token) =>
+        {
+            Requests.Enqueue(query.CapabilityIds.ToArray());
+            var outcome = await Prompt!.Task.WaitAsync(token);
+            if (outcome == WidgetPermissionOutcome.Granted) ReadError = null;
+            return new WidgetPermissionRequestState(outcome);
+        })
+        .WithHandler(WidgetPowerCapabilities.Get, (_, _) =>
+        {
+            Interlocked.Increment(ref Reads);
+            if (ReadError is not null) throw new WidgetCapabilityException(ReadError, "untrusted");
+            return ValueTask.FromResult(Availability);
+        })
         .WithHandler(WidgetPowerCapabilities.ShutDown, (_, _) => Send("shutdown"))
         .WithHandler(WidgetPowerCapabilities.Restart, (_, _) => Send("restart"))
         .WithHandler(WidgetPowerCapabilities.Sleep, (_, _) => Send("sleep")).Build());

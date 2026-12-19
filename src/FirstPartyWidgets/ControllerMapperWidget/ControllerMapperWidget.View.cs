@@ -64,11 +64,20 @@ public sealed partial class ControllerMapperWidget
             Button.DPadLeft => (x - 26, y, 38, 38), Button.DPadRight => (x + 26, y, 38, 38),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
-        static GridTrackDefinition[] Tracks(int extent, int center, int size) =>
-            [GridTrack.Star(center - size / 2), GridTrack.Star(size), GridTrack.Star(extent - center - size / 2)];
-        return UI.Grid(id + ".plane", Tracks(360, cy, height), Tracks(600, cx, width),
-            UI.Grid(id + ".marker", [GridTrack.Star()], [GridTrack.Star()], UI.Spacer(id + ".fill"))
-                .Classes("map-highlight").InGrid(1, 1)).Classes("map-controller");
+        var radius = source switch
+        {
+            Button.LeftBumper or Button.RightBumper => 15,
+            Button.LeftTrigger or Button.RightTrigger => 10,
+            Button.DPadUp or Button.DPadDown or Button.DPadLeft or Button.DPadRight => 7,
+            _ => 0,
+        };
+        var outline = new DrawingLayer("outline", radius == 0 ? DrawingShape.Ellipse : DrawingShape.Rectangle,
+            Stroke: DrawingPaint.Focus, StrokeWidth: 4, X: cx - width / 2, Y: cy - height / 2,
+            Width: width, Height: height, Radius: radius);
+        return UI.Drawing(new(600, 360, [
+            outline with { Id = "tint", Fill = DrawingPaint.Foreground, Stroke = null, Opacity = .24 },
+            outline
+        ]), id + ".marker").Classes("map-controller", "map-highlight");
     }
 
     private static WidgetElement Diagram(string id, Button source, ControllerMappingSnapshot data, Draft draft, WidgetElement? movement = null)

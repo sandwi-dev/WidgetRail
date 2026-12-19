@@ -16,6 +16,7 @@ internal sealed class BrokerWidgetProcessCompanion :
     private readonly BrokerPipeServer _server;
     private readonly DeferredHostEffectCoordinator _hostEffects;
     private readonly bool _isolated;
+    private readonly WidgetPlayerDirectory.Player? _player;
     private volatile bool presented;
     private readonly WebSessionRegistry.Owner? _webSessions;
 
@@ -36,7 +37,8 @@ internal sealed class BrokerWidgetProcessCompanion :
         string? webSessionWidgetId = null,
         WidgetSummaryExchange? summaries = null, bool publishesSummary = false,
         Func<ControllerMappingCommand, CancellationToken, ValueTask<ControllerMappingSnapshot>>? controllerMapping = null,
-        Func<WidgetBackgroundWork, bool>? backgroundWork = null)
+        Func<WidgetBackgroundWork, bool>? backgroundWork = null,
+        string? playerName = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         var identity = new BrokerWidgetIdentity(packageId, publisherId, instanceId);
@@ -60,6 +62,18 @@ internal sealed class BrokerWidgetProcessCompanion :
         var pipeName = $"wrail-broker-{Environment.ProcessId}-{Guid.NewGuid():N}";
         try
         {
+            if (playerName != null && context.PlayerCommand != null && backend is CompositePlatformBrokerBackend composite)
+                _player = composite.Players.Attach(playerName, context.PlayerCommand);
+
+            async ValueTask<WidgetActivityReceipt> PublishAsync(WidgetActivity value, CancellationToken token)
+            {
+                // Metadata travels only to consented readers. Never forward a
+                // worker's player key through the public rail or diagnostics.
+                var result = await activity!(value with { Player = null }, token).ConfigureAwait(false);
+                if (result.Accepted) _player?.Report(value.Player);
+                return result;
+            }
+
             _server = new BrokerPipeServer(
                 pipeName,
                 identity,
@@ -73,12 +87,13 @@ internal sealed class BrokerWidgetProcessCompanion :
                 diagnosticSink: diagnosticSink,
                 contextualHostEffectSink: _hostEffects.Register,
                 actionExecutionAdmission: _hostEffects.Admit,
-                controllerMapping: controllerMapping, marketplace: marketplace, notifications: notifications, activity: activity,
+                controllerMapping: controllerMapping, marketplace: marketplace, notifications: notifications, activity: activity == null ? null : PublishAsync,
                 webSessions: _webSessions is null ? null : _webSessions.ExecuteAsync, webSessionOwner: _webSessions, summaries: summaries,
                 backgroundWork: work => presented && backgroundWork?.Invoke(work) == true);
         }
         catch
         {
+            _player?.Dispose();
             _webSessions?.Dispose();
             _hostEffects.Dispose();
             throw;
@@ -162,6 +177,7 @@ internal sealed class BrokerWidgetProcessCompanion :
 
     public ValueTask DisposeAsync()
     {
+        _player?.Dispose();
         _webSessions?.Dispose();
         _hostEffects.Dispose();
         return _server.DisposeAsync();

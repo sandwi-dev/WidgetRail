@@ -52,6 +52,15 @@ host-only and bounded to the intersection of the reported action and current CSS
 viewport. WinUI DIP dimensions cannot validate CSS coordinates under scaling.
 Disappearing geometry cancels the gesture, without destroying the document.
 
+Protocol 155 adds provider `Resume` for an already played and paused item.
+A dock click can resume an unfocused video pin without taking foreground
+ownership. The transport validates the current load, key and last observed
+state. The adapter rechecks the provider item before calling its normal play
+method. Resume never requests browser activation. Refusal retires the
+command and leaves ordinary visible Play available. Run
+`Test-WinUiEmbeddedSample.ps1 -DesktopTransport` with an isolated sample
+workspace to exercise ten background cycles and pin hover dismissal.
+
 Ordinary Back and fullscreen buttons use exact displayed-action validation.
 Compact input uses X for playback, LB/RB for declared previous/next and LT/RT for
 bounded seek. B/View return to passive interaction. Native controls expose the

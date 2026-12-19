@@ -34,7 +34,13 @@ public sealed partial class CaptureLibraryWidget
             Work(LoadSourcesAsync); return true;
         }
         if (!showSources && action.ActionId != "capture-library.sources.windows") return false;
-        if (action.ActionId == "capture-library.sources.refresh") { Work(LoadSourcesAsync); return true; }
+        if (action.ActionId == "capture-library.sources.refresh")
+        {
+            if (AccessBlocked(captureSources.Snapshot.Error?.Code))
+                RecoverReadAccess(() => showSources && AccessBlocked(captureSources.Snapshot.Error?.Code));
+            else Work(LoadSourcesAsync);
+            return true;
+        }
         if (action.ActionId is "capture-library.sources.add" or "capture-library.sources.windows")
         {
             Work(async token =>
@@ -93,7 +99,7 @@ public sealed partial class CaptureLibraryWidget
             UI.Row("capture-library.sources.actions",
                 UI.Button("Add folder…","capture-library.sources.add","capture-library.sources.add").Disabled(linkedSources?.Count >= CaptureLibrarySourceLimits.MaximumSources).Busy(state.Busy),
                 UI.Button("Link Windows captures…","capture-library.sources.windows","capture-library.sources.windows").Disabled(linkedSources?.Count >= CaptureLibrarySourceLimits.MaximumSources).Busy(state.Busy),
-                UI.Button("Refresh","capture-library.sources.refresh","capture-library.sources.refresh").Busy(state.Busy)),
+                UI.Button(AccessBlocked(captureSources.Snapshot.Error?.Code) ? "Allow library access" : "Refresh","capture-library.sources.refresh","capture-library.sources.refresh").Busy(state.Busy)),
         };
         if (linkedSources is null) items.Add(UI.Text(state.Busy ? "Loading folders…" : "Folders could not be loaded.","capture-library.sources.loading"));
         else if (linkedSources.Count == 0) items.Add(UI.Text("No folders linked here yet. Integrations manage their own linked folders.","capture-library.sources.empty").Classes("capture-help"));
@@ -107,7 +113,7 @@ public sealed partial class CaptureLibraryWidget
         }
         if (state.PermissionRequired && state.Message is { } message) items.Add(UI.Text(message,"capture-library.sources.status").Classes("capture-help"));
         else if (captureSources.Snapshot.Error is { } error) items.Add(UI.Text(error.Message,"capture-library.sources.status").Classes("capture-help"));
-        if (captureSources.Snapshot.Error?.Code is "permission_denied" or "capability_not_declared") items.Add(PermissionsButton());
+        if (AccessBlocked(captureSources.Snapshot.Error?.Code)) items.Add(PermissionsButton("capture-library.sources.permissions"));
         return new("capture-library-sources","Capture folders",UI.Stack("capture-library.sources.content",items.ToArray()),
             "capture-library-sources.close","capture-library.sources.close");
     }

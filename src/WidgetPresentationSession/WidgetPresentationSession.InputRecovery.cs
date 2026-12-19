@@ -17,7 +17,8 @@ public sealed partial class WidgetPresentationSession
     private readonly HashSet<string> _inputRefreshRequested = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Recover the current owner after rejecting input, without replaying it. Coalesces
+    /// Refresh the current owner after stale input or a completed resident
+    /// tray action, without replaying it. Coalesces
     /// with invalidation refresh and admits at most one recovery per displayed frame.
     /// </summary>
     public void RequestInputRefresh(WidgetPresentationFrame origin)

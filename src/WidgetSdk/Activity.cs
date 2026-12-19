@@ -52,11 +52,17 @@ public sealed class WidgetActivityService
         }
         return ChangeAsync(source ?? "rail", contribution, token, true, value, content);
     }
-    private bool pumping, legacyHost, compactOnly, noTall;
+    internal bool Allows(WidgetPlayerRequest request)
+    {
+        lock (gate) return sources.Values.Any(source => source.Player?.Allows(request) == true);
+    }
+
+    private bool pumping, legacyHost, compactOnly, noTall, noPlayers;
     private long nextSend;
     internal WidgetActivityService(IWidgetCapabilityClient client) => this.client = client;
     private readonly Dictionary<string, WidgetActivity> sources = new(StringComparer.Ordinal);
     private long workRevision;
+    private WidgetPlayerTimeline? playerTimeline;
 
     /// <summary>Renew this worker's single 90-second idle hold while useful work continues,
     /// or release it when finished. No lifecycle or capability promotion. Unsupported
@@ -89,11 +95,19 @@ public sealed class WidgetActivityService
     {
         if (string.IsNullOrEmpty(source) || source.Length > 64 || source.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_')))
             throw new ArgumentException("Activity source must be 1–64 ASCII letters, digits, dots, hyphens or underscores.", nameof(source));
+        if (value?.Player?.IsValid() == false)
+            throw new ArgumentException("Invalid player declaration.", nameof(value));
         cancellationToken.ThrowIfCancellationRequested();
         Task<WidgetActivityReceipt> result;
         var start = false;
         lock (gate)
         {
+            if (value?.Player != null && sources.Any(pair => pair.Key != source && pair.Value.Player != null))
+                throw new InvalidOperationException("Only one source can publish a player.");
+            if (value?.Player is { } player)
+                value = value with { Player = (playerTimeline ??= new()).Observe(player) };
+            else if ((!publishIcon || value != null) && sources.GetValueOrDefault(source)?.Player != null)
+                playerTimeline = null;
             // Validate source capacity before committing either half. A rail-only
             // change leaves all contributions (including a source named "rail") intact.
             if (!publishIcon || value != null)
@@ -117,7 +131,8 @@ public sealed class WidgetActivityService
                     (icon, iconContent) = (nextIcon, content);
                 }
             }
-            var activity = new WidgetActivity(sources.Values.Any(s => s.LocalAudio), sources.Values.Any(s => s.RemotePlayback), sources.Values.Any(s => s.Recording)) { Icon = icon };
+            var activity = new WidgetActivity(sources.Values.Any(s => s.LocalAudio), sources.Values.Any(s => s.RemotePlayback), sources.Values.Any(s => s.Recording))
+                { Icon = icon, Player = sources.Values.FirstOrDefault(s => s.Player != null)?.Player };
             if (pending?.Value == activity) result = pending.Completion.Task;
             else if (pending is null && sending?.Value == activity) result = sending.Completion.Task;
             else
@@ -154,9 +169,21 @@ public sealed class WidgetActivityService
             try
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                async Task<WidgetActivityReceipt> Report(WidgetActivity value) =>
-                    await client.InvokeAsync(WidgetActivityCapabilities.Report, value, deadline.Token).ConfigureAwait(false)
-                        ?? throw new WidgetCapabilityException("malformed_response", "Activity response is invalid.");
+                async Task<WidgetActivityReceipt> Report(WidgetActivity value)
+                {
+                    async Task<WidgetActivityReceipt> Send(WidgetActivity report) =>
+                        await client.InvokeAsync(WidgetActivityCapabilities.Report, report, deadline.Token).ConfigureAwait(false)
+                            ?? throw new WidgetCapabilityException("malformed_response", "Activity response is invalid.");
+                    if (value.Player == null) return await Send(value).ConfigureAwait(false);
+                    if (!noPlayers)
+                    {
+                        try { return await Send(value).ConfigureAwait(false); }
+                        catch (WidgetCapabilityException error) when (error.ErrorCode == "invalid_payload") { }
+                    }
+                    var result = await Send(value with { Player = null }).ConfigureAwait(false);
+                    noPlayers = result.Accepted;
+                    return result;
+                }
                 WidgetActivityReceipt receipt;
                 WidgetActivity Compact()
                 {

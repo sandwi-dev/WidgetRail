@@ -107,6 +107,7 @@ public enum PresentationProperty
     ForegroundBackgroundProcessKey,
     FocusSelectionMotion,
     ModalFadeOnly = 87,
+    Drawing = 88,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PresentationUpdateOperationKind>))]
@@ -169,6 +170,7 @@ public static class PresentationPropertyMetadata
 {
     public static PresentationPropertyImpact Impact(PresentationProperty property) => property switch
     {
+        PresentationProperty.Drawing => PresentationPropertyImpact.Paint,
         PresentationProperty.Graph => PresentationPropertyImpact.Paint | PresentationPropertyImpact.Accessibility,
         PresentationProperty.MediaPlayer or PresentationProperty.CapturedMedia => PresentationPropertyImpact.Authority | PresentationPropertyImpact.Resource |
             PresentationPropertyImpact.Interaction | PresentationPropertyImpact.Accessibility | PresentationPropertyImpact.MeasureLayout,

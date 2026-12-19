@@ -150,7 +150,7 @@ internal static partial class FullTrustCommunityScenarios
             root, "samples", "SpotifyWidget", "Application", "bin", VerificationInstallation.Configuration,
             "net10.0", "win-x64");
         var hostOutput = VerificationInstallation.Root;
-        AssertHostRuntimeArtifacts(root, hostOutput);
+        AssertHostRuntimeArtifacts(hostOutput);
         Check(File.Exists(Path.Combine(applicationOutput, "SpotifyApplication.exe")),
             "The package-owned Spotify application was not built.");
         using var temporary = new ScenarioDirectory();
@@ -390,8 +390,14 @@ internal static partial class FullTrustCommunityScenarios
             ReadOnlyPaths = configured.ReadOnlyPaths,
         });
 
-    private static void AssertHostRuntimeArtifacts(string repositoryRoot, string hostOutput)
+    private static void AssertHostRuntimeArtifacts(string hostOutput)
     {
+        // Compare the staged files with this run's actual compiler outputs.
+        // Another configuration can overwrite the checkout's bin during a test.
+        var bin = Path.Combine(Path.GetDirectoryName(hostOutput)!, "graph", "bin");
+        var configuration = VerificationInstallation.Configuration.ToLowerInvariant();
+        string Built(string project, bool platformSpecific = false) =>
+            Path.Combine(bin, project, platformSpecific ? configuration + "_win-x64" : configuration, project + ".dll");
         var runtimeRoot = Path.Combine(hostOutput, "runtime");
         using var catalog = JsonDocument.Parse(File.ReadAllText(Path.Combine(hostOutput, "widget-catalog.json")));
         var expectedDirectories = catalog.RootElement.GetProperty("bundledWidgets").EnumerateArray()
@@ -403,9 +409,7 @@ internal static partial class FullTrustCommunityScenarios
 
         foreach (var assembly in new[] { "WidgetProtocol.dll", "WidgetRuntime.dll", "WidgetSdk.dll" })
         {
-            var source = Path.Combine(
-                repositoryRoot, "src", Path.GetFileNameWithoutExtension(assembly),
-                "bin", VerificationInstallation.Configuration, "net10.0", assembly);
+            var source = Built(Path.GetFileNameWithoutExtension(assembly));
             foreach (var runtime in new[] { "Bridge", "WidgetWorkerHost", "Settings" })
                 CheckFilesEqual(source, Path.Combine(runtimeRoot, runtime, assembly));
         }
@@ -420,8 +424,7 @@ internal static partial class FullTrustCommunityScenarios
         {
             var payload = Path.Combine(runtimeRoot, runtime, "payload");
             CheckFilesEqual(
-                Path.Combine(repositoryRoot, "src", "FirstPartyWidgets", project,
-                    "bin", VerificationInstallation.Configuration, "net10.0", "win-x64", assembly),
+                Built(project, platformSpecific: true),
                 Path.Combine(payload, assembly));
             Check(!File.Exists(Path.Combine(payload, "WidgetProtocol.dll")) &&
                   !File.Exists(Path.Combine(payload, "WidgetSdk.dll")),
@@ -429,12 +432,10 @@ internal static partial class FullTrustCommunityScenarios
         }
 
         CheckFilesEqual(
-            Path.Combine(repositoryRoot, "src", "FirstPartyWidgets", "SettingsWidget.Worker",
-                "bin", VerificationInstallation.Configuration, "net10.0", "win-x64", "SettingsWidget.Worker.dll"),
+            Built("SettingsWidget.Worker", platformSpecific: true),
             Path.Combine(runtimeRoot, "Settings", "SettingsWidget.Worker.dll"));
         CheckFilesEqual(
-            Path.Combine(repositoryRoot, "src", "FirstPartyWidgets", "SettingsWidget",
-                "bin", VerificationInstallation.Configuration, "net10.0", "SettingsWidget.dll"),
+            Built("SettingsWidget"),
             Path.Combine(runtimeRoot, "Settings", "payload", "SettingsWidget.dll"));
     }
 

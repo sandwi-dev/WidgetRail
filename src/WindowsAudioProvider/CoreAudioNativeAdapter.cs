@@ -567,24 +567,26 @@ internal sealed class CoreAudioNativeAdapter : IWindowsAudioNativeAdapter
         if (session.Volume.GetMasterVolume(out var volume) < 0 ||
             session.Volume.GetMute(out var muted) < 0) return SnapshotStatus.Unavailable;
         string? displayName = null;
+        var shared = false;
         if (session.Control.IsSystemSoundsSession() == 0)
             displayName = "System sounds";
         else if (session.Control.GetDisplayName(out var nativeName) >= 0)
             displayName = nativeName;
-        if (string.IsNullOrWhiteSpace(displayName) || LooksLikePath(displayName))
-            displayName = GetSafeProcessName(session.Control);
+        if (string.IsNullOrWhiteSpace(displayName) || LooksLikePath(displayName) ||
+            WebViewAudioIdentity.IsGenericName(displayName))
+            displayName = session.GetSafeSessionName(displayName, state, out shared);
         snapshot = new NativeAudioSessionSnapshot(
             key,
             displayName,
             volume,
             muted,
-            state == AudioSessionState.Active);
+            state == AudioSessionState.Active) { IsSharedWebView = shared };
         return SnapshotStatus.Available;
     }
 
-    private static string? GetSafeProcessName(IAudioSessionControl2 control)
+    private static string? GetSafeProcessName(uint processId)
     {
-        if (control.GetProcessId(out var processId) < 0 || processId == 0 || processId > int.MaxValue)
+        if (processId == 0 || processId > int.MaxValue)
             return null;
         try
         {
@@ -735,7 +737,20 @@ internal sealed class CoreAudioNativeAdapter : IWindowsAudioNativeAdapter
     private sealed record SessionRegistration(
         IAudioSessionControl2 Control,
         ISimpleAudioVolume Volume,
-        AudioSessionEventsClient Events);
+        AudioSessionEventsClient Events)
+    {
+        private readonly WebViewAudioIdentity webView = new();
+
+        internal string? GetSafeSessionName(string? name, AudioSessionState state, out bool shared)
+        {
+            var result = Control.GetProcessId(out var pid);
+            if (string.IsNullOrWhiteSpace(name) || LooksLikePath(name))
+                name = result < 0 ? null : GetSafeProcessName(pid);
+            return webView.Resolve(name, result, pid, state, () =>
+                Control.GetState(out var current) == 0 && current == state &&
+                Control.GetProcessId(out var owner) == 0 && owner == pid, out shared);
+        }
+    }
 
     private enum SnapshotStatus
     {

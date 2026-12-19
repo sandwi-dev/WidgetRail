@@ -12,7 +12,7 @@ public sealed partial class NetworkControlsWidget
             return ["system.network.bluetooth.read.v1"];
         return action.ActionId switch
         {
-            "retry" => ActiveTab == NetworkControlsTab.Bluetooth ? ["system.network.bluetooth.read.v1"] : ["system.network.read.v1", "system.network.wifi.read.v1", "system.network.wifi.radio.read.v1"],
+            "retry" => action.SourceElementId == "network.bluetooth.retry" ? ["system.network.bluetooth.read.v1"] : ["system.network.read.v1", "system.network.wifi.read.v1", "system.network.wifi.radio.read.v1"],
             "network.details.open" => ["system.network.details.read.v1"],
             "wifi.scan" => ["system.network.wifi.read.v1"],
             "wifi.radio.toggle" => ["system.network.wifi.radio.control.v1"],
@@ -33,7 +33,7 @@ public sealed partial class NetworkControlsWidget
     private void RestartAfterPermission(WidgetActionEvent action)
     {
         // Optional subscriptions may have ended on the earlier denied read.
-        if (action.ActionId is "network.tab.select" or "network.tab.previous" or "network.tab.next" or "network.details.open" or "bluetooth.scan")
+        if (action.ActionId is "network.tab.select" or "network.tab.previous" or "network.tab.next" or "bluetooth.scan")
             StartActiveRun();
     }
 }

@@ -4,13 +4,19 @@ using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetCatalog;
 using WidgetRail.WidgetBridge;
 
-if (args.Length != 1 && !(args.Length == 2 && args[0] == "--frontend"))
+var checkPolicy = args.Length >= 3 && args[0] == "--publisher-policy";
+if (!checkPolicy && args.Length != 1 && !(args.Length == 2 && args[0] == "--frontend"))
 {
-    Console.Error.WriteLine("Usage: ReleaseVerifier <release-folder> | --frontend <published-frontend-folder>");
+    Console.Error.WriteLine("Usage: ReleaseVerifier <release-folder> | --frontend <published-frontend-folder> | --publisher-policy <fingerprint> <folders...>");
     return 2;
 }
 try
 {
+    if (checkPolicy)
+    {
+        PublisherPolicyVerification.Verify(args[1], args[2..]);
+        return 0;
+    }
     if (args.Length == 2)
     {
         FrontendDependencyVerification.Verify(Path.GetFullPath(args[1]));
@@ -21,6 +27,10 @@ try
     using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "release.json")));
     if (manifest.RootElement.GetProperty("widgetPublisherFingerprint").GetString() != WidgetPackagePolicy.ReleaseFingerprint)
         throw new InvalidOperationException("Publisher fingerprint differs from the release verifier.");
+    if (WidgetPackagePolicy.ReleaseFingerprint is { } publisher)
+        PublisherPolicyVerification.Verify(publisher, [root, Path.Combine(root, "runtime", "Bridge"),
+            Path.Combine(root, "runtime", "WidgetWorkerHost"), Path.Combine(root, "runtime", "Settings"),
+            Path.Combine(root, "tools", "wrail")]);
     var expected = manifest.RootElement.GetProperty("widgets").EnumerateArray()
         .Select(item => item.GetProperty("id").GetString()).ToArray();
     // Load only the shipped catalog. No installed user catalog, widgets or Windows

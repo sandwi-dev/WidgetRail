@@ -335,6 +335,11 @@ public sealed class WidgetTestPrivateState
 /// </summary>
 public static class WidgetTestHost
 {
+    /// <summary>Exercise a command against the worker's current local player.
+    /// Broker identity, consent and process lifetime require integration tests.</summary>
+    public static ValueTask<bool> InvokePlayerCommandAsync(Widget widget, WidgetPlayerRequest request, CancellationToken token = default) =>
+        widget.DispatchPlayerCommandAsync(request, token);
+
     /// <summary>Exercises worker-side tray admission against an exact previously rendered snapshot.
     /// Platform consent and physical gesture authority require a real broker.</summary>
     public static ValueTask<TrayActionResult> InvokeTrayActionAsync(Widget widget, ViewSnapshot snapshot, WidgetQuickAction action, CancellationToken token = default) =>

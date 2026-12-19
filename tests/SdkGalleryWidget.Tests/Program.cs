@@ -190,7 +190,9 @@ static async Task NativeGrid()
     await Act(widget, "gallery.tab.controls");
     var before = Snapshot(widget, 1);
     var firstGrid = Find(before, "gallery.grid");
-    Assert.Equal(ProtocolConstants.PinnedInteractionVersion, before.ProtocolVersion);
+    Assert.Equal(ProtocolConstants.DrawingVersion, before.ProtocolVersion);
+    Assert.False(Find(before, "gallery.drawing").IsFocusable);
+    Assert.Equal(142d, Find(before, "gallery.drawing").Drawing!.Layers.Last().X);
     Assert.Equal(ViewNodeKind.LineGraph, Find(before, "gallery.graph").Kind);
     Assert.True(Find(before, "gallery.graph").Graph!.Points.Any(point => point.Value is null));
     Assert.Equal(ViewNodeKind.Grid, firstGrid.Kind);

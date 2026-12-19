@@ -396,6 +396,14 @@ foreach (var sony in new[] {false, true})
     foreach (var key in ControllerLayout.Inputs)
     {
         var row = Nodes(editor.Root).Single(n => n.Id == "row." + key);
+        var marker = Nodes(row.FocusPresentation!).Single(n => n.Kind == ViewNodeKind.Drawing);
+        var ring = marker.Drawing!.Layers.Last();
+        Check(!marker.IsFocusable && marker.Drawing is { Width: 600, Height: 360 } &&
+            ring.Stroke == DrawingPaint.Focus && ring.X >= 0 && ring.Y >= 0 &&
+            ring.X + ring.Width <= 600 && ring.Y + ring.Height <= 360, "Invalid controller overlay " + key);
+        if (key == Button.B)
+            Check(ring.Shape == DrawingShape.Ellipse && ring.X + ring.Width / 2 == (sony ? 505 : 494) &&
+                ring.Y + ring.Height / 2 == 122, "Wrong face button location");
         Check(row.Children.Single(n => n.Id == row.Id + ".arrow").Glyph == WidgetGlyph.Forward &&
             row.Children.Single(n => n.Id == row.Id + ".status").Glyph == null &&
             row.Children.All(n => n.Glyph != WidgetGlyph.ChevronRight), "Redundant arrow on " + key);

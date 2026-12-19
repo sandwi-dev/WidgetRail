@@ -393,6 +393,15 @@ public abstract partial class Widget
 
     private readonly HashSet<string> _trackedTrayActions = new(StringComparer.Ordinal);
     private bool _residentTrayActionRunning;
+    /// <summary>Handle a command for the published local player. Recheck the live target
+    /// before applying the command. Never redirect it to a remote or replacement device.</summary>
+    protected virtual ValueTask<bool> OnPlayerCommandAsync(WidgetPlayerRequest request, CancellationToken token) =>
+        ValueTask.FromResult(false);
+
+    internal ValueTask<bool> DispatchPlayerCommandAsync(WidgetPlayerRequest request, CancellationToken token) =>
+        !token.IsCancellationRequested && !WidgetLifetimeToken.IsCancellationRequested &&
+        HostServices.Activity.Allows(request) ? OnPlayerCommandAsync(request, token) : ValueTask.FromResult(false);
+
     internal async ValueTask<TrayActionResult> DispatchTrayActionAsync(ControllerInputEvent input, CancellationToken token)
     {
         if (input.Context != ControllerInputContext.TrayQuickAction || input.Phase != ControllerEventPhase.Pressed || input.TrayOffer is not { } offer ||

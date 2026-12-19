@@ -9,10 +9,11 @@ public sealed partial class GameHelpWidget
     {
         var outcome = await HostServices.Permissions.RequestAsync([id], token);
         if (outcome != WidgetPermissionOutcome.Granted)
-            throw new GameHelpException("permission_required", outcome switch
+            throw new GameHelpException(outcome is WidgetPermissionOutcome.Denied or WidgetPermissionOutcome.Cancelled
+                ? "permission_required" : "permission_unavailable", outcome switch
             {
                 WidgetPermissionOutcome.Cancelled => "Permission request cancelled. You can try again when ready.",
-                WidgetPermissionOutcome.Denied => "Access was denied. You can change Game Help's permissions in Settings → Widgets.",
+                WidgetPermissionOutcome.Denied => "Access was denied. Select the action again to review access.",
                 _ => "Permission approval is unavailable. Return to Game Help and try again, or manage access in Settings → Widgets.",
             });
     }

@@ -17,6 +17,7 @@ manage playback on a Spotify device, or use **Play here** to listen through Widg
 - Get whole-search suggestions from recent searches and already-loaded music names, without extra Spotify searches.
 - Switch playback devices or play locally through **This overlay**.
 - Pin **Compact now playing** or **Now playing + up next** beside your game.
+- Open the widget's **Settings** with **Y** and turn off **Waveform in pins and flyouts** to use a standard seek bar on those surfaces. The waveform is on by default and stays visible in the main player regardless of this setting.
 
 ## Connect Spotify
 

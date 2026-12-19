@@ -60,6 +60,7 @@ internal sealed partial class LineGraphValidationPage : Page, IAsyncDisposable
                 Check(graph.ValidationEmptyText is null && graph.ValidationFigureCount == 2, "New samples replace the authored empty state");
                 graph.ValidateGraphModes();
                 checks.Add("Interpolation, gaps, independent glow, repeat publication and switching back to history");
+                await CheckDrawingAsync(checks);
                 status.Text = $"PASS: {checks.Count} native graph checks";
             }
             catch (Exception failure) { error = failure.ToString(); status.Text = "FAIL: " + error; }

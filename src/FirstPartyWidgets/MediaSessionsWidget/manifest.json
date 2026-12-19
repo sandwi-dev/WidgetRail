@@ -3,7 +3,7 @@
   "id": "widgetrail.firstparty.media-sessions",
   "publisher": "widgetrail.firstparty",
   "name": "Now Playing",
-  "version": "0.1.7",
+  "version": "0.1.10",
   "pinningSupported": true,
   "fullWidgetPinningSupported": true,
   "hostApi": {
@@ -17,6 +17,7 @@
   },
   "presentation": {
     "icon": "music",
+    "dockPanels": [{ "layoutId": "media.player", "name": "Player", "icon": "music" }],
     "packageIcon": { "assetId": "media-sessions.mark", "colorMode": "originalColor" }
   },
   "iconAssets": {
@@ -29,7 +30,7 @@
     "system.media.sessions.control.v1"
   ],
   "trayActions": [
-    { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
+    { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "selectedGlyph": "pause"} },
     { "id": "previous", "label": "Previous track", "dock": {"glyph": "previous", "order": 0} },
     { "id": "next", "label": "Next track", "dock": {"glyph": "next", "order": 2} }
   ],

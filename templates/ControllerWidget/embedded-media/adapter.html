@@ -223,6 +223,11 @@ const adapter = WidgetRailEmbeddedMediaAdapter.create({
         }),
       };
     },
+    async resume(command) {
+      if (!media.paused || media.ended || !media.played.length)
+        throw WidgetRailEmbeddedMediaAdapter.error("resume-unavailable");
+      return playMedia(command.signal);
+    },
     pause() {
       media.pause();
       return { playbackState: "paused" };

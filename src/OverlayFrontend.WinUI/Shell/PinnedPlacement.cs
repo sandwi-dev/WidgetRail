@@ -20,7 +20,15 @@ internal readonly record struct PinnedPlacementLimits(double MinWidth = 240, dou
         double.IsFinite(MaxHeight) && MinWidth >= 240 && MinHeight >= 135 && MaxWidth >= MinWidth && MaxHeight >= MinHeight &&
         MaxWidth <= 8192 && MaxHeight <= 8192;
 }
-internal sealed record ResolvedPinnedPlacement(PinnedMonitor Monitor, PinnedBounds Bounds, bool UsedFallback);
+internal sealed record ResolvedPinnedPlacement(PinnedMonitor Monitor, PinnedBounds Bounds, bool UsedFallback)
+{
+    // A temporary display is a rendering target, never a user move. Keep the saved
+    // DIP size and anchor for reconnects, including while the pin remains open.
+    internal PinnedPlacement Logical(PinnedPlacement? saved, PinnedPlacementLimits limits, string layoutId, int opacity) =>
+        UsedFallback && saved is { IsValid: true } && saved.LayoutId == layoutId
+            ? saved with { OpacityPercent = opacity }
+            : PinnedPlacementPolicy.Capture(Bounds, Monitor, limits, layoutId, opacity);
+}
 
 /// <summary>Persist logical size and relative work-area position; WinUI owns content layout.</summary>
 internal static class PinnedPlacementPolicy

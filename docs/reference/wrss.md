@@ -334,7 +334,7 @@ Reduced motion settles supported transitions immediately.
 ### Element animation
 
 Apply a named recipe to the base style of a Grid, Stack, Row, Image, Spacer
-or periodic LineGraph.
+[Drawing](drawings.md) or periodic LineGraph.
 Keep the element in the layout and animate its paint. For example, use three
 bottom-aligned spacers in adjacent grid columns and vary their delay.
 

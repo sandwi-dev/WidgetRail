@@ -69,7 +69,11 @@ public sealed record WidgetManifest
     public IReadOnlyList<string> Architectures { get; init; } = ["x64"];
 }
 
-public sealed record HostApiRange(string Minimum, int MaximumMajor);
+public sealed record HostApiRange(string Minimum, int MaximumMajor)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MinimumProtocolVersion { get; init; }
+}
 public sealed record WidgetEntrypoint(
     string Runtime,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Assembly = null,
@@ -113,6 +117,8 @@ public static class WidgetManifestTrust
             : WidgetExecutionTrust.Sandboxed;
     }
 }
+public enum DockPanelVisibility { Off, Always, DuringActivity }
+
 /// <summary>A desktop entry point to an authored, interactive layout. The
 /// host must obtain a current projection and selection before admitting input.</summary>
 public sealed record WidgetDockPanel(string LayoutId, string Name, WidgetGlyph Icon)
@@ -121,6 +127,8 @@ public sealed record WidgetDockPanel(string LayoutId, string Name, WidgetGlyph I
     public WidgetPackageIcon? PackageIcon { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Contextual { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public DockPanelVisibility DefaultVisibility { get; init; }
 }
 
 public sealed record WidgetPresentation(WidgetGlyph Icon = WidgetGlyph.Connection)
@@ -242,9 +250,11 @@ public static partial class WidgetManifestValidator
         WidgetIntentContracts.ValidateDeclarations(manifest.Intents, Add);
         if (manifest.Presentation?.DockPanels is { } panels && (!manifest.PinningSupported ||
             panels.Count is 0 or > 4 || panels.Any(panel => panel is null || !TrayActionContract.ValidId(panel.LayoutId) ||
+                !Enum.IsDefined(panel.DefaultVisibility) ||
+                panel.DefaultVisibility == DockPanelVisibility.DuringActivity && !panel.Contextual ||
                 !Enum.IsDefined(panel.Icon) || string.IsNullOrWhiteSpace(panel.Name) || panel.Name.Length > 48 ||
                 panel.Name.Any(char.IsControl)) || panels.Select(panel => panel.LayoutId).Distinct(StringComparer.Ordinal).Count() != panels.Count))
-            Add("$.presentation.dockPanels", "invalid_dock_panels", "Use up to four named, unique pinned layouts.");
+            Add("$.presentation.dockPanels", "invalid_dock_panels", "Use up to four named, unique pinned layouts. During activity requires a contextual panel.");
         if (!TrayActionContract.ValidDefinitions(manifest.TrayActions))
             Add("$.trayActions", "invalid_tray_actions", "Tray actions need unique, bounded IDs and labels and a valid local fallback.");
         if (!WidgetNotificationContract.ValidCategories(manifest.NotificationCategories))
@@ -276,6 +286,9 @@ public static partial class WidgetManifestValidator
         if (manifest.HostApi is null || manifest.HostApi.MaximumMajor < 1 ||
             (minimum is not null && manifest.HostApi.MaximumMajor < minimum.Major))
             Add("$.hostApi.maximumMajor", "invalid_range", "Maximum major must include the minimum host API.");
+
+        if (manifest.HostApi?.MinimumProtocolVersion is < ProtocolConstants.MinimumSupportedVersion or > ProtocolConstants.CurrentVersion)
+            Add("$.hostApi.minimumProtocolVersion", "unsupported_version", "The requested presentation protocol is unsupported.");
 
         if (manifest.Entrypoint is null)
             Add("$.entrypoint", "required", "Entrypoint is required.");

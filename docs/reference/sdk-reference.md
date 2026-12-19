@@ -11,6 +11,7 @@ with authored state and native accessibility/focus recovery.
 | Topic | Start here |
 |---|---|
 | Rich text and inline intent links | [Native rich text](widget-rich-text.md) |
+| Passive vector illustrations and overlays | [Native drawings](drawings.md) |
 | Informational time-series graphs | [Native line graphs](line-graphs.md) |
 | Browsing and provider surfaces | [Web browser](widget-web-browser.md) |
 | Persistent hosted pages and website backends | [Hosted web sessions](../developers/hosted-web-sessions.md) |

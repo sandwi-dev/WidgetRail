@@ -5,6 +5,7 @@ internal static class ActivityServiceTests
     internal static async Task Contract()
     {
         await CoordinatedReports();
+        await PlayerReports();
         var iconClient = new Client();
         var services = new WidgetHostServices(iconClient);
         iconClient.Release.SetResult();
@@ -212,17 +213,51 @@ internal static class ActivityServiceTests
             ValueTask.FromResult<WidgetEncodedArtwork?>(new WidgetEncodedArtwork(WidgetArtworkContentType.Png,
                 Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jq1sAAAAASUVORK5CYII=")));
     }
+    private static async Task PlayerReports()
+    {
+        var client = new Client();
+        client.Release.SetResult();
+        var services = new WidgetHostServices(client);
+        var player = new WidgetPlayer("first", "Song", "", true)
+            { Volume = 0.5, CanPause = true, PositionMilliseconds = 1000, DurationMilliseconds = 100000 };
+        var activity = new WidgetActivity { Player = player };
+        await services.Activity.SetAsync("music", activity);
+        for (var i = 0; i < 100; i++)
+            await services.Activity.SetAsync("music", activity with { Player = player with { PositionMilliseconds = 1000 + i } });
+        Require(client.Values.Count == 1, "Progress samples must not cause a report per frame");
+        await services.Activity.SetAsync("capture", new(Recording: true));
+        Require(client.Values.Last() is { Recording: true, Player.Key: "first" }, "Other activity lost player");
+        Require(services.Activity.Allows(new("first", WidgetPlayerOperation.Pause)) &&
+            !services.Activity.Allows(new("first", WidgetPlayerOperation.Play)) &&
+            !services.Activity.Allows(new("first", WidgetPlayerOperation.SetVolume, double.NaN)) &&
+            !services.Activity.Allows(new("first", WidgetPlayerOperation.SetMuted, .5)), "Invalid player command admitted");
+        try { await services.Activity.SetAsync("other", activity); throw new Exception("Conflicting publisher accepted"); }
+        catch (InvalidOperationException) { }
+        await services.Activity.SetAsync("music", activity with { Player = player with { Key = "second" } });
+        Require(!services.Activity.Allows(new("first", WidgetPlayerOperation.Pause)), "Prior item retained authority");
+        await services.Activity.ClearAsync("music");
+        Require(client.Values.Last() == new WidgetActivity(Recording: true), "Clearing a player lost recording state");
+        var legacy = new Client { RejectPlayers = true };
+        legacy.Release.SetResult();
+        var fallback = new WidgetHostServices(legacy);
+        await fallback.Activity.SetAsync("music", activity with { LocalAudio = true });
+        await fallback.Activity.SetAsync("music", activity with { LocalAudio = false });
+        Require(legacy.Values.Count == 3 && legacy.Values[1] == new WidgetActivity(LocalAudio: true) &&
+            legacy.Values[2] == new WidgetActivity(), "Older host must keep ordinary status and avoid repeat probes");
+    }
+
     private sealed class Client : IWidgetCapabilityClient
     {
         public bool IsAvailable => true;
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool RejectIcons, RejectWide, RejectTall;
+        internal bool RejectIcons, RejectWide, RejectTall, RejectPlayers;
         internal readonly List<WidgetActivity> Values = [];
         public async ValueTask<TResponse> InvokeAsync<TRequest, TResponse>(WidgetCapabilityOperation<TRequest, TResponse> operation, TRequest request, CancellationToken cancellationToken = default)
         {
             Require(operation.CapabilityId == WidgetActivityCapabilities.Service, "Incorrect capability");
             Values.Add((WidgetActivity)(object)request!);
+            if (RejectPlayers && Values[^1].Player != null) throw new WidgetCapabilityException("invalid_payload", "No support");
             if (RejectTall && Values[^1].Icon?.TallRoot != null) throw new WidgetCapabilityException("invalid_payload", "Unknown desktop property");
             if (RejectWide && Values[^1].Icon?.WideRoot != null) throw new WidgetCapabilityException("invalid_payload", "Unknown wide property");
             if (RejectIcons && Values[^1].Icon != null) throw new WidgetCapabilityException("invalid_payload", "Unknown property");

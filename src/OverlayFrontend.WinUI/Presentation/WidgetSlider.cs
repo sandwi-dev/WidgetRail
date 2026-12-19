@@ -28,12 +28,14 @@ internal sealed partial class WidgetSlider : Slider
     }
     protected override void OnApplyTemplate()
     {
+        RestoreNativeTrack();
         base.OnApplyTemplate();
         container = GetTemplateChild("SliderContainer") as FrameworkElement;
         horizontalTemplate = GetTemplateChild("HorizontalTemplate") as Grid;
         if (horizontalTemplate is { } horizontal)
             horizontal.VerticalAlignment = VerticalAlignment.Center;
         UpdateInset();
+        RefreshTrack();
     }
     private void UpdateInset()
     {
@@ -53,5 +55,6 @@ internal sealed partial class WidgetSlider : Slider
             ? template.MinHeight + template.RowDefinitions.Count
             : 35;
         MinHeight = Math.Max(authoredMinimumHeight, Padding.Top + Padding.Bottom + trackHeight);
+        trackChanged?.Invoke();
     }
 }

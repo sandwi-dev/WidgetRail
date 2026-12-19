@@ -52,7 +52,7 @@ internal sealed partial class WidgetViewPresenter
             slider.Minimum = node.Minimum.Value;
             slider.StepFrequency = slider.SmallChange = node.Step!.Value;
             slider.LargeChange = Math.Min(node.Maximum.Value - node.Minimum.Value, node.Step.Value * 10);
-            slider.Value = ReconcileSliderValue(slider, node);
+            if (node.PlaybackBinding == null) slider.Value = ReconcileSliderValue(slider, node);
             UpdateSliderHelp(slider, node);
         }
         finally { updatingSlider = false; }
@@ -159,6 +159,11 @@ internal sealed partial class WidgetViewPresenter
         if (!SliderMath.IsValidRequestedValue(target, node.Minimum.Value, node.Maximum.Value, node.Step.Value)) return;
         if (binding.Element is Slider slider && slider.Value != target)
         { updatingSlider = true; try { slider.Value = target; } finally { updatingSlider = false; } }
+        if (node.PlaybackBinding is { } native)
+        {
+            InvokeNativeControl(identity, native, target);
+            return;
+        }
         QueueSliderValue(binding, node, target);
     }
 }

@@ -300,6 +300,19 @@ if the window stays open. Task Switcher is built into the host and has
 no live thumbnails or widget permissions.
 [Switching details and Windows limitations](../reference/task-switcher.md).
 
+## Now Playing
+
+Now Playing lists widget players first, followed by Windows media sessions.
+Use Left and Right to move between players and Down to reach playback controls.
+Windows can report a browser session for the same video. Both entries stay
+available because matching titles alone cannot identify the player.
+
+Select a player to stay with it across track changes. Use **Follow Windows**
+when available to return to automatic selection. A player with no usable
+track information appears with its source and playback state. Controls depend
+on what that session supports. The dock controls and the **Player** flyout
+share the selection with Now Playing. The system media keys keep their existing routing.
+
 ## Audio Mixer
 
 Focus an application's volume slider and press **Y/Triangle** to star or unstar
@@ -308,10 +321,14 @@ section above Master Output. Other applications remain below the device and
 microphone controls. **A/Cross** toggles mute. Left/Right adjusts volume. The speaker icon shows
 mute state while the slider and its focus outline stay in place.
 
-Windows may group several WebView2 players under one mixer session. To adjust
-only the music, use the slider in [Spotify](../../samples/SpotifyWidget/README.md#volume-and-shortcuts)
-or [YouTube Music](../../samples/YtMusicWidget/README.md).
-The same slider keeps focus when its row moves.
+The slider keeps focus when its row moves. **WidgetRail WebView** marks a shared
+Windows session when WidgetRail can verify its owner. Muting that session may
+silence more than one widget. A separate **· Player** row adjusts just one
+participating local player, including [Spotify](../../samples/SpotifyWidget/README.md#volume-and-shortcuts)
+on this device, [YouTube Music](../../samples/YtMusicWidget/README.md) or
+[YouTube](../../samples/YouTubeWidget/README.md) when available. These sliders
+control the player inside the app. A muted Windows session still silences it.
+Use Discord’s voice controls for calls.
 
 Stars are saved across widget and app restarts. They match application display
 names because audio session IDs are temporary; sessions with the same name share

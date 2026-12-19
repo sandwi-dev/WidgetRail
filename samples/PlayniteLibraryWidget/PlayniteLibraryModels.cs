@@ -136,6 +136,7 @@ internal sealed record PlayniteLibraryRenderState
     internal string Status { get; init; } = "Playnite Library loads when visible";
     internal string? LaunchingSavedId { get; init; }
     internal PlayniteLaunchPrompt? LaunchPrompt { get; init; }
+    internal WindowAccessPrompt? WindowAccess { get; init; }
     internal PlayniteLibraryItem? LaunchSplash { get; init; }
     internal IReadOnlyDictionary<string, long>? RunningSince { get; init; }
     internal IReadOnlyDictionary<string, string>? RunningNames { get; init; }

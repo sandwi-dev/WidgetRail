@@ -9,6 +9,28 @@ Declare stable actions in the widget package's manifest. The host can list them 
 ]
 ```
 
+## Refreshing the offer after a command
+
+Publish changes through your usual widget model. The bridge lets a visible
+or keep-alive worker invalidate its view normally. When a resident worker
+is suspended in the background, its normal invalidations are suppressed.
+A successful resident tray action on that worker allows one fresh
+snapshot so the next click can see the updated state. The bridge waits for
+the final outcome, including for asynchronous handlers. Commit the result
+before returning success. This applies to all action types.
+
+When a desktop dock transport exposes an existing media-session command,
+the host keeps its provider visible while the controls are in view. Use the
+normal media subscription to confirm which direction is available. A queued
+Play request alone cannot establish that Pause is available. Hiding or
+scrolling away releases that visibility unless another surface needs it.
+
+The background refresh is bound to the same worker run and cached presentation.
+It does not wake a stopped worker, reset an idle timeout, grant a read
+or retry an action. A rejected action leaves the previous offer alone.
+For `wakeOnInvoke` jobs, admission can precede completion. Use the tracked
+work and preparation paths described below.
+
 ## Desktop dock controls
 
 An optional `dock` field places an existing command on a tall desktop
@@ -79,10 +101,18 @@ remain read-only.
 
 ```json
 "dockPanels": [
-  { "layoutId": "mixer.levels", "name": "Audio Mixer", "icon": "volume" },
+  { "layoutId": "mixer.levels", "name": "Audio Mixer", "icon": "volume", "defaultVisibility": "always" },
   { "layoutId": "mixer.output", "name": "Output device", "icon": "volume" }
 ]
 ```
+
+Use optional `defaultVisibility` to suggest a shortcut on the desktop dock.
+Omit it or use `off` for a menu-only panel. Use `always` for a generally useful
+control such as Mixer levels. Choose `duringActivity` for a contextual panel
+such as a player's queue. Declare `"contextual": true` in that case.
+The default applies only until the user picks a mode in **Extra widget controls**.
+Choosing **Widget default** restores it. Declaring a default never enables
+the dock, starts a widget, selects a layout or grants any permission.
 
 Each entry has a unique layout ID, a name of up to 48 characters and
 a glyph. The optional `packageIcon` object alongside `icon` works for both

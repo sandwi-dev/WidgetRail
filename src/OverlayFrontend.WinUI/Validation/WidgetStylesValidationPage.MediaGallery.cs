@@ -379,7 +379,23 @@ internal sealed partial class WidgetStylesValidationPage
             media.Handle(ControllerButton.RightStick, ControllerEventPhase.Released);
             await Wait(() => media.IsExpanded && !media.IsMovingPresentation);
             CheckFullscreenImageBounds();
+            await Wait(() => next.IsLoaded && next.ActualWidth > 0 && previous.ActualWidth > 0);
+            var pager = (Grid)next.Parent;
+            var pageCount = Find<TextBlock>("MediaPlayer.Gallery.Position", root)!;
+            Check(pageCount.Visibility == Visibility.Visible && pageCount.Text == "2 / 3" &&
+                !pageCount.IsTextTrimmed && pager.ActualWidth < fullscreen.ActualWidth &&
+                pager.HorizontalAlignment == HorizontalAlignment.Center,
+                "Fullscreen photos keep the counter and both controls in a compact centered pager");
             await CaptureGallery("fullscreen-image.png");
+            var fitButton = Find<Button>("MediaPlayer.Image.Fit", root)!;
+            Check(fitButton.Focus(FocusState.Keyboard), "Fit receives keyboard input for image paging");
+            NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Left);
+            await Wait(() => media.SelectedGalleryItemId == "duplicate" && media.CanControl);
+            Check(!previous.IsEnabled && next.IsEnabled && pageCount.Text == "1 / 3",
+                "Paging from Fit reaches the first image and disables Previous");
+            NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Right);
+            await Wait(() => media.SelectedGalleryItemId == "first" && media.CanControl);
+            Check(pageCount.Text == "2 / 3", "Reverse keyboard paging survives image replacement without refocusing");
             media.Handle(ControllerButton.RightBumper, ControllerEventPhase.Pressed);
             media.Handle(ControllerButton.RightBumper, ControllerEventPhase.Released);
             await Wait(() => media.SelectedGalleryItemId == "clip" && media.IsPlaying);

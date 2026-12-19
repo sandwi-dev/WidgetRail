@@ -17,6 +17,22 @@ using WidgetRail.WidgetStyling;
 using WidgetRail.WindowsCommunityProvider;
 using WidgetRail.Samples.SdkGalleryWidget;
 
+if (args is ["--measure-player-exchange", var measureMode] && measureMode is "on" or "off")
+{ await PlayerExchangeScenarios.MeasureAsync(measureMode == "on"); return 0; }
+
+if (args is ["--player-exchange"])
+{ await PlayerExchangeScenarios.RunAsync(); return 0; }
+
+if (args is ["--native-player-exchange", var nativePlayerFixture])
+{
+    using var temporary = new TemporaryDirectory("native-player-exchange");
+    await NativePlayerExchange.RunAsync(nativePlayerFixture, temporary.Path);
+    return 0;
+}
+
+if (args is ["--media-dock", var mediaCatalog])
+{ await MediaDockScenarios.RunAsync(mediaCatalog); return 0; }
+
 if (args is ["--export-gallery-scroll", var galleryDirectory, var galleryStylePath])
 { await GalleryScrollFixture.ExportAsync(galleryDirectory, galleryStylePath); return 0; }
 
@@ -213,6 +229,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Dashboard input tolerates compatible publications without changing command", BridgeClientRegistryScenarios.DashboardRevalidatesCompatiblePublication),
     ("Tray work completion and opening use the correct unload deadline", BridgeClientRegistryScenarios.TrayWakeRespectsWorkAndForegroundResidency),
     ("Tray preparation wakes only the opted-in action", BridgeClientRegistryScenarios.TrayPreparationRequiresPerActionOptIn),
+    ("Tray refresh waits for the final action result", BridgeClientRegistryScenarios.TrayRefreshWaitsForTheTerminalResult),
+    ("Tray refresh is bound to one completed suspended action", BridgeClientRegistryScenarios.TrayRefreshIsBoundToTheResidentAction),
     ("Tray actions require a resident worker, current target and fresh gesture", BridgeClientRegistryScenarios.TrayUsesOnlyTheDisplayedResidentTarget),
     ("Task activation tickets are single-use bounded and owner-scoped", TaskActivationScenarios.TicketsAndWire),
     ("Task activation host pipe rejects expiry replay and stale identity", TaskActivationScenarios.HostRejectionsThroughPipe),
@@ -545,6 +563,8 @@ static Task MarketplaceAuthority()
 static async Task<int> RunWorkerAsync(string[] arguments)
 {
     var instance = RequiredValue(arguments, "--widget-instance");
+    if (instance.StartsWith("p50-player-", StringComparison.Ordinal))
+        return await WidgetWorkerBootstrap.RunAsync(arguments, () => new PlayerExchangeScenarios.Publisher());
     if (instance == "capture-replay.instance")
         return await WidgetWorkerBootstrap.RunAsync(arguments, () => new WidgetRail.FirstPartyWidgets.CaptureLibrary.CaptureLibraryWidget());
     if (instance == "replay-approval.instance")
@@ -5075,7 +5095,7 @@ static async Task LocalPackageImportFailuresPreserveCatalog()
         string packagePath,
         Func<string, Stream>? opener = null,
         Func<CancellationToken, Task>? prePublish = null,
-        Action<BridgeLocalWidgetPackageImportService>? started = null)
+        Action<BridgeLocalWidgetPackageImportService, string>? started = null)
     {
         var completion = new TaskCompletionSource<BridgeLocalWidgetPackageInstallCompleted>(
             TaskCreationOptions.RunContinuationsAsynchronously);
@@ -5091,7 +5111,7 @@ static async Task LocalPackageImportFailuresPreserveCatalog()
         var operationId = $"00000000-0000-0000-0000-{++operation:000000000000}";
         service.Start(new BridgeLocalWidgetPackageInstallRequest(
             operationId, packagePath, origin), CancellationToken.None);
-        started?.Invoke(service);
+        started?.Invoke(service, operationId);
         return await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
@@ -5104,6 +5124,18 @@ static async Task LocalPackageImportFailuresPreserveCatalog()
         "Invalid-package diagnostic exposed its source path.");
 
     var valid = await CreateWidgetPackageAsync(root.Path, "dev.example.stable", "1.0.0");
+    var profiles = new BrowserProfileLifecycleStore(root.Path);
+    Directory.CreateDirectory(profiles.DirectoryPath);
+    var ownerPath = Path.Combine(profiles.DirectoryPath, BrowserProfileLifecycleStore.OwnerKey("dev.example.stable") + ".json");
+    await File.WriteAllTextAsync(ownerPath, "{");
+    var corruptOwner = await RunAsync(valid);
+    Assert.Equal("failed", corruptOwner.Status);
+    Assert.True(corruptOwner.Message.Contains("browser profile record", StringComparison.Ordinal) &&
+        !corruptOwner.Message.Contains(root.Path, StringComparison.OrdinalIgnoreCase),
+        "A broken browser record should explain recovery without exposing local paths.");
+    Assert.Equal("{", await File.ReadAllTextAsync(ownerPath));
+    Assert.Equal(0, (await catalog.DiscoverAsync()).Widgets.Count);
+    File.Delete(ownerPath);
     var first = await RunAsync(valid);
     Assert.Equal("installed", first.Status);
     var beforeDuplicate = (await catalog.DiscoverAsync()).Widgets.Single()
@@ -5152,6 +5184,7 @@ static async Task LocalPackageImportFailuresPreserveCatalog()
         root.Path, "dev.example.cancel", "1.0.0");
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     BridgeLocalWidgetPackageImportService? active = null;
+    string? cancelId = null;
     var cancelTask = RunAsync(
         cancelPackage,
         prePublish: async token =>
@@ -5159,9 +5192,9 @@ static async Task LocalPackageImportFailuresPreserveCatalog()
             entered.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
         },
-        started: service => active = service);
+        started: (service, operationId) => (active, cancelId) = (service, operationId));
     await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-    Assert.True(active!.Cancel("00000000-0000-0000-0000-000000000006"),
+    Assert.True(active!.Cancel(cancelId!),
         "Active local import did not accept exact cancellation.");
     Assert.Equal("cancelled", (await cancelTask).Status);
     Assert.True((await catalog.DiscoverAsync()).Widgets.All(

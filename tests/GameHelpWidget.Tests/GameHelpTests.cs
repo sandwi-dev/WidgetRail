@@ -62,6 +62,63 @@ public sealed class GameHelpTests
         finally { await WidgetTestHost.DestroyAsync(widget); }
     }
     [TestMethod]
+    public async Task LibraryReadCanRecoverWithoutCapturingOrSending()
+    {
+        var service = new FakeService();
+        var requests = new List<string[]>();
+        var reads = 0;
+        var revokedReads = 0;
+        var outcome = WidgetPermissionOutcome.Cancelled;
+        var client = new WidgetTestHostServicesBuilder()
+            .WithHandler(WidgetPermissionCapabilities.Request, (query, _) =>
+            {
+                requests.Add(query.CapabilityIds.ToArray());
+                return ValueTask.FromResult(new WidgetPermissionRequestState(outcome));
+            })
+            .WithEvents(WidgetCaptureLibraryCapabilities.Changed, Array.Empty<CaptureLibraryChanged>())
+            .WithHandler(WidgetCaptureLibraryCapabilities.Query, (_, _) =>
+            {
+                if (outcome != WidgetPermissionOutcome.Granted)
+                {
+                    revokedReads++;
+                    throw new WidgetCapabilityException("capability_revoked", "private");
+                }
+                reads++;
+                return ValueTask.FromResult(new CaptureLibraryQueryPage([], 0, 0, 0, "a"));
+            }).Build();
+        var widget = WidgetTestHost.Attach(new WidgetRail.Samples.GameHelp.GameHelpWidget(service), client);
+        ViewNode? Find(string id) => Walk(Snapshot(widget).Root).FirstOrDefault(n => n.Id == id);
+        try
+        {
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await Until(() => Find("help.composer") is not null);
+            Assert.IsEmpty(requests);
+            await widget.OnActionAsync(new("library.open", "help.add-library"));
+            await Until(() => Find("help.library.refresh") is { Text: "Allow library access", IsBusy: not true });
+            if (Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+                File.WriteAllBytes(Path.Combine(fixtureOutput, "gamehelp.json"), SnapshotJson.Serialize(Snapshot(widget)));
+            outcome = WidgetPermissionOutcome.Denied;
+            await widget.OnActionAsync(new("library.refresh", "help.library.refresh"));
+            await Until(() => requests.Count == 2 && Find("help.library.refresh") is { IsBusy: not true });
+            Assert.AreEqual(0, reads);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await Until(() => revokedReads == 1 && Find("help.library.refresh") is { Text: "Allow library access", IsBusy: not true });
+            Assert.AreEqual(2, requests.Count, "Reopening a dialog must not request access.");
+            Assert.IsNull(Find("help.error.panel"));
+            outcome = WidgetPermissionOutcome.Granted;
+            await widget.OnActionAsync(new("library.refresh", "help.library.refresh"));
+            await Until(() => Find("help.library.empty") is not null);
+            Assert.AreEqual("Refresh", Find("help.library.refresh")!.Text);
+            Assert.AreEqual(3, requests.Count);
+            Assert.IsTrue(requests.All(ids => ids.SequenceEqual([WidgetCaptureLibraryCapabilities.ReadPermission])));
+            Assert.AreEqual(1, reads);
+            Assert.IsEmpty(service.Requests);
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
+    [TestMethod]
     public async Task SavedCapturePagingCanPassTheFormerTwoHundredItemLimit()
     {
         var offsets=new List<int>();

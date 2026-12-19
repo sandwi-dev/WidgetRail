@@ -68,5 +68,7 @@ internal sealed partial class WidgetViewPresenter
             ? Math.Clamp(value.TextScale, AppearanceSettings.MinimumTextScale, AppearanceSettings.MaximumTextScale) : 1);
         foreach (var binding in bindings.Values)
             if (binding.Element is WidgetModalLayer layer) layer.ApplyAppearance(value, animationsEnabled);
+            else if (binding.Element is WidgetDrawing && declarations.TryGetValue(binding.Identity.Id, out var declaration))
+                ApplyComputedStyles(binding, declaration.Node);
     }
 }

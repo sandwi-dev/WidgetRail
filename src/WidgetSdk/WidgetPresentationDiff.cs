@@ -313,6 +313,8 @@ internal static class WidgetPresentationDiff
         List<PresentationUpdateOperation> operations)
     {
         if (previous.Kind != current.Kind || previous.IndexedCollection != current.IndexedCollection ||
+            previous.Drawing?.SliderTrack != current.Drawing?.SliderTrack ||
+            previous.PlaybackBinding != current.PlaybackBinding || previous.MediaChrome != current.MediaChrome ||
             previous.DirectionalAnchor != current.DirectionalAnchor ||
             previous.FocusVisualTargetId!=current.FocusVisualTargetId || previous.IsReadingGroup!=current.IsReadingGroup || previous.CollectionBoundaries!=current.CollectionBoundaries || previous.IndexedDirectionalEntry!=current.IndexedDirectionalEntry || previous.IndexedPreferredEntryKey!=current.IndexedPreferredEntryKey ||
             !SameJson(previous.IndexedGroups, current.IndexedGroups) ||
@@ -396,6 +398,7 @@ internal static class WidgetPresentationDiff
         Add(PresentationProperty.WebBrowser, before.WebBrowser, after.WebBrowser);
         Add(PresentationProperty.MediaPlayer, before.MediaPlayer, after.MediaPlayer);
         Add(PresentationProperty.CapturedMedia, before.CapturedMedia, after.CapturedMedia);
+        Add(PresentationProperty.Drawing, before.Drawing, after.Drawing);
         Add(PresentationProperty.Graph, before.Graph, after.Graph);
         Add(PresentationProperty.ContextActions, before.ContextActions, after.ContextActions);
         Add(PresentationProperty.ContextMenuButton, before.ContextMenuButton, after.ContextMenuButton);

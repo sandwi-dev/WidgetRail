@@ -3,10 +3,10 @@
   "id": "widgetrail.samples.youtube-video",
   "publisher": "widgetrail.samples",
   "name": "YouTube Video",
-  "version": "0.3.51",
+  "version": "0.3.53",
   "pinningSupported": true,
   "hostApi": {
-    "minimum": "1.0",
+    "minimum": "1.0", "minimumProtocolVersion": 155,
     "maximumMajor": 1
   },
   "entrypoint": {
@@ -102,7 +102,7 @@
     ]
   },
   "trayActions": [
-    { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
+    { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "selectedGlyph": "pause"} },
     { "id": "seek-back", "label": "Seek backward 10 seconds", "dock": {"glyph": "rewind", "order": 0} },
     { "id": "seek-forward", "label": "Seek forward 10 seconds", "dock": {"glyph": "fastForward", "order": 2} }
   ],

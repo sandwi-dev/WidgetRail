@@ -292,7 +292,7 @@ internal static class PlayniteLibraryDetailsPresentation
                 UI.Icon(PlayniteIcons.Achievements, Prefix + "home.trophy", "Achievements").Classes("playnite-journal-trophy"),
                 UI.Text("Achievements", Prefix + "home.progress.title").Classes("playnite-journal-title"),
                 UI.Text($"{unlocked} of {achievements.Total} unlocked", Prefix + "home.progress.count").Classes("playnite-library-details-meta"),
-                UI.Progress(unlocked, achievements.Total, Prefix + "home.progress.bar").Classes("playnite-journal-progress"),
+                UI.Progress(unlocked, achievements.Total, Prefix + "home.progress.bar", "Achievements unlocked").Classes("playnite-journal-progress"),
                 UI.Button("View achievements", Prefix + "tab.achievements", Prefix + "home.progress.open"))
                 .Classes("playnite-home-fact-card");
             cards.Add(progress);

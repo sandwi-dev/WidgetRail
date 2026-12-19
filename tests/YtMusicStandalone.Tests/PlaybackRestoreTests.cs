@@ -36,6 +36,7 @@ internal static class PlaybackRestoreTests
             await service.InitializeAsync(default);
             var state = service.State;
             Check(state.Index == 2 && state.Current?.Id == a.Id && state.Player is { Position: 42, Duration: 200, Playing: false, Buffering: false, Volume: .4 }, "Paused exact occurrence");
+            Check(service.GetPlayer(state) == null, "A restored queue cannot publish a player before resume");
             Check(state.Shuffle && state.Repeat == "all" && state.Queue.Select(i => i.Id).SequenceEqual(order), "Same playback order");
             Check(!ReferenceEquals(state.Queue[0], state.Queue[2]) && restarted.Opens == 0 && restarted.Resolves == 0, "No eager audio");
             var offer = service.GetTrayOffer(state, "play-pause") ?? throw new Exception("Missing tray resume");

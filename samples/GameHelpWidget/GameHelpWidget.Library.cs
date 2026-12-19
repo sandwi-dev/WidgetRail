@@ -13,7 +13,7 @@ public sealed partial class GameHelpWidget
         {
             Operations.Cancel("library"); model.Update(s => s with { LibraryOpen = false, LibraryBusy = false }); return true;
         }
-        if (state.Busy || state.Capturing) return true;
+        if (state.Busy || state.Capturing || state.LibraryBusy && action.ActionId == "library.refresh") return true;
         if (action.ActionId is "library.open" or "library.next" or "library.previous" or "library.refresh")
         {
             var paging = action.ActionId is "library.next" or "library.previous";
@@ -62,15 +62,17 @@ public sealed partial class GameHelpWidget
         }
         return true;
     }
-    private void LoadLibrary(CaptureLibraryQuery query, int offset, string? revision = null, bool focusResults = true)
+    private void LoadLibrary(CaptureLibraryQuery query, int offset, string? revision = null, bool focusResults = true,
+        bool requestAccess = true)
     {
-        model.Update(s => s with { LibraryOpen = true, LibraryBusy = true, LibraryQuery = query, CaptureOptions = false, Error = null });
+        model.Update(s => s with { LibraryOpen = true, LibraryBusy = true, LibraryQuery = query, CaptureOptions = false, Error = null, LibraryError = null });
         Operations.RunLatest("library", async context =>
         {
             IWidgetCapabilitySubscription<CaptureLibraryChanged>? subscription = null;
             try
             {
-                await RequirePermissionAsync(WidgetCaptureLibraryCapabilities.ReadPermission, context.CancellationToken);
+                // Reopening an existing dialog restores its read silently.
+                if (requestAccess) await RequirePermissionAsync(WidgetCaptureLibraryCapabilities.ReadPermission, context.CancellationToken);
                 // Acknowledged subscription precedes the snapshot. Losing the event
                 // channel must not prevent an otherwise valid current-state read.
                 try { subscription = await HostServices.CaptureLibrary.OpenChangesAsync(context.CancellationToken); }
@@ -84,8 +86,14 @@ public sealed partial class GameHelpWidget
                     }
             }
             catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { }
-            catch (WidgetCapabilityException error) { if (context.IsCurrent) model.Update(s => s with { Error = Friendly(error) }); }
-            catch (GameHelpException error) { if (context.IsCurrent) model.Update(s => s with { Error = Friendly(error) }); }
+            catch (Exception error) when (error is WidgetCapabilityException or GameHelpException)
+            {
+                if (!context.IsCurrent) return;
+                var blocked = error is WidgetCapabilityException { ErrorCode: "permission_denied" or "capability_revoked" }
+                    or GameHelpException { Code: "permission_required" };
+                model.Update(s => s with { LibraryError = Friendly(error), LibraryAccessRequired = blocked,
+                    LibraryPage = blocked ? null : s.LibraryPage });
+            }
             finally
             {
                 if (subscription is not null) await subscription.DisposeAsync();
@@ -100,7 +108,7 @@ public sealed partial class GameHelpWidget
                 if (page.TotalCount > 0 && page.Items.Count == 0 && page.Offset > 0)
                     page = await HostServices.CaptureLibrary.QueryAsync(query, (page.TotalCount - 1) / CaptureLibraryLimits.PageSize * CaptureLibraryLimits.PageSize,
                         CaptureLibraryLimits.PageSize, page.Revision, context.CancellationToken);
-                if (context.IsCurrent) model.Update(s => s with { LibraryPage = page, LibraryBusy = false,
+                if (context.IsCurrent) model.Update(s => s with { LibraryPage = page, LibraryBusy = false, LibraryAccessRequired = false,
                     LibraryFocusRequest = focus ? CreateFocusRequest().Id : 0 });
             }
         }, WidgetOperationLifetime.Active);
@@ -133,7 +141,10 @@ public sealed partial class GameHelpWidget
                 UI.Button("Refresh", "library.refresh", "help.library.refresh").Busy(state.LibraryBusy)));
         }
         if (state.LibraryBusy) items.Add(UI.Text("Loading saved captures…", "help.library.loading").Classes("help-muted"));
-        if (state.Error is { } error) items.Add(ErrorPanel(error, "help.library.error"));
+        if ((state.LibraryError ?? state.Error) is { } error) items.Add(ErrorPanel(error, "help.library.error"));
+        var retry = state.LibraryPage is null && (state.LibraryAccessRequired || state.LibraryError is not null);
+        if (retry) items.Add(UI.Button(state.LibraryAccessRequired ? "Allow library access" : "Try again",
+            "library.refresh", "help.library.refresh").Busy(state.LibraryBusy));
         items.Add(UI.Button("Back", "library.close", "help.library.back"));
         var content = UI.Stack("help.library.content", items.ToArray()).Classes("help-dialog");
         if (!state.LibraryBusy && state.LibraryPage is { } pages)
@@ -142,7 +153,7 @@ public sealed partial class GameHelpWidget
             if (pages.Offset + pages.Items.Count < pages.TotalCount) content = content.Shortcut(ControllerButton.RightBumper, "library.next", "Next page");
         }
         return view.WithModal(new("help.library", "Saved captures", content,
-            state.LibraryPage?.Items.FirstOrDefault() is { } first ? "help.library.item." + first.Id : "help.library.back", "library.close")
+            retry ? "help.library.refresh" : state.LibraryPage?.Items.FirstOrDefault() is { } first ? "help.library.item." + first.Id : "help.library.back", "library.close")
             { StyleClass = "help-library-dialog" }) with
         {
             FocusGroupEntryRequest = state.LibraryPage?.Items.Count > 0 && state.LibraryFocusRequest > 0

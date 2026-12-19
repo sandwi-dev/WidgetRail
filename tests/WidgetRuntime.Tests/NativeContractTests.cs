@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using WidgetRail.PlatformBroker;
 using WidgetRail.WidgetRuntime;
+using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 
 internal static class NativeContractTests
@@ -13,11 +14,18 @@ internal static class NativeContractTests
         var operations = typeof(Widget).Assembly.ExportedTypes
             .SelectMany(type => type.GetProperties(BindingFlags.Static | BindingFlags.Public)
                 .Select(property => property.PropertyType)
+                .Concat(type.GetMethods(BindingFlags.Static | BindingFlags.Public)
+                    .Where(method => !method.ContainsGenericParameters && !method.IsSpecialName)
+                    .Select(method => method.ReturnType))
                 .Concat(type.GetFields(BindingFlags.Static | BindingFlags.Public).Select(field => field.FieldType)))
             .Where(type => type.IsGenericType &&
                 (type.GetGenericTypeDefinition() == typeof(WidgetCapabilityOperation<,>) ||
                  type.GetGenericTypeDefinition() == typeof(WidgetCapabilityEvent<>)))
-            .SelectMany(type => type.GenericTypeArguments).Distinct().ToArray();
+            .SelectMany(type => type.GenericTypeArguments)
+            // Controller Mapper constructs these operations inline in the widget.
+            .Concat(new[] { typeof(ControllerMappingCommand), typeof(ControllerMappingSnapshot),
+                typeof(ControllerButtonPrompt), typeof(ControllerButtonChoice) })
+            .Distinct().ToArray();
         if (operations.Length < 100) throw new Exception("Incomplete capability inventory.");
         var missing = operations.Concat(typeof(RuntimeJson).Assembly.GetTypes()
                 .Where(t => t.Namespace == typeof(RuntimeJson).Namespace && t.Name.EndsWith("Payload", StringComparison.Ordinal)))

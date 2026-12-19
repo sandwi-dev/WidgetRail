@@ -267,7 +267,7 @@ internal interface IBridgeWidgetClient : IAsyncDisposable
         long baseSequence,
         WidgetPresentationTransactionKind transactionKind,
         long recoveryOriginSequence,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken, int? residentStart = null) =>
         new(
             transactionKind, baseSequence, recoveryOriginSequence,
             await GetSnapshotAsync(cancellationToken).ConfigureAwait(false), null);
@@ -360,10 +360,10 @@ internal sealed class WidgetProcessBridgeClient(WidgetProcessClient client, Work
         long baseSequence,
         WidgetPresentationTransactionKind transactionKind,
         long recoveryOriginSequence,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken, int? residentStart = null) =>
         client.GetPresentationAsync(
             capabilities, presentationGeneration, baseSequence,
-            transactionKind, recoveryOriginSequence, cancellationToken);
+            transactionKind, recoveryOriginSequence, cancellationToken, residentStart: residentStart);
     public async Task<IBridgeIndexedLease> AcquireIndexedRangeAsync(IndexedCollectionRangeRequest request, int expectedStartOrdinal, CancellationToken cancellationToken) =>
         new WidgetProcessBridgeIndexedLease(await client.AcquireIndexedRangeAsync(request, expectedStartOrdinal, cancellationToken).ConfigureAwait(false));
     public Task<IndexedCollectionRange> ReadIndexedRangeAsync(IndexedCollectionRangeRequest request, int expectedStartOrdinal, CancellationToken cancellationToken) =>
@@ -611,7 +611,25 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                 throw new BridgeStalePresentationBaseException();
             var retainedWorkerStart = 0;
             WidgetRuntimePresentation presentation;
-            if (hiddenAndRestricted)
+            // Suspended widgets cannot push invalidations. One acknowledged
+            // tray gesture can update its offer from the same resident
+            // worker. Never restart it or renew its idle lease for this read.
+            int? residentStart = null;
+            if (registration.ResidentTrayUpdate is { } pending)
+            {
+                bool current = hiddenAndRestricted && registration.HasCurrentSnapshotWorker &&
+                    registration.Client.Starts == pending.Start && registration.CachedSnapshot?.Sequence == pending.Sequence;
+                // Even resident actions may finish after their admission. An
+                // intervening cached read cannot spend a pending refresh.
+                if (!current || pending.Completion.IsCompleted)
+                {
+                    registration.ResidentTrayUpdate = null;
+                    if (current && pending.Completion.IsCompletedSuccessfully && pending.Completion.Result.Handled)
+                        residentStart = pending.Start;
+                }
+            }
+            preserveIdle |= residentStart.HasValue;
+            if (hiddenAndRestricted && !residentStart.HasValue)
             {
                 var snapshot = registration.CachedSnapshot ??
                     throw new BridgeProtocolException(
@@ -635,7 +653,7 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                             incremental ? baseSequence : 0,
                             transactionKind,
                             recoveryOriginSequence,
-                            token),
+                            token, residentStart),
                         cancellationToken)
                     .ConfigureAwait(false);
                 DemandCurrent(registration);
@@ -727,6 +745,7 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
         {
             if (node is null) return;
             Demand(node.PackageIcon);
+            Demand(node.PlaybackBinding?.AlternateIcon);
             foreach (var option in node.SelectOptions ?? [])
                 if (option is not null) Demand(option.PackageIcon);
             Visit(node.FocusPresentation);
@@ -1000,7 +1019,8 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
         string? expectedActionId = null,
         string? expectedSelectOptionActionId = null,
         BridgeWorkerRun? expectedWorkerRun = null,
-        Action<Task<TrayActionResult>>? observeTrayCompletion = null, bool interactiveShortcut = false)
+        Action<Task<TrayActionResult>>? observeTrayCompletion = null, bool interactiveShortcut = false,
+        Action? requestTrayRefresh = null)
     {
         ClientRegistration registration;
         if (input.Context == ControllerInputContext.TrayQuickAction)
@@ -1102,10 +1122,20 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                     cancellationToken)
                 .ConfigureAwait(false);
             DemandCurrentInputRegistration(registration, pinnedInput);
-            if (input.Context == ControllerInputContext.TrayQuickAction && observeTrayCompletion is not null)
+            if (input.Context == ControllerInputContext.TrayQuickAction)
             {
                 var work = dispatch.Completion ?? Task.FromResult(new TrayActionResult(dispatch.Handled));
-                observeTrayCompletion(hostCompletion?.WaitAsync(work) ?? work);
+                var completion = hostCompletion?.WaitAsync(work) ?? work;
+                // Only a resident action with suppressed invalidations needs a
+                // refresh. Wake-on-invoke jobs use their own preparation path.
+                if (dispatch.Handled && !input.TrackTrayWork && !registration.MayPublishInvalidation &&
+                    requestTrayRefresh != null && registration.CachedSnapshot is { } previous &&
+                    registration.HasCurrentSnapshotWorker)
+                {
+                    registration.ResidentTrayUpdate = (registration.Client.Starts, previous.Sequence, completion);
+                    requestTrayRefresh();
+                }
+                observeTrayCompletion?.Invoke(completion);
             }
             if (!preserveIdle) ScheduleIdleUnload(registration, sessionCancellation);
             return AdmitInputPublication(registration, dispatch.Handled, pinnedInput);
@@ -2804,11 +2834,16 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
             get => (WidgetLifecycleState)Volatile.Read(ref _hostLifecycle);
             set
             {
-                if (value != WidgetLifecycleState.Background) TrayOnlyStart = null;
+                if (value != WidgetLifecycleState.Background)
+                {
+                    TrayOnlyStart = null;
+                    ResidentTrayUpdate = null;
+                }
                 Volatile.Write(ref _hostLifecycle, (int)value);
             }
         }
 
+        internal (int Start, long Sequence, Task<TrayActionResult> Completion)? ResidentTrayUpdate { get; set; }
         internal ViewSnapshot? CachedSnapshot { get; private set; }
         private int _cachedSnapshotWorkerStart;
         internal BridgeWorkerRun CachedWorkerRun => new(Generation, _cachedSnapshotWorkerStart);

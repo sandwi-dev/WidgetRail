@@ -1,6 +1,6 @@
 # Native drawing for WidgetRail
 
-**Proposed after preview.49.** This is a design proposal. No new widget capability is available yet. The [desktop dock](desktop-dock-plan.md) can be prototyped independently.
+**Targeting preview.50.** Follow the [media and native drawing implementation plan](preview-50-media-and-drawing-plan.md) for the implementation order, consumer decisions and release checks. See [implementation evidence and remaining checks](preview-50-drawing-progress.md) for the current prototype and [drawing reference](../reference/drawings.md) for the proposed public contract.
 
 ## Goal and boundaries
 
@@ -18,16 +18,14 @@ Use a drawing in a fixed coordinate space with an explicit view box, uniform fit
 
 ## Consumer review and pilot order
 
-| Consumer | Candidate improvement | Baseline or prerequisite |
-| --- | --- | --- |
-| 1. Controller Mapper | Scalable highlights, stick position and dead zones, trigger travel, assignment lines | Compare the grid marker in [ControllerMapperWidget.View.cs](../../src/FirstPartyWidgets/ControllerMapperWidget/ControllerMapperWidget.View.cs) with a drawn overlay. Keep the SVG. Live axes need a scoped input feed. |
-| 2. Performance Monitor | Multiple history series, threshold bands, filled curves and gauges | Compare with [WidgetLineGraph](../../src/OverlayFrontend.WinUI/Presentation/WidgetLineGraph.cs). Retain missing samples, units, readable values and simple graphs. |
-| 3. Music live icons | Two animated paths with independently changing amplitude | Compare with [PlaybackRailIcon](../../samples/Shared/PlaybackRailIcon.cs). Keep YouTube Music analysis separate from Spotify's decorative animation. Verify compact and wide variants. |
-| Audio Mixer and Discord | Peak hold and segmented meters, speaking indicators, latency bands | Check which levels exist and the cost of obtaining them. Keep the existing slider and ping graph unless the replacement adds useful information. |
-| Capture Library | Trim filmstrip, audio envelope, crop guides, annotations | Thumbnail decoding and audio analysis need separate budgets. Defer freehand input and exported edits until their interaction and storage contracts exist. |
-| Playnite | Playtime heatmap, achievement rings and session timeline | Use existing history and progress data. Distinguish missing data from zero activity. |
-| Dock, radial menu and focus cues | Custom progress arcs, silhouettes, contours and focus effects | Compare the existing cached RadialContourStage and Composition decorations. Reuse rendering internals only if warranted. Keep host input routing. |
-| SDK Gallery, templates and examples | A small accessible sample and an animated example | Add after the contract stabilizes. Existing widgets should continue to work unchanged. |
+Use the [installed widget review](preview-50-media-and-drawing-plan.md#5-drawing-decisions-for-the-installed-catalogue) as the single migration list. It covers the 17 enabled packages, Settings and Catalogue, the data each one has, the intended presentation and the reasons to keep existing controls.
+
+1. Prove precise placement with Controller Mapper and changing data with Performance Monitor.
+2. Try saved monitor arrangements in Display Controls and session timelines in Playnite Library.
+3. Compare the shared YouTube Music and Spotify paths against their existing WRSS motion. Only YouTube Music currently supplies analysis for these two tiles.
+4. Evaluate Discord speaking state, Capture Library replay fill, Network Controls signal and Now Playing's compact progress. Keep the remaining controls and trust indicators native.
+
+Playback reliability and [dock action availability](preview-50-media-and-drawing-plan.md#control-availability-across-the-dock) are independent of drawing. Repair those flows before changing the media visuals. No drawing API should be required to make a command work or keep it available.
 
 ## First implementation milestone
 
@@ -37,6 +35,8 @@ Use a drawing in a fixed coordinate space with an explicit view box, uniform fit
 4. Decide whether to expose the API based on two working consumers, renderer cost and authoring complexity. An internal drawing experiment alone does not commit the SDK to a new protocol node. Keep normal buttons, text, focus, accessibility and taskbar behavior independent of the renderer.
 
 ## Verification and decision
+
+Apply the [per-use performance investigation](preview-50-media-and-drawing-plan.md#acceptance-and-performance) before ruling out a migration. Isolate the expensive stage, correct avoidable implementation costs and measure again with matched scenes. Document remaining constraints and working alternatives for each workload. Keep untested cases open.
 
 1. Capture current native screenshots, frame times, allocations, startup, idle CPU/GPU, GPU memory and update bytes for each pilot. Keep the same display scale, motion preference and content.
 2. Prototype the mapper highlight and one changing graph behind a development switch. Compare rendering approaches with the same scene at multiple DPI levels. Verify clipping, resize, theme changes, high contrast and device recreation.

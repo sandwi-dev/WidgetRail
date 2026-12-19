@@ -121,7 +121,7 @@ async function readyFor(command) {
 }
 
 function waitForState(
-  expectedStates, start, admitCurrentState, signal) {
+  expectedStates, start, admitCurrentState, signal, resume = false) {
   if (pendingProviderOperation) {
     return Promise.reject(
       WidgetRailEmbeddedMediaAdapter.error("player-operation-overlap"));
@@ -133,12 +133,21 @@ function waitForState(
       pending.cleanup();
       reject(WidgetRailEmbeddedMediaAdapter.error("authority-replaced"));
     };
+    let timeout;
     const pending = {
       expectedStates: new Set(expectedStates),
       resolve,
       reject,
-      cleanup: () => signal.removeEventListener("abort", cancel),
+      resume,
+      cleanup() {
+        if (timeout !== undefined) clearTimeout(timeout);
+        signal.removeEventListener("abort", cancel);
+      },
     };
+    if (resume) timeout = setTimeout(() => {
+      if (pendingProviderOperation === pending)
+        clearPendingProvider(WidgetRailEmbeddedMediaAdapter.error("player-operation-timeout"));
+    }, 5000);
     pendingProviderOperation = pending;
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) {
@@ -462,7 +471,12 @@ window.onYouTubeIframeAPIReady = () => {
         origin: location.origin,
         rel: 0,
       },
-      events: { onReady, onStateChange, onPlaybackRateChange, onError },
+      events: { onReady, onStateChange, onPlaybackRateChange, onError,
+        onAutoplayBlocked() {
+          if (pendingProviderOperation?.resume)
+            clearPendingProvider(WidgetRailEmbeddedMediaAdapter.error("resume-unavailable"));
+        },
+      },
     });
   } catch {
     failApi("player-api-load-failed");
@@ -500,6 +514,14 @@ adapter = WidgetRailEmbeddedMediaAdapter.create({
         completion: waitForState(
           [1], undefined, false, command.signal),
       };
+    },
+    async resume(command) {
+      await readyFor(command);
+      // Only resume the exact paused player. A stale request must never toggle,
+      // load another video, or arm an activation for the next visible frame.
+      if (player.getPlayerState() !== 2 || currentPlayerVideoId() !== command.mediaKey)
+        throw WidgetRailEmbeddedMediaAdapter.error("resume-unavailable");
+      return waitForState([1], () => player.playVideo(), true, command.signal, true);
     },
     async pause(command) {
       await readyFor(command);

@@ -227,8 +227,10 @@ internal static class NetworkControlsProviderPolicy
     internal static (NetworkControlsViewState State, string Message) MapFailure(
         string errorCode) => errorCode switch
         {
-            "permission_denied" or "capability_revoked" or "capability_not_declared" =>
-                (NetworkControlsViewState.PermissionDenied, "Nearby Wi-Fi permission denied"),
+            "permission_denied" or "capability_revoked" =>
+                (NetworkControlsViewState.PermissionDenied, "Network and Wi-Fi access is off"),
+            "capability_not_declared" or "unsupported_capability" =>
+                (NetworkControlsViewState.ServiceUnavailable, "Network access is unavailable for this widget"),
             "lifecycle_denied" =>
                 (NetworkControlsViewState.LifecycleDenied,
                     "Network request denied by widget lifecycle"),

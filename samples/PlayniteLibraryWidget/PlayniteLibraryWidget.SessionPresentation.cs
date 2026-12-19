@@ -174,11 +174,58 @@ public sealed partial class PlayniteLibraryWidget
         }
         children.Add(UI.Grid(ids.Id("summary"), [], [GridTrack.Auto(), GridTrack.Star(), GridTrack.Auto(), GridTrack.Auto()],
             summary.ToArray()).Spacing(0, 14));
+        if (expanded && SessionStrip(run) is { } strip)
+            children.Add(UI.Drawing(strip, ids.Id("timeline")).Classes("sessions-timeline"));
         var content = UI.Stack(ids.Id("content"), children.ToArray()).Classes("sessions-row-body");
         var description = $"{(run.Day is { } day ? day.ToString("D") : "Date unknown")}, {time}, {duration}" +
             (captions.Count > 0 ? ", " + string.Join(", ", captions) : "");
         return (run.Highlights.Count == 0 ? UI.ReadingSurface(ids.Id("row"), description, ActionSurfaceOrientation.Vertical, content)
             : UI.ActionSurface(Sessions + (expanded ? "collapse" : "expand"), ids.Id("row"), description, ActionSurfaceOrientation.Vertical, content)).Classes("sessions-row");
+    }
+
+    // AttachHighlights already excludes ambiguous sessions and inferred capture dates.
+    // Quantize within each track so collisions never conceal the other event type.
+    internal static DrawingDefinition? SessionStrip(SessionOccurrence run)
+    {
+        if (!run.Day.HasValue || run.End <= run.Start || run.Highlights.Count == 0) return null;
+        const int slots = 48;
+        var marks = new byte[slots];
+        foreach (var item in run.Highlights)
+        {
+            var stamp = item.When.UtcTicks;
+            if (!item.HasEventTime || stamp < run.Start || stamp >= run.End) continue;
+            var index = (int)Math.Round((slots - 1d) * (stamp - run.Start) / (run.End - run.Start));
+            if (item.Capture != null) marks[index] |= 2;
+            else if (item.Achievement?.Unlocked == true) marks[index] |= 1;
+        }
+        var awards = new List<DrawingCommand>();
+        var captures = new List<DrawingCommand>();
+        for (int i = 0; i < slots; i++)
+        {
+            var x = 4 + i * 8;
+            if ((marks[i] & 1) != 0)
+            {
+                awards.Add(new(DrawingVerb.Move, x, 1));
+                awards.Add(new(DrawingVerb.Line, x, 9));
+            }
+            if ((marks[i] & 2) != 0)
+            {
+                captures.Add(new(DrawingVerb.Move, x - 3, 11));
+                captures.Add(new(DrawingVerb.Line, x + 3, 11));
+                captures.Add(new(DrawingVerb.Line, x + 3, 16));
+                captures.Add(new(DrawingVerb.Line, x - 3, 16));
+                captures.Add(new(DrawingVerb.Close));
+            }
+        }
+        if (awards.Count == 0 && captures.Count == 0) return null;
+        var layers = new List<DrawingLayer>
+        {
+            new("session", DrawingShape.Rectangle, DrawingPaint.Muted, Opacity: .45, Y: 8, Width: 384, Height: 2, Radius: 1)
+        };
+        if (awards.Count > 0) layers.Add(new("achievements", DrawingShape.Path, Stroke: DrawingPaint.Foreground,
+            StrokeWidth: 3, Commands: awards));
+        if (captures.Count > 0) layers.Add(new("captures", DrawingShape.Path, DrawingPaint.Text, Commands: captures));
+        return new(384, 18, layers);
     }
 
     private static string HighlightName(PlayniteTimelineEvent item) => item.Capture is { } capture

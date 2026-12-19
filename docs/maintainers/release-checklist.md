@@ -23,12 +23,18 @@ sharing them.
 
 1. Run `scripts/Test-WidgetSigning.ps1` and `scripts/Test-WidgetKeyRotation.ps1`
    under PowerShell 7 with disposable test fixtures. Review the
-   [signing plan](widget-signing-plan.md) gates.
+   [signing plan](widget-signing-plan.md) gates. Keep the development and
+   signed builds in separate MSBuild artifact directories. A separate publish
+   destination alone still shares project-reference binaries with other builds.
 2. Check the public `WidgetRailOfficialPublisherFingerprint` in
    `eng/WidgetRailRelease.props` against the independently recorded SHA-256
    fingerprint of the publisher root SPKI. The release script passes it as
    `WidgetRailReleaseKey` to the host, bridge, workers, verifier and CLI.
    Direct development builds stay isolated. A conflicting override fails.
+   ReleaseVerifier checks the embedded publisher metadata in the actual
+   frontend, bridge, worker, Settings and CLI copies of WidgetProtocol.dll.
+   Treat a mismatch as a failed build. Regenerate the affected payload in a
+   fresh directory and verify both editions before distribution.
 3. Run `./scripts/Build-Release.ps1 -PrepareSigning` from a clean checkout.
    Keep the original directory printed by this command as `$signingInputs`.
    Review the resulting directories for Production's optional widgets.

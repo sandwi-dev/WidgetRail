@@ -7,6 +7,7 @@ using System.Text.Json;
 using WidgetRail.Samples.SpotifyWidget;
 using WidgetRail.SpotifyPlayback;
 using WidgetRail.WindowsSpotifyProvider;
+using PlayerOperation = WidgetRail.WidgetProtocol.WidgetPlayerOperation;
 using BrokerSpotifyLocalPlaybackState =
     WidgetRail.Samples.SpotifyWidget.SpotifyLocalPlaybackState;
 
@@ -47,6 +48,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Playlist authorization expands to the least privileged read scopes", PlaylistScopeExpansion),
     ("Local playback hands off tokens and exposes only its public pseudo-device", LocalPlaybackLifecycle),
     ("Local playback routing follows exact successful device decisions", LocalPlaybackRoutingAuthority),
+    ("Published Spotify commands require the exact local item, connection and owner", LocalPlayerCommands),
     ("Local playback reads avoid Web API and reject stale SDK and device observations", LocalPlaybackStateAuthority),
     ("Local state replies cannot cross device choices or caller cancellation", LocalPlaybackReadRaces),
     ("Activation failure and cancellation cannot reach device transfer", LocalPlaybackActivationFailureCleanup),
@@ -59,6 +61,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Incremental scopes are explicit and closed", IncrementalScopes),
 };
 
+if (args is ["--local-player"])
+    tests = tests.Where(test => test.Run == LocalPlayerCommands || test.Run == LocalPlaybackRoutingAuthority ||
+        test.Run == LocalPlaybackReadRaces || test.Run == LocalPlaybackStateAuthority ||
+        test.Run == LocalVolumeSurvivesRestart).ToArray();
 var failures = 0;
 foreach (var (name, run) in tests)
 {
@@ -1205,6 +1211,90 @@ static async Task LocalPlaybackStateAuthority()
         Assert.True(!manager.GetPublicDevice(identity)!.IsActive);
     }
     finally { File.Delete(hostPath); }
+}
+
+static async Task LocalPlayerCommands()
+{
+    var client = new FakeLocalPlaybackHostClient("local-device");
+    var manager = new SpotifyLocalPlaybackManager(() => true,
+        (_, _, _) => Task.FromResult(new TrustedHostSpotifyAccessToken(
+            "local-token", DateTimeOffset.UtcNow.AddMinutes(10), LocalPlaybackScopes())), () => client);
+    var http = new FakeHttp(_ => throw new InvalidOperationException("Unexpected Connect fallback."));
+    await using var backend = Backend(new FakeConfigurationStore("Client123456789"), new FakeVault("refresh"),
+        http, new NullBrowser(), new NullCallback(), localPlayback: manager);
+    var owner = Identity();
+    await manager.StartAsync(owner, default);
+    var frame = AvailableLocalPlayback(paused: false) with
+    {
+        CurrentTrack = new("spotify:track:a", "a", "track", "audio", "Same", true, null, null, ["Artist"]),
+    };
+    void Route(bool local) => manager.CompleteRoutingDecision(owner, manager.BeginRoutingDecision(owner), local);
+    SpotifyLocalTransportObservation Current() => backend.GetLocalTransport(owner) ?? throw new Exception("Missing local observation");
+    ValueTask<bool> Send(string key, PlayerOperation operation, double? value = null) =>
+        backend.ControlLocalPlayerAsync(owner, new(key, operation, value), default);
+    Route(true);
+    client.Raise("player_state_changed", frame);
+    var key = Current().PlayerKey;
+    client.Raise("player_state_changed", frame with { PositionMilliseconds = 5000 });
+    Assert.Equal(key, Current().PlayerKey);
+    var baseline = client.Commands.Count;
+    var other = owner with { PackageId = "other.package" };
+    Assert.True(backend.GetLocalTransport(other) is null);
+    Assert.True(!await backend.ControlLocalPlayerAsync(other, new(key, PlayerOperation.Pause), default));
+    Assert.True(!await Send(key, PlayerOperation.Play));
+    Assert.True(!await Send(key, PlayerOperation.SetVolume, 1.1));
+    Assert.True(!await Send(key, PlayerOperation.SetVolume));
+    Assert.True(!await Send(key, PlayerOperation.Pause, .5));
+    Assert.True(!await Send(key, PlayerOperation.SetMuted, .5));
+    client.Raise("player_state_changed", frame with { Disallows = new(true, true, true, true, true) });
+    Assert.True(!await Send(key, PlayerOperation.Pause));
+    Assert.True(!await Send(key, PlayerOperation.Next));
+    Assert.Equal(baseline, client.Commands.Count);
+
+    client.Raise("player_state_changed", frame);
+    Assert.True(await Send(key, PlayerOperation.Pause));
+    client.Raise("player_state_changed", frame with { Paused = true });
+    Assert.True(await Send(key, PlayerOperation.Play));
+    Assert.True(await Send(key, PlayerOperation.SetVolume, .37));
+    Assert.True(await Send(key, PlayerOperation.SetMuted, 1));
+    Assert.True(Current().Muted && Current().Playback.VolumePercent == 37);
+    Assert.True(await Send(key, PlayerOperation.SetMuted, 0));
+    Assert.True(!Current().Muted);
+    Assert.SequenceEqual(new[] { "pause", "resume", "set_volume", "set_volume", "set_volume" },
+        client.Commands.Skip(baseline).Select(command => command.Type));
+    Assert.SequenceEqual(new[] { .37, 0d, .37 }, client.Commands.Skip(baseline + 2)
+        .Select(command => command.Payload.GetProperty("volume").GetDouble()));
+
+    client.CommandWait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    var pending = Send(key, PlayerOperation.SetVolume, .8);
+    Assert.Equal("set_volume", client.Commands[^1].Type);
+    client.Raise("player_state_changed", frame with { CurrentTrack = frame.CurrentTrack with { Uri = "spotify:track:b" } });
+    client.CommandWait.SetResult();
+    Assert.True(!await pending);
+    Assert.Equal(37, Current().Playback.VolumePercent);
+    Assert.NotEqual(key, Current().PlayerKey);
+    client.Raise("player_state_changed", frame);
+    var repeated = Current().PlayerKey;
+    Assert.NotEqual(key, repeated);
+    baseline = client.Commands.Count;
+    Assert.True(!await Send(key, PlayerOperation.Pause));
+    Route(false);
+    client.Raise("player_state_changed", frame);
+    Assert.True(backend.GetLocalTransport(owner) is null);
+    Assert.True(!await Send(repeated, PlayerOperation.SetVolume, .6));
+    Route(true);
+    client.Raise("player_state_changed", frame);
+    var returned = Current().PlayerKey;
+    Assert.NotEqual(repeated, returned);
+    client.Raise("not_ready", new { deviceId = "local-device" });
+    Assert.True(!await Send(returned, PlayerOperation.Next));
+    client.Raise("ready", new { deviceId = "different-device" });
+    Route(true);
+    client.Raise("player_state_changed", frame);
+    Assert.NotEqual(returned, Current().PlayerKey);
+    Assert.True(!await Send(returned, PlayerOperation.Previous));
+    Assert.Equal(baseline, client.Commands.Count);
+    Assert.Equal(0, http.Requests.Count);
 }
 
 static async Task LocalPlaybackReadRaces()

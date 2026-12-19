@@ -61,7 +61,13 @@ public sealed partial class DisplayProfilesWidget
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
-        { lock (_gate) if (CurrentControlsRead(generation, readSequence)) Toast(Message(error), ToastTone.Danger); }
+        {
+            lock (_gate) if (CurrentControlsRead(generation, readSequence))
+            {
+                if (ReadBlocked(error)) ReadFailed(error);
+                else Toast(Message(error), ToastTone.Danger);
+            }
+        }
         finally { lock (_gate) EndBusy(busyOwner); Invalidate(); }
         return true;
     }

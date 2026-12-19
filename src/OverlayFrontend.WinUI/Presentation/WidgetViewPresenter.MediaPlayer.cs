@@ -17,6 +17,7 @@ internal sealed partial class WidgetViewPresenter
     internal void SetIndexedBodyMedia(WidgetPresentationIndexedLease lease, string item, Func<bool> current)
     { rowMediaLease = lease; rowMediaItem = item; rowMediaCurrent = current; }
     private Func<string, Microsoft.UI.Xaml.Media.ImageSource?>? BorrowPreviewArtwork;
+    internal NativePlaybackOwner? NativePlayback { get; init; }
     internal Action<object, string, bool>? NativeAudioChanged { get; set; }
     private int mediaEditorSuspensions;
     // A host editor temporarily owns playback; keep the widget's presentation and capability work alive.
@@ -42,6 +43,7 @@ internal sealed partial class WidgetViewPresenter
         (FocusedBinding() is { Element: MediaPlayerView media } binding && Navigable(binding) ? media : null);
     private void UpdateMediaPlayer(MediaPlayerView media, ViewNode node, string scope)
     {
+        media.SetNativeChrome(node.MediaChrome);
         media.AudioPreferenceWidgetId = presentation?.Frame.Authority.WidgetId;
         media.ThumbnailAnchor = node.DirectionalAnchor;
         media.SetMediaMotion(Motion.WidgetMotionOptions.From(appearance, systemAnimationsEnabled));
@@ -78,6 +80,9 @@ internal sealed partial class WidgetViewPresenter
             Task<HostMediaPlayerSource> Resolve(CancellationToken token, string? owned = null, string? galleryItem = null) => lease is not null && item is not null
                 ? session.ResolveIndexedMediaPlayerSourceAsync(lease, item, node.Id, token, owned, galleryItem)
                 : session.ResolveMediaPlayerSourceAsync(binding.Frame, node.Id, binding.Selection, binding.Projection, token, owned, galleryItem);
+            media.SessionOwner = lease == null && !presentationOnly && !media.IsModalPlayback ? NativePlayback : null;
+            media.SessionAuthority = binding.Frame.Authority;
+            media.PinViewport = binding.Selection != null;
             media.Apply(token => Resolve(token), definition,
                 () =>
                 {

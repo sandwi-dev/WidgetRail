@@ -21,6 +21,7 @@ public sealed partial class WidgetPresentationSession
         return PublishSnapshot(descriptor, generation, response.Payload);
     }
 
+    private static readonly HashSet<string> TrayReplyFields = new(StringComparer.Ordinal) { "handled", "refreshTray" };
     private readonly Dictionary<(string WidgetId, long Sequence, BridgeWorkerRun WorkerRun), TaskCompletionSource<TrayActionResult>> trayCompletions = [];
 
     public async Task<bool> SendTrayActionAsync(WidgetPresentationFrame displayed, WidgetQuickAction command,
@@ -63,11 +64,19 @@ public sealed partial class WidgetPresentationSession
             var request = new BridgeControllerInputRequest(key.WidgetId, input, displayed.Authority.RuntimeGeneration,
                 WorkerRun: key.WorkerRun) { ObserveTrayCompletion = waitForCompletion, InteractiveShortcut = interactiveShortcut };
             var reply = await RequestAsync(BridgeMessageTypes.ControllerInput, request, BridgeMessageTypes.ControllerInputResult, token).ConfigureAwait(false);
-            RequireObjectProperties(reply.Payload, "handled");
+            RequireAllowedProperties(reply.Payload, TrayReplyFields, "handled");
+            var refresh = reply.Payload.TryGetProperty("refreshTray", out var value);
             var handled = reply.Payload.GetProperty("handled").GetBoolean();
-            if (completion is null) return new(handled);
-            var result = await completion.Task.WaitAsync(token).ConfigureAwait(false);
+            if (refresh && (value.ValueKind != System.Text.Json.JsonValueKind.True || !handled))
+                throw new BridgeProtocolException("Invalid tray refresh admission.");
+            var result = completion == null ? new TrayActionResult(handled)
+                : await completion.Task.WaitAsync(token).ConfigureAwait(false);
             if (!handled && result.Handled) throw new BridgeProtocolException("Rejected tray input cannot complete successfully.");
+            // Cached reads and style changes can replace the frame object
+            // without changing the displayed worker or snapshot.
+            if (refresh && result.Handled && GetState(key.WidgetId)?.LastGood is { } currentFrame &&
+                currentFrame.Authority == displayed.Authority)
+                RequestInputRefresh(currentFrame);
             return result;
         }
         finally

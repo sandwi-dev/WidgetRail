@@ -105,7 +105,8 @@ internal sealed partial class OverlayShellPage
             current.HasForeground && AllowsDesktopInput(current))) return WidgetLifecycleState.Interactive;
         if (main && id == activeWidget && !switching && interactive && (foreground || SystemFilePickerOpen) && !PinnedInputActive || pin && PinnedInputActive && pinned?.WidgetId==id)
             return WidgetLifecycleState.Interactive;
-        return main || pin || id == pendingPinWidget ? WidgetLifecycleState.Visible : WidgetLifecycleState.Background;
+        var transport = !retired && !visible && desktopMediaOwners.ContainsKey(id);
+        return main || pin || transport || id == pendingPinWidget ? WidgetLifecycleState.Visible : WidgetLifecycleState.Background;
     }
 
     private async Task LoadPinnedPreferencesAsync()
@@ -393,7 +394,7 @@ internal sealed partial class OverlayShellPage
                     if (retired || intent != pinIntent || !selection.IsCurrent || admission?.Invoke()==false)
                         throw new WidgetPresentationSessionException("pinned_input_stale", "Pinned placement owner retired.");
                     var (placement, limits, displayId) = prepared;
-                    presenter = new() { NativeAudioChanged = ReportNativeAudio, Session = owner.Session, BrowserOwner = browserOwner };
+                    presenter = new() { NativeAudioChanged = ReportNativeAudio, NativePlayback = nativePlayback, Session = owner.Session, BrowserOwner = browserOwner };
                     presenter.SetAutomaticFocusEnabled(false);
                     presenter.SetPresentationInputEnabled(false);
                     await presenter.SetPresentationActiveAsync(false);
@@ -410,7 +411,7 @@ internal sealed partial class OverlayShellPage
                     window.SetContent(presenter);
                     window.Place(placement.Bounds);
                     window.SetOpacity(saved?.OpacityPercent ?? 100);
-                    surface.LogicalPlacement = PinnedPlacementPolicy.Capture(placement.Bounds, placement.Monitor, limits, layoutId, window.OpacityPercent);
+                    surface.LogicalPlacement = placement.Logical(saved, limits, layoutId, window.OpacityPercent);
                     presenter.ApplyPinned(selection, projection);
                     if (outgoingPage is not null)
                     {

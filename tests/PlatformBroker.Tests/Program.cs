@@ -5,6 +5,10 @@ using WidgetRail.PlatformBroker;
 
 var allTests = new (string Name, Func<Task> Run)[]
 {
+    ("Widget activity player cache rejects a read predating a Windows event", PlayerDirectoryScenarios.DelayedRead),
+    ("Widget activity audio changes preserve native and worker event order", PlayerDirectoryScenarios.EventOrdering),
+    ("Widget activity player directory rejects stale, overlapping and malformed controls", PlayerDirectoryScenarios.Authority),
+    ("Widget activity player projections bound memory, preserve native identity and release on stop", PlayerDirectoryScenarios.Lifecycle),
     ("Accepted screenshots verify final permission and preserve distinct presses", LibraryRecordingDraftTests.ScreenshotCommitChecksPermissionAndKeepsSeparatePresses),
     ("Action completion includes each accepted host task", LibraryRecordingDraftTests.CompletionIncludesEachAcceptedHostTask),
     ("Accepted recording survives worker retirement and saves once", LibraryRecordingDraftTests.AcceptedRecordingSurvivesWorkerRetirement),

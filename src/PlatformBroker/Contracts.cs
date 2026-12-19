@@ -15,7 +15,11 @@ public sealed record AudioSessionSummary(
     string DisplayName,
     double Volume,
     bool IsMuted,
-    bool IsActive);
+    bool IsActive)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSharedWebView { get; init; }
+}
 
 public sealed record SetAudioSessionVolumeRequest(
     [property: JsonRequired] string SessionId,
@@ -742,6 +746,10 @@ public sealed record MediaSessionSummary(
     /// GSMTC artwork; widgets never receive a path, package identity, or stream.
     /// </summary>
     public string? ArtworkPngBase64 { get; init; }
+    /// <summary>Opaque local widget player identity, stable across track changes only
+    /// for display selection. Commands must always use the current SessionId.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WidgetPlayerId { get; init; }
 }
 
 public static class MediaSessionImageLimits

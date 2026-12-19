@@ -23,6 +23,10 @@ public sealed partial class WidgetCatalog
 
     private async Task PrepareRetentionAsync(InstalledWidgetVersion incoming, CancellationToken token)
     {
+        // The browser store also runs after package publication to reactivate
+        // a reinstall. Detect existing corruption before changing packages or
+        // signer pins. Never replace unreadable ownership or reset receipts.
+        await CheckBrowserOwnerAsync(incoming.Id, activate: false, token).ConfigureAwait(false);
         var all = DiscoverInstalledVersions(token);
         var versions = all.Where(item => item.Id == incoming.Id).ToArray();
         var state = await _stateStore.LoadAsync(token).ConfigureAwait(false);
@@ -79,10 +83,25 @@ public sealed partial class WidgetCatalog
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    private async Task CheckBrowserOwnerAsync(string id, bool activate, CancellationToken token)
+    {
+        var profiles = new WidgetRail.PlatformSettings.BrowserProfileLifecycleStore(_dataSettingsRoot);
+        try
+        {
+            if (activate) await profiles.ActivateAsync(id, token).ConfigureAwait(false);
+            else await profiles.ReadAsync(id, token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException)
+        {
+            throw new WidgetPackageException("browser_profile_invalid", activate
+                ? $"The package for {id} was installed, but its browser profile record is invalid. Restore that record from a backup."
+                : $"The browser profile record for {id} is invalid. Restore that record from a backup before installing.", error);
+        }
+    }
+
     private async Task<InstalledWidgetVersion> FinishRetentionAsync(InstalledWidgetVersion installed)
     {
-        await new WidgetRail.PlatformSettings.BrowserProfileLifecycleStore(_dataSettingsRoot)
-            .ActivateAsync(installed.Id, CancellationToken.None).ConfigureAwait(false);
+        await CheckBrowserOwnerAsync(installed.Id, activate: true, CancellationToken.None).ConfigureAwait(false);
         var pending = !await RecoverRetentionAsync(installed.Id).ConfigureAwait(false);
         return installed with { RetentionCleanupPending = pending };
     }

@@ -58,7 +58,8 @@ internal static partial class BridgeClientRegistryScenarios
             var input = new ControllerInputEvent(ControllerButton.X, ControllerEventPhase.Pressed, ControllerInputContext.TrayQuickAction,
                 Sequence: 1, SnapshotSequence: snapshot.Value.Snapshot.Sequence) { TrayOffer = offer with { TrayOnly = true } };
             using var admission = await fixture.Registry.SendControllerInputAsync(widget.Id, input, descriptor.RuntimeGeneration, default, default,
-                expectedWorkerRun: snapshot.Value.WorkerRun);
+                expectedWorkerRun: snapshot.Value.WorkerRun,
+                requestTrayRefresh: () => throw new InvalidOperationException("A tracked job cannot report a synchronous update."));
             RegistryAssert.True(admission.Value && client.ControllerInputs.Single().TrackTrayWork);
             initial.Fire.TrySetResult();
             if (open)
@@ -98,6 +99,104 @@ internal static partial class BridgeClientRegistryScenarios
             }
             await client.Unloaded.WaitAsync(TimeSpan.FromSeconds(2));
             RegistryAssert.Equal(1, client.UnloadCount);
+        }
+    }
+
+    internal static async Task TrayRefreshIsBoundToTheResidentAction()
+    {
+        foreach (var (mode, lifecycle, accepted, expected) in new[]
+        {
+            (WidgetResidencyPolicies.SuspendWhenHidden, WidgetLifecycleState.Background, true, true),
+            (WidgetResidencyPolicies.SuspendWhenHidden, WidgetLifecycleState.Background, false, false),
+            (WidgetResidencyPolicies.SuspendWhenHidden, WidgetLifecycleState.Visible, true, false),
+            (WidgetResidencyPolicies.KeepAlive, WidgetLifecycleState.Background, true, false),
+            (WidgetResidencyPolicies.UnloadAfterIdle, WidgetLifecycleState.Background, true, true),
+        })
+        {
+            var configured = Widget("tray-refresh", worker: 'a', catalog: 'b',
+                residency: new() { Mode = mode, IdleSeconds = mode == WidgetResidencyPolicies.UnloadAfterIdle ? 300 : null })
+                with { TrayActions = [new("toggle", "Toggle light")] };
+            var offer = new TrayActionOffer("toggle", "desk-lamp");
+            await using var fixture = new RegistryFixture(Catalog(configured), configure: (_, client) =>
+            {
+                client.HandleControllerInput = accepted;
+                client.SnapshotFactory = sequence => new WidgetView(UI.Text("Light", "root"),
+                    QuickActions: [new WidgetQuickAction(ControllerButton.X, "toggle", "Toggle light") { TrayOffer = offer }])
+                    .CreateSnapshot(configured.InstanceId, sequence);
+            });
+            await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Visible);
+            var first = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+            var client = fixture.Clients.Single();
+            BridgeWorkerRun run;
+            using (var owner = fixture.Registry.TryAdmitWidgetBackgroundPublication(configured.Id, configured.WorkerFingerprint))
+                run = owner!.Value.WorkerRun;
+            if (lifecycle == WidgetLifecycleState.Background) await fixture.SetLifecycleAsync(configured.Id, lifecycle);
+            var input = new ControllerInputEvent(ControllerButton.X, ControllerEventPhase.Pressed, ControllerInputContext.TrayQuickAction,
+                Sequence: 1, SnapshotSequence: first.Sequence) { TrayOffer = offer };
+            var refreshes = 0;
+            using (var result = await fixture.Registry.SendControllerInputAsync(configured.Id, input,
+                configured.PublicDescriptor().RuntimeGeneration, default, default, expectedWorkerRun: run,
+                requestTrayRefresh: () => refreshes++))
+                RegistryAssert.Equal(accepted, result.Value);
+            RegistryAssert.Equal(expected ? 1 : 0, refreshes);
+            if (lifecycle == WidgetLifecycleState.Background && mode != WidgetResidencyPolicies.KeepAlive)
+            {
+                var before = client.PresentationRequests.Count;
+                var after = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+                var cached = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+                RegistryAssert.Equal(expected, first.Sequence != after.Sequence);
+                RegistryAssert.Equal(after.Sequence, cached.Sequence);
+                RegistryAssert.Equal(before + refreshes, client.PresentationRequests.Count);
+                RegistryAssert.Equal(1, client.Starts);
+                RegistryAssert.Equal(1, client.ControllerInputs.Count);
+            }
+        }
+    }
+
+    internal static async Task TrayRefreshWaitsForTheTerminalResult()
+    {
+        foreach (var succeeds in new[] { true, false })
+        {
+            var configured = Widget("tray-late", worker: 'a', catalog: 'b',
+                residency: new() { Mode = WidgetResidencyPolicies.SuspendWhenHidden })
+                with { TrayActions = [new("toggle", "Toggle light")] };
+            var offer = new TrayActionOffer("toggle", "desk-lamp");
+            var terminal = new TaskCompletionSource<TrayActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var fixture = new RegistryFixture(Catalog(configured), configure: (_, client) =>
+            {
+                client.InputCompletion = terminal.Task;
+                client.SnapshotFactory = sequence => new WidgetView(UI.Text("Light", "root"),
+                    QuickActions: [new WidgetQuickAction(ControllerButton.X, "toggle", "Toggle light") { TrayOffer = offer }])
+                    .CreateSnapshot(configured.InstanceId, sequence);
+            });
+            await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Interactive);
+            var first = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+            BridgeWorkerRun run;
+            using (var owner = fixture.Registry.TryAdmitHostEffect(configured.Id, configured.WorkerFingerprint))
+                run = owner!.Value.WorkerRun;
+            await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Background);
+            var input = new ControllerInputEvent(ControllerButton.X, ControllerEventPhase.Pressed, ControllerInputContext.TrayQuickAction,
+                Sequence: 1, SnapshotSequence: first.Sequence) { TrayOffer = offer };
+            Task<TrayActionResult>? observed = null;
+            using (var result = await fixture.Registry.SendControllerInputAsync(configured.Id, input,
+                configured.PublicDescriptor().RuntimeGeneration, default, default, expectedWorkerRun: run,
+                observeTrayCompletion: task => observed = task, requestTrayRefresh: () => { }))
+                RegistryAssert.True(result.Value);
+            var client = fixture.Clients.Single();
+            var before = client.PresentationRequests.Count;
+            // An unrelated read while the action is still running must not
+            // render early or spend the refresh owed after completion.
+            var during = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+            RegistryAssert.Equal(first.Sequence, during.Sequence);
+            RegistryAssert.Equal(before, client.PresentationRequests.Count);
+            terminal.SetResult(new(succeeds));
+            RegistryAssert.Equal(succeeds, (await observed!).Handled);
+            var after = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+            var cached = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+            RegistryAssert.Equal(succeeds, first.Sequence != after.Sequence);
+            RegistryAssert.Equal(after.Sequence, cached.Sequence);
+            RegistryAssert.Equal(before + (succeeds ? 1 : 0), client.PresentationRequests.Count);
+            RegistryAssert.Equal(1, client.ControllerInputs.Count);
         }
     }
 
@@ -3035,7 +3134,7 @@ internal sealed class RegistryTestClient(
         long baseSequence,
         WidgetPresentationTransactionKind transactionKind,
         long recoveryOriginSequence,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int? residentStart = null)
     {
         PresentationRequests.Add((transactionKind, baseSequence, recoveryOriginSequence));
         var snapshot = await GetSnapshotAsync(cancellationToken).ConfigureAwait(false);
@@ -3102,6 +3201,8 @@ internal sealed class RegistryTestClient(
         return Task.FromResult(WidgetOperationAdmission.Enqueued);
     }
 
+    public Task<TrayActionResult>? InputCompletion { get; set; }
+    public bool HandleControllerInput { get; set; } = true;
     public Task<WidgetProcessClient.InputDispatch> SendControllerInputAsync(
         ControllerInputEvent input,
         WidgetDashboardGestureAuthority? authority,
@@ -3110,7 +3211,7 @@ internal sealed class RegistryTestClient(
         cancellationToken.ThrowIfCancellationRequested();
         EnsureStarted();
         ControllerInputs.Add(input);
-        return Task.FromResult(new WidgetProcessClient.InputDispatch(true));
+        return Task.FromResult(new WidgetProcessClient.InputDispatch(HandleControllerInput, InputCompletion));
     }
 
     public Task SendEmbeddedMediaPlaybackEventAsync(

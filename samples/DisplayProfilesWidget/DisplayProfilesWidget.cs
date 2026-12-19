@@ -11,6 +11,7 @@ public sealed partial class DisplayProfilesWidget : Widget
     private readonly WidgetTimedMutation _countdown;
     private WidgetDisplayProfilesState? _state;
     private string? _error, _editor, _selected, _confirm, _outcome;
+    private bool _readAccessRequired;
     private string _editorText = "";
     private string _focus = "display.save";
     private long _busyOwner, _nextBusyOwner;
@@ -54,11 +55,31 @@ public sealed partial class DisplayProfilesWidget : Widget
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            lock (_gate) if (generation == _generation) { _error = Message(error); if (_state is null) _focus = "display.retry"; }
+            lock (_gate) if (generation == _generation) ReadFailed(error);
             Invalidate();
         }
         finally { ready.TrySetResult(); }
     }
+    private static bool ReadBlocked(Exception error) =>
+        error is WidgetCapabilityException { ErrorCode: "permission_denied" or "capability_revoked" };
+
+    private void ReadFailed(Exception error)
+    {
+        _readAccessRequired = ReadBlocked(error);
+        _error = _readAccessRequired ? "Allow Display Controls to read your displays and saved setups." : Message(error);
+        if (_readAccessRequired && _state?.PendingRestore is null)
+        {
+            // Retire choices backed by the revoked read. Keep/Revert always takes precedence.
+            _state = null;
+            _editor = _confirm = null;
+            _controls = null;
+            _controlsOpen = false;
+            ++_controlsReadSequence;
+            _toast.Clear();
+        }
+        if (_state is null) _focus = "display.retry";
+    }
+
     private async Task LoadObservedAsync(long generation, CancellationToken token)
     {
         // Display enumeration can briefly fail during a mode switch. A failed
@@ -72,8 +93,7 @@ public sealed partial class DisplayProfilesWidget : Widget
                 if (attempt < 2 && error is WidgetCapabilityException capability && capability.ErrorCode is
                     "display_mode_unavailable" or "display_changing" or "request_timeout")
                 { await Task.Delay(250, token).ConfigureAwait(false); continue; }
-                lock (_gate) if (generation == _generation)
-                { _error = Message(error); if (_state is null) _focus = "display.retry"; }
+                lock (_gate) if (generation == _generation) ReadFailed(error);
                 Invalidate();
                 return;
             }
@@ -103,7 +123,11 @@ public sealed partial class DisplayProfilesWidget : Widget
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception error) when (error is not OutOfMemoryException)
                 {
-                    lock (_gate) if (CurrentControlsRead(generation, readSequence)) { _controls = null; Toast(Message(error), ToastTone.Danger); }
+                    lock (_gate) if (CurrentControlsRead(generation, readSequence))
+                    {
+                        if (ReadBlocked(error)) ReadFailed(error);
+                        else { _controls = null; Toast(Message(error), ToastTone.Danger); }
+                    }
                 }
             }
             Invalidate();
@@ -113,6 +137,8 @@ public sealed partial class DisplayProfilesWidget : Widget
     private void Adopt(WidgetDisplayProfilesState state)
     {
         var priorPending = _state?.PendingRestore?.Id;
+        if (_readAccessRequired) _toast.Clear();
+        _readAccessRequired = false;
         _state = state; _error = null;
         if (_focus == "display.retry") _focus = "display.save";
         if (state.PendingRestore is { } pending)
@@ -250,7 +276,8 @@ public sealed partial class DisplayProfilesWidget : Widget
                     await ready.Task.WaitAsync(cancellationToken);
                     return;
                 }
-                state = await HostServices.DisplayProfiles.GetAsync(cancellationToken);
+                await LoadObservedAsync(generation, cancellationToken).ConfigureAwait(false);
+                return;
             }
             else if (action.ActionId is "controls-apply" or "controls-hdr")
             {
@@ -331,7 +358,7 @@ public sealed partial class DisplayProfilesWidget : Widget
     private static string Message(Exception error) => (error as WidgetCapabilityException)?.ErrorCode switch
     {
         "permission_denied" or "capability_revoked" =>
-            "Allow display access in Settings → Widgets → Display Controls, then reopen this widget.",
+            "Display access was denied. Select the action again to review access.",
         "invalid_payload" => "Enter a profile name of 1 to 60 characters.",
         "display_profile_name_exists" => "A profile with this name already exists. Choose another name.",
         "display_profile_limit" => "You can save up to 24 profiles. Delete one before saving another.",
@@ -425,7 +452,9 @@ public sealed partial class DisplayProfilesWidget : Widget
                         : UI.VerticalScroll("display.profiles", state.Profiles.Select(ProfileCard).ToArray()).Classes("display-list"));
                 }
                 else children.Add(UI.Text(_error ?? "Reading your displays…", "display.loading").Classes("display-summary"));
-                if (_error is not null) children.Add(UI.Button("Try again", "retry", "display.retry").Busy(_busy));
+                if (_error is not null)
+                    children.Add(UI.Button(_readAccessRequired ? "Allow display access" : "Try again", "retry", "display.retry")
+                        .Busy(_busy || Operations.IsBusy("permissions.action")));
                 children.Add(UI.Text("Windows manages scaling. Monitor VRR changes can make saved profiles incompatible.",
                     "display.warning").Classes("display-help", "display-warning"));
             }
@@ -455,13 +484,61 @@ public sealed partial class DisplayProfilesWidget : Widget
             .ContextAction("replace." + profile.Id, "Replace with current setup")
             .ContextAction("delete." + profile.Id, "Delete profile", WidgetContextActionStyle.Danger).Classes("display-card");
     }
-    private static WidgetElement MonitorStrip(IReadOnlyList<WidgetDisplayProfileMonitor> displays, string id) =>
-        UI.Row(id, displays.OrderBy(display => display.X).ThenBy(display => display.Y).Take(4).Select((display, index) =>
-            UI.Stack(id + "." + index,
-                UI.Icon(WidgetIcon.PackageSvg("display.monitor", WidgetPackageIconColorMode.ThemeTint, WidgetGlyph.Fullscreen),
-                    id + "." + index + ".icon", display.Name).Classes(display.IsPrimary ? ["display-monitor-icon", "display-monitor-primary"] : ["display-monitor-icon"]),
-                UI.Text(display.IsPrimary ? "Primary" : display.Orientation, id + "." + index + ".label").Classes("display-monitor-label"))
-                .Classes("display-monitor")).ToArray()).Classes("display-monitor-strip");
+    // Source sizes are already in desktop orientation. Keep one coordinate space for negative
+    // origins, mixed orientations and stacked monitors, including the provider limit of 16.
+    private static WidgetElement MonitorStrip(IReadOnlyList<WidgetDisplayProfileMonitor> displays, string id)
+    {
+        if (displays.Count == 0 || displays.Any(d => d.Width <= 0 || d.Height <= 0))
+            return UI.Text("Layout unavailable", id).Classes("display-summary");
+        var left = displays.Min(d => d.X);
+        var top = displays.Min(d => d.Y);
+        var width = displays.Max(d => (double)d.X + d.Width) - left;
+        var height = displays.Max(d => (double)d.Y + d.Height) - top;
+        var scale = Math.Min(140 / width, 52 / height);
+        var primary = new List<DrawingCommand>();
+        var others = new List<DrawingCommand>();
+        bool duplicated = false, overlapping = false;
+        var groups = displays.GroupBy(d => (d.X, d.Y, d.Width, d.Height)).ToArray();
+        for (int i = 0; i < groups.Length; ++i)
+        {
+            var group = groups[i];
+            var d = group.Key;
+            duplicated |= group.Count() > 1;
+            overlapping |= groups.Take(i).Any(other => d.X < (long)other.Key.X + other.Key.Width &&
+                other.Key.X < (long)d.X + d.Width && d.Y < (long)other.Key.Y + other.Key.Height &&
+                other.Key.Y < (long)d.Y + d.Height);
+            var path = group.Any(screen => screen.IsPrimary) ? primary : others;
+            var x = 72 + ((double)d.X - left - width / 2) * scale;
+            var y = 28 + ((double)d.Y - top - height / 2) * scale;
+            var w = d.Width * scale;
+            var h = d.Height * scale;
+            var inset = Math.Min(1.5, Math.Min(w, h) / 5);
+            path.Add(new(DrawingVerb.Move, x + inset, y + inset));
+            path.Add(new(DrawingVerb.Line, x + w - inset, y + inset));
+            path.Add(new(DrawingVerb.Line, x + w - inset, y + h - inset));
+            path.Add(new(DrawingVerb.Line, x + inset, y + h - inset));
+            path.Add(new(DrawingVerb.Close));
+        }
+        var layers = new List<DrawingLayer>();
+        if (others.Count > 0)
+            layers.Add(new("extended", DrawingShape.Path, Stroke: DrawingPaint.Muted, StrokeWidth: 1.5, Commands: others));
+        if (primary.Count > 0)
+        {
+            layers.Add(new("tint", DrawingShape.Path, DrawingPaint.Foreground, Opacity: .18, Commands: primary));
+            layers.Add(new("primary", DrawingShape.Path, Stroke: DrawingPaint.Foreground, StrokeWidth: 2.5, Commands: primary));
+        }
+        var map = UI.Drawing(new(144, 56, layers), id + ".map").Classes("display-map");
+        var caption = (duplicated, overlapping) switch
+        {
+            (true, true) => "Mirrored and overlapping",
+            (true, false) => "Mirrored displays",
+            (false, true) => "Overlapping displays",
+            _ => null
+        };
+        return caption is null ? map : UI.Stack(id, map, UI.Text(caption, id + ".caption").Classes("display-monitor-label"));
+    }
+
     private static string Summary(IReadOnlyList<WidgetDisplayProfileMonitor> displays) => string.Join(" · ",
-        displays.Select(display => $"{display.Name} {display.Width}×{display.Height} {display.RefreshRate:0.###} Hz"));
+        displays.Select(display => $"{display.Name}{(display.IsPrimary ? " (primary)" : "")} " +
+            $"{display.Width}×{display.Height} {display.RefreshRate:0.###} Hz {display.Orientation}"));
 }

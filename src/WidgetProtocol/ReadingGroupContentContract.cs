@@ -17,7 +17,7 @@ internal static class ReadingGroupContentContract
 
     internal static bool IsContent(ViewNode node) =>
         (node.Kind is ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Grid or ViewNodeKind.Text or ViewNodeKind.RichText or
-            ViewNodeKind.Image or ViewNodeKind.Icon or ViewNodeKind.Spacer or ViewNodeKind.Progress or ViewNodeKind.LineGraph or
+            ViewNodeKind.Image or ViewNodeKind.Icon or ViewNodeKind.Spacer or ViewNodeKind.Progress or ViewNodeKind.LineGraph or ViewNodeKind.Drawing or
             ViewNodeKind.LoadingIndicator or ViewNodeKind.ControllerGlyph or ViewNodeKind.Button or ViewNodeKind.ActionSurface ||
             node.Kind==ViewNodeKind.MediaPlayer && (node.MediaPlayer?.Presentation == MediaPlayerPresentation.Animation || IsInteractivePlayer(node.MediaPlayer)) ||
             IsHorizontalViewport(node)) &&

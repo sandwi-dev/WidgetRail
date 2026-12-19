@@ -241,6 +241,11 @@ public sealed partial class PlayniteLibraryWidget : Widget
         PinRenderedArtwork(navigation.Route, local);
         if (local.LaunchSplash is { } splash)
             return LaunchSurface(splash);
+        if (local.WindowAccess is { } access && CurrentWindowSource(access))
+        {
+            var parent = RenderListPage(local.DetailsParent ?? navigation, local, isModalBackground: true);
+            return parent.WithModal(WindowAccessDialog(access));
+        }
         if (local.LaunchPrompt is { } prompt)
         {
             var parent = RenderListPage(local.DetailsParent ?? navigation, local, isModalBackground: true);
@@ -528,8 +533,8 @@ public sealed partial class PlayniteLibraryWidget : Widget
             lock (_gate)
                 if (_model.Value.LaunchSplash is not null || _model.Value.LaunchPrompt is not null)
                     DismissLaunchPresentationLocked();
-            _model.Update(state => state.PlayingEntry is null && state.ContentEntryScopeId is null && !state.SearchFocusPending
-                ? state : state with { ContentEntryScopeId = null, SearchFocusPending = false, PlayingEntry = null });
+            _model.Update(state => state.PlayingEntry is null && state.ContentEntryScopeId is null && !state.SearchFocusPending && state.WindowAccess is null
+                ? state : state with { ContentEntryScopeId = null, SearchFocusPending = false, PlayingEntry = null, WindowAccess = null });
         }
         if (current == WidgetLifecycleState.Interactive ||
             previous == WidgetLifecycleState.Interactive &&
@@ -599,7 +604,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
             action.ActionId is PlayniteLibraryActions.DetailsOpen or PlayniteLibraryActions.BrowseOpen or PlayniteLibraryActions.AchievementsOpen))
             _model.Update(state => state with { PlayingEntry = null });
         if (await HandleLaunchPresentationAsync(action, cancellationToken).ConfigureAwait(false)) return;
-        if (await HandleGameWindowAsync(action.ActionId, cancellationToken).ConfigureAwait(false)) return;
+        if (HandleGameWindow(action.ActionId, cancellationToken)) return;
         if (await HandlePlayingCardPreferenceAsync(action, cancellationToken).ConfigureAwait(false)) return;
         if (await HandleTrailerPreferenceAsync(action.ActionId, cancellationToken).ConfigureAwait(false)) return;
         if (await HandlePlayingAsync(action, cancellationToken).ConfigureAwait(false)) return;

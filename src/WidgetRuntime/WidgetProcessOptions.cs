@@ -172,7 +172,11 @@ internal static class WidgetProcessContentTargets
 public sealed record WidgetProcessCompanionContext(
     WidgetWorkerIsolationPolicy IsolationPolicy,
     string? IsolationKey,
-    string? AppContainerSid);
+    string? AppContainerSid)
+{
+    // Bound to a single process session. Never starts or reconnects a worker.
+    internal Func<WidgetRail.WidgetProtocol.WidgetPlayerRequest, CancellationToken, Task<bool>>? PlayerCommand { get; init; }
+}
 
 public enum WidgetWorkerIsolationPolicy
 {

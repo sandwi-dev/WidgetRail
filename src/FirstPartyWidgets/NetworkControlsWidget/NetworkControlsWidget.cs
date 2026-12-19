@@ -60,6 +60,7 @@ public sealed partial class NetworkControlsWidget : Widget
     private WidgetBluetoothSnapshot? _authoritativeBluetooth;
     private string _bluetoothMessage = "Bluetooth loads when this widget becomes visible";
     private bool _bluetoothIsError;
+    private bool _bluetoothAccessRequired, _detailsAccessRequired;
     private bool _bluetoothBusy;
     private bool _bluetoothScanBusy;
     private WidgetBluetoothDevice? _bluetoothGuidanceDevice;
@@ -209,6 +210,8 @@ public sealed partial class NetworkControlsWidget : Widget
             {
                 Management = _management,
                 BluetoothScanBusy = _bluetoothScanBusy,
+                BluetoothAccessRequired = _bluetoothAccessRequired,
+                DetailsAccessRequired = _detailsAccessRequired,
                 BluetoothDetails = _bluetooth?.Devices.FirstOrDefault(device => device.DeviceId == _bluetoothDetailsId),
             };
     }
@@ -243,15 +246,19 @@ public sealed partial class NetworkControlsWidget : Widget
         return ValueTask.CompletedTask;
     }
 
-    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default) =>
-        WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken, () => RestartAfterPermission(action));
+    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
+    {
+        var granted = false;
+        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, granted, token), PermissionFeedback, cancellationToken, () => granted = true);
+    }
 
     private async ValueTask OnAuthorizedActionAsync(
-        WidgetActionEvent action,
-        CancellationToken cancellationToken = default)
+        WidgetActionEvent action, bool granted,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(action);
+        if (granted) RestartAfterPermission(action);
         switch (NetworkControlsActionPolicy.Resolve(action.ActionId))
         {
             case NetworkControlsAction.SelectTab:
@@ -293,7 +300,14 @@ public sealed partial class NetworkControlsWidget : Widget
                 ShowBluetoothDeviceGuidance(action.SourceElementId);
                 break;
             case NetworkControlsAction.ShowConnectionDetails:
-                lock (_stateLock) _connectionDetailsOpen = true;
+                bool restartDetails;
+                lock (_stateLock)
+                {
+                    if (action.SourceElementId == "network.details.retry" && !_connectionDetailsOpen) return;
+                    _connectionDetailsOpen = true;
+                    restartDetails = granted || _detailsAccessRequired;
+                }
+                if (restartDetails && IsActive) StartActiveRun();
                 Invalidate();
                 break;
             case NetworkControlsAction.CloseConnectionDetails:
@@ -519,12 +533,12 @@ public sealed partial class NetworkControlsWidget : Widget
         {
             SetConnectionDetailsUnavailable(exception.ErrorCode switch
             {
-                "permission_denied" or "capability_not_declared" =>
-                    "Allow Connection details in Settings → Permissions",
+                "permission_denied" or "capability_revoked" =>
+                    "Allow Network Controls to read the current connection details.",
                 "lifecycle_denied" => "Connection details are paused in the background",
                 _ => "Connection details are unavailable",
             }, generation,
-            exception.ErrorCode is "permission_denied" or "capability_not_declared"
+            exception.ErrorCode is "permission_denied" or "capability_revoked"
                 ? WidgetNetworkConnectionDetailsState.PrivacyDenied
                 : WidgetNetworkConnectionDetailsState.Unavailable);
         }
@@ -551,6 +565,7 @@ public sealed partial class NetworkControlsWidget : Widget
                 if (_runGeneration != generation || !operation.IsCurrent) return;
                 _authoritativeConnectionDetails = normalized;
                 _connectionDetails = normalized;
+                _detailsAccessRequired = false;
                 _connectionDetailsMessage = DetailsMessage(normalized.State);
             }
             Invalidate();
@@ -560,11 +575,11 @@ public sealed partial class NetworkControlsWidget : Widget
         {
             SetConnectionDetailsUnavailable(exception.ErrorCode switch
             {
-                "permission_denied" or "capability_not_declared" =>
-                    "Allow Connection details in Settings → Permissions",
+                "permission_denied" or "capability_revoked" =>
+                    "Allow Network Controls to read the current connection details.",
                 _ => "Connection details are unavailable",
             }, generation,
-            exception.ErrorCode is "permission_denied" or "capability_not_declared"
+            exception.ErrorCode is "permission_denied" or "capability_revoked"
                 ? WidgetNetworkConnectionDetailsState.PrivacyDenied
                 : WidgetNetworkConnectionDetailsState.Unavailable);
         }
@@ -702,13 +717,14 @@ public sealed partial class NetworkControlsWidget : Widget
         {
             var message = exception.ErrorCode switch
             {
-                "permission_denied" or "capability_not_declared" =>
-                    "Allow Bluetooth device access in Settings → Permissions",
+                "permission_denied" or "capability_revoked" =>
+                    "Allow Network Controls to read Bluetooth devices.",
                 "lifecycle_denied" => "Bluetooth is paused while this widget is in the background",
                 "channel_closed" => "Bluetooth service channel closed",
                 _ => "Windows Bluetooth service unavailable",
             };
-            SetBluetoothUnavailable(message, true, generation);
+            SetBluetoothUnavailable(message, true, generation,
+                exception.ErrorCode is "permission_denied" or "capability_revoked");
         }
         catch (Exception)
         {
@@ -727,6 +743,7 @@ public sealed partial class NetworkControlsWidget : Widget
                     device.DeviceId, guidance.DeviceId, StringComparison.Ordinal)) is { } current &&
                 current == guidance;
             var preserveOperationMessage = _pendingBluetoothDeviceId is not null || _bluetoothScanBusy;
+            _bluetoothAccessRequired = false;
             _authoritativeBluetooth = snapshot;
             _bluetooth = NetworkControlsProviderPolicy.ReconcileBluetoothResults(_bluetooth, snapshot, refreshResults);
             if (_unpairConfirmationDevice is { } confirmation &&
@@ -753,7 +770,7 @@ public sealed partial class NetworkControlsWidget : Widget
     }
 
     private void SetBluetoothUnavailable(
-        string message, bool error, long generation)
+        string message, bool error, long generation, bool accessRequired = false)
     {
         lock (_stateLock)
         {
@@ -762,6 +779,7 @@ public sealed partial class NetworkControlsWidget : Widget
                 WidgetBluetoothRadioState.Unavailable, false,
                 WidgetBluetoothDiscoveryState.Unavailable, []);
             _authoritativeBluetooth = _bluetooth;
+            _bluetoothAccessRequired = accessRequired;
             _bluetoothBusy = false;
             _pendingBluetoothDeviceId = null;
             _bluetoothGuidanceDevice = null;
@@ -1718,6 +1736,7 @@ public sealed partial class NetworkControlsWidget : Widget
                 WidgetNetworkTransportKind.None, [], [], []);
             _authoritativeConnectionDetails = unavailable;
             _connectionDetails = unavailable;
+            _detailsAccessRequired = state == WidgetNetworkConnectionDetailsState.PrivacyDenied;
             _connectionDetailsMessage = message;
         }
         Invalidate();

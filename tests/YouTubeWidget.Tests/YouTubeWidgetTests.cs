@@ -180,7 +180,7 @@ public sealed partial class YouTubeWidgetTests
         var expectedQuickActions = new[]
         {
             new WidgetQuickAction(ControllerButton.X,
-                YouTubeVideoWidget.ToggleActionId, "Play or pause") { TrayOffer = new("play-pause", VideoId + ".play") { EmbeddedSessionId = YouTubeVideoWidget.SessionId } },
+                YouTubeVideoWidget.ToggleActionId, "Play"),
             new WidgetQuickAction(ControllerButton.LeftTrigger,
                 YouTubeVideoWidget.SeekBackwardActionId, "Seek backward 10 seconds",
                 RepeatPolicy: ControllerActionRepeatPolicy.WhileHeld) { TrayOffer = new("seek-back", VideoId) { EmbeddedSessionId = YouTubeVideoWidget.SessionId } },
@@ -208,7 +208,9 @@ public sealed partial class YouTubeWidgetTests
             "youtube.search.open-route", "youtube.root"));
         var finalSearch = widget.RenderSnapshot("youtube-test", 7);
         Assert.AreEqual("youtube.search.query", finalSearch.InitialFocusId);
-        Assert.IsEmpty(finalSearch.QuickActions);
+        Assert.IsEmpty(finalSearch.QuickActions.Where(action => action.OnDashboard));
+        Assert.IsFalse(finalSearch.QuickActions.Any(action => action.TrayOffer?.Id == "play-pause"),
+            "An unstarted video requires visible activation.");
         AssertSectionShortcuts(Find(finalSearch.Root, "youtube.root"));
         await WidgetTestHost.DestroyAsync(widget);
 
@@ -645,8 +647,9 @@ public sealed partial class YouTubeWidgetTests
         var hidden = widget.RenderSnapshot("youtube-test", 3);
         Assert.AreEqual("host.embeddedMediaSession.pin", Find(hidden.Root, "youtube.video.pin").ActionId);
         Assert.IsTrue(hidden.EmbeddedMediaSession!.SupportedPresentations.Contains(MediaPresentationKind.CompactPinned));
-        Assert.AreEqual("Return to the YouTube player to use this control.", hidden.UnavailableTrayActions!["play-pause"]);
-        Assert.AreEqual(ProtocolConstants.TrayActionOfferVersion, hidden.ProtocolVersion);
+        Assert.IsTrue(hidden.QuickActions.Single(action => action.TrayOffer?.Id == "play-pause").DockSelected);
+        Assert.IsTrue(hidden.QuickActions.All(action => !action.OnDashboard));
+        Assert.AreEqual(ProtocolConstants.DockSelectionVersion, hidden.ProtocolVersion);
         Assert.AreEqual("youtube.search.query",
             Find(hidden.Root, "youtube.search.controls").InitialChildFocusId);
         Assert.IsNotNull(hidden.EmbeddedMediaSession);
@@ -1064,6 +1067,50 @@ public sealed partial class YouTubeWidgetTests
     }
 
     [TestMethod]
+    public async Task RetainedPlayerResumesRepeatedlyWithoutAnActivationOrRouteChange()
+    {
+        var (widget, _, _) = await CreateTransportWidgetAsync(EmbeddedMediaPlaybackState.Playing, false);
+        await widget.OnActionAsync(new WidgetActionEvent("youtube.search.open-route", "youtube.root"));
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+        long snapshot = 30, observation = 2;
+        for (var cycle = 0; cycle < 10; ++cycle)
+        {
+            await Press("play-pause", EmbeddedMediaPlaybackCommandKind.Pause, EmbeddedMediaPlaybackState.Paused);
+            await Press("seek-forward", EmbeddedMediaPlaybackCommandKind.Seek, EmbeddedMediaPlaybackState.Paused);
+            await Press("seek-back", EmbeddedMediaPlaybackCommandKind.Seek, EmbeddedMediaPlaybackState.Paused);
+            await Press("play-pause", EmbeddedMediaPlaybackCommandKind.Resume, EmbeddedMediaPlaybackState.Playing);
+        }
+        await Press("play-pause", EmbeddedMediaPlaybackCommandKind.Pause, EmbeddedMediaPlaybackState.Paused);
+        await Press("play-pause", EmbeddedMediaPlaybackCommandKind.Resume, EmbeddedMediaPlaybackState.Error);
+        var blocked = widget.RenderSnapshot("youtube-test", ++snapshot);
+        Assert.IsNull(blocked.EmbeddedMediaSession!.PendingCommand);
+        Assert.IsFalse(blocked.QuickActions.Any(item => item.TrayOffer?.Id == "play-pause"));
+        Assert.IsTrue(blocked.UnavailableTrayActions!.ContainsKey("play-pause"));
+        await WidgetTestHost.DestroyAsync(widget);
+
+        async Task Press(string id, EmbeddedMediaPlaybackCommandKind kind, EmbeddedMediaPlaybackState observed)
+        {
+            var displayed = widget.RenderSnapshot("youtube-test", ++snapshot);
+            Assert.IsEmpty(ViewSnapshotValidator.Validate(displayed));
+            var action = displayed.QuickActions.Single(item => item.TrayOffer?.Id == id);
+            Assert.IsTrue(action.TrayOffer!.TrayOnly);
+            if (id == "play-pause") Assert.AreEqual(kind == EmbeddedMediaPlaybackCommandKind.Pause, action.DockSelected);
+            Assert.IsTrue((await WidgetTestHost.InvokeTrayActionAsync(widget, displayed, action)).Handled);
+            var issued = widget.RenderSnapshot("youtube-test", ++snapshot);
+            var command = issued.EmbeddedMediaSession!.PendingCommand!;
+            Assert.AreEqual(kind, command.Kind);
+            Assert.IsEmpty(ViewSnapshotValidator.Validate(issued));
+            if (kind == EmbeddedMediaPlaybackCommandKind.Resume)
+            {
+                Assert.AreEqual(ProtocolConstants.EmbeddedResumeVersion, issued.ProtocolVersion);
+                Assert.IsNotEmpty(ViewSnapshotValidator.Validate(issued with { ProtocolVersion = ProtocolConstants.EmbeddedResumeVersion - 1 }));
+            }
+            await ObserveAsync(widget, command, observed, ++observation, 50, 120,
+                errorCode: observed == EmbeddedMediaPlaybackState.Error ? "resume-unavailable" : null);
+        }
+    }
+
+    [TestMethod]
     public async Task DashboardYieldPreservesSearchAndLiveLinkRouteAuthority()
     {
         var (widget, _, _) = await CreateTransportWidgetAsync(
@@ -1079,7 +1126,7 @@ public sealed partial class YouTubeWidgetTests
             var search = widget.RenderSnapshot("youtube-test", 30 + cycle * 10);
             Assert.IsNotNull(TryFind(search.Root, "youtube.search.page"));
             Assert.IsNull(TryFind(search.Root, "youtube.viewport"));
-            Assert.IsEmpty(search.QuickActions);
+            Assert.IsTrue(search.QuickActions.Count == 3 && search.QuickActions.All(action => !action.OnDashboard));
             Assert.IsEmpty(Find(search.Root, "youtube.search.page").Shortcuts);
             Assert.IsNotNull(search.EmbeddedMediaSession);
 
@@ -1088,7 +1135,7 @@ public sealed partial class YouTubeWidgetTests
             var dashboardSearch = widget.RenderSnapshot("youtube-test", 31 + cycle * 10);
             Assert.IsNotNull(TryFind(dashboardSearch.Root, "youtube.search.page"),
                 "Yielding Search to the dashboard must not rewrite the authored route.");
-            Assert.IsEmpty(dashboardSearch.QuickActions);
+            Assert.IsTrue(dashboardSearch.QuickActions.Count == 3 && dashboardSearch.QuickActions.All(action => !action.OnDashboard));
 
             await WidgetTestHost.SetLifecycleStateAsync(
                 widget, WidgetLifecycleState.Interactive);
@@ -1397,6 +1444,7 @@ public sealed partial class YouTubeWidgetTests
                 EmbeddedMediaPlaybackCommandKind.Cue,
                 EmbeddedMediaPlaybackCommandKind.Play,
                 EmbeddedMediaPlaybackCommandKind.Pause,
+                EmbeddedMediaPlaybackCommandKind.Resume,
                 EmbeddedMediaPlaybackCommandKind.Seek,
                 EmbeddedMediaPlaybackCommandKind.SetVolume,
                 EmbeddedMediaPlaybackCommandKind.SetPlaybackRate,

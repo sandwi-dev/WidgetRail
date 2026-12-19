@@ -410,6 +410,8 @@ public sealed partial class MainWindow
             EnableTaskFallbackValidation(page, fallbackResult, fallbackPeer, fallbackOther, Shell.FrontendArguments.Value(arguments, "--task-fallback-case"));
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-native-file-picker") is { } pickerResult)
             page.EnableNativeFilePickerValidation(pickerResult);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-native-player") is { } nativeResult)
+            page.EnableNativePlayerValidation(nativeResult, arguments.Contains("--native-player-soak"));
         hiddenStartupResult = Shell.FrontendArguments.Value(arguments, "--validate-hidden-startup");
         validationPlatformActivation = arguments.Contains("--validation-platform-activation");
         if ((arguments.Contains("--shell-no-controller") || arguments.Contains("--validate-production-controller")) &&
@@ -460,6 +462,8 @@ public sealed partial class MainWindow
                 () => !overlayOpenPending && overlayMotion?.Playback is not { IsCompleted: false });
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--measure-playnite-library") is { } playniteResult)
             page.EnablePlayniteLibraryMeasurement(playniteResult);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--measure-playnite-tabs") is { } tabsResult)
+            page.EnablePlayniteTabsMeasurement(tabsResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-capture-batch-share") is { } captureBatchShareResult)
             page.EnableCaptureBatchShareValidation(captureBatchShareResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-discord-audio") is { } discordAudioResult)

@@ -38,9 +38,40 @@ if (!string.Equals(actual, expected, StringComparison.Ordinal))
 }
 
 VerifyDriftDetection(expected);
+VerifyWireEnums();
 Console.WriteLine(
     $"Widget protocol presentation contract parity passed: {ContractFields().Length} managed constants, {ControllerShortcutResolutionContract.RepeatMatchRules.Count} shortcut-repeat rules, and {ControllerShortcutResolutionContract.OwnerAvailabilityRules.Length} owner-availability rules match the native Release artifact exactly; missing, added, renamed, and changed-value drift fail closed.");
 return 0;
+
+// The managed bridge uses the enum factory. Trimmed hosts and Native AOT
+// workers must agree even for a new property that was absent from old fixtures.
+static void VerifyWireEnums()
+{
+    var types = typeof(ViewSnapshot).Assembly.GetExportedTypes().Where(t => t.IsEnum).ToArray();
+    var mismatches = new List<string>();
+    foreach (bool integers in new[] { true, false })
+    {
+        var managed = new JsonSerializerOptions();
+        managed.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase, integers));
+        var closed = new JsonSerializerOptions();
+        ProtocolEnumConverters.Add(closed, integers);
+        foreach (var type in types)
+        {
+            foreach (var value in Enum.GetValues(type))
+            {
+                var wire = JsonSerializer.Serialize(value, type, managed);
+                if (JsonSerializer.Serialize(value, type, closed) == wire &&
+                    Equals(JsonSerializer.Deserialize(wire, type, closed), value)) continue;
+                mismatches.Add(type.Name);
+                break;
+            }
+        }
+    }
+    if (mismatches.Count > 0)
+        throw new InvalidOperationException("Managed and trimmed JSON disagree. Check ProtocolEnumConverters for " +
+            string.Join(", ", mismatches.Distinct().Order()));
+    Console.WriteLine($"Verified wire names for {types.Length} public protocol enums.");
+}
 
 static string FindRepositoryRoot(string start)
 {

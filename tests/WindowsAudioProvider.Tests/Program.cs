@@ -6,6 +6,9 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("Construction and event subscription are completely inert", ConstructionIsLazy),
     ("Sessions are sanitized, bounded, opaque, and stable through churn", SessionsAreSafeAndStable),
+    ("WebView audio requires a live and unambiguous link to this frontend", WebViewOwnership),
+    ("WebView process lookup matches native PID, parent and lifetime", WebViewProcessLookup),
+    ("Shared WebView controls keep session scope across relabeling and reconnect", WebViewControls),
     ("Controls execute on the dedicated native owner thread", ControlsUseOwnerThread),
     ("Master output controls reconcile and fail independently from sessions", MasterOutputIsIndependent),
     ("Devices stay opaque and default microphone controls reconcile", DevicesAndInputAreSafe),
@@ -250,6 +253,134 @@ static async Task SessionsAreSafeAndStable()
     var changed = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
     Assert.Equal(stableId, changed.Sessions.Single(session => session.DisplayName == "Renamed").SessionId);
     Assert.False(changed.Sessions.Any(session => session.SessionId.Contains("native", StringComparison.Ordinal)));
+}
+
+static Task WebViewOwnership()
+{
+    const string runtime = @"C:\Edge\msedgewebview2.exe";
+    const string generic = "msedgewebview2";
+    const string owned = "WidgetRail WebView";
+    var processes = new Dictionary<uint, LiveAudioProcess>
+    {
+        [1] = new(1, 100, 10, @"C:\WidgetRail\OverlayFrontend.WinUI.exe"),
+        [2] = new(2, 1, 20, @"C:\WidgetRail\runtime\Bridge\WidgetBridge.exe"),
+        [3] = new(3, 1, 30, runtime),
+        [4] = new(4, 3, 40, runtime),
+        [5] = new(5, 100, 10, @"C:\WidgetRail\OverlayFrontend.WinUI.exe"),
+        [6] = new(6, 5, 30, runtime),
+        [7] = new(7, 6, 40, runtime),
+    };
+    int reads = 0;
+    LiveAudioProcess? Read(uint id)
+    {
+        reads++;
+        return processes.TryGetValue(id, out var process) ? process : null;
+    }
+    var session = new WebViewAudioIdentity(2, 50, Read);
+    string? Label(int result = 0, uint id = 4, AudioSessionState state = AudioSessionState.Active,
+        string name = generic, Func<bool>? current = null) =>
+        session.Resolve(name, result, id, state, current ?? (() => true));
+    Assert.Equal("Custom player", Label(name: "Custom player"));
+    Assert.Equal(generic, Label(result: 0x0889000D)); // AUDCLNT_S_NO_SINGLE_PROCESS
+    Assert.Equal(generic, Label(result: -1));
+    Assert.Equal(generic, Label(id: 0));
+    Assert.Equal(generic, Label(id: uint.MaxValue));
+    Assert.Equal(generic, Label(state: AudioSessionState.Expired));
+    Assert.Equal(generic, Label(state: (AudioSessionState)99));
+    Assert.Equal(0, reads);
+    Assert.Equal(owned, Label(state: AudioSessionState.Inactive));
+    Assert.Equal(owned, Label(name: "MsEdgeWebView2.exe"));
+    Assert.Equal(owned, Label(state: AudioSessionState.Inactive));
+    Assert.Equal(generic, Label(id: 7)); // another frontend
+    Assert.Equal(generic, Label(id: 7, state: AudioSessionState.Inactive));
+    Assert.Equal(owned, Label(id: 3)); // browser itself
+    Assert.Equal(generic, Label(current: () => false)); // stream switched mid-query
+
+    foreach (var invalid in new[]
+    {
+        processes[1] with { Image = @"C:\Other\Host.exe" },
+        processes[1] with { Created = 25 }, // reused frontend PID since bridge launch
+        processes[2] with { Image = @"C:\Other\Bridge.exe" },
+        processes[3] with { Created = 41 }, // reused parent PID since audio process launch
+        processes[3] with { Image = @"C:\Other\msedgewebview2.exe" },
+        processes[3] with { Image = @"C:\Other\App.exe" },
+        processes[4] with { Image = @"C:\Other\Player.exe" },
+        processes[4] with { Created = 51 }, // reused audio PID since session registration
+        processes[4] with { ParentId = 99 }, // exited or inaccessible
+    })
+    {
+        var original = processes[invalid.Id];
+        processes[invalid.Id] = invalid;
+        Assert.Equal(generic, Label());
+        processes[invalid.Id] = original;
+    }
+    Assert.Equal(owned, Label());
+    Assert.Equal(generic, Label(current: () => { processes.Remove(4); return true; }));
+    // A new session on a new endpoint can verify a new process lifetime with the same PID.
+    processes[4] = new(4, 3, 60, runtime);
+    Assert.Equal(generic, Label());
+    session = new WebViewAudioIdentity(2, 70, Read);
+    Assert.Equal(owned, Label(state: AudioSessionState.Inactive));
+    Assert.Equal(owned, Label());
+    return Task.CompletedTask;
+}
+
+static Task WebViewProcessLookup()
+{
+    if (!OperatingSystem.IsWindows()) return Task.CompletedTask;
+    using var current = System.Diagnostics.Process.GetCurrentProcess();
+    var process = LiveAudioProcess.Read((uint)current.Id) ?? throw new InvalidOperationException("No current process.");
+    Assert.Equal((uint)current.Id, process.Id);
+    Assert.Equal((ulong)current.StartTime.ToFileTimeUtc(), process.Created);
+    Assert.Equal(Environment.ProcessPath, process.Image);
+    Assert.True(process.ParentId > 0 && process.ParentId != process.Id);
+    Assert.Equal(process, LiveAudioProcess.Read(process.Id));
+    return Task.CompletedTask;
+}
+
+static async Task WebViewControls()
+{
+    var adapter = new FakeNativeAdapter([
+        new("local", "msedgewebview2", 0.4, false, true),
+        new("other", "msedgewebview2", 0.7, false, true),
+    ]);
+    await using var backend = new WindowsAudioPlatformBackend(new FakeFactory(adapter));
+    var initial = await backend.GetAudioSessionsAsync(CancellationToken.None);
+    var localId = initial.Single(s => s.Volume == 0.4).SessionId;
+    var events = EventChannel(backend);
+    async Task<IReadOnlyList<AudioSessionSummary>> Refresh(int count)
+    {
+        adapter.RaiseChanged();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        while (true)
+        {
+            var update = await events.Reader.ReadAsync(deadline.Token);
+            if (update.Sessions.Count == count) return update.Sessions;
+        }
+    }
+    adapter.SetSnapshots([
+        new("other", "msedgewebview2", 0.7, false, true),
+        new("local", "WidgetRail WebView", 0.4, false, true),
+        new("another-local", "WidgetRail WebView", 0.2, false, true),
+    ]);
+    var labeled = await Refresh(3);
+    Assert.Equal(2, labeled.Count(s => s.DisplayName == "WidgetRail WebView"));
+    Assert.Equal("WidgetRail WebView", labeled.Single(s => s.SessionId == localId).DisplayName);
+    await backend.SetAudioSessionVolumeAsync(localId, 0.8, CancellationToken.None);
+    await backend.SetAudioSessionMutedAsync(localId, true, CancellationToken.None);
+    var changed = await backend.GetAudioSessionsAsync(CancellationToken.None);
+    Assert.True(changed.Single(s => s.SessionId == localId) is { Volume: 0.8, IsMuted: true });
+    Assert.True(changed.Single(s => s.DisplayName == "msedgewebview2") is { Volume: 0.7, IsMuted: false });
+    Assert.True(changed.Single(s => s.SessionId != localId && s.DisplayName == "WidgetRail WebView")
+        is { Volume: 0.2, IsMuted: false });
+    adapter.SetSnapshots([]);
+    await Refresh(0);
+    adapter.SetSnapshots([new("local", "WidgetRail WebView", 0.5, false, true)]);
+    var replacement = Assert.Single(await Refresh(1));
+    Assert.True(replacement.SessionId != localId);
+    await Assert.ThrowsBrokerAsync(() => backend.SetAudioSessionMutedAsync(localId, true, CancellationToken.None),
+        "resource_not_found");
+    Assert.Equal(2, adapter.ControlCalls);
 }
 
 static async Task ControlsUseOwnerThread()

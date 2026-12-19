@@ -5,6 +5,9 @@ public sealed record WidgetActivity(bool LocalAudio = false, bool RemotePlayback
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RailIcon? Icon { get; init; }
+    /// <summary>Optional local player shared with authorized media and audio consumers.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetPlayer? Player { get; init; }
 }
 /// <summary>A worker-local, ordered renewal or release. The host owns the deadline.</summary>
 public sealed record WidgetBackgroundWork(long Revision, bool Active);

@@ -40,6 +40,8 @@ internal static class MessageTypes
     public const string PinnedAction = "pinned-action-v1";
     public const string InlinePreviewAction = "inline-preview-action-v1";
     public const string ControllerInput = "controller-input";
+    public const string PlayerCommand = "player-command";
+    public const string PlayerResult = "player-result";
     public const string ControllerInputResult = "controller-input-result";
     // Separate request keeps the strict runtime-v2 handshake and existing
     // input payloads compatible with packaged application workers.
@@ -113,6 +115,7 @@ internal sealed record ControllerActionFailurePayload(
     string SourceElementId,
     string Message);
 internal sealed record ErrorPayload(string Code, string Message);
+internal sealed record PlayerDispatch(WidgetRail.WidgetProtocol.WidgetPlayerRequest Request, long ExpiresAt);
 internal sealed record ControllerInputResultPayload(bool Handled)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]

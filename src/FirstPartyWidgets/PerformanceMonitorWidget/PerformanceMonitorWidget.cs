@@ -75,7 +75,7 @@ public sealed partial class PerformanceMonitorWidget : Widget
                     UI.LineGraph(metric, graph, "perf.single.plot").Classes("rail-plot").InGrid(1)).Classes("rail-wide");
                 var expanded = UI.Grid("perf.large", [GridTrack.Pixel(26), GridTrack.Star()], [GridTrack.Star()],
                     UI.Text($"{metric} {primary:0}%", "perf.large.value").Classes("rail-metric"),
-                    UI.LineGraph(metric, graph, "perf.large.plot").Classes("rail-plot").InGrid(1)).Classes("rail-wide");
+                    HistoryPlot(metric, graph, "perf.large.plot").Classes("rail-plot").InGrid(1)).Classes("rail-wide");
                 await HostServices.Rail.SetDockIconAsync(content, single, expanded, $"{metric} {primary:0}%", null, 152, 66, 88, token).ConfigureAwait(false);
                 return;
             }
@@ -90,14 +90,53 @@ public sealed partial class PerformanceMonitorWidget : Widget
                 [GridTrack.Star(), GridTrack.Auto()],
                 UI.Text("GPU", "card.gpu").Classes("rail-label"),
                 UI.Text($"{gpu:0}%", "card.gpu.value").Classes("rail-metric").InGrid(0, 1),
-                UI.LineGraph("GPU", graph, "card.gpu.plot").Classes("rail-plot").InGrid(1, columnSpan: 2),
+                HistoryPlot("GPU", graph, "card.gpu.plot").Classes("rail-plot").InGrid(1, columnSpan: 2),
                 UI.Text("CPU", "card.cpu").Classes("rail-label").InGrid(3),
                 UI.Text($"{cpu:0}%", "card.cpu.value").Classes("rail-metric").InGrid(3, 1),
-                UI.LineGraph("CPU", processor, "card.cpu.plot").Classes("rail-plot", "rail-cpu").InGrid(4, columnSpan: 2))
+                HistoryPlot("CPU", processor, "card.cpu.plot").Classes("rail-plot", "rail-cpu").InGrid(4, columnSpan: 2))
                 .Classes("rail-wide");
             await HostServices.Rail.SetDockIconAsync(content, wide, tall, $"GPU {gpu:0}%, CPU {cpu:0}%", null, 152, 96, 116, token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or OperationCanceledException) { }
+    }
+
+    // The card owns the native numeric labels. GPU and CPU use the same time and percentage bounds.
+    internal static WidgetElement HistoryPlot(string metric, LineGraphDefinition graph, string id)
+    {
+        var trace = new List<DrawingCommand>();
+        var area = new List<DrawingCommand>();
+        var start = 0;
+        double x = 0, y = 0;
+        foreach (var point in graph.Points)
+        {
+            if (point.Value is not { } value) { EndRun(); continue; }
+            // Preserve sample timing and peaks to a hundredth of a view-box unit.
+            // The same coordinates travel twice, in the fill and its outline.
+            x = Math.Round(3 + 146 * (point.X - graph.XMinimum) / (graph.XMaximum - graph.XMinimum), 2);
+            y = Math.Round(23 - .20 * value, 2);
+            trace.Add(new(trace.Count == start ? DrawingVerb.Move : DrawingVerb.Line, x, y));
+        }
+        EndRun();
+        var layers = new List<DrawingLayer>();
+        if (trace.Count > 0)
+        {
+            layers.Add(new("area", DrawingShape.Path, DrawingPaint.Foreground, Opacity: .17, Commands: area));
+            layers.Add(new("trace", DrawingShape.Path, Stroke: DrawingPaint.Foreground, StrokeWidth: 1.75, Commands: trace));
+        }
+        if (graph.Points.LastOrDefault()?.Value != null)
+            layers.Add(new("latest", DrawingShape.Ellipse, DrawingPaint.Foreground, X: x - 2.5, Y: y - 2.5, Width: 5, Height: 5));
+        return layers.Count == 0 ? UI.LineGraph(metric, graph, id) : UI.Drawing(new(152, 26, layers) { Stretch = DrawingStretch.Fill, FixedStroke = true }, id);
+
+        void EndRun()
+        {
+            if (trace.Count == start) return;
+            if (trace.Count == start + 1) { trace.RemoveAt(start); return; }
+            for (int i = start; i < trace.Count; i++) area.Add(trace[i]);
+            area.Add(new(DrawingVerb.Line, x, 25));
+            area.Add(new(DrawingVerb.Line, trace[start].X, 25));
+            area.Add(new(DrawingVerb.Close));
+            start = trace.Count;
+        }
     }
 
     private async Task PollAsync(long generation, CancellationToken token)
@@ -155,10 +194,10 @@ public sealed partial class PerformanceMonitorWidget : Widget
                 var code = (error as WidgetCapabilityException)?.ErrorCode;
                 if (code == "performance_target_unavailable") _selection = null;
                 _snapshot = null;
-                var accessRequired = code is "permission_denied" or "consent_required" or "capability_not_granted";
+                var accessRequired = code is "permission_denied" or "capability_revoked" or "consent_required" or "capability_not_granted";
                 if (!accessRequired || !_monitoringAccessRequired)
                     _error = accessRequired ? "Allow access to view CPU, GPU and memory usage."
-                        : "Performance readings are unavailable. Check permissions or try again.";
+                        : "Performance readings are unavailable. Try refreshing.";
                 _monitoringAccessRequired = accessRequired;
             }
         }

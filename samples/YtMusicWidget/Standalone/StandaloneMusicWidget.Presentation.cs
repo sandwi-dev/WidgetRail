@@ -17,7 +17,7 @@ public sealed partial class StandaloneMusicWidget
             var group = UI.Stack(compact ? ContentGroupId : _browse.GroupId, content).Classes(compact ? "music-panel-body" : "music-body");
             if (group.Id == ContentGroupId && !entry.StartsWith("music.nav.", StringComparison.Ordinal))
                 group = group.RememberChildFocus(entry);
-            var status = state.Player.Error ?? state.PlaybackNotice ?? _status;
+            var status = (panel == "setup" ? _preferenceError : null) ?? state.Player.Error ?? state.PlaybackNotice ?? _status;
             if (string.IsNullOrWhiteSpace(status) || status == "Loading…" || _signingIn) status = string.Empty;
             var children = new List<WidgetElement> { Header(panel, status) };
             if (compact) children.Add(group);
@@ -47,7 +47,7 @@ public sealed partial class StandaloneMusicWidget
             if (state.Current is not null)
                 root = PlaybackShortcuts(root);
 
-            var pinned = PlaybackShortcuts(UI.Stack("music.pinned", Player(state, "pinned"))
+            var pinned = PlaybackShortcuts(UI.Stack("music.pinned", Player(state, "pinned", showWaveform: notificationSettings.WaveformInPins))
                 .InputScope("music.pinned").Classes("music-root", "music-pinned-root"));
             var view = new WidgetView(root, InitialFocusId: _tab == "queue" && panel is null ? NavigationFocusId : entry, Surface: new()
             {
@@ -135,6 +135,8 @@ public sealed partial class StandaloneMusicWidget
             if (state.Connected) secondary.Add(UI.Button("Disconnect", "disconnect", "disconnect").Classes("music-secondary"));
             children.Add(UI.Row("setup.secondary", secondary.ToArray()).Classes("music-controls"));
         }
+        children.Add(UI.Switch("Waveform in pins and flyouts", notificationSettings.WaveformInPins,
+            "setup.waveform", "setup.waveform", isDisabled: !notificationSettingsReady));
         children.Add(UI.Stack("setup.notifications", (WidgetElement[])[
             UI.Text("Song notifications", "notifications.heading").Classes("music-section-title"),
             UI.Button("Manage song notifications", "notifications.configure", "notifications.configure").Classes("music-secondary"),
@@ -152,7 +154,7 @@ public sealed partial class StandaloneMusicWidget
         var content = new List<WidgetElement>();
         var rows = new List<WidgetElement>();
         if (_tab == "search")
-            content.Add(UI.TextEntry(_query, "Search music — press A to type", "search", "search", 96)
+            content.Add(UI.TextEntry(_query, "Search music or paste a playlist link", "search", "search", TextSuggestionContract.MaximumQueryLength)
                 .Suggest(new(_suggestionSource, 2, 6) { DebounceMilliseconds = 500, MinimumRequestIntervalMilliseconds = 1000, TimeoutMilliseconds = 4000 })
                 .Classes("music-search"));
         if (_tab == "library" && _history.Count == 0)
@@ -272,7 +274,7 @@ public sealed partial class StandaloneMusicWidget
 
     private string NavigationFocusId => WidgetIds.Scope("music.nav").KeyedId("compact", _tab);
 
-    private static WidgetElement Player(MusicState state, string mode, string? adjacentFocus = null)
+    private static WidgetElement Player(MusicState state, string mode, string? adjacentFocus = null, bool showWaveform = true)
     {
         var prefix = "player." + mode;
         var pane = mode == "main";
@@ -300,7 +302,10 @@ public sealed partial class StandaloneMusicWidget
         var seek = UI.Scrubber(TimeSpan.FromSeconds(Math.Clamp(p.Position, 0, Math.Max(1, p.Duration))),
                 TimeSpan.FromSeconds(Math.Max(1, p.Duration)), TimeSpan.FromSeconds(Math.Min(5, Math.Max(1, p.Duration))), "player.seek", prefix + ".seek", "Playback position")
             .RequireControllerActivation().Disabled(p.Duration <= 0).FocusDown(prefix + ".toggle").AddClasses("music-scrubber");
-        WidgetElement seekRow = seek;
+        if (state.Connected) seek = seek.FocusRight(prefix + ".like");
+        WidgetElement seekRow = showWaveform && p.Duration > 0
+            ? Shared.PlaybackScrubber.Decorate(seek, p.Playing && !p.Buffering && p.Error == null && p.TrackId == current.Id, compact: !pane)
+            : seek;
         if(state.Connected)
         {
             var liked=state.LikeFor(current)==true;
@@ -310,7 +315,7 @@ public sealed partial class StandaloneMusicWidget
                 .Selected(liked).Busy(state.PendingLikes.Count>0).FocusLeft(prefix+".seek.slider").FocusDown(prefix+".toggle").Classes("music-like-action");
             if(adjacentFocus is not null)like=like.FocusRight(adjacentFocus);
             seekRow = UI.Grid(prefix + ".seek.row", [GridTrack.Auto()], [GridTrack.Star(), GridTrack.Auto()],
-                seek.FocusRight(prefix + ".like").InGrid(column: 0), like.InGrid(column: 1))
+                seekRow.InGrid(column: 0), like.InGrid(column: 1))
                 .Spacing(0, 8).Classes("music-seek-row");
         }
         var controls=UI.Row(prefix+".controls",transport.ToArray()).Classes("music-transport-row");

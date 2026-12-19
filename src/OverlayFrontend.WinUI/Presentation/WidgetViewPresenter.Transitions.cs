@@ -32,6 +32,23 @@ internal sealed partial class WidgetViewPresenter
     internal int OutgoingTransitionCount => activeTransition?.Sections.Count ?? 0;
     internal Task<WidgetMotionOutcome>? TransitionPlayback { get; private set; }
     internal int LastTransitionTargetCount { get; private set; }
+#if ENABLE_WIDGET_VALIDATION
+    private static readonly bool MeasureImmediateRows = Environment.GetCommandLineArgs().Contains("--measure-immediate-rows");
+#endif
+    private Task? RowEntrance(ViewNode node)
+    {
+#if ENABLE_WIDGET_VALIDATION
+        if (MeasureImmediateRows) return null;
+#endif
+        // Grouped lists build header and row trees in the same pass. Let
+        // the section slide own that interval. Other lists, poster grids,
+        // page entry and explicit navigation keep their immediate path.
+        if (activeTransition is not { } slide || node.IndexedGroups is not { Count: > 0 } ||
+            node.CollectionLayout?.Kind != CollectionLayoutKind.List || node.ScrollAxis != ScrollAxis.Vertical ||
+            !slide.ReplacedIds.Contains(node.Id) || effectiveView?.FocusGroupEntryRequest != null ||
+            effectiveView?.ScrollRevealRequest != null) return null;
+        return slide.Sections.Any(s => !s.Page && IsDescendant(node.Id, s.IncomingId)) ? slide.Settled.Task : null;
+    }
     private long transitionStarts;
     private WidgetMotionOutcome? lastTransitionOutcome;
 

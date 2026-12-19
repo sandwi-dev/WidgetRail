@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.PlatformSettings;
 
@@ -8,7 +9,19 @@ namespace WidgetRail.PlatformSettings;
 public sealed record RailFolder(string Name, string[] Members);
 
 // A label or mutable icon never identifies a desktop shortcut.
-public sealed record DesktopPanelChoice(string WidgetId, string PackageId, string Publisher, string LayoutId, bool DuringActivity);
+public sealed record DesktopPanelChoice(string WidgetId, string PackageId, string Publisher, string LayoutId, bool DuringActivity)
+{
+    // Missing entries inherit the manifest. An explicit Off must survive a
+    // publisher changing the default, even if the old default was also Off.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Disabled { get; init; }
+
+    public bool Matches(DesktopPanelChoice key) => WidgetId == key.WidgetId && PackageId == key.PackageId &&
+        Publisher == key.Publisher && LayoutId == key.LayoutId;
+
+    public DockPanelVisibility Mode() => Disabled ? DockPanelVisibility.Off :
+        DuringActivity ? DockPanelVisibility.DuringActivity : DockPanelVisibility.Always;
+}
 
 public sealed record RailPreferences
 {
@@ -64,6 +77,22 @@ public sealed record RailPreferences
     }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DesktopPanelChoice[]? DesktopPanels { get; init; }
+
+    public DesktopPanelChoice? PanelOverride(DesktopPanelChoice key) =>
+        DesktopPanels?.FirstOrDefault(entry => entry.Matches(key));
+
+    public RailPreferences WithPanelOverride(DesktopPanelChoice key, DockPanelVisibility? mode)
+    {
+        var kept = (DesktopPanels ?? []).Where(entry => !entry.Matches(key)).ToList();
+        if (mode is { } value)
+        {
+            if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(mode));
+            kept.Add(key with { Disabled = value == DockPanelVisibility.Off, DuringActivity = value == DockPanelVisibility.DuringActivity });
+        }
+        var result = this with { DesktopPanels = kept.Count == 0 ? null : kept.ToArray() };
+        result.Validate();
+        return result;
+    }
     public bool LiveIcons { get; init; } = true;
     public string[] StaticIcons { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -108,9 +137,9 @@ public sealed record RailPreferences
             DesktopExclusions != null && (DesktopExclusions.Count > 64 || DesktopExclusions.Any(pair =>
                 pair.Key.Length != 64 || !pair.Key.All(char.IsAsciiHexDigitUpper) ||
                 string.IsNullOrWhiteSpace(pair.Value) || pair.Value.Length > 160 || pair.Value.Any(char.IsControl))) ||
-            DesktopPanels != null && (DesktopPanels.Length > 32 || DesktopPanels.Any(panel => panel == null ||
+            DesktopPanels != null && (DesktopPanels.Length > 32 || DesktopPanels.Any(panel => panel == null || panel.Disabled && panel.DuringActivity ||
                 !Items([panel.WidgetId]) || !Items([panel.PackageId]) || !Items([panel.Publisher]) || !Items([panel.LayoutId])) ||
-                DesktopPanels.DistinctBy(panel => (panel.WidgetId,panel.LayoutId)).Count() != DesktopPanels.Length) ||
+                DesktopPanels.DistinctBy(panel => (panel.WidgetId,panel.PackageId,panel.Publisher,panel.LayoutId)).Count() != DesktopPanels.Length) ||
             DesktopModes != null && (!Items(DesktopModes.Keys.ToArray()) ||
                 DesktopModes.Values.Any(mode => mode is not ("App icon" or "Compact" or "Automatic" or "Wide" or "Interactive"))) ||
             IconWidths != null && (!Items(IconWidths.Keys.ToArray()) || IconWidths.Values.Any(v => v is not ("Wide" or "Compact"))) ||

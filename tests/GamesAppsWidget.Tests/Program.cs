@@ -118,6 +118,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Rapid repeated launch cannot duplicate a Shell launch", LaunchIsSingleFlight),
     ("Leaving the widget cancels in-flight page work", BackgroundCancelsPageWork),
     ("Denied optional launch keeps the readable library usable", LaunchDenialKeepsLibrary),
+    ("Running access recovery targets running apps and preserves the library", RunningReadRecovery),
     ("Permission and provider failures stay recoverable and sanitized", FailureStates),
     ("Manual refresh failure retains last-good order authority and focus", SubsequentFailureKeepsLastGood),
     ("Try again performs a fresh provider load and recovers transient failures", RetryRecoversTransientFailure),
@@ -3540,12 +3541,45 @@ static async Task LaunchDenialKeepsLibrary()
     await Background(widget);
 }
 
+static async Task RunningReadRecovery()
+{
+    var fake = new FakeAppLibraryHost
+    {
+        Pages = { [0] = Page([App("a", "Alpha", WidgetAppLibraryKind.Game)], null) },
+        ObserveRunningHandler = _ => throw new WidgetCapabilityException("capability_revoked", "private"),
+    };
+    var widget = Create(fake);
+    await Interactive(widget);
+    await WaitUntil(() => widget.ViewState == GamesAppsViewState.Ready);
+    await widget.OnActionAsync(new("games.open-running", "games.open-running"));
+    await WaitUntil(() => widget.ViewState == GamesAppsViewState.PermissionDenied);
+    var denied = Snapshot(widget, 1);
+    Assert.Valid(denied);
+    Assert.False(Nodes(denied.Root).Any(n => n.Id == "games.header.count"));
+    Assert.Equal("games.running.page", denied.FocusGroupEntryRequest!.GroupId);
+    Assert.Equal("games.state.action", Nodes(denied.Root).Single(n => n.Id == "games.running.page").InitialChildFocusId);
+    Assert.Equal("Allow running app access", Buttons(denied.Root).Single(n => n.ActionId == "games.retry").Text);
+    if (Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+        File.WriteAllBytes(Path.Combine(fixtureOutput, "running.json"), SnapshotJson.Serialize(denied));
+    fake.MissingPermission = "system.apps.running.read.v1";
+    await widget.OnActionAsync(new("games.retry", "games.state.action"));
+    await WaitUntil(() => widget.ViewState == GamesAppsViewState.Ready);
+    Assert.Equal(GamesAppsPage.Running, widget.Page);
+    Assert.False(Nodes(Snapshot(widget, 2).Root).Any(n => n.Id == "games.state.action" && n.ActionId == "games.retry"));
+    Assert.Equal(0, fake.LaunchedIds.Count);
+    Assert.Equal(0, fake.RunningRegistrations.Count);
+    Assert.SequenceEqual(["system.apps.running.read.v1"], fake.PermissionRequests.Single());
+    await Background(widget);
+}
+
 static async Task FailureStates()
 {
     foreach (var (exception, expectedStatus) in new (Exception, string)[]
     {
         (new WidgetCapabilityException("permission_denied", "denied"),
-            "Select Retry to approve app library access here."),
+            "Allow library access"),
+        (new WidgetCapabilityException("capability_revoked", "revoked"), "Allow library access"),
+        (new WidgetCapabilityException("capability_not_declared", "undeclared"), "App library unavailable"),
         (new WidgetCapabilityException("lifecycle_denied", "paused"),
             "App library is paused"),
         (new WidgetCapabilityException("platform_unavailable", "private path"),
@@ -3560,6 +3594,8 @@ static async Task FailureStates()
         Assert.Equal(GamesAppsPage.Library, widget.Page);
         Assert.Equal(1, fake.PageRequests.Count);
         var snapshot = Snapshot(widget, 8);
+        if (widget.ViewState == GamesAppsViewState.PermissionDenied && Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+            File.WriteAllBytes(Path.Combine(fixtureOutput, "games.json"), SnapshotJson.Serialize(snapshot));
         Assert.True(Nodes(snapshot.Root).Any(node =>
             node.Text?.Contains(expectedStatus, StringComparison.Ordinal) == true),
             $"Expected the sanitized state presentation to contain '{expectedStatus}'.");
@@ -4464,9 +4500,19 @@ file sealed class FakeAppLibraryHost
     public List<ForgetWidgetRunningAppRequest> ForgottenRunningApps { get; } = [];
     public WidgetTestPrivateState PrivateState { get; init; } = new();
 
+    public string? MissingPermission;
+    public List<string[]> PermissionRequests = [];
     public WidgetHostServices Build() => new WidgetTestHostServicesBuilder()
-            .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(
-                new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id, WidgetPermissionState.Granted)).ToArray())))
+        .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(
+            new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id,
+                id == MissingPermission ? WidgetPermissionState.Denied : WidgetPermissionState.Granted)).ToArray())))
+        .WithHandler(WidgetPermissionCapabilities.Request, (query, _) =>
+        {
+            PermissionRequests.Add(query.CapabilityIds.ToArray());
+            MissingPermission = null;
+            ObserveRunningHandler = null;
+            return ValueTask.FromResult(new WidgetPermissionRequestState(WidgetPermissionOutcome.Granted));
+        })
         .WithHandler(WidgetAppLibraryCapabilities.GetPage, GetPage)
         .WithHandler(WidgetAppLibraryCapabilities.ResolveSaved, ResolveSaved)
         .WithHandler(WidgetAppLibraryCapabilities.Launch, Launch)

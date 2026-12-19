@@ -60,6 +60,7 @@ internal sealed record SpotifyPresentationState(
     internal SpotifyDiscoveredPresentation? LikedSongs { get; init; }
     internal SpotifySavedPresentation? SavedSong { get; init; }
     internal string? PlaybackAccount { get; init; }
+    internal bool WaveformInPins { get; init; } = true;
     internal bool RecheckTrayToggle { get; init; }
     internal IndexedCollectionElement? IndexedQueue { get; init; }
     internal FocusGroupEntryRequest? CollectionEntry { get; init; }

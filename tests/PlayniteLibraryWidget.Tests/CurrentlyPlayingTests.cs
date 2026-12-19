@@ -488,6 +488,73 @@ public sealed partial class PlayniteLibraryTests
     }
 
     [TestMethod, Timeout(30000)]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ManualWindowSelectionRechecksTheRunAfterConsent(bool replaceRun)
+    {
+        var grants = new TaskCompletionSource<WidgetPermissionOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<string[]>();
+        var choices = 0;
+        var host = new FakeHost(2)
+        {
+            ConfigureServices = builder => builder
+                .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(
+                    new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id, WidgetPermissionState.Denied)).ToArray())))
+                .WithHandler(WidgetPermissionCapabilities.Request, async (query, token) =>
+                {
+                    requests.Enqueue(query.CapabilityIds.ToArray());
+                    return new WidgetPermissionRequestState(await grants.Task.WaitAsync(token));
+                })
+                .WithHandler(WidgetTaskSwitcherCapabilities.Choose, (_, _) =>
+                {
+                    Interlocked.Increment(ref choices);
+                    return ValueTask.FromResult(new WidgetWindowChoice(null));
+                }),
+        };
+        var widget = Create(host, out var app);
+        var feed = Channel.CreateUnbounded<PlayniteEventBatch>();
+        app.EventsHandler = async (_, token) => await feed.Reader.ReadAsync(token);
+        var item = Item(0);
+        var run = new PlayniteWindowBinding(Guid.NewGuid(), "connection", false);
+        var key = "playnite.window." + run.Session.ToString("N");
+        app.DetailsHandler = (_, _) => ValueTask.FromResult<PlayniteGameDetails?>(new(item,
+            new(item.SavedId, "Test", "Steam", true, false, false, null, [], ["Adventure"], [], 0, null) { GameWindow = run }));
+        var batch = new PlayniteEventBatch("profile", "instance", true, 7, [], [item.SavedId],
+            RunningProcesses: new Dictionary<string,string> { [item.SavedId] = new string('a', 64) });
+        ViewNode? Allow() => Nodes(Snapshot(widget, 1).Root).FirstOrDefault(n => n.ActionId == key + ".allow");
+        try
+        {
+            await Interactive(widget);
+            await Ready(widget, host);
+            await feed.Writer.WriteAsync(batch);
+            await WaitFor(() => Nodes(Snapshot(widget, 1).Root).Any(n =>
+                n.ContextActions.Any(a => a.ActionId == key + ".choose")), "manual window selection");
+            Assert.IsNull(Allow());
+            await widget.OnActionAsync(new(key + ".choose", "playnite.playing." + item.SavedId + ".resume"));
+            await WaitFor(() => Allow()?.Text == "Allow window switching", "window access recovery");
+            if (!replaceRun && Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES") is { Length: > 0 } fixtureOutput)
+                File.WriteAllBytes(Path.Combine(fixtureOutput, "window.json"), SnapshotJson.Serialize(Snapshot(widget, 1)));
+            Assert.IsEmpty(requests);
+            await widget.OnActionAsync(new(key + ".allow", key + ".allow"));
+            await WaitFor(() => requests.Count == 1, "one consent request");
+            await widget.OnActionAsync(new(key + ".allow", key + ".allow"));
+            CollectionAssert.AreEqual(new[] { WidgetTaskSwitcherCapabilities.Switch.CapabilityId }, requests.Single());
+            if (replaceRun)
+            {
+                await feed.Writer.WriteAsync(batch with { NextSequence = 8,
+                    RunningProcesses = new Dictionary<string,string> { [item.SavedId] = new string('b', 64) } });
+                await WaitFor(() => widget.RenderState.Value.RunningProcesses?[item.SavedId] == new string('b', 64), "new process");
+            }
+            grants.SetResult(WidgetPermissionOutcome.Granted);
+            await WaitFor(() => Allow() is null && (replaceRun || choices == 1), "approved or retired prompt");
+            await Background(widget);
+            Assert.AreEqual(replaceRun ? 0 : 1, choices);
+            Assert.IsEmpty(app.ReturnedGames);
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
+    [TestMethod, Timeout(30000)]
     public async Task OpeningShelfCanFocusBeforeDetailsAndReusesSameGamesReadOnReopen()
     {
         var icons = new System.Collections.Concurrent.ConcurrentQueue<WidgetActivity>();

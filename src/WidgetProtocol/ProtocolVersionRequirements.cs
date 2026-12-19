@@ -24,6 +24,8 @@ internal sealed class ProtocolVersionRequirements
         ArgumentNullException.ThrowIfNull(snapshot);
         var requirements = new List<ProtocolVersionRequirement>();
         var nodes = 0;
+        long drawingLayers = 0, drawingCommands = 0;
+        bool extendedDrawings = false;
         if (snapshot.ScrollRevealRequest is not null)
             Add("scroll-reveal", ProtocolConstants.ScrollRevealVersion, "$.scrollRevealRequest",
                 "Scroll reveal requires protocol version 70 or later.");
@@ -120,6 +122,9 @@ internal sealed class ProtocolVersionRequirements
         if (snapshot.EmbeddedMediaSession?.Commands?.Contains(EmbeddedMediaCommand.ToggleMute) == true)
             Add("embedded-toggle-mute", ProtocolConstants.EmbeddedGalleryVersion, "$.embeddedMediaSession.commands",
                 "Mute commands for embedded players require protocol version 141 or later.");
+        if (snapshot.EmbeddedMediaSession?.PendingCommand?.Kind == EmbeddedMediaPlaybackCommandKind.Resume)
+            Add("embedded-resume", ProtocolConstants.EmbeddedResumeVersion, "$.embeddedMediaSession.pendingCommand.kind",
+                "Provider resume requires protocol version 155 or later.");
         if (snapshot.EmbeddedMediaSession is not null)
             Add(
                 "embedded-media-session",
@@ -179,6 +184,24 @@ internal sealed class ProtocolVersionRequirements
             if (inReadingGroup && ReadingGroupContentContract.IsSavedPreview(node.MediaPlayer))
                 Add("reading-group-saved-preview", ProtocolConstants.ReadingGroupViewportVersion, path,
                     "Expanded saved capture previews in reading groups require protocol version 139 or later.");
+            if (!extendedDrawings && node.Drawing?.Layers is { } layers)
+            {
+                long count = 0;
+                if (layers.Count <= 16)
+                    foreach (var layer in layers) count += layer?.Commands?.Count ?? 0;
+                drawingLayers += layers.Count;
+                drawingCommands += count;
+                extendedDrawings = layers.Count > 16 || count > 512 || drawingLayers > 128 || drawingCommands > 4096;
+                if (extendedDrawings)
+                    Add("extended-drawing", ProtocolConstants.NativePresentationVersion, path, "The larger drawing budget requires protocol version 158.");
+            }
+            if (node.Drawing is { Stretch: not DrawingStretch.Uniform } or { FixedStroke: true } or { SliderTrack: not null } ||
+                node.MediaChrome != null || node.PlaybackBinding != null || node.MediaPlayer?.SystemTitle != null)
+                Add("native-presentation", ProtocolConstants.NativePresentationVersion, path,
+                    "Responsive drawings and custom native playback require protocol version 158 or later.");
+            if (node.MediaPlayer?.Presentation == MediaPlayerPresentation.Persistent)
+                Add("persistent-media", ProtocolConstants.PersistentMediaVersion, path,
+                    "Persistent native media requires protocol version 157 or later.");
             if (node.MediaPlayer?.Presentation == MediaPlayerPresentation.Inline)
                 Add("inline-video", ProtocolConstants.InlineVideoVersion, path,
                     "On-demand inline video requires protocol version 134 or later.");
@@ -264,6 +287,8 @@ internal sealed class ProtocolVersionRequirements
                 return;
 
             var scope = node.InputScopeId ?? inheritedScope;
+            if (node.Kind == ViewNodeKind.Drawing || node.Drawing is not null)
+                Add("drawing", ProtocolConstants.DrawingVersion, path, "Drawings require protocol version 156 or later.");
             if (node.Kind == ViewNodeKind.LineGraph || node.Graph is not null)
                 Add("line-graph", ProtocolConstants.LineGraphVersion, path, "Line graphs require protocol version 78 or later.");
             if (node.Graph?.EmptyText is not null)

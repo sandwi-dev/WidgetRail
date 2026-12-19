@@ -23,7 +23,10 @@ function Invoke-SigningProbe([string]$Tool, [string[]]$Arguments, [string]$Expec
 }
 
 function Publish-SigningProbe([string]$Project, [string]$Folder) {
-    & dotnet publish (Join-Path $repo $Project) -c Release -o "$work/$Folder" -v:q *> "$work/$Folder.log"
+    $mode = if ($env:WidgetRailReleaseKey) { 'signed' } else { 'dev' }
+    & dotnet publish (Join-Path $repo $Project) -c Release -o "$work/$Folder" -v:q `
+        --artifacts-path "$work/graph-$mode" "-p:WidgetRailReleaseKey=$env:WidgetRailReleaseKey" `
+        -m:1 -nr:false *> "$work/$Folder.log"
     if ($LASTEXITCODE) { throw "See $work/$Folder.log" }
 }
 
@@ -88,6 +91,11 @@ try {
     $env:WidgetRailReleaseKey = $keys.author
     Publish-SigningProbe 'tools/WrailCli' 'signed'
     Publish-SigningProbe 'tools/BundledWidgetPackageSeal' 'seal'
+    Publish-SigningProbe 'tools/ReleaseVerifier' 'verify'
+    $verifier = "$work/verify/ReleaseVerifier.exe"
+    Invoke-SigningProbe $verifier @('--publisher-policy',$keys.author,"$work/signed","$work/seal")
+    Invoke-SigningProbe $verifier @('--publisher-policy',$keys.author,"$work/dev") -ExpectedError 'Publisher policy mismatch'
+    Invoke-SigningProbe $verifier @('--publisher-policy',$keys.other,"$work/signed") -ExpectedError 'Publisher policy mismatch'
     $cli = "$work/signed/wrail.exe"
     $seal = "$work/seal/BundledWidgetPackageSeal.exe"
     Invoke-SigningProbe $cli @('verify',"$work/official.wrwidget",'--fingerprint',$keys.other) -ExpectedError 'differs'

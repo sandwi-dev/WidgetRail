@@ -29,6 +29,7 @@ internal sealed partial class OverlayShellPage
         string Hint() => listening
             ? (source.HasValue ? "Press and release the output button" : "Press and release a controller button") +
               (sony ? "   ·   Options cancels" : "   ·   Menu cancels")
+            : screen == "mouse" ? "Choose a mouse button. Hold the mapped control to drag."
             : screen == "keys" ? "Choose modifiers, then a key" : screen == "output" ? "Choose an output" : "Choose a button";
 
         HostDialogChoice[] Rows()

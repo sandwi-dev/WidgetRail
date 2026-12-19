@@ -6,6 +6,23 @@ namespace WinUiShell.Tests;
 [TestClass]
 public sealed class PinnedPlacementTests
 {
+    [TestMethod]
+    public void TemporaryDisplayPreservesTheSavedMonitorUntilAnExplicitMove()
+    {
+        var primary = new PinnedMonitor("main", new(0, 0, 1280, 720), 1, true);
+        var other = new PinnedMonitor("upper", new(-800, -1440, 2560, 1440), 1.5);
+        var original = new PinnedPlacement("upper", .33, .7, 661, 347, "compact", 90);
+        var expected = PinnedPlacementPolicy.Resolve([primary, other], original, Limits)!;
+        var substitute = PinnedPlacementPolicy.Resolve([primary], original, Limits)!;
+        Assert.IsTrue(substitute.UsedFallback);
+        var logical = substitute.Logical(original, Limits, "compact", 80);
+        Assert.AreEqual(original with { OpacityPercent = 80 }, logical);
+        Assert.AreEqual(expected, PinnedPlacementPolicy.Resolve([primary, other], logical, Limits));
+        var moved = PinnedPlacementPolicy.Capture(substitute.Bounds, primary, Limits, "compact", 80);
+        Assert.AreEqual(primary, PinnedPlacementPolicy.Resolve([primary, other], moved, Limits)!.Monitor);
+        Assert.AreEqual(primary.Id, substitute.Logical(original with { WidthDip = -1 }, Limits, "compact", 100).MonitorId);
+    }
+
     private static readonly PinnedPlacementLimits Limits = PinnedPlacementLimits.Default;
     [TestMethod]
     public async Task RememberedPinsPersistSeparatelyFromGeometryAndKeepExactPackageIdentity()

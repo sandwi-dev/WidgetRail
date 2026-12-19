@@ -79,6 +79,7 @@ var checks = new (string Name, Func<Task> Run)[]
 {
     ("Exact direct modes preserve unaffected monitor modes and reject cloned sources", DirectModes),
     ("Direct resolution changes keep adjacent layouts anchored and reject unsafe irregular layouts", DirectLayouts),
+    ("Revoked display reads retire cached controls and recover one watch without applying a mode", DisplayReadRecovery),
     ("Late display reads and saves cannot clear newer busy ownership", DisplayBusyOwnership),
     ("Display observations preserve drafts and admitted immutable requests", DisplayDraftContinuity),
     ("HDR guard rejects external changes and restores the captured baseline", HdrGuard),
@@ -172,6 +173,73 @@ static Task DirectLayouts()
     Check(row.Summaries()[1].X == 1920 && centered.Summaries()[0].X == -1920, "Planning mutated the captured baseline");
     return Task.CompletedTask;
 }
+static async Task DisplayReadRecovery()
+{
+    var changes = System.Threading.Channels.Channel.CreateUnbounded<WidgetCapabilityAcknowledgement>();
+    var state = new WidgetDisplayProfilesState("Single display", [], [], null, null);
+    int reads = 0, watches = 0, writes = 0;
+    var allowed = true;
+    var requests = new List<string[]>();
+    var builder = new WidgetTestHostServicesBuilder()
+        .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => ValueTask.FromResult(new WidgetPermissionStatuses(
+            query.CapabilityIds.Select(cap => new WidgetPermissionStatus(cap, allowed ? WidgetPermissionState.Granted : WidgetPermissionState.Denied)).ToArray())))
+        .WithHandler(WidgetPermissionCapabilities.Request, (query, _) =>
+        {
+            requests.Add(query.CapabilityIds.ToArray());
+            allowed = true;
+            return ValueTask.FromResult(new WidgetPermissionRequestState(WidgetPermissionOutcome.Granted));
+        })
+        .WithHandler(WidgetDisplayProfilesCapabilities.Get, (_, _) =>
+        {
+            Interlocked.Increment(ref reads);
+            if (!allowed) throw new WidgetCapabilityException("capability_revoked", "private");
+            return ValueTask.FromResult(state);
+        })
+        .WithHandler(WidgetDisplayProfilesCapabilities.Apply, (_, _) =>
+        {
+            Interlocked.Increment(ref writes);
+            return ValueTask.FromResult(state);
+        })
+        .WithEventStream(WidgetDisplayProfilesCapabilities.Changed, token =>
+        {
+            Interlocked.Increment(ref watches);
+            return changes.Reader.ReadAllAsync(token);
+        });
+    var widget = WidgetTestHost.Attach(new DisplayProfilesWidget(), builder.Build());
+    await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+    string Snapshot() => JsonSerializer.Serialize(widget.Render().CreateSnapshot("display.test", 1));
+    try
+    {
+        var normal = Snapshot();
+        var output = Environment.GetEnvironmentVariable("WRAIL_PERMISSION_FIXTURES");
+        void Export(string name)
+        {
+            if (output is { Length: > 0 }) File.WriteAllBytes(Path.Combine(output, name + ".json"),
+                SnapshotJson.Serialize(widget.Render().CreateSnapshot("display.test", 1)));
+        }
+        Export("display-ready");
+        allowed = false;
+        changes.Writer.TryComplete(new WidgetCapabilityException("capability_revoked", "private"));
+        await Until(() => Snapshot().Contains("Allow display access"));
+        Check(!Snapshot().Contains("display.current") && widget.Render().InitialFocusId == "display.retry");
+        Export("display");
+        Check(requests.Count == 0);
+        changes = System.Threading.Channels.Channel.CreateUnbounded<WidgetCapabilityAcknowledgement>();
+        await widget.OnActionAsync(new("retry", "display.retry"));
+        await Until(() => watches == 2 && Snapshot() == normal);
+        Export("display-granted");
+        Check(requests.Single().SequenceEqual(["system.displays.read.v1"]) && reads == 2);
+        allowed = false;
+        changes.Writer.TryWrite(new(true));
+        await Until(() => Snapshot().Contains("Allow display access"));
+        allowed = true;
+        await widget.OnActionAsync(new("retry", "display.retry"));
+        await Until(() => Snapshot() == normal);
+        Check(requests.Count == 1 && watches == 2 && reads == 4 && writes == 0);
+    }
+    finally { await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background); }
+}
+
 static async Task DisplayBusyOwnership()
 {
     foreach (var oldKind in new[] { "read", "save" })
@@ -821,6 +889,33 @@ static async Task Widget()
     Valid();
     var card = Nodes(Snapshot().Root).Single(node => node.Id == "display.profile." + profileId);
     Check(card.IsDisabled != true && card.ContextActions.Count == 3, "Unavailable profile cannot be managed");
+    Check(Nodes(card).Single(n => n.Drawing != null).Drawing!.Layers.Last().Id == "primary");
+    var portrait = monitor with { Id = "portrait", X = -1080, Y = -480, Width = 1080, Height = 1920,
+        Orientation = "Portrait", IsPrimary = false };
+    var savedState = state;
+    state = state with { Displays = [portrait, monitor, monitor with { Id = "clone" }] };
+    await widget.OnActionAsync(new("retry", "display.retry"));
+    var map = Nodes(Snapshot().Root).Single(n => n.Id == "display.current.monitors.map").Drawing!;
+    var side = map.Layers.First().Commands!;
+    var main = map.Layers.Last().Commands!;
+    Check(side[0].X < main[0].X && side[0].Y < main[0].Y && side[2].Y - side[0].Y > side[1].X - side[0].X);
+    Check(Nodes(Snapshot().Root).Any(n => n.Text == "Mirrored displays"));
+    Check(Nodes(Snapshot().Root).Single(n => n.Id == "display.current.summary").Text?.Contains("Portrait") == true);
+    state = state with { Displays = [portrait with { X = -300 }, monitor] };
+    await widget.OnActionAsync(new("retry", "display.retry"));
+    Check(Nodes(Snapshot().Root).Any(n => n.Text == "Overlapping displays"));
+    state = state with { Displays = [] };
+    await widget.OnActionAsync(new("retry", "display.retry"));
+    Check(Nodes(Snapshot().Root).Any(n => n.Id == "display.current.monitors" && n.Text == "Layout unavailable"));
+    var stack = Enumerable.Range(0, 16).Select(i => monitor with { Id = "wide" + i, Width = 3840,
+        Y = i * 1080, IsPrimary = i == 0 }).ToArray();
+    state = state with { Displays = stack, Profiles = Enumerable.Range(0, 24)
+        .Select(i => savedState.Profiles[0] with { Id = "profile" + i, Displays = stack }).ToArray() };
+    await widget.OnActionAsync(new("retry", "display.retry"));
+    Valid();
+    Check(Nodes(Snapshot().Root).Count(n => n.Drawing?.Layers.First().Commands?.Count == 75) == 25);
+    state = savedState;
+    await widget.OnActionAsync(new("retry", "display.retry"));
     await widget.OnActionAsync(new("apply." + profileId, card.Id));
     Check(Nodes(Snapshot().Root).Any(node => node.Text == "Connect TV."));
     await widget.OnActionAsync(new("delete." + profileId, card.Id));

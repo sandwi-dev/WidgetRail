@@ -11,6 +11,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 internal sealed partial class OverlayShellPage
 {
     private EmbeddedMediaOwner? mediaOwner;
+    private NativePlaybackOwner? nativePlayback;
     private Browser.BrowserOwner? browserOwner;
     private readonly MediaFullscreenView fullscreenView = new();
     private readonly MediaFullscreenLayer fullscreenLayer = new();
@@ -51,6 +52,7 @@ internal sealed partial class OverlayShellPage
         browserOwner.ActivityChanged += RefreshWebappStatus;
         browserOwner.StartHostedSessions();
         InitializeNotifications();
+        nativePlayback = new(owner.Session, DispatcherQueue, ReportNativeAudio, id => preferences.MediaAudio.GetValueOrDefault(id));
         mediaOwner = new(owner.Session, MediaParking, browserOwner.Runtime)
         {
             CreateStage = fullscreenLayer.CreateMediaStage,
@@ -143,6 +145,7 @@ internal sealed partial class OverlayShellPage
     private void ReconcileMediaHostState()
     {
         browserOwner?.SetMainViewWidget(!retired && visible && surface is not null ? activeWidget : null);
+        nativePlayback?.SetForeground(!retired && PresentationVisible ? activeWidget : null);
         mediaOwner?.SetHostState(activeWidget,
             !retired && PresentationVisible, !retired && visible && !switching && interactive && foreground,
             acceptsDashboardPlayback: !retired && visible && foreground && !switching && !interactive &&

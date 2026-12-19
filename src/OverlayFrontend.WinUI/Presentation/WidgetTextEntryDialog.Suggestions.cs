@@ -105,7 +105,7 @@ internal sealed partial class WidgetTextEntryDialog
         // replies would collapse and reopen the row on every keystroke.
         if (!state.Pending)
             suggestionStatus!.Text = wordCompletion ? "" : state.Loading ? "Searching…" : state.Unavailable ? "Suggestions unavailable" :
-                state.Queried && state.Items.Count == 0 ? "No matches" : "";
+                state.Queried && state.Items.Count == 0 ? "No suggestions" : "";
         suggestionStatus!.Visibility = state.Items.Count == 0 && suggestionStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         suggestionProgress!.IsActive = state.Loading || state.Stale;
         suggestionProgress.Visibility = suggestionProgress.IsActive ? Visibility.Visible : Visibility.Collapsed;

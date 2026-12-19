@@ -17,6 +17,8 @@ namespace WidgetRail.OverlayFrontend.WinUI
 {
     public sealed partial class MainWindow
     {
+        internal DesktopDockPreview? DesktopPeerForValidation => desktopDock;
+
         private void EnableDesktopDockValidation(OverlayShellPage page, string path, bool interactive)
         {
             bool coverRun = Environment.GetCommandLineArgs().Contains("--desktop-dock-cover");
@@ -352,7 +354,8 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         await Until(() => GetForegroundWindow() == bench.Handle, "foreground command target");
                         foregroundReturnTarget = null;
                         HideOverlayImmediately();
-                        if (Environment.GetCommandLineArgs().Contains("--desktop-dock-click-through"))
+                        if (Environment.GetCommandLineArgs().Contains("--desktop-dock-click-through") ||
+                            Environment.GetCommandLineArgs().Contains("--desktop-dock-no-shortcut"))
                             await Until(() => desktopDock is { ShortcutAvailable: false }, "dock with keyboard shortcut off");
                         else await Until(() => desktopDock?.ShortcutAvailable == true, "keyboard registration");
                         dock = desktopDock!;
@@ -926,6 +929,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         await Until(() => page.NativeStartupHasContent && page.DesktopDockSelection == id, "requested selection");
                         return true;
                     }
+                    bool shortcutExpected = !Environment.GetCommandLineArgs().Contains("--desktop-dock-no-shortcut");
                     dock = new(display, dpi / 96d, top, page.Appearance.Motion != MotionPreference.Reduced,
                         () => AppWindow.IsVisible || cleanupStarted,
                         page.CreateDesktopStrip(display.WorkArea.Width * 96d / dpi - 40, item =>
@@ -935,7 +939,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 dock.Hide(false);
                                 Open(item.Id);
                             }
-                        }, targets), true);
+                        }, targets), shortcutExpected);
                     readings["bundled"] = bundled;
                     readings["edgeAvailable"] = dock.EdgeAvailable;
                     readings["shortcutAvailable"] = dock.ShortcutAvailable;
@@ -981,7 +985,8 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     readings["oppositeOccupied"] = previousOwner != 0;
                     if (previousOwner != 0)
                         Check(!opposite.TryRegister(work) && opposite.Owner == previousOwner, "Other auto-hide bar retained its edge");
-                    Check(dock.ShortcutAvailable, "Ctrl+Alt+F8 registered separately");
+                    Check(dock.ShortcutAvailable == shortcutExpected, shortcutExpected
+                        ? "Ctrl+Alt+F8 registered separately" : "Validation did not claim the global shortcut");
                     if (dock.EdgeAvailable && !transferRun)
                     {
                         if (dock.Clearance == 0 && originalOwner == 0)
@@ -1102,12 +1107,16 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     }
                     async Task ActivateShortcut()
                     {
-                        if (GetForegroundWindow() != bench.Handle || !dock.ShortcutAvailable)
+                        if (GetForegroundWindow() != bench.Handle || dock.ShortcutAvailable != shortcutExpected)
                             throw new InvalidOperationException("Shortcut test lost its owned target");
-                        InjectKey(0x11, false);
-                        InjectKey(0x12, false);
-                        try { Press(0x77, bench.Handle); }
-                        finally { InjectKey(0x12, true); InjectKey(0x11, true); }
+                        if (shortcutExpected)
+                        {
+                            InjectKey(0x11, false);
+                            InjectKey(0x12, false);
+                            try { Press(0x77, bench.Handle); }
+                            finally { InjectKey(0x12, true); InjectKey(0x11, true); }
+                        }
+                        else dock.OpenKeyboardForTest();
                         await Until(() => dock.Ready && dock.KeyboardReady && GetForegroundWindow() == dock.Handle, "keyboard focus");
                     }
                     await ActivateShortcut();
@@ -1115,7 +1124,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     await Until(() => dock.Selection == 1, "Right");
                     Press(0x1B, dock.Handle);
                     await Until(() => !dock.Visible && GetForegroundWindow() == bench.Handle, "Escape");
-                    Check(true, "Explicit shortcut took focus, Right navigated and Escape restored the target");
+                    Check(true, "Keyboard reveal took focus, Right navigated and Escape restored the target");
                     await ActivateShortcut();
                     Press(0x23, dock.Handle);
                     await Until(() => dock.Selection == 2, "End");
@@ -1174,7 +1183,8 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     bench.Activate();
                     foregroundReturnTarget = null;
                     HideOverlayImmediately();
-                    await Until(() => desktopDock?.ShortcutAvailable == true, "host desktop peer");
+                    bool PeerReady() => desktopDock is { Listening: true } peer && peer.ShortcutAvailable == shortcutExpected;
+                    await Until(PeerReady, "host desktop peer");
                     for (int cycle = 0; cycle < 3; cycle++)
                     {
                         var old = desktopDock!;
@@ -1184,7 +1194,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         Check(!old.Listening && !old.TimerActive && !old.ShortcutAvailable, $"Pause {cycle} released hook, timer and shortcut");
                         desktopPaused = false;
                         QueueDesktopDock();
-                        await Until(() => desktopDock?.ShortcutAvailable == true, "resume");
+                        await Until(PeerReady, "resume");
                     }
                     dock = desktopDock!;
                     if (transferRun)
@@ -1337,7 +1347,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         await Task.Delay(140);
                     }
                     else HideOverlayImmediately();
-                    await Until(() => desktopDock?.ShortcutAvailable == true, "rearm after overlay");
+                    await Until(PeerReady, "rearm after overlay");
                     await page.DisableDesktopDockAsync();
                     await Until(() => desktopDock == null && !desktopSessionRegistered, "turn off");
                     Check(!page.DesktopDockEnabled && other.Owner == originalOwner, "Turn off preserved the original edge owner");
@@ -1613,7 +1623,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
         internal Task EnableDesktopForTestAsync()
         {
             var next = dock with { DesktopDock = true,
-                DesktopShortcut = !Environment.GetCommandLineArgs().Contains("--desktop-dock-click-through") };
+                DesktopShortcut = !Environment.GetCommandLineArgs().Any(a => a is "--desktop-dock-click-through" or "--desktop-dock-no-shortcut") };
             if (Environment.GetCommandLineArgs().Contains("--desktop-dock-transfer") && catalogItems.Count >= 6)
                 next = next.Assign(catalogItems[2].Id, "Tools").Assign(catalogItems[3].Id, "Tools")
                     with { Dividers = [catalogItems[5].Id] };
@@ -1624,7 +1634,12 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
                 !Environment.GetCommandLineArgs().Contains("--desktop-dock-group"))
             {
                 var mixer = catalogItems.Single(item => item.Id == "audio-mixer");
-                next = next with { DesktopPanels = mixer.DockPanels!.Select(panel => PanelKey(mixer, panel)).ToArray() };
+                // Leave Mixer levels at the author default. Opt in to just the
+                // second panel, so the two-shortcut checks exercise both paths.
+                if (ConfiguredPanels().Where(p => p.Item == mixer).Single().Panel.LayoutId != "mixer.levels")
+                    throw new InvalidOperationException("Unexpected Audio Mixer defaults");
+                next = next with { DesktopPanels = mixer.DockPanels!.Where(panel => panel.LayoutId == "mixer.output")
+                    .Select(panel => PanelKey(mixer, panel)).ToArray() };
             }
             if (Environment.GetCommandLineArgs().Contains("--desktop-dock-group"))
             {

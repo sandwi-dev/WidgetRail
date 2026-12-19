@@ -498,14 +498,18 @@ internal sealed class EmbeddedMediaSurface : IDisposable, IAsyncDisposable
         // The reset is handled by the already shipped SDK runtime; no script injection.
         Send(reset);
         Diagnostic?.Invoke("media-activation-canceled");
-        if (canceled is null) return;
-        var task = PublishCancellationAsync(canceled);
+        if (canceled is not null) ReportCancellation(canceled, "activation-canceled");
+    }
+
+    private void ReportCancellation(EmbeddedMediaPlaybackCommand canceled, string reason)
+    {
+        var task = PublishCancellationAsync(canceled, reason);
         observations.Add(task);
         _ = ObserveAsync();
         async Task ObserveAsync() { try { await task; } finally { observations.Remove(task); } }
     }
 
-    private async Task PublishCancellationAsync(EmbeddedMediaPlaybackCommand command)
+    private async Task PublishCancellationAsync(EmbeddedMediaPlaybackCommand command, string reason)
     {
         ++pendingSubmissions;
         try
@@ -518,7 +522,7 @@ internal sealed class EmbeddedMediaSurface : IDisposable, IAsyncDisposable
                 CommandSequence = command.Sequence, MediaKey = command.MediaKey, State = EmbeddedMediaPlaybackState.Error,
                 PositionSeconds = lastPlayback?.PositionSeconds ?? 0, DurationSeconds = lastPlayback?.DurationSeconds ?? 0,
                 Volume = lastPlayback?.Volume ?? 1, PlaybackRate = lastPlayback?.PlaybackRate ?? 1,
-                Muted = lastPlayback?.Muted ?? false, Loop = lastPlayback?.Loop ?? false, ErrorCode = "activation-canceled",
+                Muted = lastPlayback?.Muted ?? false, Loop = lastPlayback?.Loop ?? false, ErrorCode = reason,
             };
             await session.SendEmbeddedMediaPlaybackEventAsync(document, value, lifetime.Token);
         }
@@ -547,6 +551,11 @@ internal sealed class EmbeddedMediaSurface : IDisposable, IAsyncDisposable
         var command = session.GetEmbeddedMediaState(document)?.Declaration.PendingCommand;
         // Gesture-requiring playback waits for a visible, uncovered viewport.
         if (command is null || command.Kind == EmbeddedMediaPlaybackCommandKind.Play && !AcceptsPlaybackActivation) return;
+        if (transport.RejectStaleResume(command))
+        {
+            ReportCancellation(command, "resume-unavailable");
+            return;
+        }
         var message = transport.Dispatch(command);
         if (message is not null) Send(message);
     }

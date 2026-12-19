@@ -24,6 +24,15 @@ Write-ReleaseJson (Join-Path $output 'provenance.json') @{schemaVersion=1;source
 function Publish([string]$Project,[string]$Destination,[string]$Name,[string[]]$Additional=@(),[switch]$SelfContained) {
     $arguments=@('publish',(Join-Path $repository $Project),'-c','Release','-r','win-x64','--self-contained',$(if($SelfContained){'true'}else{'false'}),'-o',$Destination,
         '-m:1','-p:BuildInParallel=false','-nr:false','-p:ContinuousIntegrationBuild=true','-p:CopyOutputSymbolsToPublishDirectory=false',"-bl:$logs/$Name.binlog",'-v:quiet')+$Additional
+    # -o isolates only the final copy. A parallel dev build can otherwise
+    # replace a project-reference DLL between compilation and publication.
+    # The frontend sets Platform=x64. The service build uses AnyCPU for
+    # shared libraries. SDK artifact names omit Platform, so separate them.
+    $graph = Join-Path $output $(if ($Name -eq 'frontend') { 'frontend-graph' } else { 'graph' })
+    # The compiler records the PDB path even if the PDB is not distributed.
+    # Map the per-run directory first so its random name cannot change DLL bytes.
+    $arguments += @('--artifacts-path', $graph, "-p:WidgetRailReleaseKey=$env:WidgetRailReleaseKey",
+        "-p:PathMap=$graph\=/_/graph/%2C$repository\=/_/")
     & dotnet @arguments *> (Join-Path $logs "$Name.txt")
     if($LASTEXITCODE -ne 0){throw "Publication failed: $Name. See $logs/$Name.txt"}
 }
@@ -186,6 +195,11 @@ Copy-Item -LiteralPath $presentMon -Destination (Join-Path $performance 'Present
 Copy-Item -LiteralPath (Join-Path $repository 'third_party/PresentMon/LICENSE.txt') -Destination (Join-Path $performance 'PresentMon-LICENSE.txt')
 Publish 'tools/BundledWidgetPackageSeal/BundledWidgetPackageSeal.csproj' (Join-Path $output 'seal') 'seal'
 Publish 'tools/ReleaseVerifier/ReleaseVerifier.csproj' (Join-Path $output 'verify') 'verify'
+if ($env:WidgetRailReleaseKey) {
+    & (Join-Path $output 'verify/ReleaseVerifier.exe') --publisher-policy $env:WidgetRailReleaseKey `
+        $frontend "$build/runtime/Bridge" "$build/runtime/WidgetWorkerHost" "$output/seal" *> "$logs/publisher-policy.txt"
+    if ($LASTEXITCODE) { throw "Published host or tool has the wrong widget publisher policy. See $logs/publisher-policy.txt" }
+}
 & (Join-Path $output 'verify/ReleaseVerifier.exe') --frontend $frontend *> (Join-Path $logs 'frontend-cleanup-verification.txt')
 if($LASTEXITCODE -ne 0){throw "Published frontend cleanup verification failed. See $logs/frontend-cleanup-verification.txt"}
 $seal=Join-Path $output 'seal/BundledWidgetPackageSeal.exe'

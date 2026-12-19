@@ -43,7 +43,41 @@ public sealed partial class YouTubeVideoWidget : Widget
         var reason = state.Playback.VideoId is null ? "Open a YouTube video to use playback controls."
             : state.Playback.PendingCommand is not null ? "Wait for the current YouTube command to finish."
             : "Return to the YouTube player to use this control.";
-        return RenderApplication(state).WithUnavailableTrayActions(reason, "play-pause", "seek-back", "seek-forward");
+        var view = RenderApplication(state);
+        var playback = state.Playback;
+        if (view.EmbeddedMediaSession is not null && state.HasTransport)
+            view = view with { QuickActions = TransportActions(playback, state.CanDeclareTransportAction(IsActive)) };
+        return view.WithUnavailableTrayActions(
+                playback.PendingCommand is null && state.HasTransport ? "Open the YouTube player to start this video." : reason, "play-pause")
+            .WithUnavailableTrayActions(playback.Duration <= 0 && state.HasTransport
+                ? "This video has no seekable timeline." : reason, "seek-back", "seek-forward");
+    }
+
+    private static WidgetQuickAction[] TransportActions(YouTubePlaybackState playback, bool dashboard)
+    {
+        var playing = playback.PlaybackSemantic == EmbeddedMediaPlaybackState.Playing;
+        var available = playback.PendingCommand is null;
+        var canToggle = available && (playing || playback.CanResume);
+        var actions = new List<WidgetQuickAction>(3);
+        TrayActionOffer Offer(string id, string target) => new(id, target)
+            { EmbeddedSessionId = SessionId, TrayOnly = !dashboard };
+        if (dashboard || canToggle)
+            actions.Add(new(ControllerButton.X, ToggleActionId, playing ? "Pause" : "Play")
+            {
+                TrayOffer = canToggle ? Offer("play-pause", playback.VideoId + (playing ? ".pause" : ".play")) : null,
+                DockSelected = canToggle ? playing : null,
+            });
+        var seekable = available && playback.Duration > 0;
+        if (dashboard || seekable)
+        {
+            actions.Add(new(ControllerButton.LeftTrigger, SeekBackwardActionId, "Seek backward 10 seconds",
+                RepeatPolicy: ControllerActionRepeatPolicy.WhileHeld)
+                { TrayOffer = seekable ? Offer("seek-back", playback.VideoId!) : null });
+            actions.Add(new(ControllerButton.RightTrigger, SeekForwardActionId, "Seek forward 10 seconds",
+                RepeatPolicy: ControllerActionRepeatPolicy.WhileHeld)
+                { TrayOffer = seekable ? Offer("seek-forward", playback.VideoId!) : null });
+        }
+        return actions.ToArray();
     }
 
     public override async ValueTask<bool> IsIntentAvailableAsync(WidgetIntentRequest request, CancellationToken cancellationToken = default)
@@ -182,23 +216,6 @@ public sealed partial class YouTubeVideoWidget : Widget
         var statusClass = error is not null ? "is-error" :
             mediaLoading || seekBuffering ? "is-busy" :
             playback.State == EmbeddedMediaPlaybackState.Playing ? "is-playing" : "is-normal";
-        var retainedTransport = !IsActive && state.CanDispatchTransportAction(true);
-        IReadOnlyList<WidgetQuickAction>? quickActions = transportActionsAvailable || retainedTransport
-                ?
-                [
-                    new WidgetQuickAction(ControllerButton.X, ToggleActionId, "Play or pause")
-                        { TrayOffer = Offer("play-pause") },
-                    new WidgetQuickAction(ControllerButton.LeftTrigger, SeekBackwardActionId,
-                        "Seek backward 10 seconds",
-                        RepeatPolicy: ControllerActionRepeatPolicy.WhileHeld) { TrayOffer = Offer("seek-back") },
-                    new WidgetQuickAction(ControllerButton.RightTrigger, SeekForwardActionId,
-                        "Seek forward 10 seconds",
-                        RepeatPolicy: ControllerActionRepeatPolicy.WhileHeld) { TrayOffer = Offer("seek-forward") },
-                ]
-                : null;
-        TrayActionOffer? Offer(string id) => playback.PendingCommand is null && videoId is not null
-            ? new(id, id == "play-pause" ? videoId + (playing ? ".pause" : ".play") : videoId)
-                { EmbeddedSessionId = SessionId, TrayOnly = retainedTransport } : null;
         var headerActions = new List<WidgetElement>
         {
             UI.Text(status, "youtube.status")
@@ -254,7 +271,6 @@ public sealed partial class YouTubeVideoWidget : Widget
             root,
             InitialFocusId: state.RootInitialFocusId ??
                 playerEntryFocusId,
-            QuickActions: quickActions,
             ActiveInputScopeId: RootScopeId,
             Surface: new WidgetSurfaceHints
             {
@@ -458,15 +474,24 @@ public sealed partial class YouTubeVideoWidget : Widget
                     YouTubePlaybackIntent.SetMuted or
                     YouTubePlaybackIntent.SetLoop;
                 if (state.Playback.VideoId is not { } videoId ||
-                    !(preferenceIntent
+                    !(request.PlayerCommand is { } playerCommand
+                        ? state.Playback.PendingCommand is null && Player(state.Playback)?.Allows(playerCommand) == true
+                        : preferenceIntent
                         ? state.CanDispatchPlayerSetting(request.IsActive)
-                        : state.CanDispatchTransportAction(request.IsActive)))
+                        : request.TrayTarget is not null
+                            ? state.HasTransport && state.Playback.PendingCommand is null
+                            : state.CanDispatchTransportAction(request.IsActive)))
                     return new(state, state.Playback.VideoId ?? "youtube.none",
                         ShouldStart: false);
                 var playback = state.Playback;
-                if (request.TrayTarget is { } expected && expected != (request.Intent == YouTubePlaybackIntent.TogglePlayback
-                    ? videoId + (playback.PlaybackSemantic == EmbeddedMediaPlaybackState.Playing ? ".pause" : ".play") : videoId))
-                    return new(state, videoId, ShouldStart: false);
+                if (request.TrayTarget is { } expected)
+                {
+                    var playing = playback.PlaybackSemantic == EmbeddedMediaPlaybackState.Playing;
+                    var admitted = request.Intent == YouTubePlaybackIntent.TogglePlayback
+                        ? (playing || playback.CanResume) && expected == videoId + (playing ? ".pause" : ".play")
+                        : playback.Duration > 0 && expected == videoId;
+                    if (!admitted) return new(state, videoId, ShouldStart: false);
+                }
                 next = request.Intent switch
                 {
                     YouTubePlaybackIntent.TogglePlayback => state.WithPlayback(current =>
@@ -474,7 +499,9 @@ public sealed partial class YouTubeVideoWidget : Widget
                             sequence,
                             playback.PlaybackSemantic == EmbeddedMediaPlaybackState.Playing
                                 ? EmbeddedMediaPlaybackCommandKind.Pause
-                                : EmbeddedMediaPlaybackCommandKind.Play,
+                                : request.TrayTarget is not null || request.PlayerCommand is not null
+                                    ? EmbeddedMediaPlaybackCommandKind.Resume
+                                    : EmbeddedMediaPlaybackCommandKind.Play,
                             videoId,
                             PendingMediaControl.TogglePlayback)),
                     YouTubePlaybackIntent.SeekBackward => state.WithPlayback(current =>
@@ -524,7 +551,7 @@ public sealed partial class YouTubeVideoWidget : Widget
                             EmbeddedMediaPlaybackCommandKind.SetMuted,
                             videoId,
                             PendingMediaControl.Muted,
-                            muted: !playback.Muted)),
+                            muted: request.PlayerCommand is { } mute ? mute.Value == 1 : !playback.Muted)),
                     YouTubePlaybackIntent.SetLoop => state.WithPlayback(current =>
                         current.WithQueuedCommand(
                             sequence,

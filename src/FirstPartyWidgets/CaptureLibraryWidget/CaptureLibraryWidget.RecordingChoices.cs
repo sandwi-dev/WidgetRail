@@ -64,7 +64,13 @@ public sealed partial class CaptureLibraryWidget
         if(!action.ActionId.StartsWith(prefix,StringComparison.Ordinal))return false;
         var state=RecordingState(model.Value);
         if(!state.Settings || state.Busy || Operations.IsBusy(ReplayOperation))return true;
-        if(action.ActionId==prefix+"refresh") {recordingCatalog.Refresh();return true;}
+        if(action.ActionId==prefix+"refresh")
+        {
+            if (AccessBlocked(recordingCatalog.Snapshot.Error?.Code))
+                RecoverReadAccess(() => model.Value.Settings && AccessBlocked(recordingCatalog.Snapshot.Error?.Code), recordingOptions: true);
+            else recordingCatalog.Refresh();
+            return true;
+        }
         var parts=action.ActionId[prefix.Length..].Split('.',3);
         if(parts.Length!=3 || parts[0] is not ("manual" or "replay") || !long.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out var revision))return true;
         var replay=parts[0]=="replay";
