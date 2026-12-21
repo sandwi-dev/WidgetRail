@@ -728,7 +728,8 @@ public sealed record SelectElement : WidgetElement
         {
             Id = Id,
             Kind = ViewNodeKind.Select,
-            Text = isCommandMenu ? Label : ShowLabel ? $"{Label}: {selected!.Label}" : selected!.Label + "  ▾",
+            // The native Select owns its dropdown indicator, including in externally labelled rows.
+            Text = isCommandMenu ? Label : ShowLabel ? $"{Label}: {selected!.Label}" : selected!.Label,
             AccessibilityLabel = AccessibilityLabel ?? Label,
             AccessibilityValue = selected?.Label,
             IsCommandMenu = isCommandMenu ? true : null,

@@ -71,10 +71,30 @@ erase another conversation's draft or reuse its recipient automatically. Attachm
 limits and a send in progress need truthful feedback; an ordinary unfinished draft
 is not a reason to report that the destination is unavailable.
 
+## Sharing generated documents
+
+Use `HostServices.Files.GenerateAsync` during an explicit foreground
+action to create a temporary document from bytes the widget already owns.
+Each document is limited to 64 KiB. One offer can carry up to 16 documents.
+Release references after creating the offer and release received references
+after reading. Cancel an unused offer if preparation becomes stale.
+
+Use `WidgetIntentContracts.AddressedFiles` (version 2 of
+`widgetrail.files.share`) for these documents. Declare the matching
+request and handler, use `OpenWidget` and send the offer ID,
+`sourcePackageId` and destination `packageId`. The bridge checks the
+sender and routes only to that package. The recipient still needs to
+validate the sender, format, size and any expanded data before offering
+review. Keep secrets, access tokens and authenticated links out of exports.
+The broker rejects mixing generated and picked files, sending generated
+bytes as a version 1 file share or using them as a playback grant.
+
 ## Ownership and applicability
 
 | Consumer | Applicability |
 |---|---|
+| Spotify and YouTube Music | Generate only a collection explicitly selected for transfer |
+| Music Library | Reviews version 2 transfers and separately picks account export files |
 | Capture Library | Source of an explicitly selected capture share |
 | Discord widget | Recipient and interactive arbitrary-file picker consumer |
 | Game Help | Existing capture/provider document workflow remains unchanged; adopt only when an explicit file-share workflow is added |

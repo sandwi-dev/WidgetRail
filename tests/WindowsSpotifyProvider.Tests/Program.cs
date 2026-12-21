@@ -14,6 +14,7 @@ using BrokerSpotifyLocalPlaybackState =
 var tests = new (string Name, Func<Task> Run)[]
 {
     ("Library checks batch exact URIs and saving uses current unified endpoints", LibraryApiTests.ExactEndpoints),
+    ("Music export reads only owned playlist metadata and preserves holes and duplicates", LibraryApiTests.Export),
     ("Library validates track bounds and rejects inconsistent responses", LibraryApiTests.BoundsAndResponseValidation),
     ("Library rejects late cancellation and preserves input snapshot alignment", LibraryApiTests.CancellationAndCallerMutation),
     ("Library uses shared authorization and sanitizes service failures", LibraryApiTests.AuthorizationAndSafeErrors),

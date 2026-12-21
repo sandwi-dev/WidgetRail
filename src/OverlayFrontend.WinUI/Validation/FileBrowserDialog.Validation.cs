@@ -9,6 +9,41 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class FileBrowserDialog
 {
+    internal async Task OpenWindowsPickerForValidationAsync(Action<string> log)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (!IsLoaded || page == null || reading != null || places.Items.Count == 0)
+            await Task.Delay(35, timeout.Token);
+        if (places.Visibility != Visibility.Visible) throw new InvalidOperationException("No Places list");
+        var first = (ListViewItem)places.Items[0];
+        places.ScrollIntoView(first);
+        await Task.Delay(160, timeout.Token);
+        if (!first.Focus(FocusState.Keyboard)) throw new InvalidOperationException("No initial Place focus");
+        var neutral = ControllerFrame.Create();
+        neutral.Connected = 1;
+        Receive(neutral, true);
+        var down = ControllerFrame.Create();
+        down.Connected = 1;
+        down.DpadNavigation = new() { Direction = NavigationDirection.Down, Phase = NavigationPhase.Pressed };
+        for (var i = 0; i < places.Items.Count + 2; i++)
+        {
+            await Task.Delay(210, timeout.Token);
+            var focused = FocusManager.GetFocusedElement(XamlRoot);
+            log($"places {i}/{places.Items.Count} focus={focused?.GetType().Name} link={windows.ActualWidth:F1}x{windows.ActualHeight:F1}");
+            if (ReferenceEquals(focused, windows))
+            {
+                var select = ControllerFrame.Create();
+                select.Connected = 1;
+                select.PressedButtons = select.State.Buttons = 0x1000;
+                Receive(select, true);
+                return;
+            }
+            Receive(down, true);
+            Receive(neutral, true);
+        }
+        throw new InvalidOperationException("Down did not reach the Windows picker");
+    }
+
     internal async Task ChooseFileForValidationAsync(string target)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -54,6 +89,7 @@ internal sealed partial class FileBrowserDialog
         var clip=Path.Combine(data.FullName,"Replay 001.mp4");
         var package=Path.Combine(data.FullName,"Widget update.wrwidget");
         await File.WriteAllTextAsync(picture,"fixture"); await File.WriteAllTextAsync(clip,"fixture"); await File.WriteAllTextAsync(package,"fixture");
+        File.SetLastWriteTimeUtc(clip, DateTime.UtcNow.AddDays(-2));
         Directory.CreateDirectory(output);
         string? failure=null;
         try
@@ -70,11 +106,39 @@ internal sealed partial class FileBrowserDialog
                 if(origin.XamlRoot.Size.Width<440) Check(d.PositionsOwnPopup,"Small requesting window retains a work-area file browser");
                 d.FocusRow(d.rows.Single(r=>r.Entry.Path==clip)); Press(d,0x1000);
                 Check(d.picked.ContainsKey(clip),"Controller A checks the file");
+                d.sortBox.Focus(FocusState.Keyboard);
+                Press(d,0x1000);
+                await Until(()=>d.sortBox.IsDropDownOpen);
+                var down = ControllerFrame.Create();
+                down.Connected = 1;
+                down.DpadNavigation = new() { Direction = NavigationDirection.Down, Phase = NavigationPhase.Pressed };
+                d.Receive(down,true);
+                Press(d,0x1000);
+                await Until(()=>!d.sortBox.IsDropDownOpen && d.reading is null);
+                Check(d.rows[0].Entry.Folder && d.rows[1].Entry.Path==package && d.rows[2].Checked,
+                    "Controller sorts newest first with folders first and selection intact");
+                await Shot(d,"newest");
+                Press(d,0x1000);
+                await Until(()=>d.sortBox.IsDropDownOpen);
+                d.Receive(down,true);
+                Press(d,0x2000);
+                Check(!d.sortBox.IsDropDownOpen && d.appliedSort==FileBrowserSort.Newest,"B cancels sort without leaving the folder");
+                d.search.Text="REPLAY";
+                await Until(()=>d.reading is null && d.rows.Length==1);
+                d.sortBox.SelectedIndex=(int)FileBrowserSort.Oldest;
+                await Until(()=>d.reading is null);
+                Check(d.rows.Single().Entry.Path==clip && d.rows[0].Checked,"Sort keeps the query and checked result");
+                d.search.Text="";
+                await Until(()=>d.reading is null && d.rows.Length==3);
+                Check(d.appliedSort==FileBrowserSort.Oldest && d.rows[1].Entry.Path==clip,"Clearing search keeps the new order");
                 d.typeFilter.SelectedIndex=(int)FileBrowserFilter.Documents;
                 await Until(()=>d.reading is null && d.rows.Length==1);
                 Check(d.picked.Count==1 && d.rows[0].Entry.Folder,"File-type filtering preserves selection and folder navigation");
                 d.typeFilter.SelectedIndex=0; await Until(()=>d.reading is null && d.rows.Length==3);
                 d.Activate(d.rows.Single(r=>r.Entry.Folder)); await Until(()=>d.page?.Directory==folder.FullName && d.reading is null);
+                d.sortBox.SelectedIndex=(int)FileBrowserSort.Name;
+                await Until(()=>d.reading is null);
+                d.FocusRow(d.rows.Single());
                 var f=ControllerFrame.Create(); f.Connected=1; f.State.LeftTrigger=255; d.Receive(f,true);
                 Check(d.picked.ContainsKey(picture),"L2 adds a file across folder navigation");
                 f.State.LeftTrigger=0;d.Receive(f,true);
@@ -83,13 +147,33 @@ internal sealed partial class FileBrowserDialog
                 d.ToggleReview(); Check(d.rows.Length==2 && d.reviewing,"Review includes selections from both folders");
                 d.ToggleReview(); Press(d,0x2000); await Until(()=>d.page?.Directory==data.FullName && d.reading is null);
                 await Task.Delay(100);
-                Check(d.FocusedRow()?.Entry.Path==folder.FullName,$"Back restores the folder row (focus={d.FocusedRow()?.Name}, selected={Path.GetFileName(d.selectedPath)}, items={d.rows.Length}, query={d.appliedQuery}, filter={d.filter}, native={FocusManager.GetFocusedElement(d.XamlRoot)?.GetType().Name})");
+                Check(d.appliedSort==FileBrowserSort.Oldest && d.sortBox.SelectedIndex==(int)d.appliedSort,"Back restores the sort with the page");
+                Check(d.FocusedRow()?.Entry.Path==folder.FullName,$"Back restores the folder row (focus={d.FocusedRow()?.Name}, selected={Path.GetFileName(d.selectedPath)}, items={d.rows.Length}, query={d.appliedQuery}, filter={d.appliedFilter}, native={FocusManager.GetFocusedElement(d.XamlRoot)?.GetType().Name})");
                 d.Go(@"Z:invalid");await Until(()=>d.reading is null);
                 Check(d.page!.Directory==data.FullName && d.picked.Count==2,"Invalid location preserves the current folder and selection");
                 d.Go(clip); await Until(()=>d.FocusedRow()?.Entry.Path==clip && d.reading is null);
                 await Shot(d,"attach");
                 Press(d,0x4000); await Until(()=>d.closed);
                 Check(d.Result.ToHashSet().SetEquals(new[]{clip,picture}),"Explicit commit returns exactly the selected files");
+            });
+            await Run(new(FileBrowserMode.Open,"Open media","Open",data.FullName){ Filter=WidgetProtocol.WidgetFileFilter.Media },async d=>
+            {
+                Check(d.typeFilter.Items.Count==3 && d.rows.Length==2,"Media picker offers only media types");
+                d.typeFilter.SelectedIndex=1;
+                await Until(()=>d.reading is null);
+                Check(d.rows.Any(r=>r.Entry.Path==clip) && d.appliedFilter==FileBrowserFilter.Videos,"Videos includes playable video");
+                await Shot(d,"media");
+            });
+            await Run(new(FileBrowserMode.Multiple,"Add music","Add",data.FullName){ Filter=WidgetProtocol.WidgetFileFilter.Audio },async d=>
+            {
+                Check(d.typeFilter.Visibility==Visibility.Collapsed && d.rows.Single().Entry.Folder,"Audio-only picker omits unrelated type choices");
+                d.search.Text="no matches";
+                await Until(()=>d.appliedQuery=="no matches" && d.reading is null);
+                Check(d.rows.Length==0 && d.empty.Visibility==Visibility.Visible,"Search reports an empty folder match");
+                d.search.Text="screen";
+                d.sortBox.SelectedIndex=(int)FileBrowserSort.Newest;
+                await Until(()=>d.reading is null && d.appliedQuery=="screen");
+                Check(d.rows.Single().Entry.Path==folder.FullName && d.appliedSort==FileBrowserSort.Newest,"Sorting during search takes the latest query");
             });
             await Run(new(FileBrowserMode.Open,"Choose widget package","Review package",data.FullName,".wrwidget"),async d=>
             {
@@ -100,6 +184,7 @@ internal sealed partial class FileBrowserDialog
             await Run(new(FileBrowserMode.Folder,"Copy captures","Copy here",data.FullName),async d=>
             {
                 Check(d.rows.Length==1 && d.rows[0].Entry.Folder,"Copy destination shows folders");
+                Check(d.sortBox.Items.Count==3,"Folder mode omits file size");
                 d.Activate(d.rows[0]); await Until(()=>d.page?.Directory==folder.FullName && d.reading is null);
                 await Shot(d,"copy");await d.CommitAsync(); Check(d.Result.SequenceEqual([folder.FullName]),"Copy here returns the browsed folder");
             });
@@ -169,10 +254,18 @@ internal sealed partial class FileBrowserDialog
                         await Until(() => d.reading is null);
                         Check(d.pages.Count == 1 && d.rows[0].Name == "Capture 0128.png" && d.notice.Visibility == Visibility.Visible,
                             "A failed page read keeps the current entries and previous-page cursor");
+                        d.sortBox.SelectedIndex=(int)FileBrowserSort.Oldest;
+                        await Until(()=>d.reading is null);
+                        Check(d.sortBox.SelectedIndex==(int)FileBrowserSort.Name && d.pages.Count==1 && d.rows[0].Name=="Capture 0128.png",
+                            "An unavailable folder restores both the prior sort and page");
                     }
                     finally { Directory.Move(unavailable, many.FullName); }
                     d.Page(-1);await Until(()=>d.reading is null);
                     Check(d.rows[0].Name=="Capture 0000.png","Previous page restores its first entry");
+                    d.Page(1);await Until(()=>d.reading is null);
+                    d.sortBox.SelectedIndex=(int)FileBrowserSort.Largest;
+                    await Until(()=>d.reading is null);
+                    Check(d.pages.Count==0 && d.cursor is null && d.rows[0].Name=="Capture 0000.png","New sort discards old page cursors");
                     d.Go(many.FullName); d.Go(folder.FullName); await Until(()=>d.reading is null);
                     Check(d.page?.Directory==folder.FullName && d.rows.Length==1,"A superseded large-directory read cannot replace the current folder");
                     Press(d, 0x100);

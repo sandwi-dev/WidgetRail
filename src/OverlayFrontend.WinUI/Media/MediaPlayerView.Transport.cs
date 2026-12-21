@@ -17,8 +17,9 @@ internal sealed partial class MediaPlayerView
     internal bool NativeSeekable => player?.PlaybackSession.CanSeek == true && Duration > 0;
     internal double NativeVolume => (player?.Volume ?? 0) * 100;
     internal double NativeProgress => NativeSeekable ? Math.Clamp(100 * player!.PlaybackSession.Position.TotalSeconds / Duration, 0, 100) : 0;
+    internal long NativePositionMilliseconds => (long)(player?.PlaybackSession.Position.TotalMilliseconds ?? 0);
     internal string NativeTime(bool total) => total ? Duration > 0 ? FormatTime(Duration) : "Live"
-        : FormatTime(player?.PlaybackSession.Position.TotalSeconds ?? 0);
+        : FormatTime(player?.PlaybackSession.Position.TotalSeconds ?? 0, Duration);
 
     internal void SetNativeChrome(MediaPlayerChrome? value)
     {
@@ -29,12 +30,21 @@ internal sealed partial class MediaPlayerView
         if (chrome.Visibility == MediaControlVisibility.Always && active && IsVideo) videoChrome.Enter();
     }
 
+    internal void StepTimeline(bool forward)
+    {
+        if (!NativeSeekable) return;
+        var target = player!.PlaybackSession.Position.TotalSeconds + (forward ? SeekStep : -SeekStep);
+        ExecuteControl(NativeMediaRole.Timeline, Math.Clamp(target / Duration * 100, 0, 100));
+    }
+
     internal void ExecuteControl(NativeMediaRole role, double? percentage = null)
     {
         if (!input || !HasNativeTrack || player == null || Track?.AcceptsCommand != true) return;
         switch (role)
         {
             case NativeMediaRole.PlayPause: Toggle(); break;
+            case NativeMediaRole.Back10: Seek(-10); break;
+            case NativeMediaRole.Forward10: Seek(10); break;
             case NativeMediaRole.Mute: ToggleMute(); break;
             case NativeMediaRole.Timeline when NativeSeekable && percentage is >= 0 and <= 100:
                 player.PlaybackSession.Position = TimeSpan.FromSeconds(Duration * percentage.Value / 100);
@@ -50,9 +60,10 @@ internal sealed partial class MediaPlayerView
 
     private void LayoutNativeChrome()
     {
-        if (chrome == DefaultChrome && !resetChrome) { ApplyTransportPaint(); return; }
+        if (chrome == DefaultChrome && !resetChrome && !skipLayout) { ApplyTransportPaint(); return; }
+        if (!IsExpanded) ApplyFrameLayout(false);
         resetChrome = false;
-        video.Stretch = chrome.Fit switch
+        video.Stretch = cropFullscreen ? Stretch.UniformToFill : chrome.Fit switch
         {
             MediaVideoFit.UniformToFill => Stretch.UniformToFill,
             MediaVideoFit.Fill => Stretch.Fill,
@@ -88,19 +99,51 @@ internal sealed partial class MediaPlayerView
         }
         if (chrome.Layout == MediaControlLayout.Overlay && !IsExpanded && Track?.AudioOnly != true)
         {
-            videoControls.Margin = new(12);
-            videoControls.Padding = new(0);
-            videoControls.MaxWidth = 640;
-            videoControls.HorizontalAlignment = HorizontalAlignment.Center;
-            toolbar.MinWidth = Math.Max(0, Math.Min(600, card.ActualWidth - 24));
+            videoControls.Margin = new(0);
+            videoControls.Padding = new(0, 24, 0, 0);
         }
-        else
+        videoControls.HorizontalAlignment = HorizontalAlignment.Stretch;
+        videoControls.MaxWidth = IsExpanded ? 960 : double.PositiveInfinity;
+        toolbar.MinWidth = 0;
+        var skip = chrome.ShowSkipButtons && !minimal && !hidden && chrome.ShowPlay &&
+            Track?.AudioOnly != true && card.ActualWidth >= (compact ? 280 : 390) * Math.Max(1, time.FontSize / 16);
+        if (skipLayout != skip) ArrangeSkipControls(skip);
+        if (skip)
         {
-            videoControls.HorizontalAlignment = HorizontalAlignment.Stretch;
-            videoControls.MaxWidth = double.PositiveInfinity;
-            toolbar.MinWidth = 0;
+            Grid.SetColumnSpan(timeline, 7);
+            playLabel.Visibility = Visibility.Collapsed;
+            volume.Width = Math.Clamp((Math.Min(card.ActualWidth, 640) - 350) / 2, 48, 134);
+            if (card.ActualWidth < 490) volume.Visibility = Visibility.Collapsed;
+            playbackOptions.HorizontalAlignment = HorizontalAlignment.Right;
         }
         ApplyTransportPaint();
+    }
+
+    private bool skipLayout;
+    private void ArrangeSkipControls(bool show)
+    {
+        skipLayout = show;
+        skipBack.Visibility = skipAhead.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        // Equal flexible columns on each side keep Play centered when the
+        // volume slider or options disappear in the compact view.
+        controls = show ? [mute, volume, skipBack, play, skipAhead, playbackOptions, expand]
+            : [play, mute, volume, playbackOptions, expand, skipBack, skipAhead];
+        toolbar.ColumnDefinitions.Clear();
+        for (int i = 0; i < controls.Length; ++i)
+        {
+            if (show || i < 5)
+                toolbar.ColumnDefinitions.Add(new() { Width = (show ? i is 1 or 5 : i == 2)
+                    ? new(1, GridUnitType.Star) : GridLength.Auto });
+            Grid.SetColumn(controls[i], i);
+            controls[i].TabIndex = i + 1;
+        }
+        if (!show) playbackOptions.HorizontalAlignment = HorizontalAlignment.Stretch;
+    }
+
+    private static TextBlock SkipIcon(bool forward)
+    {
+        return new() { Text = forward ? "+10 s" : "−10 s", FontSize = 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     }
 
     private sealed record TransportPaint(Brush? Surface, Thickness? Padding, Thickness? Gap, double? Radius,
@@ -144,6 +187,7 @@ internal sealed partial class MediaPlayerView
     }
 
     private Control FirstTransportControl() =>
+        play.Visibility == Visibility.Visible && play.IsEnabled ? play :
         controls.FirstOrDefault(c => c.Visibility == Visibility.Visible && c.IsEnabled)
         ?? (timeline.Visibility == Visibility.Visible && position.IsEnabled ? position : video);
 }

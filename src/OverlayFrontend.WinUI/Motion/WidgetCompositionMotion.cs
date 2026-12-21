@@ -163,6 +163,24 @@ internal sealed class WidgetCompositionTarget : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (thread != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Motion layers require their UI dispatcher.");
     }
+    // Dedicated WRSS element channels can freeze in place without a dispatcher timer.
+    // Visibility, retirement and reduced motion still dispose the target normally.
+    internal void PauseElement(bool pause)
+    {
+        Check();
+        Toggle(visual, nameof(Visual.Opacity));
+        Toggle(translation, translationProperty);
+        Toggle(visual, nameof(Visual.Scale));
+        if (ownsRotation) Toggle(visual, nameof(Visual.RotationAngleInDegrees));
+
+        void Toggle(CompositionObject owner, string property)
+        {
+            var controller = owner.TryGetAnimationController(property);
+            if (pause) controller?.Pause();
+            else controller?.Resume();
+        }
+    }
+
     // Ambient motion has no completion batch. Visibility owns cancellation.
     internal void StartElement(WidgetMotionRecipe recipe, bool repeat)
     {

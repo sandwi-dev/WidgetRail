@@ -43,8 +43,9 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("Stale foreground identity accepted.");
                 checks.Add("Resolved exact external process, rejected recycled PID and start time");
                 var layout = ControllerLayout.Default.Assign(ControllerButton.B, ControllerButton.RightStick, true);
-                var profile = new ControllerProfile(Guid.NewGuid(), "Test", layout, new(app.Key, app.DisplayName));
-                var saved = await store.SaveAsync(Guid.Empty, profile);
+                var profile = new ControllerProfile(Guid.NewGuid(), "Test", layout);
+                var targetApp = new ControllerApplication(app.Key, app.DisplayName);
+                var saved = await store.SaveAsync(Guid.Empty, profile, targetApp);
                 var notices = page.MappingTestNotifications;
                 await notices.Ready;
                 var count = 0;
@@ -58,7 +59,7 @@ public sealed partial class MainWindow
                 checks.Add("Automatic activation showed one non-activating banner with layout and app");
                 ReconcileMapping(page);
                 ApplyLayout(null); // temporary reset during handoff, not a new foreground selection
-                await RefreshProfilesAsync(page, false);
+                await RefreshProfilesAsync(page);
                 if (count != 1 || !backend.GameplayMap.SequenceEqual(layout.Compile()))
                     throw new InvalidOperationException("Same profile reapplication notified or lost its map");
                 checks.Add("Repeated observation and same-app handoff kept the original notice");
@@ -77,13 +78,13 @@ public sealed partial class MainWindow
                 await Until(() => page.MappingBannerVisible("Controller layout active", "Test · WRailControllerProbeA"));
                 if (count != 3) throw new InvalidOperationException("Wrong auto-return count");
                 checks.Add("New instance resolved same profile with fresh ticket and one return banner");
-                manualLayout = new(mappingContext.Ticket, Guid.Empty, layouts.Revision);
-                ReconcileMapping(page);
+                saved = await store.SetModeAsync(saved.Revision, ControllerMappingMode.Default);
+                await RefreshProfilesAsync(page);
                 if (count != 3 || backend.GameplayMap.Length != 0)
                     throw new InvalidOperationException("Manual selection notified or did not apply");
-                manualLayout = null;
+                saved = await store.SetModeAsync(saved.Revision, ControllerMappingMode.Auto);
                 backend.RejectGameplayMap = true;
-                ReconcileMapping(page);
+                await RefreshProfilesAsync(page);
                 if (count != 3 || backend.GameplayMap.Length != 0)
                     throw new InvalidOperationException("Failed output produced a success banner");
                 backend.RejectGameplayMap = false;
@@ -93,41 +94,37 @@ public sealed partial class MainWindow
                 checks.Add("Manual selection and failed map are silent, confirmed retry notifies");
                 stage = "waiting controller";
                 backend.ControlState = PlatformControllerControlState.WaitingForController;
-                var waitingDoc = await store.SaveAsync(saved.Revision, profile with { Automatic = false });
-                await RefreshProfilesAsync(page, false);
+                var waitingDoc = await store.AssignAsync(saved.Revision, targetApp, Guid.Empty);
+                await RefreshProfilesAsync(page);
                 if (backend.GameplayMap.Length != 0 || count != 4)
                     throw new InvalidOperationException("Default reset announced while waiting");
-                saved = await store.SaveAsync(waitingDoc.Revision, profile);
-                await RefreshProfilesAsync(page, false);
+                saved = await store.AssignAsync(waitingDoc.Revision, targetApp, profile.Id);
+                await RefreshProfilesAsync(page);
                 if (!backend.GameplayMap.SequenceEqual(layout.Compile()) || count != 4)
                     throw new InvalidOperationException("Waiting profile announced or failed to stage");
                 var read = mappingRead;
                 backend.ControlState = PlatformControllerControlState.Active;
                 backend.ReportControllerEvent(PlatformEventKind.ExclusiveControlActivated);
                 await Until(() => mappingRead > read);
-                await RefreshProfilesAsync(page, false);
+                await RefreshProfilesAsync(page);
                 if (!backend.GameplayMap.SequenceEqual(layout.Compile()) || count != 4)
                     throw new InvalidOperationException("Reconnect replayed a waiting change or lost its map");
                 checks.Add("Waiting suppresses default and profile banners. Reconnect preserves the pending map silently");
                 await notices.Preferences.SetAsync("controller-mapper", Notifications.NotificationPresentation.Off, default);
-                var manualOnly = await store.SaveAsync(saved.Revision, profile with { Automatic = false });
-                await RefreshProfilesAsync(page, false);
+                var manualOnly = await store.AssignAsync(saved.Revision, targetApp, Guid.Empty);
+                await RefreshProfilesAsync(page);
                 if (backend.GameplayMap.Length != 0 || count != 4)
                     throw new InvalidOperationException("Manual-only became active or disabled banner escaped");
                 checks.Add("Controller Mapper notification preference suppresses the reset banner");
-                stage = "desktop session";
-                var desktop = new ControllerProfile(Guid.NewGuid(), "Desktop", ControllerLayout.Desktop, Automatic: false);
-                var desktopDoc = await store.SaveAsync(manualOnly.Revision, desktop);
-                await RefreshProfilesAsync(page, false);
-                if (backend.GameplayMap.Length != 0) throw new InvalidOperationException("Desktop started on save");
-                manualLayout = new(null, null, desktopDoc.Revision, desktop.Id);
-                ReconcileMapping(page);
-                if (!backend.GameplayMap.SequenceEqual(desktop.Layout.Compile()))
+                stage = "Desktop mode";
+                var desktopDoc = await store.SetModeAsync(manualOnly.Revision, ControllerMappingMode.Desktop);
+                await RefreshProfilesAsync(page);
+                if (!backend.GameplayMap.SequenceEqual(desktopDoc.Desktop.Layout.Compile()))
                     throw new InvalidOperationException("Missing extended desktop output");
-                manualLayout = null;
-                ReconcileMapping(page);
-                if (backend.GameplayMap.Length != 0) throw new InvalidOperationException("Desktop continued after Stop");
-                checks.Add("Desktop stayed manual, used the extended map on activation and reset on Stop");
+                await store.SetModeAsync(desktopDoc.Revision, ControllerMappingMode.Default);
+                await RefreshProfilesAsync(page);
+                if (backend.GameplayMap.Length != 0) throw new InvalidOperationException("Desktop continued in Default");
+                checks.Add("Desktop applied the built-in layout and Default restored original controls");
                 SetMappingControl(false);
                 if (mappingHook != 0) throw new InvalidOperationException("Leaked foreground hook.");
                 checks.Add("Automatic off retired mapping, disabled input retired foreground observer");

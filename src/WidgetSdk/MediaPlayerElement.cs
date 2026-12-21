@@ -15,6 +15,13 @@ public sealed record MediaPlayerElement : WidgetElement
 
     /// <summary>Set chrome for this viewport without replacing the shared player.</summary>
     public MediaPlayerElement WithControls(MediaPlayerChrome chrome) => this with { Chrome = chrome };
+    /// <summary>Show or fade a custom header together with this player's Overlay transport.</summary>
+    public GridLayoutElement VideoOverlay(GridLayoutElement header) =>
+        header with { NativeBinding = new(Id, NativeMediaRole.VideoOverlay) };
+    public ButtonElement Back10(string id) =>
+        UI.Button("−10 s", "native.transport", id) with { NativeBinding = new(Id, NativeMediaRole.Back10), AccessibilityLabel = "Back 10 seconds" };
+    public ButtonElement Forward10(string id) =>
+        UI.Button("+10 s", "native.transport", id) with { NativeBinding = new(Id, NativeMediaRole.Forward10), AccessibilityLabel = "Forward 10 seconds" };
     public MediaPlayerElement WithSystemControls(string publicTitle) =>
         this with { Media = Media with { SystemTitle = publicTitle } };
 
@@ -37,6 +44,10 @@ public sealed record MediaPlayerElement : WidgetElement
     public SliderElement Volume(string id) =>
         UI.Slider(0, 0, 100, 1, "native.transport", id, "Volume") with { NativeBinding = new(Id, NativeMediaRole.Volume) };
     public TextElement Position(string id) => UI.Text("0:00", id) with { NativeBinding = new(Id, NativeMediaRole.Position) };
+    /// <summary>Bind plain text to the player's clock. Use up to 500 strictly increasing cues,
+    /// 256 characters per line, 32,000 in total. The host handles seeking, pausing and resuming.</summary>
+    public TextElement TimedText(string id, IReadOnlyList<NativeTextCue> cues, string fallback) =>
+        UI.Text(fallback, id) with { NativeBinding = new(Id, NativeMediaRole.TimedText) { Cues = cues } };
     public TextElement Duration(string id) => UI.Text("–:––", id) with { NativeBinding = new(Id, NativeMediaRole.Duration) };
     public string AccessibleName { get; init; }
     public DirectionalScrollAnchor? ThumbnailAnchor { get; private init; }

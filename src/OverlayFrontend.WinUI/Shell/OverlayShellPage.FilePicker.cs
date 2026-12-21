@@ -79,7 +79,7 @@ internal sealed partial class OverlayShellPage
             }
             var selected = await WithNativeFilePickerAsync(root, sourcePin, pickerToken =>
                 ChooseBrowserPathsAsync(root, sourcePin, new(false, request.Multiple), request.Title,
-                    request.Multiple ? WidgetFileContract.MaximumFiles : 1, pickerToken, request.CommitLabel), token);
+                    request.Multiple ? WidgetFileContract.MaximumFiles : 1, pickerToken, request.CommitLabel, request.Filter), token);
             if (await Current())
             {
                 if (selected.Length > WidgetFileContract.MaximumFiles)

@@ -106,6 +106,7 @@ public sealed partial class StandaloneMusicWidget : Widget
 
     protected override ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
+        _musicExport?.Close();
         lock (_gate) _observedLike = null;
         return ValueTask.CompletedTask;
     }
@@ -303,6 +304,7 @@ public sealed partial class StandaloneMusicWidget : Widget
     {
         if (!IsActive || action.Phase is not (ControllerEventPhase.Pressed or ControllerEventPhase.Repeated)) return ValueTask.CompletedTask;
         var id = action.ActionId;
+        if (_musicExport?.Action(action) == true) return ValueTask.CompletedTask;
         if (action.Phase == ControllerEventPhase.Repeated && id is not ("player.seek" or "player.volume")) return ValueTask.CompletedTask;
         if (id == "setup.waveform")
             return _panel == "setup" ? SaveMusicPreferencesAsync(toggleWaveform: true, cancellationToken) : ValueTask.CompletedTask;

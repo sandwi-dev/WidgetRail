@@ -109,6 +109,10 @@ internal sealed partial class WidgetViewPresenter
             return (ControllerGuideHint[])[new(ControllerPrompt.A, "Play video", ControllerButton.A)];
         if (FocusedMediaPlayer is { IsVideo: true, CanControl: true } media)
             return (ControllerGuideHint[])[new(ControllerPrompt.A, media.PrimaryActionLabel, ControllerButton.A),
+                .. (media.Track != null && !media.IsExpanded && !media.IsAdjustingVolume
+                    ? ControllerGuideModel.Resolve(ControllerFocusPath(),new HashSet<ControllerButton>(),false)
+                        .Where(h => h.Button is ControllerButton.LeftStick or ControllerButton.Y)
+                    : Array.Empty<ControllerGuideHint>()),
                 new(ControllerPrompt.X, "Play / pause", ControllerButton.X),
                 new(ControllerPrompt.LeftTrigger, "Seek back", ControllerButton.LeftTrigger), new(ControllerPrompt.RightTrigger, "Seek forward", ControllerButton.RightTrigger),
                 new(ControllerPrompt.LeftBumper, media.HasGallery ? "Previous attachment" : "Replay", ControllerButton.LeftBumper),
@@ -142,6 +146,9 @@ internal sealed partial class WidgetViewPresenter
                 else unavailableContext.Add(button);
             }
         var hints = ControllerGuideModel.Resolve(path, context, activation, unavailableContext);
+        if (!context.Contains(ControllerButton.X) && !unavailableContext.Contains(ControllerButton.X) &&
+            PlaybackShortcut(path) != null)
+            hints = (ControllerGuideHint[])[new(ControllerPrompt.X,"Play / pause",ControllerButton.X), ..hints];
         if(CanEnterStaticReadingGroup || focused?.Element is WidgetIndexedCollectionView {CanEnterReadingActions:true})
             hints=(ControllerGuideHint[])[..hints.Where(hint=>hint.Button!=ControllerButton.A),new(ControllerPrompt.A,"Interact",ControllerButton.A)];
         else if(focused?.Element is WidgetIndexedCollectionView {FocusedReadingAction:not null})

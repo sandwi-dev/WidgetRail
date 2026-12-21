@@ -23,11 +23,13 @@ var tests = new (string Name, Action Run)[]
     ("Alpha color nesting and expansion remain bounded", AlphaLimits),
     ("Playnite translucent panels preserve descendant opacity", PlaynitePanelColors),
     ("Cascade applies specificity states and source order", Cascade),
+    ("Grouped selectors use the strongest eligible match including on component parts", GroupedSelectors),
     ("Explicit theme layers outrank selector specificity", LayerPrecedence),
     ("Selected disabled busy and focused states compose", InteractionStateComposition),
     ("Typed values clamp bounded renderer inputs", Clamping),
     ("Preview materials use closed choices and bounded tint strength", PreviewMaterials),
     ("Surface shading is typed bounded and theme-owned", SurfaceShading),
+    ("Indexed menu buttons require an explicit visibility keyword", ContextButton),
     ("Poster sheen is opt-in and has a bounded grammar", PosterSheen),
     ("Wallpaper motion has independently bounded timing, travel and origin", WallpaperMotion),
     ("Scrollbar parts have independent colors and bounded widths", ScrollbarStyles),
@@ -546,6 +548,25 @@ static void Cascade()
     Assert.Equal("1", unfocused.Get("scale")!.Text);
 }
 
+static void GroupedSelectors()
+{
+    var compile = Compile("""
+        button, #play, .primary { color: #111111; }
+        .primary:focused { color: #222222; }
+        #play, text { background: #333333; }
+        text.primary { background: #444444; }
+        """);
+    Assert.True(compile.IsValid, Describe(compile.Diagnostics));
+    var element = new WrssElement("button", "play", new HashSet<string> { "primary" },
+        new HashSet<WrssPseudoState> { WrssPseudoState.Focused });
+    var theme = compile.Theme!;
+    Assert.Equal("#111111", theme.Resolve(element).Get("color")!.Text);
+    Assert.Equal("#222222", theme.Resolve(element with { Id = "other" }).Get("color")!.Text);
+    Assert.Equal("#333333", theme.Resolve(element with { Role = "text" }).Get("background")!.Text);
+    Assert.Equal("#444444", theme.ResolvePart(element with { Role = "text" }).Get("background")!.Text);
+    Assert.True(theme.ResolvePart(element with { Role = "image" }).Get("color") is null, "A generic class leaked into a part.");
+}
+
 static void LayerPrecedence()
 {
     var platform = WrssParser.Parse("#play { color: #111111; }", "platform.wrss");
@@ -875,6 +896,18 @@ static void TranslationValues()
         "translate-x is missing from the public allowlist.");
     Assert.True(WrssPropertyCatalog.AllowedProperties.Contains("translate-y"),
         "translate-y is missing from the public allowlist.");
+}
+
+static void ContextButton()
+{
+    var implicitStyle = Compile("card { padding: 2px; }").Theme!.Resolve(Element("card"));
+    Assert.True(implicitStyle.Get("context-menu-button") is null, "Context button appeared by default");
+    foreach (var value in new[] { "visible", "hidden" })
+    {
+        var style = Compile("card { context-menu-button: " + value + "; }").Theme!.Resolve(Element("card"));
+        Assert.Equal(value, style.Get("context-menu-button")!.Text);
+    }
+    Assert.Equal(1, CompileExpectingErrors("card { context-menu-button: play; }").Diagnostics.Count(item => item.Code == "invalid_value"));
 }
 
 static void PosterSheen()

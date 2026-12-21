@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Keep the native worker within the catalogue's per-file limit. -->
+    <OptimizationPreference Condition="'$(WidgetRailNativeApplication)' == 'true'">Size</OptimizationPreference>
+  </PropertyGroup>
+  <ItemGroup><Compile Include="../../src/Shared/AudioPeakFiles.cs" Link="AudioPeakFiles.cs" /></ItemGroup>
+  <Import Project="../../eng/NativeWidgetApplication.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../src/WidgetApplicationRuntime/WidgetApplicationRuntime.csproj" />
+    <ProjectReference Include="../../src/RemoteMediaTransport/RemoteMediaTransport.csproj" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <ProjectReference Include="../../src/WidgetSdk/WidgetSdk.csproj" />
+    <Compile Include="../Shared/PlaybackScrubber.cs" Link="PlaybackScrubber.cs" />
+    <Compile Include="../Shared/AudioTags.cs" Link="AudioTags.cs" />
+    <Compile Include="../Shared/MusicTransfer.cs" Link="MusicTransfer.cs" />
+    <InternalsVisibleTo Include="MusicLibrary.Tests" />
+  </ItemGroup>
+</Project>

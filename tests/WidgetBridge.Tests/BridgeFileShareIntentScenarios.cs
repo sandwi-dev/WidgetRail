@@ -23,6 +23,7 @@ internal static partial class BridgeIntentScenarios
 
     internal static async Task FileHandoff()
     {
+        await AddressedDocuments();
         using var temporary = new SharedFileFixture();
         var path = temporary.Path;
         await File.WriteAllTextAsync(path, "test attachment");
@@ -53,6 +54,41 @@ internal static partial class BridgeIntentScenarios
         sender.Dispose();
         Check((await files.ReadAsync(receiver, new(received!.Id, 0, 4), default)).Bytes.SequenceEqual("test"u8.ToArray()));
         files.Release(receiver, received.Id);
+    }
+
+    private static async Task AddressedDocuments()
+    {
+        var contract = WidgetIntentContracts.AddressedFiles;
+        var source = Target("source") with { Intents = new() { Requests = [contract] } };
+        var target = Target("receiver") with { Intents = new() { Handles = [new(contract)] } };
+        var extra = Target("unused") with { Intents = new() { Handles = [new(contract)] } };
+        foreach (bool spoof in new[] { true, false })
+        {
+            var files = FileReferenceRegistry.Shared;
+            using var sender = files.CreateOwner(FileIdentity(source));
+            using var receiver = files.CreateOwner(FileIdentity(target));
+            var part = files.Generate(sender, new("list", "application/json", [1,2]));
+            var offer = files.OfferFiles(sender, new([part.Id]));
+            var payload = JsonSerializer.SerializeToElement(new { offerId = offer.Id, packageId = target.PackageId,
+                sourcePackageId = spoof ? extra.PackageId : source.PackageId });
+            await using var fixture = new RegistryFixture(new([source, target, extra]), configure: (configured, client) =>
+                client.SnapshotFactory = sequence => new WidgetView(UI.Stack("root", configured.Id == "source"
+                    ? UI.Button("Transfer", "guide", "guide").OpenIntent(contract, payload, WidgetIntentPresentation.OpenWidget)
+                    : UI.Button("Receive", "target", "target"))).CreateSnapshot(configured.InstanceId, sequence));
+            var prepared = await fixture.Registry.PrepareIntentAsync(await PrepareSource(fixture), default);
+            if (spoof) { Check(prepared.TicketId is null); continue; }
+            Check(prepared.TicketId != null && prepared.Destinations.Single().WidgetId == "receiver");
+            await fixture.SetLifecycleAsync("receiver", WidgetLifecycleState.Interactive);
+            var frame = await fixture.GetSnapshotAsync("receiver");
+            fixture.Clients.Single(client => client.WidgetId == "receiver").IntentHandler = (request, _) =>
+            {
+                Check(files.AcceptShare(receiver, request.Payload.GetProperty("offerId").GetString()!).Files.Single().Name == "list");
+                return Task.FromResult(WidgetIntentResult.Accepted);
+            };
+            await fixture.SetLifecycleAsync("source", WidgetLifecycleState.Background);
+            var result = await fixture.Registry.CommitIntentAsync(new("source", prepared.TicketId!, "receiver", frame.WorkerRun), default);
+            Check(result.Accepted && fixture.Clients.All(c => c.WidgetId != "unused"));
+        }
     }
 
     internal static async Task FileDiscoveryStartsOnlyChosenReceiver()

@@ -988,6 +988,10 @@ internal static class DevGenerationBuilder
         }
         if (process.ExitCode != 0)
             throw new CliOperationException($"dotnet build failed with exit code {process.ExitCode}.");
+        // ILC can exit successfully with a method body replaced by a missing
+        // member exception when the launcher and widget used different SDKs.
+        if (nativeProjectDirectory != null && (stdout.Result || stderr.Result))
+            throw new CliOperationException("Native compilation reported a method that will always throw. Rebuild wrail and the widget against the same SDK before packaging.");
     }
 
     internal static ProcessStartInfo CreateBuildStartInfo(
@@ -1034,14 +1038,17 @@ internal static class DevGenerationBuilder
         return start;
     }
 
-    private static async Task PumpBuildOutputAsync(
+    internal static async Task<bool> PumpBuildOutputAsync(
         StreamReader reader,
         TextWriter destination,
         CancellationToken cancellationToken)
     {
         var lines = 0;
+        var brokenMethod = false;
         while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
         {
+            if (line.Contains("ILC: Method ", StringComparison.Ordinal) &&
+                line.Contains("will always throw because:", StringComparison.Ordinal)) brokenMethod = true;
             if (lines++ >= 512) continue;
             var clean = DevSession.SafeMessage(new Exception(line));
             await destination.WriteLineAsync(clean).ConfigureAwait(false);
@@ -1049,6 +1056,7 @@ internal static class DevGenerationBuilder
         if (lines > 512)
             await destination.WriteLineAsync($"… {lines - 512} additional build lines suppressed.")
                 .ConfigureAwait(false);
+        return brokenMethod;
     }
 
     private static void TryKill(Process process)

@@ -60,6 +60,7 @@ internal sealed partial class WidgetDrawing : UserControl
         visibility = new(viewport, () => active, shown =>
         {
             visible = shown;
+            UpdateSignals();
             if (trackOwner != null && UpdateTrackRegistration()) ClipTrack();
             if (!shown) timer?.Stop();
             else
@@ -87,6 +88,28 @@ internal sealed partial class WidgetDrawing : UserControl
     private bool remaining;
     private Windows.Foundation.Rect fitted;
 
+    private Media.NativePlaybackOwner.Track? audioTrack, requestedTrack;
+    private DrawingDefinition? fallback, envelope;
+    private bool nativeTrackOnly;
+    internal bool HasEnvelope => envelope != null || nativeTrackOnly;
+#if ENABLE_WIDGET_VALIDATION
+    internal bool ShowsEnvelope(DrawingDefinition? value) => visible && value != null &&
+        ReferenceEquals(drawing, value) && observedTrack != null;
+#endif
+
+    internal void BindEnvelope(Media.NativePlaybackOwner.Track? track, bool reduced = false)
+    {
+        var next = track?.Envelope;
+        var plain = reduced || track?.FlatAudio == true;
+        if (audioTrack == track && ReferenceEquals(next, envelope) && plain == nativeTrackOnly) return;
+        audioTrack = track;
+        nativeTrackOnly = plain;
+        envelope = next;
+        UpdateTrackRegistration();
+        ClipTrack();
+        if (fallback != null && palette != null) Apply(fallback, palette);
+    }
+
     internal void BindTrack(WidgetSlider? owner, bool showRemaining)
     {
         if (trackOwner == owner && remaining == showRemaining) return;
@@ -100,7 +123,14 @@ internal sealed partial class WidgetDrawing : UserControl
     // the slider. Only suppress native paint while a replacement is visible.
     private bool UpdateTrackRegistration()
     {
-        var next = visible && fitted.Width > 0 && fitted.Height > 0 ? trackOwner : null;
+        var next = visible && !nativeTrackOnly && fitted.Width > 0 && fitted.Height > 0 ? trackOwner : null;
+        var demand = next == null ? null : audioTrack;
+        if (requestedTrack != demand)
+        {
+            requestedTrack?.ChangePeakDemand(false);
+            requestedTrack = demand;
+            requestedTrack?.ChangePeakDemand(true);
+        }
         if (observedTrack == next) return false;
         observedTrack?.ForgetTrack(ClipTrack);
         observedTrack = next;
@@ -121,6 +151,9 @@ internal sealed partial class WidgetDrawing : UserControl
 
     internal void Retire()
     {
+        BindSignals(null, true);
+        audioTrack = null;
+        fallback = envelope = null;
         BindTrack(null, false);
         timer?.Stop();
         visibility.Dispose();
@@ -136,6 +169,8 @@ internal sealed partial class WidgetDrawing : UserControl
             palette = theme;
             Repaint();
         }
+        fallback = value;
+        if (envelope != null) value = envelope;
         pending = value;
         if (drawing == value) { pending = null; timer?.Stop(); return; }
         Schedule();
@@ -198,6 +233,7 @@ internal sealed partial class WidgetDrawing : UserControl
             layers.Remove((string)((Shapes.Shape)scene.Children[last]).Tag);
             scene.Children.RemoveAt(last);
         }
+        if (next.UsesAudio || previous?.UsesAudio == true) UpdateSignals(repaint:true);
     }
 
     private double geometryX = 1, geometryY = 1;
@@ -324,7 +360,7 @@ internal sealed partial class WidgetDrawing : UserControl
         return geometry;
     }
 
-    private sealed class Layer
+    private sealed partial class Layer
     {
         internal readonly Shapes.Shape Shape;
         internal DrawingLayer Value { get; private set; } = null!;
@@ -344,6 +380,7 @@ internal sealed partial class WidgetDrawing : UserControl
         internal void Update(DrawingLayer next, double sx, double sy, bool resize = false)
         {
             var previous = Value;
+            if (previous?.Audio != null && previous.Audio != next.Audio) ClearSignal(null);
             Value = next;
             // Rectangle and Ellipse include the stroke inside the XAML box.
             // Expand that box to align their stroke center with path coordinates.

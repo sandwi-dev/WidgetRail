@@ -81,9 +81,19 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         // layout recovery, and never redirect an existing focus choice.
         if (restoreNativeFocus && needsEntry && presentationInputEnabled && !presentationOnly &&
             presentation?.Selection != null && XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) == null &&
-            EntryTarget()?.Element is Media.MediaPlayerView { IsLoaded: true, HasNativeTrack: true, AcceptsPlaybackInput: true })
+            ReadyPlaybackEntry(EntryTarget()))
             RestoreFocus();
         QueueEntryFocus();
+    }
+
+    private bool ReadyPlaybackEntry(Binding? entry)
+    {
+        if (entry?.Element is Media.MediaPlayerView media)
+            return media.IsLoaded && media.HasNativeTrack && media.AcceptsPlaybackInput;
+        return entry?.Element is Button { IsLoaded: true, IsEnabled: true } &&
+            declarations[entry.Identity.Id].Node.PlaybackBinding is { Role: NativeMediaRole.PlayPause } control &&
+            bindings.GetValueOrDefault(control.PlayerId)?.Element is Media.MediaPlayerView
+                { IsLoaded: true, HasNativeTrack: true, AcceptsPlaybackInput: true };
     }
 
     /// <summary>Tray/background previews still update but cannot steal native focus.</summary>
@@ -342,7 +352,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
                 needsEntry = false;
             }
         }
-        finally { applying = false; }
+        finally { scopeHandoff.Clear(); applying = false; }
         TraceFocus($"apply-complete captured={focused?.Identity.Id} pendingRestore={pendingRestore?.Target.Identity.Id}");
         if (!sameToastOwner || oldScope != activeScope) RemoveToast();
         toastNode = nextToast;
@@ -597,6 +607,7 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
                     }, PresentationChanged = QueueSurfaceUpdate, ScrollOwnerChanging = retainedViewport => ChangeCollectionScrolling(declaration.Identity.Id, retainedViewport),
                     DeferredQueryCommitted = DeferredIndexedQueryCommitted,
                     ContextChanged = IndexedContextChanged, PrimaryPreviewRequested = TryActivatePrimaryPreview,
+                    ContextButtonInvoked = anchor => OpenNativeContextMenu(anchor, keyboard: false),
                     HasPendingViewportScroll = CollectionScrollPending,
                     BoundaryObservationReady = CollectionBoundaryReady,
                     HasReadingPreview = collection => IsFocusPreviewOpen && ReferenceEquals(previewSource?.Source.Element, collection) };
@@ -763,7 +774,13 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
             control.IsHitTestVisible = element is not (WidgetPackageIconView or Media.WidgetMediaViewport or Previews.WidgetWindowPreview or WidgetLineGraph or WidgetDrawing) && (!node.IsFocusable || binding.Identity.Scope == activeScope);
         }
         if (element is WidgetDisclosureButton disclosure) disclosure.SetExpanded(node.Disclosure!.IsExpanded);
-        if (element is Button button && node.Kind is ViewNodeKind.Button or ViewNodeKind.Select) UpdateButtonContent(binding, button, node);
+        // BindNativeControls selects the live glyph after every snapshot. Do
+        // not first reset a retained Pause/Mute SVG to the declaration default
+        // and start a second icon request just to switch it back.
+        if (element is Button button && node.Kind is ViewNodeKind.Button or ViewNodeKind.Select &&
+            (node.PlaybackBinding?.Role is not (NativeMediaRole.PlayPause or NativeMediaRole.Mute) ||
+             !buttonIcons.ContainsKey(binding)))
+            UpdateButtonContent(binding, button, node);
         if (element is HyperlinkButton link) UpdateInlineLink(link, node.Text ?? string.Empty);
         if (element is Button entry && node.Kind == ViewNodeKind.TextEntry) UpdateButtonLabel(entry, TextEntryLabel(node));
         if (element is ScrollViewer scroll)

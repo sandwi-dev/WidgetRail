@@ -109,9 +109,12 @@ internal sealed class DesktopDockLayout
     // Measure paired candidates first. They can fit even when the same
     // cards would overflow with unpaired icons. Width fallback can drop
     // the last rich candidate, in which case recompute a true single row.
-    internal static DesktopDockLayout Fit(Item[] requested, double width, double height, double gap, int size, double textScale)
+    internal static DesktopDockLayout Fit(Item[] requested, double width, double height, double gap, int size,
+        double textScale, bool highContrast = false)
     {
-        int limit = FitsTall(width, height, textScale) ? (int)Math.Min(148, height - 12) : 64;
+        // Even without a live card, a panel footer can request a second row.
+        // Use the same split icon as the large-text layout in high contrast.
+        int limit = !highContrast && FitsTall(width, height, textScale) ? (int)Math.Min(148, height - 12) : 64;
         static Item Short(Item item) => item.Preferred <= 64 ? item :
             item with { Actions = false, MinimumHeight = 0, PreferredHeight = 0,
                 Width = item.Panels > 0 ? 0 : item.FallbackWidth, Fixed = item.Panels == 0 && item.Fixed && item.FallbackWidth > 64 };

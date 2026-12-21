@@ -76,7 +76,7 @@ public sealed record GridLayoutElement : ContainerElement
         ControllerEventPhase phase = ControllerEventPhase.Pressed, ControllerActionRepeatPolicy repeatPolicy = ControllerActionRepeatPolicy.None) =>
         this with { Shortcuts = [.. Shortcuts, new(button, RequireId(actionId), phase, repeatPolicy, label)] };
 
-    internal override ViewNode ToProtocolNode() => ToContainerProtocolNode(ViewNodeKind.Grid) with { GridLayout = Layout };
+    internal override ViewNode ToProtocolNode() => ToContainerProtocolNode(ViewNodeKind.Grid) with { GridLayout = Layout, PlaybackBinding = NativeBinding };
 
     private static void ValidateTracks(IReadOnlyList<GridTrackDefinition> tracks, string name)
     {

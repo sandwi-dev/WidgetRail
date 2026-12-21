@@ -15,6 +15,18 @@ internal sealed partial class NativePublicMediaSource : IAsyncDisposable
     private readonly IRandomAccessStream cursor;
     internal MediaSource Source { get; }
     private readonly string contentType;
+    internal NativeAudioDetails? Audio { get; private init; }
+
+    internal const string ConnectionError = "Playback interrupted. Check your connection and retry.";
+    internal string? RangeError => ExplainFailure(stream.RangeFailure);
+    internal static string? ExplainFailure(PublicMediaFailure? failure) => failure switch
+    {
+        PublicMediaFailure.LinkUnavailable => "Link unavailable or expired. Open a fresh link.",
+        PublicMediaFailure.Network or PublicMediaFailure.Timeout => ConnectionError,
+        PublicMediaFailure.ResponseRejected => "The media server could not continue playback. Try again or choose another source.",
+        PublicMediaFailure.TooLarge => "The media exceeds the download limit.",
+        _ => null
+    };
 
     internal sealed record BufferedMedia(PublicMediaBlockSource.BufferedSnapshot Bytes, string ContentType);
     internal BufferedMedia? TryTakeBufferedSnapshot() => stream.TryTakeBufferedSnapshot() is { } bytes ? new(bytes, contentType) : null;
@@ -37,12 +49,16 @@ internal sealed partial class NativePublicMediaSource : IAsyncDisposable
             var type = buffered?.ContentType ?? await ReadContainerTypeAsync(blocks, token);
             stream = new(blocks, type);
             cursor = stream.CreateView();
-            if (buffered is null) await ValidateTracksAsync(cursor, token);
+            AudioEncodingProperties? audio = null;
+            if (buffered is null) audio = await ValidateTracksAsync(cursor, token);
             else ObserveOpenStage("checked-bytes-resumed");
             token.ThrowIfCancellationRequested();
             cursor.Seek(0);
             source = MediaSource.CreateFromStream(cursor, type);
-            return new(stream, cursor, source, type);
+            return new(stream, cursor, source, type)
+            {
+                Audio = audio == null ? null : DescribeAudio(audio, stream.Length)
+            };
         }
         catch
         {
@@ -58,12 +74,27 @@ internal sealed partial class NativePublicMediaSource : IAsyncDisposable
         var header = new byte[64];
         var read = await blocks.ReadAtAsync(0, header, token);
         var type = PublicMediaFormat.Identify(header.AsSpan(0, read));
-        if (type is not ("video/mp4" or "video/webm" or "audio/ogg" or "audio/mpeg"))
+        if (type is not ("video/mp4" or "video/webm" or "audio/ogg" or "audio/mpeg" or "audio/flac" or "audio/wav" or "audio/aac"))
             throw new InvalidDataException("Unsupported public media container.");
         return type;
     }
 
-    private static async Task ValidateTracksAsync(IRandomAccessStream cursor, CancellationToken token)
+    // Use the properties already inspected for admission. No second open or
+    // tag read, and no URL, path or arbitrary container metadata on the wire.
+    internal static NativeAudioDetails? DescribeAudio(AudioEncodingProperties audio, long length)
+    {
+        try
+        {
+            var details = new NativeAudioDetails(audio.Subtype, audio.SampleRate, audio.ChannelCount,
+                audio.BitsPerSample, audio.Bitrate, length);
+            if (details.IsWellFormed()) return details;
+            details = details with { Codec = null };
+            return details.IsWellFormed() ? details : null;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+    }
+
+    private static async Task<AudioEncodingProperties?> ValidateTracksAsync(IRandomAccessStream cursor, CancellationToken token)
     {
         // Container metadata is inspected before starting a playback decoder.
         // A misleading extension/MIME type never selects a codec or external URL.
@@ -86,6 +117,7 @@ internal sealed partial class NativePublicMediaSource : IAsyncDisposable
             throw new InvalidDataException("Public audio exceeds its decode bounds.");
         if (!hasVideo && !hasAudio)
             throw new InvalidDataException("Public media has no supported bounded track.");
+        return hasAudio && !hasVideo ? profile.Audio : null;
     }
 
     public async ValueTask DisposeAsync()

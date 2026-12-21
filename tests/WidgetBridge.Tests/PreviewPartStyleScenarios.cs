@@ -32,6 +32,37 @@ internal static class PreviewPartStyleScenarios
         return Task.CompletedTask;
     }
 
+    internal static Task PlaybackAvailability()
+    {
+        var theme = Compile(Parse(".transport { background: #abcdef; } .transport:disabled { background: #444444; }", "fixture"));
+        var template = Snapshot("capture");
+        var play = new ViewNode { Id = "play", Kind = ViewNodeKind.Button, StyleClasses = ["transport"],
+            PlaybackBinding = new("player", NativeMediaRole.PlayPause) };
+        var fixture = template with { Root = template.Root with { Children = [
+            play, play with { Id = "static", PlaybackBinding = null },
+            play with { Id = "off", IsDisabled = true },
+            play with { Id = "flat", StyleClasses = [] },
+            play with { Id = "timeline", Kind = ViewNodeKind.Slider, PlaybackBinding = new("player", NativeMediaRole.Timeline) }
+        ] } };
+        var styles = BridgeRenderStyleResolver.Resolve(fixture, theme);
+        var copy = BridgeJson.FromElement<Dictionary<string, BridgeNodeRenderStyles>>(BridgeJson.ToElement(styles));
+        var state = BridgeRenderStyleContract.ValidateAndFreeze(copy, copy.Keys.ToHashSet(), true);
+        Check(state["play"].Base["background"].Text == "#abcdef" &&
+            state["play"].PlaybackDisabled?["background"].Text == "#444444" &&
+            state["timeline"].PlaybackDisabled?["background"].Text == "#444444", "Lost playback availability after serialization.");
+        Check(state["off"].Base["background"].Text == "#444444" &&
+            new[] { "static", "off", "flat" }.All(key => state[key].PlaybackDisabled == null),
+            "Unrelated, statically disabled or visually identical controls gained an extra style.");
+        copy["play"] = OversizedPlaybackStyle(copy["play"]);
+        try { BridgeRenderStyleContract.ValidateAndFreeze(copy, copy.Keys.ToHashSet(), true); throw new Exception("Oversized playback style was accepted."); }
+        catch (BridgeProtocolException) { }
+        return Task.CompletedTask;
+
+        static BridgeNodeRenderStyles OversizedPlaybackStyle(BridgeNodeRenderStyles style) =>
+            style with { PlaybackDisabled = Enumerable.Range(0, BridgeRenderStyleLimits.MaximumPropertiesPerState + 1)
+                .ToDictionary(i => "p" + i, _ => style.Base["background"]) };
+    }
+
     internal static Task TransportBounds()
     {
         var snapshot = Snapshot("capture");

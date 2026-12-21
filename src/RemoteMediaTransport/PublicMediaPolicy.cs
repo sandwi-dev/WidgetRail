@@ -79,7 +79,7 @@ internal static class PublicMediaAddress
     }
 }
 
-public enum PublicMediaFailure { DestinationRejected, Network, Timeout, ResponseRejected, TooLarge, Busy }
+public enum PublicMediaFailure { DestinationRejected, Network, Timeout, ResponseRejected, TooLarge, Busy, LinkUnavailable }
 
 /// <summary>Contains no remote URL, query, response body or network exception text.</summary>
 public sealed class PublicMediaException(PublicMediaFailure failure) : IOException(failure switch
@@ -87,10 +87,13 @@ public sealed class PublicMediaException(PublicMediaFailure failure) : IOExcepti
     PublicMediaFailure.DestinationRejected => "The media destination is not permitted.",
     PublicMediaFailure.Timeout => "The media request timed out.",
     PublicMediaFailure.ResponseRejected => "The media server returned an unsupported response.",
+    PublicMediaFailure.LinkUnavailable => "The media link is unavailable or access was denied.",
     PublicMediaFailure.TooLarge => "The media exceeds the download limit.",
     PublicMediaFailure.Busy => "The media download limit is currently in use.",
     _ => "The media could not be downloaded."
 })
 {
     public PublicMediaFailure Failure { get; } = failure;
+    public TimeSpan? RetryAfter { get; internal init; }
+    public HttpStatusCode? StatusCode { get; internal init; }
 }

@@ -81,6 +81,25 @@ The binding requires protocol 158 and a slider in the same presentation
 and input scope. It cannot reference a focus preview, another pin or a
 slider from a rail icon. Both drawings count toward the normal limits.
 
+## Motion during playback
+
+With protocol 159, bind a drawing to a persistent media player in the same
+presentation and input scope. Include both elements in that view.
+
+```csharp
+var record = UI.Drawing(recordShape, "disc")
+    .WhilePlaying(player)
+    .Classes("vinyl");
+```
+
+Supply a named WRSS animation for `.vinyl`, as in the
+[Media Player example](../../samples/MediaPlayerWidget/styles/default.wrss).
+The host starts the animation during playback and pauses it with the track.
+Hiding or retiring the surface releases its animation. Reduced motion uses
+the static drawing. The binding grants no playback controls, does not
+subscribe to browser audio and cannot target a player in another pin.
+Give each pin its own viewport and use that viewport in `WhilePlaying`.
+
 ## Shapes and updates
 
 Supply layers in back-to-front order. Each unique ID contains 1–48 ASCII

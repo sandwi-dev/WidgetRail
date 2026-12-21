@@ -6,6 +6,7 @@ internal static class WidgetLoadedCollectionTests
     internal static async Task Run()
     {
         var input = Enumerable.Range(0, 10000).Select(index => new Item("item-" + index, "Value " + index)).ToArray();
+        await MovesAsync(input);
         var widget = new Fixture(input);
         await WidgetTestHost.InitializeAsync(widget);
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Visible);
@@ -125,15 +126,64 @@ internal static class WidgetLoadedCollectionTests
         internal int Renders;
         internal int KeyReads;
         internal readonly TaskCompletionSource<string> Action = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal Fixture(IReadOnlyList<Item> items) => Source = CreateLoadedCollection<string, Item>("loaded-source", "initial", "context", items, new()
+        internal Fixture(IReadOnlyList<Item> items, bool moves=false) => Source = CreateLoadedCollection<string, Item>("loaded-source", "initial", "context", items, new()
         {
             PreserveOccurrences = true,
-            FollowEnd = true,
+            FollowEnd = !moves,
+            ReportLargeMoves = moves,
             ItemKey = item => { KeyReads++; return new(item.Key); },
             RenderItem = (context, item, ids) => { Renders++; return UI.Button(context + ":" + item.Label, "open", ids.Id("row")); },
             OnAction = (context, item, _, _) => { Action.TrySetResult(context + ":" + item.Label); return ValueTask.CompletedTask; },
         });
         public override WidgetView Render() => new(UI.Stack("root", UI.CollectionList("items", Source, 48, "Items")), "items", ActiveInputScopeId: "root");
+    }
+
+    private static async Task MovesAsync(Item[] input)
+    {
+        var widget = new Fixture(input, moves:true);
+        await WidgetTestHost.InitializeAsync(widget);
+        await WidgetTestHost.SetLifecycleStateAsync(widget,WidgetLifecycleState.Interactive);
+        try
+        {
+            using var host = WidgetTestHost.CreateIndexedCollectionHost(widget,"moves");
+            using var old = await host.AcquireAsync("items",9999,1);
+            var rows=input.ToList();
+            var last=rows[^1];
+            rows.RemoveAt(9999);
+            rows.Insert(3,last);
+            widget.Source.Publish("initial","context",rows);
+            var descriptor=widget.Source.Descriptor;
+            var move=descriptor.Move!;
+            Check(move is { From:9999, To:3, Key:"item-9999" } &&
+                Enumerable.Range(0,input.Length).All(i=>rows[move.Map(i)]==input[i]),"Move changed another occurrence");
+            Check(old.RouteAction(last.Key,ControllerButton.A)==null,"Stale action survived move");
+            var snapshot=widget.RenderSnapshot("moves",2);
+            // Indexed widgets negotiate the current protocol because rows are
+            // realized later. The move itself still requires exactly version 162.
+            Check(snapshot.ProtocolVersion==ProtocolConstants.CurrentVersion &&
+                ViewSnapshotValidator.Validate(snapshot with { ProtocolVersion = ProtocolConstants.IndexedMoveVersion }).Count==0 &&
+                ViewSnapshotValidator.Validate(snapshot with { ProtocolVersion = ProtocolConstants.IndexedMoveVersion-1 })
+                    .Any(e=>e.Code=="feature_requires_version"),"Move version gate changed");
+            Check(
+                Find(snapshot.Root,"items").IndexedOccurrenceKeys==null && widget.Renders==1,"Move was not bounded");
+            var roundTrip=SnapshotJson.Deserialize(SnapshotJson.Serialize(snapshot));
+            Check(Find(roundTrip.Root,"items").IndexedCollection?.Move==move,"Move delta lost on wire");
+            host.PublishSnapshot();
+            using var current=await host.AcquireAsync("items",3,1);
+            Check(current.Range.Items[0].Key==last.Key && current.RouteAction(last.Key,ControllerButton.A)==WidgetOperationAdmission.Enqueued,
+                "Moved occurrence did not acquire new authority");
+            foreach (var invalid in new[] { move with { From = -1 },move with { To=rows.Count },move with { To=move.From }, move with {Key=""} })
+            {
+                try { IndexedCollectionContract.ValidateDescriptor(descriptor with {Move=invalid}); throw new Exception("Accepted invalid move"); }
+                catch (ArgumentException) { }
+            }
+            rows.Reverse();
+            widget.Source.Publish("initial","context",rows);
+            Check(widget.Source.Descriptor.Move==null,"Shuffle retained move proof");
+            widget.Source.Publish("different","context",input);
+            Check(widget.Source.Descriptor.Move==null,"Move crossed query identity");
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
     }
 
     private static ViewNode Find(ViewNode node, string id) => node.Id == id ? node : node.Children.Select(child => FindOrNull(child, id)).First(result => result is not null)!;

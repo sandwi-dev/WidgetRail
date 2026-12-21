@@ -17,14 +17,47 @@ internal sealed partial class WidgetViewPresenter
 #if ENABLE_WIDGET_VALIDATION
     internal int RunningAnimations => elementAnimations?.Values.Count(a => a.Running) ?? 0;
     internal int ElementStarts { get; private set; }
+    internal bool ElementMotionEnabled => !MotionOptions.Reduced;
     internal string AnimationDiagnostics => elementAnimations == null ? "none" :
         string.Join(", ", elementAnimations.Values.Select(a => a.Diagnostics));
 #endif
+
+    private Media.NativePlaybackOwner.Track? railTrack;
+    internal void SetRailSignals(Media.NativePlaybackOwner.Track? track)
+    {
+        if (!IsDockFragment || railTrack == track) return;
+        railTrack = track;
+        RefreshDrawingSignals();
+    }
+
+    private void BindDrawingSignals(WidgetDrawing drawing, ViewNode node)
+    {
+        Media.NativePlaybackOwner.Track? track = null;
+        if (node.Drawing is { UsesAudio:true } scene)
+        {
+            if (IsDockFragment && scene.RailPlaybackRevision > 0 && railTrack?.Definition.Revision == scene.RailPlaybackRevision)
+                track = railTrack;
+            else if (!IsDockFragment && scene.RailPlaybackRevision == 0 &&
+                node.PlaybackBinding is { Role:NativeMediaRole.DrawingMotion } audio &&
+                bindings.GetValueOrDefault(audio.PlayerId)?.Element is Media.MediaPlayerView { HasNativeTrack:true } media &&
+                bindings.GetValueOrDefault(node.Id)?.Identity.Scope == bindings[audio.PlayerId].Identity.Scope)
+                track = media.Track;
+        }
+        drawing.BindSignals(track, motionSuspended || MotionOptions.Reduced || track != null && IsModalBackdrop(node.Id));
+    }
+
+    private void RefreshDrawingSignals()
+    {
+        foreach (var binding in bindings.Values)
+            if (binding.Element is WidgetDrawing drawing && declarations.TryGetValue(binding.Identity.Id, out var d))
+                BindDrawingSignals(drawing, d.Node);
+    }
 
     internal void SuspendElementMotion(bool value)
     {
         if (motionSuspended == value) return;
         motionSuspended = value;
+        RefreshDrawingSignals();
         RefreshElementAnimations();
     }
 
@@ -32,7 +65,18 @@ internal sealed partial class WidgetViewPresenter
     {
         if (elementAnimations == null) return;
         foreach (var pair in elementAnimations)
-            pair.Value.Refresh(MotionOptions, presentationActive && !motionSuspended && !IsModalBackdrop(pair.Key.Identity.Id));
+            RefreshElementAnimation(pair.Key, pair.Value);
+    }
+
+    private void RefreshElementAnimation(Binding binding, ElementAnimation animation)
+    {
+        var id = binding.Identity.Id;
+        var playing = declarations.GetValueOrDefault(id)?.Node.PlaybackBinding is not
+                { Role: NativeMediaRole.DrawingMotion or NativeMediaRole.AudioEnvelope } gate ||
+            bindings.GetValueOrDefault(gate.PlayerId) is { Element: Media.MediaPlayerView { HasNativeTrack: true, IsPlaying: true } } player &&
+                player.Identity.Scope == binding.Identity.Scope;
+        animation.Refresh(MotionOptions, presentationActive && !motionSuspended && !IsModalBackdrop(id) &&
+            binding.Element is not WidgetDrawing { HasEnvelope: true }, playing);
     }
 
     private WidgetMotionOptions MotionOptions => WidgetMotionOptions.From(appearance, systemAnimationsEnabled);
@@ -61,7 +105,9 @@ internal sealed partial class WidgetViewPresenter
         var repeat = style.Base.GetValueOrDefault("animation")?.Text.EndsWith(" infinite", StringComparison.Ordinal) == true;
         var delay = Math.Clamp(style.Base.GetValueOrDefault("animation-delay")?.Number ?? 0, 0, 2000);
         var pivot = style.Base.GetValueOrDefault("transform-origin")?.Text;
-        var input = style.Base.GetValueOrDefault("animation-input")?.Text;
+        // A native playback binding never creates a browser signal subscription.
+        var input = node.PlaybackBinding?.Role is NativeMediaRole.DrawingMotion or NativeMediaRole.AudioEnvelope
+            ? null : style.Base.GetValueOrDefault("animation-input")?.Text;
         var settings = (repeat, delay, pivot, input);
         elementAnimations ??= new();
         if (!elementAnimations.TryGetValue(binding, out var animation) || !animation.Matches(host, motion, settings))
@@ -70,7 +116,7 @@ internal sealed partial class WidgetViewPresenter
             animation = new(host, motion, settings, this, (binding.Element as WidgetDrawing)?.MotionViewport);
             elementAnimations[binding] = animation;
         }
-        animation.Refresh(MotionOptions, presentationActive && !motionSuspended && !IsModalBackdrop(node.Id));
+        RefreshElementAnimation(binding, animation);
     }
 
     private sealed class ElementAnimation : IDisposable
@@ -84,11 +130,12 @@ internal sealed partial class WidgetViewPresenter
         private WidgetMotionOptions options;
         private WidgetMotionRecipe recipe;
         private Vector2 extent;
-        private bool allowed, driven;
+        private bool allowed, driven, paused;
+        internal bool PlaybackPaused => paused;
         private IDisposable? signal;
-        internal bool Running => target != null;
+        internal bool Running => target != null && !paused;
 #if ENABLE_WIDGET_VALIDATION
-        internal string Diagnostics => visibility.Diagnostics;
+        internal string Diagnostics => $"{visibility.Diagnostics}, paused={paused}, running={Running}";
 #endif
 
         internal ElementAnimation(FrameworkElement layer, WrssMotionRecipe motion,
@@ -106,9 +153,14 @@ internal sealed partial class WidgetViewPresenter
             ReferenceEquals(layer, host) && settings == next && (ReferenceEquals(motion, other) || motion.Name == other.Name &&
                 motion.Duration == other.Duration && motion.Easing == other.Easing && motion.Frames.SequenceEqual(other.Frames));
 
-        internal void Refresh(WidgetMotionOptions policy, bool active)
+        internal void Refresh(WidgetMotionOptions policy, bool active, bool playing)
         {
             if (options != policy) Stop();
+            if (paused != !playing)
+            {
+                paused = !playing;
+                target?.PauseElement(paused);
+            }
             options = policy;
             allowed = active && !policy.Reduced;
             visibility.Refresh();
@@ -119,7 +171,7 @@ internal sealed partial class WidgetViewPresenter
             var size = new Vector2((float)layer.ActualWidth, (float)layer.ActualHeight);
             if (visible && target != null && size == extent) return;
             Stop();
-            if (!visible) return;
+            if (!visible || paused) return;
             extent = size;
             var identity = WidgetMotionPose.Identity;
             recipe = WidgetMotionRecipe.Named(motion, options, identity, identity, viewport: size) with

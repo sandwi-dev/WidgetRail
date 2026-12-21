@@ -520,6 +520,13 @@ static Task TrustedEncodedArtworkIsVersionedAndValueOwned()
         "A valid bounded animated WebP resource was rejected.");
     var malformedWebP = animatedWebP.Bytes.ToArray();
     malformedWebP[4]++;
+    Assert.True(WidgetEncodedArtwork.IdentifyContentType(artwork.Bytes.Span) == WidgetArtworkContentType.Png &&
+        WidgetEncodedArtwork.IdentifyContentType(stillWebP.Bytes.Span) == WidgetArtworkContentType.WebP &&
+        WidgetEncodedArtwork.IdentifyContentType(animatedWebP.Bytes.Span) == WidgetArtworkContentType.WebP &&
+        WidgetEncodedArtwork.IdentifyContentType(malformedWebP) == null &&
+        WidgetEncodedArtwork.IdentifyContentType([255, 216, 255, 217]) == WidgetArtworkContentType.Jpeg &&
+        WidgetEncodedArtwork.IdentifyContentType([255, 216, 255, 0]) == null,
+        "Public artwork preflight and runtime envelope detection differ.");
     Assert.True(!WidgetEncodedArtworkContract.IsValid(
             new WidgetEncodedArtwork(WidgetArtworkContentType.WebP, malformedWebP)),
         "A malformed RIFF length was admitted as WebP artwork.");

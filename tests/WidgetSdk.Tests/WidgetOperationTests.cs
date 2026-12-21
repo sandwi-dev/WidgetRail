@@ -6,6 +6,7 @@ internal static class WidgetOperationTests
     public static async Task Run()
     {
         await ToastsFollowLifetimeAsync();
+        await SilentWorkStillPublishesBusyAsync();
         await RejectsInactiveWorkAsync();
         await JoinsSingleFlightAsync();
         await ReplacesLatestWithoutOverlapAsync();
@@ -15,6 +16,31 @@ internal static class WidgetOperationTests
         await StateTransitionsPreserveActiveWorkAsync();
         await ActiveLifetimeCancellationIsNormalButRealFaultsPropagateAsync();
         await DelayedMutationsAreLatestLifecycleOwnedAndDeterministicAsync();
+    }
+
+    private static async Task SilentWorkStillPublishesBusyAsync()
+    {
+        var widget = new OperationWidget();
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        int renders=0;
+        widget.Invalidated += (_,_)=>Interlocked.Increment(ref renders);
+        try
+        {
+            foreach (bool visible in new[]{false,true})
+            {
+                var idle=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var started=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var handle=widget.ObserveBusy(visible,started,idle,release);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                True(widget.Busy("observation"),"Busy state hidden from caller");
+                release.SetResult();
+                await handle.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+                await idle.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                True(renders==(visible ? 2 : 0) && !widget.Busy("observation"),"Busy notification or redraw policy changed");
+            }
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
     }
 
     private static async Task ToastsFollowLifetimeAsync()
@@ -497,6 +523,12 @@ internal static class WidgetOperationTests
                 WidgetOperationLifetime.State, timeProvider ?? TimeProvider.System);
             _delayedWidget = CreateTimedMutation(
                 WidgetOperationLifetime.Widget, timeProvider ?? TimeProvider.System);
+        }
+        public WidgetOperationHandle ObserveBusy(bool visible,TaskCompletionSource started,TaskCompletionSource idle,TaskCompletionSource release)
+        {
+            Operations.BusyChanged+=(_,e)=>(e.IsBusy ? started : idle).TrySetResult();
+            return Operations.RunLatest("observation",async context=>await release.Task.WaitAsync(context.CancellationToken),
+                WidgetOperationLifetime.Active, invalidateOnBusy:visible);
         }
         public bool OperationCleanupFinished { get; set; }
         public bool DeactivationSawCleanup { get; private set; }

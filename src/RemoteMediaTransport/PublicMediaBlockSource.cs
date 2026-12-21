@@ -35,6 +35,10 @@ public sealed class PublicMediaBlockSource : IAsyncDisposable
     private readonly CancellationTokenSource shutdown;
     private readonly CancellationToken shutdownToken;
     private readonly object sync = new();
+    // A native reader can collapse an HTTP refusal into a generic decoding
+    // error. Keep only the last transfer outcome for this source, never a URL.
+    private PublicMediaFailure? rangeFailure;
+    internal PublicMediaFailure? RangeFailure { get { lock (sync) return rangeFailure; } }
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool retiring, invalidated;
@@ -162,8 +166,16 @@ public sealed class PublicMediaBlockSource : IAsyncDisposable
                         range = await client.ReadRangeAsync(source, policy, start, limits.BlockBytes, limits.MaximumLength,
                             limits.MaximumFallbackBytes, Length, version, token).ConfigureAwait(false);
                     }
-                    catch (PublicMediaException error) when (error.Failure is PublicMediaFailure.ResponseRejected or PublicMediaFailure.TooLarge)
-                    { invalidated = true; throw; }
+                    catch (PublicMediaException error)
+                    {
+                        if (error.Failure is PublicMediaFailure.ResponseRejected or PublicMediaFailure.TooLarge)
+                            invalidated = true;
+                        if (!token.IsCancellationRequested)
+                            lock (sync) rangeFailure = error.Failure;
+                        throw;
+                    }
+                    // A cache hit is not evidence of network recovery.
+                    lock (sync) rangeFailure = null;
                     token.ThrowIfCancellationRequested();
                     block = AddBlock(index, range.Bytes);
                 }

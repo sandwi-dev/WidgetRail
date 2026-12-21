@@ -4,6 +4,24 @@ namespace WidgetRail.OverlayFrontend.WinUI.Media;
 
 internal sealed partial class MediaFullscreenLayer
 {
+    internal string ReturnGeometryForValidation(Microsoft.UI.Xaml.FrameworkElement stage, Rect viewport, double aspect)
+    {
+        if (current?.ReturnOrigin?.Invoke() is not { } expected || xamlMotion == null) return "absent";
+        var pose = xamlMotion.DestinationForValidation;
+        var local = ReferenceEquals(xamlMotion.TargetForValidation, stage);
+        var media = MediaTransitionGeometry.Fit(viewport, aspect);
+        var x = local ? media.X : 0;
+        var y = local ? media.Y : 0;
+        var mapped = new Rect(x + (media.X - x) * pose.Scale.X + pose.Translation.X,
+            y + (media.Y - y) * pose.Scale.Y + pose.Translation.Y,
+            media.Width * pose.Scale.X, media.Height * pose.Scale.Y);
+        if (!Near(mapped, expected))
+            throw new InvalidOperationException($"Animated picture {mapped} missed the inline slot {expected}");
+        return $"motion={mapped.Width:F1}x{mapped.Height:F1} target={expected.Width:F1}x{expected.Height:F1}";
+    }
+
+    internal bool AnimatesReturnForValidation => MotionDuration > TimeSpan.Zero;
+
     internal bool MediaEndpointMatches(Rect expected)
     {
         if (current is not { } active || active.MediaBounds?.Invoke() is not { } media) return false;

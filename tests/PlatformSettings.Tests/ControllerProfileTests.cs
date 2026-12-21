@@ -149,29 +149,120 @@ internal static class ControllerProfileTests
             catch (ArgumentException) { }
             await keyboard.ResetAsync();
             Check(await keyboard.GetAsync(otherApp) is null, "Reset left a saved preference");
-            var first = new ControllerProfile(Guid.NewGuid(), "Swap", layout, app);
-            var second = new ControllerProfile(Guid.NewGuid(), "Manual", shared, app, false);
-            var saved = await store.SaveAsync(Guid.Empty, first);
-            saved = await store.SaveAsync(saved.Revision, second);
-            var loaded = await new ControllerProfileStore(paths).LoadAsync();
-            Check(loaded.AutomaticFor(app.Key)?.Id == first.Id && loaded.AutomaticFor(null) is null &&
-                loaded.AutomaticFor(new string('B',64)) is null && loaded.Items[0].Layout.Compile().SequenceEqual(output),
-                "Per-application activation did not round-trip");
             async Task Reject(Task operation, string code)
             {
                 try { await operation; throw new Exception("Expected " + code); }
                 catch (PlatformSettingsException error) when (error.Code == code) { }
             }
-            await Reject(store.SaveAsync(saved.Revision, second with { Automatic = true }), "controller_activation_conflict");
+            var first = new ControllerProfile(Guid.NewGuid(), "Swap", layout);
+            var second = new ControllerProfile(Guid.NewGuid(), "Spare", shared);
+            var appB = new ControllerApplication(otherApp, app.Name);
+            var empty = await store.LoadAsync();
+            Check(empty.Mode == ControllerMappingMode.Auto && empty.Resolve(null) is null &&
+                empty.Items.Length == 0 && empty.Desktop.Layout.Compile().SequenceEqual(ControllerLayout.Desktop.Compile()) &&
+                !File.Exists(store.FilePath), "Read-only defaults wrote the store or selected a layout");
+            var saved = await store.SaveAsync(Guid.Empty, first, app);
+            saved = await store.SaveAsync(saved.Revision, second);
+            saved = await store.AssignAsync(saved.Revision, appB, first.Id);
+            var loaded = await new ControllerProfileStore(paths).LoadAsync();
+            Check(loaded.Resolve(app.Key)?.Id == first.Id && loaded.Resolve(null) is null &&
+                loaded.Resolve(otherApp)?.Id == first.Id && loaded.Items[0].Layout.Compile().SequenceEqual(output),
+                "Shared app assignments did not round-trip");
+            await Reject(store.SaveAsync(saved.Revision, second, app), "controller_activation_conflict");
             await Reject(store.SaveAsync(saved.Revision, first with { Name = "Default" }), "controller_name_conflict");
-            var next = await store.SaveAsync(saved.Revision, second with { Automatic = true }, first.Id);
-            Check(next.AutomaticFor(app.Key)?.Id == second.Id && !next.Items[0].Automatic, "Conflict handoff");
+            await Reject(store.SaveAsync(saved.Revision, first with { Name = "desktop" }), "controller_name_conflict");
+            await Reject(store.AssignAsync(saved.Revision, app, Guid.NewGuid()), "controller_profile_invalid");
+            await Reject(store.DeleteAsync(saved.Revision, loaded.Desktop.Id), "controller_profile_invalid");
+            var edited = await store.SaveAsync(saved.Revision, first with { Layout = shared, Name = "Changed" });
+            Check(edited.Resolve(app.Key)?.Layout == shared && edited.Resolve(otherApp)?.Name == "Changed",
+                "Editing a shared profile left a stale app-specific copy");
+            var next = await store.AssignAsync(edited.Revision, app, second.Id);
+            Check(next.Resolve(app.Key)?.Id == second.Id && next.Resolve(otherApp)?.Id == first.Id &&
+                next.AssignmentFor(app.Key)?.Id == saved.AssignmentFor(app.Key)?.Id, "Reassignment changed another application");
             await Reject(store.DeleteAsync(saved.Revision, first.Id), "controller_profile_changed");
             Check((await store.LoadAsync()).Revision == next.Revision && !File.Exists(paths.SettingsFile), "Stale edit changed settings");
             var deleted = await store.DeleteAsync(next.Revision, second.Id);
-            Check(deleted.AutomaticFor(app.Key) is null, "Removed assignment was restored");
-            await File.WriteAllTextAsync(store.FilePath, """{"schemaVersion":1,"schemaVersion":1,"items":[]}""");
-            await Reject(store.LoadAsync(), "controller_profile_invalid");
+            Check(deleted.Resolve(app.Key) is null && deleted.Assignments.Single().ProfileId == first.Id, "Deleted mapping survived");
+            saved = await store.AssignAsync(deleted.Revision, app, loaded.Desktop.Id);
+            Check(saved.Resolve(app.Key)?.Id == saved.Desktop.Id, "Cannot assign Desktop");
+            saved = await store.SetModeAsync(saved.Revision, ControllerMappingMode.Desktop);
+            var restarted = await new ControllerProfileStore(paths).LoadAsync();
+            Check(restarted.Resolve(otherApp)?.Id == saved.Desktop.Id && restarted.Resolve(null)?.Id == saved.Desktop.Id,
+                "Explicit Desktop selection did not survive restart or an unknown target");
+            saved = await store.SetModeAsync(saved.Revision, ControllerMappingMode.Default);
+            Check(saved.Resolve(app.Key) is null && saved.Resolve(otherApp) is null, "Explicit Default ignored");
+            saved = await store.AssignAsync(saved.Revision, appB, Guid.Empty);
+            saved = await store.SetModeAsync(saved.Revision, ControllerMappingMode.Auto);
+            Check(saved.Resolve(otherApp) is null && saved.Resolve(app.Key)?.Id == saved.Desktop.Id, "Removing one app restored the wrong map");
+
+            var json = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
+            var revision = Guid.NewGuid();
+            var legacyId = empty.Desktop.Id;
+            var emptyLegacy = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schemaVersion = 1, revision = Guid.Empty, items = Array.Empty<object>()
+            }, json);
+            await File.WriteAllBytesAsync(store.FilePath, emptyLegacy);
+            Check((await store.LoadAsync()).Mode == ControllerMappingMode.Auto &&
+                (await File.ReadAllBytesAsync(store.FilePath)).SequenceEqual(emptyLegacy), "Empty legacy settings were rewritten");
+            var unspecified = new { schemaVersion = 1, revision,
+                items = new[] { new { id = second.Id, second.Name, layout, application = app } } };
+            await File.WriteAllBytesAsync(store.FilePath, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(unspecified, json));
+            Check((await store.LoadAsync()).Assignments.Length == 0, "Implicit activation guessed for an unspecified legacy link");
+            var legacy = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schemaVersion = 1, revision,
+                items = new[]
+                {
+                    new { id = legacyId, name = "Desktop", layout, application = app, automatic = false },
+                    new { id = second.Id, name = second.Name, layout = shared, application = appB, automatic = true },
+                },
+            }, json);
+            await File.WriteAllBytesAsync(store.FilePath, legacy);
+            var migrated = await store.LoadAsync();
+            Check(migrated.Desktop.Id != legacyId && migrated.Items[0].Id == legacyId && migrated.Items[0].Name == "Desktop" &&
+                migrated.Items[0].Layout.Compile().SequenceEqual(output) && migrated.Resolve(app.Key) is null &&
+                migrated.Resolve(appB.Key)?.Id == second.Id && migrated.MigrationNotice != null, "Legacy desktop or manual binding changed meaning");
+            Check((await File.ReadAllBytesAsync(store.FilePath)).SequenceEqual(legacy), "Reading migrated the file");
+            await Reject(store.SetModeAsync(saved.Revision, ControllerMappingMode.Desktop), "controller_profile_changed");
+            saved = await store.SetModeAsync(revision, ControllerMappingMode.Default);
+            var backup = Path.Combine(paths.RootDirectory, $"controller-profiles.v1.{revision:N}.json");
+            Check((await File.ReadAllBytesAsync(backup)).SequenceEqual(legacy) && (await store.LoadAsync()).Revision == saved.Revision,
+                "First mutation did not retain the exact prior document");
+            await Reject(store.SaveAsync(saved.Revision, second with { Name = "Desktop" }), "controller_name_conflict");
+
+            var assignment = saved.Assignments.Single();
+            foreach (var invalid in new[]
+            {
+                saved with { Assignments = [assignment, assignment with { Id = Guid.NewGuid() }] },
+                saved with { Assignments = [assignment, assignment with { Application = app }] },
+                saved with { Assignments = [assignment with { ProfileId = Guid.NewGuid() }] },
+                saved with { Assignments = [assignment with { Id = Guid.Empty }] },
+                saved with { Mode = (ControllerMappingMode)123 },
+            })
+            {
+                await File.WriteAllBytesAsync(store.FilePath, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(invalid, json));
+                await Reject(store.LoadAsync(), "controller_profile_invalid");
+            }
+            var ambiguous = new { schemaVersion = 1, revision, items = new[]
+            {
+                new { id = first.Id, first.Name, layout, application = app, automatic = true },
+                new { id = second.Id, second.Name, layout, application = app, automatic = true }
+            } };
+            await File.WriteAllBytesAsync(store.FilePath, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(ambiguous, json));
+            var conflict = await store.LoadAsync();
+            Check(conflict.Items.Length == 2 && conflict.Resolve(app.Key) is null && conflict.MigrationNotice!.Contains("Conflicting"),
+                "Ambiguous activation guessed a profile");
+            await Reject(store.SetModeAsync(revision, ControllerMappingMode.Default), "controller_profile_invalid");
+            Check((await File.ReadAllBytesAsync(backup)).SequenceEqual(legacy), "Conflicting backup was overwritten");
+            foreach (var text in new[] { "", "{}", """{"schemaVersion":1,"schemaVersion":1,"items":[]}""",
+                """{"schemaVersion":1,"items":[]}""", """{"schemaVersion":2,"items":[]}""", """{"schemaVersion":3,"revision":null}""" })
+            {
+                await File.WriteAllTextAsync(store.FilePath, text);
+                await Reject(store.LoadAsync(), "controller_profile_invalid");
+                await Reject(store.SetModeAsync(Guid.Empty, ControllerMappingMode.Desktop), "controller_profile_invalid");
+                Check(await File.ReadAllTextAsync(store.FilePath) == text, "Malformed profile data was overwritten");
+            }
 
             var stop = new WidgetStopStateStore(paths);
             await stop.SetStoppedAsync("example.widget", true);

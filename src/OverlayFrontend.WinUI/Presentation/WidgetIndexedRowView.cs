@@ -154,7 +154,7 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
                     // beyond the original press before the button is released.
                     for (var target = origin; target is not null && !ReferenceEquals(target, container);
                         target = VisualTreeHelper.GetParent(target))
-                        if (ReferenceEquals(target, selectionCheck)) return false;
+                        if (ReferenceEquals(target, selectionCheck) || ReferenceEquals(target, contextButton)) return false;
                     return true;
                 };
                 containerStyle.InteractionChanged += (focused, pressed) => presenter?.SetIndexedRootInteraction(focused, pressed);
@@ -169,12 +169,15 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
             containerStyle.StretchComposedContent = row.Item.Root.Kind == WidgetRail.WidgetProtocol.ViewNodeKind.ActionSurface;
             containerStyle.SetFocusVisualTarget(presenter!.FocusVisualTarget(row.Item.Root), row.Item.Root.FocusVisualTargetId is { } visualId
                 ? row.Lease.RenderStyles.GetValueOrDefault(visualId) : null);
-            containerStyle.ContextHintButton = WidgetContextIndicator.Resolve(row.Item.Root);
+            var rowStyle = row.Lease.RenderStyles.GetValueOrDefault(row.Item.Root.Id);
+            SetContextButton(row, rowStyle?.Base.GetValueOrDefault("context-menu-button")?.Text == "visible");
+            containerStyle.ContextButton = contextButton;
+            containerStyle.ContextHintButton = contextButton == null ? WidgetContextIndicator.Resolve(row.Item.Root) : null;
             containerStyle.FocusBadge = WidgetContextIndicator.FocusBadge(row.Item.Root);
             containerStyle.ContextHintAdmitted = () => !disposed && ReferenceEquals(Row, row) && row.Lease.IsCurrent &&
                 collection?.ContextHintsAdmitted == true && row.Owner.IsPresentationActive &&
                 row.Owner.Presentation.Scope == row.Lease.Range.ScopeId;
-            containerStyle.Update(row.Lease.RenderStyles.GetValueOrDefault(row.Item.Root.Id));
+            containerStyle.Update(rowStyle);
         }
         if (containerStyle is not null)
             presenter!.SetIndexedRootInteraction(containerStyle.Interaction.Focused, containerStyle.Interaction.Pressed);
@@ -190,6 +193,7 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
     {
         if (contentRoot is null || Row is not WidgetIndexedRow row) return;
         var active = selectionCollection?.SelectionActive == true;
+        if (contextButton != null) contextButton.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         if (active && selectionCheck is null)
         {
             selectionCheck = new() { MinWidth = 0, MinHeight = 32, Width = 32, Height = 32, IsTabStop = false, CornerRadius = new(4),
@@ -249,6 +253,7 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
         var previous = presenter;
         if(previous is not null)previous.ControllerGuideChanged-=ReadingGuideChanged;
         presenter = null;
+        RemoveContextButton();
         Content = null;
         contentRoot = null; selectionCheck = null; selectionImageResources = null; selectionCollection = null;
         if (previous is not null)

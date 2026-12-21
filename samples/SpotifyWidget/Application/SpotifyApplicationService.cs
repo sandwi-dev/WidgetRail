@@ -1,4 +1,5 @@
 using WidgetRail.WindowsSpotifyProvider;
+using WidgetRail.Samples.Shared;
 
 namespace WidgetRail.Samples.SpotifyWidget;
 
@@ -6,8 +7,26 @@ internal sealed class SpotifyApplicationService(
     WindowsSpotifyPlatformBackend backend,
     SpotifyIntegrationIdentity identity,
     ISpotifySetupActions? setupActions = null) :
-    ISpotifyApplicationService, ISpotifyLocalTransport
+    ISpotifyApplicationService, ISpotifyLocalTransport, IMusicExportSource
 {
+    private async Task<string> ExportAccountAsync(CancellationToken token)
+    {
+        var auth = await GetAuthorizationAsync(token).ConfigureAwait(false);
+        if (auth.State != SpotifyAuthorizationState.Connected || string.IsNullOrEmpty(auth.CachePartitionId))
+            throw new TransferProblem("Close this window, sign in to Spotify, then return to Music Library to import.");
+        return auth.CachePartitionId;
+    }
+
+    async Task<ExportMenu> IMusicExportSource.CollectionsAsync(CancellationToken token) =>
+        await _backend.ExportApi.CollectionsAsync(_identity, await ExportAccountAsync(token), token).ConfigureAwait(false);
+    async Task<MusicTransfer> IMusicExportSource.ReadCollectionAsync(ExportMenu menu, ExportChoice choice, CancellationToken token)
+    {
+        if (await ExportAccountAsync(token) != menu.Account) throw new TransferProblem("The Spotify account changed. Choose again.");
+        return await _backend.ExportApi.ReadAsync(_identity, menu, choice, token).ConfigureAwait(false);
+    }
+    async Task<bool> IMusicExportSource.IsExportAccountAsync(string account, CancellationToken token)
+        => (await GetAuthorizationAsync(token).ConfigureAwait(false)).CachePartitionId == account;
+
     public event EventHandler? LocalTransportChanged
     {
         add => _backend.LocalTransportChanged += value;

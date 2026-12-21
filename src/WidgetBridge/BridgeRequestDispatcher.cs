@@ -114,13 +114,14 @@ internal sealed class BridgeRequestDispatcher : IAsyncDisposable
                 _widgetTails.TryGetValue(requestKey.WidgetId, out var tail)
                 ? tail
                 : Task.CompletedTask;
-            if (requestKey.Kind == BridgeRequestKind.PrepareIntent)
+            if (requestKey.Kind is BridgeRequestKind.PrepareIntent or BridgeRequestKind.NativePlayback)
             {
-                // A cancelled caller can return before its author callback drains.
-                // Keep successive preparations ordered without putting their long
-                // lifetime in the widget FIFO used by progress/input snapshots.
+                // Preserve prior input and serialize callbacks of the same kind.
+                // Preparing an intent or advancing a native queue can wait on a
+                // provider. Neither may hold up later input, Stop or snapshots.
+                // The registry still validates the worker and media revision.
                 predecessor = Task.WhenAll(_active.Values.Where(entry =>
-                    entry.Key.Kind == BridgeRequestKind.PrepareIntent &&
+                    entry.Key.Kind == requestKey.Kind &&
                     entry.WidgetId == requestKey.WidgetId).Select(entry => entry.Completion));
                 if (requestKey.WidgetId is not null && _widgetTails.TryGetValue(requestKey.WidgetId, out var inputTail))
                     predecessor = Task.WhenAll(predecessor, inputTail);

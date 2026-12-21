@@ -20,7 +20,7 @@ $libraries = @("/LIBPATH:$($vc.FullName)\lib\x64", "/LIBPATH:$sdkRoot\Lib\$($sdk
 $optimization = if ($Configuration -eq 'Release') { @('/O2','/DNDEBUG') } else { @('/Od','/Zi') }
 $captureSources = if ($TestCapture) { @('/DWRAIL_CAPTURE_VALIDATION', (Join-Path $repositoryRoot 'src\WinUiWindowPreviewNative\WindowCaptureFixture.cpp')) } else { @() }
 $arguments = @('/nologo','/MT','/std:c++20','/utf-8','/EHsc','/W4','/permissive-','/DUNICODE','/D_UNICODE','/DWIN32_LEAN_AND_MEAN','/DNOMINMAX','/DWRAIL_PREVIEW_EXPORTS','/LD') + $optimization + $includes + $captureSources + @(
-    (Join-Path $repositoryRoot 'src\WinUiWindowPreviewNative\WindowPreviewNative.cpp'), (Join-Path $repositoryRoot 'src\WinUiWindowPreviewNative\WindowContextCapture.cpp'), "/Fo:$objectDirectory\", "/Fe:$OutputDirectory\WinUiWindowPreviewNative.dll", '/link',
+    (Join-Path $repositoryRoot 'src\WinUiWindowPreviewNative\WindowPreviewNative.cpp'), (Join-Path $repositoryRoot 'src\WinUiWindowPreviewNative\WindowContextCapture.cpp'), (Join-Path $repositoryRoot 'src\WinUiWindowPreviewNative\AudioPeaks.cpp'), (Join-Path $repositoryRoot 'src\WinUiWindowPreviewNative\AudioSignals.cpp'), "/Fo:$objectDirectory\", "/Fe:$OutputDirectory\WinUiWindowPreviewNative.dll", '/link',
     "/IMPLIB:$OutputDirectory\WinUiWindowPreviewNative.lib", "/PDB:$OutputDirectory\WinUiWindowPreviewNative.pdb") + $libraries + @('d3d11.lib','dxgi.lib','d2d1.lib','dwmapi.lib','user32.lib','ole32.lib','oleaut32.lib','windowsapp.lib','gdi32.lib','windowscodecs.lib','mf.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','evr.lib')
 $arguments += 'mmdevapi.lib'
 $oldPath = $env:PATH

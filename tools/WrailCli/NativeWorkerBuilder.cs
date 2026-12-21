@@ -37,7 +37,17 @@ internal static class NativeWorkerBuilder
             await DevGenerationBuilder.CopyStylesAsync(source.Root, package, token);
             await DevGenerationBuilder.CopyIconAssetsAsync(source.Root, package, manifest, token);
             token.ThrowIfCancellationRequested();
-            Directory.Move(package, destination);
+            // A freshly linked executable can still be scanned on Windows.
+            // Retry only the atomic rename, never replace an existing target.
+            for (int attempt = 0; ; attempt++)
+            {
+                token.ThrowIfCancellationRequested();
+                try { Directory.Move(package, destination); break; }
+                catch (Exception e) when (OperatingSystem.IsWindows() && attempt < 5 &&
+                    e is IOException or UnauthorizedAccessException && (e.HResult & 0xffff) is 5 or 32 or 33 &&
+                    !Directory.Exists(destination) && !File.Exists(destination))
+                { await Task.Delay(100 << attempt, token); }
+            }
             return 0;
         }
         finally

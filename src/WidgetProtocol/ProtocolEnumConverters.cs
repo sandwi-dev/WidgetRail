@@ -10,6 +10,8 @@ internal static class ProtocolEnumConverters
     {
         void AddEnum<T>() where T : struct, Enum =>
             options.Converters.Add(new JsonStringEnumConverter<T>(JsonNamingPolicy.CamelCase, allowIntegers));
+        AddEnum<AudioSignal>();
+        AddEnum<AudioProperty>();
         AddEnum<DrawingPaint>();
         AddEnum<DrawingShape>();
         AddEnum<DrawingStretch>();
@@ -46,6 +48,7 @@ internal static class ProtocolEnumConverters
         AddEnum<CollectionLoadingState>();
         AddEnum<ControllerActionRepeatPolicy>();
         AddEnum<ControllerButton>();
+        AddEnum<ControllerMappingMode>();
         AddEnum<ControllerEventPhase>();
         AddEnum<ControllerPrompt>();
         AddEnum<DiscoveredCollectionStatus>();
@@ -70,6 +73,8 @@ internal static class ProtocolEnumConverters
         AddEnum<MediaPresentationKind>();
         AddEnum<MediaVideoFit>();
         AddEnum<NativeMediaRole>();
+        AddEnum<NativePlaybackState>();
+        AddEnum<WidgetFileFilter>();
         AddEnum<PinnedInteractionMode>();
         AddEnum<PresentationProperty>();
         AddEnum<PresentationPropertyImpact>();

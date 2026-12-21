@@ -1,11 +1,41 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using WidgetRail.WidgetProtocol;
+using WidgetRail.WidgetSdk;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 
 internal sealed partial class WidgetViewPresenter
 {
+    // Escape bubbles after the focused WinUI control and modal dismissal.
+    // Only a declared page Back is eligible. Never synthesize a shell-level
+    // controller gesture, fall back to raw input, or forward into pin content.
+    private async void PageBackKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || args.Key != Windows.System.VirtualKey.Escape ||
+            Input.GamepadKeyBoundary.Owns(this, args) || fragmentRootId != null ||
+            presentation is not { Selection: null } displayed || !IsInteractionCurrent(displayed.Frame.Authority) ||
+            OwnsKeyboardEscape || textEntryPopup != null || adjustingSlider != null ||
+            FocusedBrowser != null || FocusedMediaPlayer is { IsExpanded: true } or { IsMovingPresentation: true } or { HasOptionsMenu: true } ||
+            XamlRoot == null || FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox or WebView2 ||
+            VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(popup => popup.IsOpen && popup.Child is not ToolTip)) return;
+
+        if (!PageBackShortcut.CanInvoke(ControllerFocusPath(includeUnavailable: true), activeScope)) return;
+        args.Handled = true;
+        if (args.KeyStatus.WasKeyDown) return;
+        try
+        {
+            await HandleControllerButtonAsync(ControllerButton.B, ControllerEventPhase.Pressed,
+                ControllerInputOrigin.AccessibilityAutomation);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            ReportFailure(error, IsBindingCurrent(displayed));
+        }
+    }
+
     // The same policy applies to the ordinary tree and root-level overlay portals.
     internal IDisposable AttachPresentationInput(UIElement root)
     {
@@ -59,6 +89,7 @@ internal sealed partial class WidgetViewPresenter
         root.PreviewKeyDown += DirectionalKeyDown;
         // Bubble after native child controls have had their own Escape handling.
         root.KeyDown += ModalKeyDown;
+        if (ReferenceEquals(root, this)) root.KeyDown += PageBackKeyDown;
         root.AddHandler(PointerPressedEvent, pressed, true);
         root.AddHandler(PointerWheelChangedEvent, wheel, true);
         // Dialog paint portals live outside this presenter's visual subtree.
@@ -79,6 +110,7 @@ internal sealed partial class WidgetViewPresenter
             root.ContextRequested -= NativeContextRequested; root.PreviewKeyDown -= NativeContextKeyDown;
             root.GotFocus -= focused; root.GettingFocus -= TrackFocus; root.LosingFocus-=departing;root.PreviewKeyDown -= key; root.PreviewKeyDown -= DirectionalKeyDown;
             root.KeyDown -= ModalKeyDown;
+            if (!portal) root.KeyDown -= PageBackKeyDown;
             root.RemoveHandler(PointerPressedEvent, pressed); root.RemoveHandler(PointerWheelChangedEvent, wheel);
             if (portal)
             {

@@ -281,6 +281,14 @@ public sealed partial class WidgetPresentationSession
             if (response.Type == BridgeMessageTypes.Error)
             {
                 var failure = ReadRequestFailure(response.Payload);
+                // The bridge can retire a range before its replacement snapshot
+                // arrives here. Stop all demand on that exact lease, including
+                // sibling rows waiting for admission. An image failure alone
+                // never changes row ownership.
+                if (failure.Code == "indexed_retired")
+                {
+                    using (_gate.Enter()) RetireIndexedLeaseLocked(lease);
+                }
                 throw new WidgetPresentationSessionException(failure.Code, failure.Message);
             }
             if (response.Type != BridgeMessageTypes.IndexedArtwork)

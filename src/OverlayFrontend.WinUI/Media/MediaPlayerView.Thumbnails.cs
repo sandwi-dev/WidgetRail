@@ -155,7 +155,19 @@ internal sealed partial class MediaPlayerView
         Label(tile, item.Label, "MediaPlayer.Thumbnail." + item.Id, showToolTip: false);
         tile.GotFocus += (_, _) =>
         {
-            if (tile.FocusState == FocusState.Keyboard && !changingPlacement && ReferenceEquals(FocusedThumbnail, tile)) SelectThumbnail(item.Id);
+            if (tile.FocusState == FocusState.Keyboard && !changingPlacement && ReferenceEquals(FocusedThumbnail, tile))
+            {
+                // A different selection resets entry in ApplySource. Returning to
+                // the same playing trailer leaves the decoder and focus intact.
+                if (galleryItemId == item.Id && !IsExpanded && input && IsVideo && IsPlaying &&
+                    chrome.Visibility != MediaControlVisibility.Always && !adjustingVolume && !HasOptionsMenu &&
+                    !Input.PointerCaptureLifetime.HasCaptureWithin(toolbar))
+                {
+                    videoChrome.ResetEntry();
+                    idleVideoControl = null;
+                }
+                SelectThumbnail(item.Id);
+            }
             if (!ReferenceEquals(tile, directionalThumbnail))
                 tile.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         };
@@ -182,6 +194,9 @@ internal sealed partial class MediaPlayerView
             {
                 target.Source = bitmap.Image;
                 carousel?.ThumbnailReady(item.Id, bitmap.Image);
+                if (item.Id == galleryItemId && carouselVideoBacking?.Visibility == Visibility.Visible &&
+                    carouselPoster?.Background is null)
+                    SetCarouselVideoBacking(true, bitmap.Image);
                 return;
             }
         }

@@ -3,6 +3,21 @@ using WidgetRail.WidgetProtocol;
 namespace WidgetRail.PlatformBroker;
 public sealed partial class CaptureLibraryStore
 {
+    // On a synced folder even the first thumbnail read can advance NTFS ChangeTime.
+    // Retain the new physical proof for leases and destructive operations, but keep
+    // the preview's revision only when the exact same image bytes were reverified.
+    // Video uses a placeholder digest and must never take this path.
+    private static Saved? RevalidatedImage(Saved? saved, CaptureFileIdentity identity, string hash)
+    {
+        if (saved is not { MetadataValid: true, Item.Available: true, Item.SourceId: not null,
+                Item.Media.ContentType: "image/png", ExternalIdentity: { } prior } ||
+            !HasStableFileIdentity(prior) || prior with { ChangeTime = identity.ChangeTime } != identity ||
+            saved.Sha256 != hash || saved.Item.Media.ByteLength != identity.Length ||
+            saved.MediaStamp != DateTime.FromFileTimeUtc(identity.LastWriteTime).Ticks)
+            return null;
+        return saved with { ExternalIdentity = identity };
+    }
+
     private async Task<Saved> RefreshLinkedMediaAsync(Saved saved, string path, CancellationToken token)
     {
         if (!File.Exists(path) || inspect is null) return saved;
@@ -18,6 +33,13 @@ public sealed partial class CaptureLibraryStore
         if (!media.IsWellFormed() || media.Id != saved.Item.Id || media.Origin != CaptureAttachmentOrigin.SavedLibrary ||
             media.ContentType != saved.Item.Media.ContentType || media.ByteLength != pinned.Stream.Length) throw Error("capture_library_invalid_media");
         var hash = media.ContentType == "video/mp4" ? new string('0', 64) : Convert.ToHexString(await SHA256.HashDataAsync(pinned.Stream, token).ConfigureAwait(false));
+        if (RevalidatedImage(saved, pinned.Identity, hash) is { } verifiedImage)
+        {
+            token.ThrowIfCancellationRequested();
+            WriteMetadata(verifiedImage);
+            IndexPut(verifiedImage, media.ByteLength);
+            return verifiedImage;
+        }
         var stamp = DateTime.FromFileTimeUtc(pinned.Identity.LastWriteTime);
         var updated = saved with { ExternalIdentity = pinned.Identity, Sha256 = hash, MediaStamp = stamp.Ticks,
             Item = saved.Item with { Media = media, Available = true, Revision = pinned.Identity.ChangeTime,

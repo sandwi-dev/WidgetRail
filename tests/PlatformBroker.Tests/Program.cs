@@ -21,6 +21,8 @@ var allTests = new (string Name, Func<Task> Run)[]
     ("Recording selection invalidates driver epochs and rejects late probe results", CaptureEncodingSelectionTests.CacheEpoch),
     ("Recording selection refreshes broker catalogs without repeating native work", CaptureEncodingSelectionTests.BrokerFreshness),
     ("File references hand off independently without copying originals", FileReferenceTests.Handoff),
+    ("File references isolate generated documents from paths and legacy attachments", FileReferenceTests.Generated),
+    ("Native media grants are owner scoped and survive only the active decoder", FileReferenceTests.NativePlayback),
     ("File references deduplicate originals only within recipient lifetime", FileReferenceTests.ContentIdentity),
     ("File references preserve exact capture authority and source cleanup", FileReferenceTests.CaptureAuthority),
     ("File references reject revoked provisional and retired worker authority", FileReferenceTests.Revocation),
@@ -532,7 +534,7 @@ static Task CapabilityVocabularyIsClosed()
     Assert.Equal(59, PlatformCapabilities.All.Count);
     Assert.True(PlatformCapabilities.TryGet(PlatformCapabilities.ControllerProfilesV1, out var mapper));
     Assert.True(mapper.InFlightContinuationOperations!.SetEquals(["profiles.identify"]));
-    Assert.True(mapper.Operations.SetEquals(["profiles.read", "profiles.save", "profiles.delete", "profiles.apply", "profiles.identify"]));
+    Assert.True(mapper.Operations.SetEquals(["profiles.read", "profiles.save", "profiles.delete", "profiles.mode", "profiles.assign", "profiles.apply", "profiles.identify"]));
     Assert.Equal(BrokerCapabilityKind.Read, mapper.KindForOperation("profiles.read"));
     Assert.True(!mapper.AllowsBackground && !mapper.AllowsDashboardGesture &&
         !PlatformCapabilities.IsManifestDeclarable(mapper.Id));

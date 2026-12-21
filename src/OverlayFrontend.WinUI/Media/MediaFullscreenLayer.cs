@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WidgetRail.WidgetProtocol;
+using WidgetRail.OverlayFrontend.WinUI.Motion;
 using WidgetRail.OverlayFrontend.WinUI.Presentation;
 using Windows.Foundation;
 
@@ -34,6 +35,8 @@ internal sealed partial class MediaFullscreenLayer : Grid
 #endif
     internal event Action? Changed;
 
+    internal sealed record ReturnMotion(FrameworkElement Target, WidgetMotionPose From, WidgetMotionPose To);
+
     internal sealed record Presentation(object Owner, FrameworkElement Content,
         Func<ControllerButton, ControllerEventPhase, bool> Handle,
         Action<FocusNavigationDirection> Navigate, Action Focus, Action Restore, Action ReturnFocus,
@@ -41,7 +44,8 @@ internal sealed partial class MediaFullscreenLayer : Grid
         Rect? Origin = null, Action? Prepare = null, FrameworkElement[]? Chrome = null,
         bool UseXamlTransform = false, Func<Rect?>? MediaBounds = null, FrameworkElement? MotionContent = null,
         Func<short, short, bool>? PointerMove = null, Func<Task>? BeforeDetach = null, Action? Detach = null,
-        Action<FocusNavigationDirection, bool>? RepeatedNavigate = null, Func<Rect?>? ReturnOrigin = null)
+        Action<FocusNavigationDirection, bool>? RepeatedNavigate = null, Func<Rect?>? ReturnOrigin = null,
+        Func<Rect, ReturnMotion?>? PrepareReturn = null)
     {
         internal TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -179,6 +183,9 @@ internal sealed partial class MediaFullscreenLayer : Grid
         {
             ResetTransition();
             current = null;
+            // The layer stays attached for future presentations. Leaving its
+            // UI Automation name set exposes the last title in other widgets.
+            ClearValue(AutomationProperties.NameProperty);
             closing = false;
             IsTransitioning = false;
             previous.Content.IsHitTestVisible = true;

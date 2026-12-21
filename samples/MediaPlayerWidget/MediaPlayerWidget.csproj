@@ -10,5 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/WidgetApplicationRuntime/WidgetApplicationRuntime.csproj" />
     <ProjectReference Include="../../src/WidgetSdk/WidgetSdk.csproj" />
+    <Compile Include="../../src/Shared/AudioEnvelope.cs" Link="AudioEnvelope.cs" />
+    <Compile Include="../Shared/AudioTags.cs" Link="AudioTags.cs" />
   </ItemGroup>
 </Project>

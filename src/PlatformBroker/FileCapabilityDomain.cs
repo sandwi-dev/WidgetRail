@@ -19,6 +19,10 @@ internal sealed class FileCapabilityDomain:IDisposable
         token.ThrowIfCancellationRequested();
         switch(operation)
         {
+            case "files.generate":
+                return BrokerJson.ToElement(registry.Generate(owner, BrokerJson.ParsePayload<WidgetGeneratedFile>(payload)));
+            case "files.stream":
+                return BrokerJson.ToElement(registry.RegisterStream(owner,BrokerJson.ParsePayload<WidgetStreamRequest>(payload).Url));
             case "files.choose":
                 var choice=BrokerJson.ParsePayload<WidgetFileChoiceRequest>(payload);
                 if(!choice.IsWellFormed())throw Invalid();

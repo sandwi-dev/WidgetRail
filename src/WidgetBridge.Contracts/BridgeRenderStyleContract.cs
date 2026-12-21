@@ -23,6 +23,7 @@ internal static class BridgeRenderStyleContract
             if (!nodeIds.Contains(id) || style is null)
                 throw new BridgeProtocolException("Computed style map contains a foreign or null node.");
             frozen.Add(id, new() { Base = Freeze(style.Base), Focused = Freeze(style.Focused), Pressed = Freeze(style.Pressed),
+                PlaybackDisabled = style.PlaybackDisabled is null ? null : Freeze(style.PlaybackDisabled),
                 GroupHeader = style.GroupHeader is null ? null : Freeze(style.GroupHeader),
                 PreviewFrame = style.PreviewFrame is null ? null : Freeze(style.PreviewFrame),
                 MediaTransport = style.MediaTransport is null ? null : Freeze(style.MediaTransport),

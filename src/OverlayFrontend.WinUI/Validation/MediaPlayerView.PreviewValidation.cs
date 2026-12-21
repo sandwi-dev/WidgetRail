@@ -71,6 +71,10 @@ internal sealed partial class MediaPlayerView
         Check(imageTools.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed && !imageTools.IsHitTestVisible, "Passive screenshot preview has no visible or interactive image toolbar");
         var decodedImage = image.Source;
         SetActive(true, true);
+        // Input admission alone doesn't mean the user entered the preview.
+        // Exercise the normal controller entry and wait for its chrome fade.
+        Check(Focus(Microsoft.UI.Xaml.FocusState.Keyboard), "Focus enters the admitted screenshot preview");
+        await Until(() => imageChrome.Visible && imageTools.Opacity == 1);
         UpdateLayout();
         Check(Math.Abs(imageViewport.ActualHeight-passiveHeight)<1,"Entering screenshot controls does not shrink or resize the image viewport");
         var imageBounds=imageViewport.TransformToVisual(card).TransformBounds(new(0,0,imageViewport.ActualWidth,imageViewport.ActualHeight));

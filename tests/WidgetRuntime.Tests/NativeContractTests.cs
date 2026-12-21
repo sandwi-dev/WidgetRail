@@ -24,6 +24,7 @@ internal static class NativeContractTests
             .SelectMany(type => type.GenericTypeArguments)
             // Controller Mapper constructs these operations inline in the widget.
             .Concat(new[] { typeof(ControllerMappingCommand), typeof(ControllerMappingSnapshot),
+                typeof(ControllerMappingAssignment), typeof(ControllerMappingMode),
                 typeof(ControllerButtonPrompt), typeof(ControllerButtonChoice) })
             .Distinct().ToArray();
         if (operations.Length < 100) throw new Exception("Incomplete capability inventory.");

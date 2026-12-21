@@ -370,6 +370,7 @@ class MusicService:
         self.suggestion_next_request = 0.0
         self.auth_cancel = threading.Event()
         self.generation = 0
+        self.export_page = None
         self.cache = {}
         self.url_cache = StreamUrlCache(self.root, self.auth)
         self.streams = {}
@@ -469,6 +470,7 @@ class MusicService:
             with self.lock:
                 self.auth = {}
                 self.generation += 1
+                self.export_page = None
                 self.cache.clear()
                 self.suggestion_cache.clear()
                 self.suggestion_next_request = 0.0
@@ -551,6 +553,7 @@ class MusicService:
                     with self.lock:
                         self.auth = headers
                         self.generation += 1
+                        self.export_page = None
                         self.cache.clear()
                         self.suggestion_cache.clear()
                         self.suggestion_next_request = 0.0
@@ -633,6 +636,90 @@ class MusicService:
             return result
         finally:
             self.suggestion_gate.release()
+
+    def export_collection(self, args):
+        # Explicit collection transfer only. Never resolve audio or disturb
+        # normal browsing, playback or the user's account.
+        with self.lock:
+            generation = self.generation
+            if not self.auth or args.get("accountGeneration") != generation:
+                raise ValueError("not_connected")
+            scope = hashlib.sha256(("music-library:" + self.url_cache.account).encode()).hexdigest()[:32]
+            kind = args.get("kind")
+            if kind == "scope":
+                return {"scope": scope}
+            if args.get("scope") != scope:
+                raise ValueError("account_changed")
+            if kind == "continue":
+                page = self.export_page
+                if (not page or page[0] != generation or page[1] != args.get("ticket")
+                        or time.monotonic() > page[2]):
+                    raise ValueError("expired")
+                _, ticket, _, tracks = page
+                offset = args["offset"]
+                if type(offset) is not int or not 0 < offset < len(tracks):
+                    raise ValueError("invalid_page")
+                if offset + 256 >= len(tracks):
+                    self.export_page = None
+                return {"ticket": ticket, "total": len(tracks), "tracks": tracks[offset:offset+256]}
+            self.export_page = None
+            client = make_client(dict(self.auth))
+        key = args.get("key", "")
+        if kind == "menu":
+            playlists = client.get_library_playlists(limit=2001)
+            albums = client.get_library_albums(limit=2001)
+            choices = [{"id": "songs", "name": "Library songs"}, {"id": "likes", "name": "Liked music"}]
+            for rows, prefix, field in ((playlists, "playlist.", "playlistId"), (albums, "album.", "browseId")):
+                for row in rows[:2000]:
+                    value = row.get(field)
+                    if value and value != "LM" and len(value) < 245:
+                        choices.append({"id": prefix + value, "name": str(row.get("title") or "Untitled")[:160]})
+            result = {"choices": choices, "limited": len(playlists) > 2000 or len(albums) > 2000}
+            if not self.is_current_session(generation):
+                raise ValueError("account_changed")
+            return result
+        if kind != "tracks" or not isinstance(key, str) or len(key) > 256:
+            raise ValueError("invalid_collection")
+        album = ""
+        reported = None
+        if key == "songs":
+            rows = client.get_library_songs(limit=20001, order="recently_added")
+        else:
+            if key == "likes":
+                page = client.get_liked_songs(limit=20001)
+            elif key.startswith("playlist."):
+                page = client.get_playlist(key[9:], limit=20001)
+            elif key.startswith("album."):
+                page = client.get_album(key[6:])
+                album = page.get("title") or ""
+            else:
+                raise ValueError("invalid_collection")
+            # Album and playlist headers can both list more tracks than the
+            # returned rows. An incomplete refresh must stay a separate copy.
+            rows = page.get("tracks", [])
+            if type(page.get("trackCount")) is int and page["trackCount"] > len(rows):
+                reported = page["trackCount"]
+        if len(rows) > 20000:
+            raise ValueError("collection_limit")
+        tracks = []
+        for i, raw in enumerate(rows):
+            entry = normalize(raw, "song") if isinstance(raw, dict) else None
+            if not entry:
+                tracks.append({"id": "missing-" + str(i), "title": "Unavailable YouTube Music entry",
+                               "unavailable": True})
+                continue
+            release = raw.get("album")
+            duration = raw.get("duration_seconds")
+            tracks.append({"id": entry["id"], "title": entry["title"], "artist": entry["subtitle"][:160],
+                           "album": str((release.get("name") if isinstance(release, dict) else "") or album)[:160],
+                           "ms": int(duration * 1000) if isinstance(duration, (int, float)) and 0 <= duration <= 604800 else 0})
+        ticket = secrets.token_hex(16)
+        with self.lock:
+            if self.generation != generation or self.stopping.is_set():
+                raise ValueError("account_changed")
+            if len(tracks) > 256:
+                self.export_page = (generation, ticket, time.monotonic()+60, tracks)
+        return {"ticket": ticket, "total": len(tracks), "tracks": tracks[:256], "reported": reported}
 
     def browse(self, args):
         kind, value = str(args.get("kind", "")), str(args.get("value", ""))
@@ -920,7 +1007,7 @@ class MusicService:
                     if self.prefetch_work is None or self.prefetch_work.done():
                         self.prefetch_work = self.prefetch.submit(self.drain_prefetch)
             return {}
-        if method not in {"status", "save_playback", "signin", "cancel_signin", "disconnect", "browse", "resolve", "song_like", "search_suggestions"}:
+        if method not in {"status", "save_playback", "signin", "cancel_signin", "disconnect", "browse", "resolve", "song_like", "search_suggestions", "export_collection"}:
             raise ValueError("unknown_method")
         return getattr(self, method)(args)
 

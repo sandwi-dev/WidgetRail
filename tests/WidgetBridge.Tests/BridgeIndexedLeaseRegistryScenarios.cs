@@ -31,6 +31,17 @@ internal static partial class BridgeIndexedLeaseRegistryScenarios
             "Another item borrowed artwork authority.");
         Check(calls == 1, "Undeclared demand reached host registry.");
         Check(await fixture.Registry.ResolveIndexedArtworkAsync(request, default) is null, "Missing broker resolver fell through to widget.");
+        try
+        {
+            await fixture.Registry.ResolveIndexedArtworkAsync(request, default,
+                (_, _, _) => Task.FromException<WidgetEncodedArtwork?>(new IOException("Unavailable image")));
+            throw new InvalidOperationException("Provider failure returned artwork.");
+        }
+        catch (BridgeProtocolException error)
+        {
+            Check(WidgetBridgeServer.CreateRequestFailure(error).Code == "request_failed",
+                "A provider fault must not retire the range.");
+        }
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var blocked = fixture.Registry.ResolveIndexedArtworkAsync(request, default, async (_, _, token) =>
         {
@@ -39,8 +50,29 @@ internal static partial class BridgeIndexedLeaseRegistryScenarios
             return pixels;
         });
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        // This sibling finishes successfully even after the provider gets its
+        // cancellation signal. It must not send stale pixels to the presenter.
+        var late = fixture.Registry.ResolveIndexedArtworkAsync(request with { DemandId = "late-success" },
+            default, async (_, _, token) =>
+            {
+                var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var watch = token.Register(() => cancelled.TrySetResult());
+                await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                return pixels;
+            });
         Check(await fixture.Registry.ReleaseIndexedLeaseAsync(fixture.Release(lease)), "Host artwork did not release with lease.");
-        await Reject(() => blocked);
+        await ExpectRetiredArtwork(blocked);
+        await ExpectRetiredArtwork(late);
+        try
+        {
+            await fixture.Registry.ResolveIndexedArtworkAsync(request, default, Resolve);
+            throw new InvalidOperationException("Retired row resolved artwork.");
+        }
+        catch (BridgeRetiredIndexedLeaseException error)
+        {
+            Check(WidgetBridgeServer.CreateRequestFailure(error).Code == "indexed_retired" && calls == 1,
+                "Late artwork must signal retirement without touching the provider.");
+        }
     }
     internal static async Task DataLifetimeAndInputAuthorityAreSeparate()
     {
@@ -130,13 +162,22 @@ internal static partial class BridgeIndexedLeaseRegistryScenarios
         }, CancellationToken.None);
         Check(fake.ArtworkActive == 1, "Second artwork read did not start.");
         Check(await fixture.Registry.ReleaseIndexedLeaseAsync(fixture.Release(lease)), "Lease release missing.");
+        await ExpectRetiredArtwork(active);
+        Check(fake.Disposed == 1 && fake.ArtworkActive == 0, "Lease release did not drain artwork.");
+    }
+
+    private static async Task ExpectRetiredArtwork(Task pending)
+    {
         try
         {
-            await active;
+            await pending.WaitAsync(TimeSpan.FromSeconds(3));
             throw new InvalidOperationException("Released artwork returned content.");
         }
-        catch (BridgeProtocolException) { }
-        Check(fake.Disposed == 1 && fake.ArtworkActive == 0, "Lease release did not drain artwork.");
+        catch (BridgeRetiredIndexedLeaseException error)
+        {
+            Check(WidgetBridgeServer.CreateRequestFailure(error).Code == "indexed_retired",
+                "An already admitted artwork read must report the same retirement as a later sibling.");
+        }
     }
 
     internal static async Task BoundedOwnersAndReplacementRelease()

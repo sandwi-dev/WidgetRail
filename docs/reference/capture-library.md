@@ -270,6 +270,15 @@ see [configurable capture](widget-capture-and-game-help.md#capture). Saved origi
 retain this metadata, including source pixels and recording encoder/frame counts.
 The production Capture Library widget and Game Help are working author examples.
 
+For a saved preview that survives deactivation, check the selected item's
+revision and availability when resuming. A temporary attachment can expire
+while the widget is in the background. Reopen only an unchanged, available
+item. `OpenAsync` takes an ID, so confirm the revision again before displaying
+the new attachment and release any result that no longer belongs to the
+selection. The Capture Library widget uses its gallery refresh to report
+changes once per observed revision. A changed or removed capture stays on
+the details page until the user leaves it.
+
 ## Storage and failure behavior
 
 Profile metadata, the SQLite index and derived caches are under

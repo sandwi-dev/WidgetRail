@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.spotify",
   "publisher": "widgetrail.samples",
   "name": "Spotify",
-  "version": "0.3.104",
+  "version": "0.3.105",
   "pinningSupported": true,
   "hostApi": {
     "minimum": "1.0",
@@ -42,7 +42,16 @@
   "permissions": [],
   "optionalPermissions": [],
   "intents": {
+    "handles": [{ "id": "music.spotify.choose", "version": 1, "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } }],
     "requests": [
+      { "id": "widgetrail.files.share", "version": 2, "payloadSchema": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "offerId": { "type": "string", "minLength": 32, "maxLength": 32 },
+          "sourcePackageId": { "type": "string", "minLength": 3, "maxLength": 128 },
+          "packageId": { "type": "string", "minLength": 3, "maxLength": 128 }
+        }, "required": ["offerId", "sourcePackageId", "packageId"]
+      }},
       {
         "id": "widgetrail.web.open",
         "version": 1,

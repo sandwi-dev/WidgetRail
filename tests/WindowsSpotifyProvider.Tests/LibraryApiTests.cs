@@ -3,6 +3,81 @@ using WidgetRail.WindowsSpotifyProvider;
 
 internal static class LibraryApiTests
 {
+    internal static async Task Export()
+    {
+        string account = "session-a";
+        string owner = "self";
+        var sender = new FakeAuthorizedSender(request =>
+        {
+            Assert.Equal(account, request.ExpectedAccount!);
+            Assert.Equal(HttpMethod.Get, request.Method);
+            return Response(200,request.Uri.AbsolutePath switch
+            {
+                "/v1/me" => """{"id":"self"}""",
+                "/v1/me/playlists" => """
+                    {"total":2,"offset":0,"items":[
+                    {"id":"abc","name":"Mine","snapshot_id":"snap","owner":{"id":"self"}},
+                    {"id":"def","name":"Other","snapshot_id":"snap","owner":{"id":"other"}}]}
+                    """,
+                "/v1/playlists/abc" => System.Text.Json.JsonSerializer.Serialize(new { owner = new { id = owner }, snapshot_id = "snap" }),
+                "/v1/playlists/abc/items" => """
+                    {"total":3,"offset":0,"items":[
+                    {"item":{"type":"track","id":"aaa","name":"A","artists":[{"name":"Artist"}],"album":{"name":"Studio"}}},
+                    {"item":null},
+                    {"track":{"type":"track","id":"aaa","name":"A","artists":[{"name":"Artist"}],"album":{"name":"Studio"}}}]}
+                    """,
+                "/v1/me/tracks" => request.Uri.Query.Contains("offset=0") ?
+                    """{"total":2,"offset":0,"items":[{"track":{"id":"aaa","type":"track","name":"One"}}]}""" :
+                    """{"total":2,"offset":1,"items":[{"track":{"id":"bbb","type":"track","name":"Two"}}]}""",
+                _ => throw new InvalidDataException()
+            });
+        });
+        var api = new SpotifyLibraryApi(sender);
+        var menu = await api.CollectionsAsync(Identity, account, default);
+        Assert.SequenceEqual(new[] { "liked", "abc" }, menu.Choices.Select(list => list.Id));
+        var transfer = await api.ReadAsync(Identity,menu,menu.Choices[1],default);
+        Assert.Equal(3,transfer.Tracks.Length);
+        Assert.Equal(true,transfer.Tracks[1].Unavailable);
+        Assert.Equal(transfer.Tracks[0],transfer.Tracks[2]);
+        Assert.Equal("Studio",transfer.Tracks[0].Album);
+        var liked = await api.ReadAsync(Identity,menu,menu.Choices[0],default);
+        Assert.SequenceEqual(new[] { "aaa", "bbb" }, liked.Tracks.Select(item => item.Id));
+        owner = "changed";
+        try { await api.ReadAsync(Identity,menu,menu.Choices[1],default); throw new Exception("Ownership change ignored"); }
+        catch (WidgetRail.Samples.Shared.TransferProblem) { }
+
+        // Never transfer an authoritative-looking mix from two playlist revisions.
+        var pages = 0;
+        var changed = new SpotifyLibraryApi(new FakeAuthorizedSender(request =>
+        {
+            Assert.Equal(account, request.ExpectedAccount!);
+            Assert.Equal(HttpMethod.Get, request.Method);
+            if (request.Uri.AbsolutePath == "/v1/me") return Response(200, """{"id":"self"}""");
+            if (request.Uri.AbsolutePath == "/v1/playlists/abc")
+                return Response(200, pages == 0 ? """{"owner":{"id":"self"},"snapshot_id":"snap"}""" :
+                    """{"owner":{"id":"self"},"snapshot_id":"changed"}""");
+            Assert.Equal("/v1/playlists/abc/items", request.Uri.AbsolutePath);
+            return Response(200, pages++ == 0 ?
+                """{"total":2,"offset":0,"items":[{"item":{"type":"track","id":"first","name":"First"}}]}""" :
+                """{"total":2,"offset":1,"items":[{"item":{"type":"track","id":"other","name":"Other"}}]}""");
+        }));
+        try { await changed.ReadAsync(Identity,menu,menu.Choices[1],default); throw new Exception("Mixed playlist revisions"); }
+        catch (WidgetRail.Samples.Shared.TransferProblem) { }
+        Assert.Equal(2, pages);
+        foreach (var (code, reason) in new[] { (401, "authorization_expired"), (403, "forbidden"), (429, "rate_limited") })
+        {
+            var failed = new FakeAuthorizedSender(request =>
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                return Response(code);
+            });
+            var denied = new SpotifyLibraryApi(failed);
+            await Assert.ThrowsAsync<SpotifyProviderException>(() =>
+                denied.ReadAsync(Identity,menu,menu.Choices[0],default), reason);
+            Assert.Equal(1, failed.Requests.Count);
+        }
+    }
+
     private const string Track = "spotify:track:11dFghVXANMlKmJXsNCbNl";
     private const string OtherTrack = "spotify:track:4iV5W9uYEdYUVa79Axb7Rh";
     private static SpotifyIntegrationIdentity Identity => new("test", "library");

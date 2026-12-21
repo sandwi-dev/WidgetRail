@@ -114,6 +114,11 @@ internal sealed partial class IndexedItemsSource<T> : IList, INotifyCollectionCh
     public int CompletedLoads { get; private set; }
     public int CancelledLoads { get; private set; }
     public int FailedLoads { get; private set; }
+#if ENABLE_WIDGET_VALIDATION
+    internal string? LastLoadFailure { get; private set; }
+    internal int FailedDemandCount => failedPages.Count;
+    internal long? LastFailedRevision { get; private set; }
+#endif
     public int PendingReleases { get { lock (releaseGate) return releases.Count; } }
     internal int RetainedIndices => retainedSlots.Count;
     internal bool IsDemanded(int index) => index >= 0 && index < Count && demandedPages.Contains(index / pageSize);
@@ -474,6 +479,12 @@ internal sealed partial class IndexedItemsSource<T> : IList, INotifyCollectionCh
                     failure is not null && !fetch.Cancellation.IsCancellationRequested)
                 {
                     failedPages.Add(page); ++FailedLoads;
+#if ENABLE_WIDGET_VALIDATION
+                    // Only the failure category. Exception messages may contain user data.
+                    LastFailedRevision = fetch.Request.ContentRevision;
+                    LastLoadFailure = failure is WidgetRail.WidgetPresentationSession.WidgetPresentationSessionException sessionError
+                        ? sessionError.Code : failure.GetType().Name;
+#endif
                     for (var index = fetch.Request.StartIndex; index < fetch.Request.StartIndex + fetch.Request.Count; ++index)
                         if (slots.TryGetValue(index, out var slot)) slot.SetFailed();
                 }

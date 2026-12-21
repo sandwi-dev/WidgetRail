@@ -27,6 +27,7 @@ internal sealed partial class OverlayShellPage
         internal volatile bool Closed;
     }
     private DesktopPanel? desktopPanel;
+    private readonly Dictionary<string, Task> closingPanels = new(StringComparer.Ordinal);
     partial void ObservePanelStage(string stage);
     private bool PanelCurrent(DesktopPanel panel) => !retired && !visible && desktopPanel == panel &&
         panel.Shown() && CanOpenDesktopTile(panel.Item);
@@ -96,7 +97,12 @@ internal sealed partial class OverlayShellPage
                 }
                 ObservePanelStage("selection");
                 if (!selection.IsCurrent) throw new WidgetPresentationSessionException("pinned_input_stale", "The panel was replaced during activation.");
-                var presenter = panel.Presenter = new WidgetViewPresenter { Session = session };
+                var presenter = panel.Presenter = new WidgetViewPresenter
+                {
+                    Session = session,
+                    NativePlayback = nativePlayback,
+                    NativeAudioChanged = ReportNativeAudio
+                };
                 presenter.ApplyAppearance(Appearance, systemUi.AnimationsEnabled);
                 presenter.SetAutomaticFocusEnabled(false);
                 presenter.EnsureInteractionAsync = async (authority, token) =>
@@ -214,7 +220,22 @@ internal sealed partial class OverlayShellPage
         panel.VariantDeadline = null;
         desktopPanel = null;
         panel.Presenter?.SetPresentationInputEnabled(false);
-        _ = ReleaseDesktopPanelAsync(panel);
+        _ = TrackPanelReleaseAsync(panel);
+    }
+
+    // The popup disappears before the bridge finishes returning its widget
+    // from Interactive to Visible or Background. Only commands for that widget
+    // need to wait. The transitions gate serializes successive releases.
+    private async Task TrackPanelReleaseAsync(DesktopPanel panel)
+    {
+        var id = panel.Item.Id;
+        var release = ReleaseDesktopPanelAsync(panel);
+        closingPanels[id] = release;
+        try { await release; }
+        finally
+        {
+            if (closingPanels.GetValueOrDefault(id) == release) closingPanels.Remove(id);
+        }
     }
 
     private async Task ReleaseDesktopPanelAsync(DesktopPanel panel)

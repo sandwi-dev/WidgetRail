@@ -140,6 +140,7 @@ public sealed class WidgetOperations
         WidgetOperationLifetime lifetime,
         CancellationToken lifetimeToken)
     {
+        internal bool InvalidateOnBusy { get; set; } = true;
         internal Policy Policy { get; } = policy;
         internal WidgetOperationLifetime Lifetime { get; } = lifetime;
         internal CancellationToken LifetimeToken { get; } = lifetimeToken;
@@ -247,11 +248,18 @@ public sealed class WidgetOperations
         return RunLatestCore(key, operation, lifetime, onAdmitted);
     }
 
+    /// <summary>For work whose busy state is not rendered, pass false and invalidate
+    /// on visible changes. Admission, BusyChanged, cancellation and failure reporting
+    /// are unchanged. Calls sharing a busy key use the same invalidation policy.</summary>
+    public WidgetOperationHandle RunLatest(string key, Func<WidgetOperationContext, ValueTask> operation,
+        WidgetOperationLifetime lifetime, bool invalidateOnBusy) =>
+        RunLatestCore(key, operation, lifetime, null, invalidateOnBusy);
+
     private WidgetOperationHandle RunLatestCore(
         string key,
         Func<WidgetOperationContext, ValueTask> operation,
         WidgetOperationLifetime lifetime,
-        Action? onAdmitted)
+        Action? onAdmitted, bool invalidateOnBusy = true)
     {
         ValidateRequest(key, operation, lifetime);
         var lease = _resolveLifetime(lifetime);
@@ -271,6 +279,7 @@ public sealed class WidgetOperations
                 if (!TryCreateLane(key, Policy.Latest, lifetime, lease.Token, out lane))
                     return Rejected(WidgetOperationAdmission.RejectedCapacity);
                 admitted = CreateInvocation(key, lifetime, lease.Token, operation);
+                lane.InvalidateOnBusy = invalidateOnBusy;
                 lane.Active = admitted;
                 lane.CurrentGeneration = admitted.Generation;
                 _trackedOperations++;
@@ -280,6 +289,8 @@ public sealed class WidgetOperations
             else
             {
                 DemandCompatible(lane, Policy.Latest, lifetime);
+                if (lane.InvalidateOnBusy != invalidateOnBusy)
+                    throw new InvalidOperationException("Busy invalidation must be consistent for a running operation key.");
                 if (lane.LifetimeToken != lease.Token)
                     return Rejected(WidgetOperationAdmission.RejectedInactive);
                 var replacingPending = lane.Pending.Count != 0;
@@ -311,7 +322,7 @@ public sealed class WidgetOperations
             // Internal facility hooks must contain their own failures. A bad
             // hook cannot corrupt or interrupt the operations lane owner.
         }
-        if (becameBusy) PublishBusy(key, true);
+        if (becameBusy) PublishBusy(key, true, invalidateOnBusy);
         CompleteWithoutRunning(supersededPending, WidgetOperationStatus.Superseded);
         Cancel(cancelActive);
         if (start is not null) Start(start);
@@ -535,7 +546,7 @@ public sealed class WidgetOperations
         if (becameIdle)
         {
             lane!.Idle.TrySetResult();
-            PublishBusy(invocation.Key, false);
+            PublishBusy(invocation.Key, false, lane.InvalidateOnBusy);
         }
         if (next is not null) Start(next);
     }
@@ -557,9 +568,9 @@ public sealed class WidgetOperations
         catch (ObjectDisposedException) { }
     }
 
-    private void PublishBusy(string key, bool isBusy)
+    private void PublishBusy(string key, bool isBusy, bool invalidate = true)
     {
-        _invalidate();
+        if (invalidate) _invalidate();
         Publish(BusyChanged, new WidgetOperationBusyChangedEventArgs(key, isBusy));
     }
 

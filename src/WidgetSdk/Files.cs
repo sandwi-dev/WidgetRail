@@ -6,6 +6,8 @@ namespace WidgetRail.WidgetSdk;
 public static class WidgetFileCapabilities
 {
     public const string Capability = "files.references.v1";
+    public static WidgetCapabilityOperation<WidgetGeneratedFile, WidgetFileReference> Generate { get; } = new(Capability, "files.generate");
+    public static WidgetCapabilityOperation<WidgetStreamRequest, WidgetFileIdReference> Stream { get; } = new(Capability, "files.stream");
     public static WidgetCapabilityOperation<WidgetFileChoiceRequest, WidgetFileSelection> Choose { get; } = new(Capability, "files.choose");
     public static WidgetCapabilityOperation<WidgetFileFromCaptureRequest, WidgetFileReference> FromCapture { get; } = new(Capability, "files.from-capture");
     public static WidgetCapabilityOperation<WidgetFileIdReference, WidgetFileReference> Get { get; } = new(Capability, "files.get");
@@ -21,6 +23,26 @@ public sealed class WidgetFileService
 {
     private readonly IWidgetCapabilityClient client;
     internal WidgetFileService(IWidgetCapabilityClient client) => this.client = client;
+
+    /// <summary>Stage up to 64 KiB for an explicit addressed share. No path or playback authority is granted.</summary>
+    public async ValueTask<WidgetFileReference> GenerateAsync(WidgetGeneratedFile document, CancellationToken cancellationToken = default)
+    {
+        if (document?.IsWellFormed() != true) throw new ArgumentException("Invalid document.", nameof(document));
+        var result = await client.InvokeAsync(WidgetFileCapabilities.Generate, document, cancellationToken).ConfigureAwait(false);
+        if (result?.IsWellFormed() != true || result.Name != document.Name ||
+            result.ContentType != document.ContentType || result.ByteLength != document.Bytes.Length) throw Malformed();
+        return result;
+    }
+
+    /// <summary>Hand a temporary public HTTPS link to the host without placing it in a snapshot.
+    /// Use the returned one-time reference immediately for a persistent player.</summary>
+    public async ValueTask<MediaPlayerSource> PrepareStreamAsync(string url, CancellationToken cancellationToken = default)
+    {
+        if (!MediaPlayerSource.IsPublicMediaLocation(url)) throw new ArgumentException("An HTTPS media URL is required.", nameof(url));
+        var reference = await client.InvokeAsync(WidgetFileCapabilities.Stream, new(url), cancellationToken).ConfigureAwait(false);
+        if (!WidgetFileContract.Token(reference.Id)) throw Malformed();
+        return new(MediaPlayerSourceKind.StreamReference, reference.Id);
+    }
 
     public async ValueTask<IReadOnlyList<WidgetFileReference>> ChooseAsync(WidgetFileChoiceRequest? request = null, CancellationToken cancellationToken = default)
     {

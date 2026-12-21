@@ -65,7 +65,9 @@ your latest screenshot alongside recent unlocks and upcoming achievements.
 | Check frame rate and system usage | [Performance Monitor](docs/reference/performance-monitor.md) |
 | Change audio devices or adjust volume per app | Audio Mixer |
 | Launch an app or switch windows | Games & Apps or Task Switcher |
-| Pause or skip media reported by Windows | Now Playing |
+| Pause or skip playback in widgets and Windows apps | Now Playing |
+| Browse a collection, build a queue and listen offline | [Music Library](samples/MusicLibraryWidget/README.md) from Catalogue |
+| Play a file or direct media link and pin a mini player | [Media Player](samples/MediaPlayerWidget/README.md) from Catalogue |
 | Change network connections or put the PC to sleep | Network Controls or Power |
 | Map a stick to the mouse or assign a keyboard shortcut to a button | [Controller Mapper](docs/users/controls.md#remap-game-controls) |
 | Browse a guide or add a site to the dock | [Browser](docs/users/browsing.md), [extensions](docs/users/extensions.md) and [personal webapps](docs/users/webapps.md) |

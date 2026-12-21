@@ -13,6 +13,8 @@ public sealed record WidgetLoadedCollectionOptions<TContext, TItem> where TConte
     public Func<TContext, TItem, WidgetArtworkHandle, CancellationToken, ValueTask<WidgetArtworkSource?>>? ResolveArtworkSource { get; init; }
     /// <summary>Opt in to bounded host focus/viewport continuity across membership changes within one semantic identity.</summary>
     public bool PreserveOccurrences { get; init; }
+    /// <summary>Report one exact move beyond the bounded occurrence map. Requires protocol 162.</summary>
+    public bool ReportLargeMoves { get; init; }
     /// <summary>Keep an already-at-end viewport at the end across live publications within the same semantic identity. Requires PreserveOccurrences; never authorizes eviction of unread items.</summary>
     public bool FollowEnd { get; init; }
     /// <summary>Optional provider chronology for bounded live windows. Verifies forward tail replacement even when all previous rows were evicted; never compares opaque IDs itself.</summary>
@@ -117,10 +119,13 @@ public sealed partial class WidgetLoadedCollection<TContext, TItem> : IWidgetInd
                 current.Values.SequenceEqual(next.Values.Take(current.Values.Length));
             if (next.Continuity != continuity) next = next with { Continuity = continuity };
             if (!sameIdentity || forceReset) ResetViewportLocked();
+            var move = options.ReportLargeMoves && !sameKeys && continuity && !options.FollowEnd &&
+                next.Keys.Count > IndexedCollectionLimits.MaximumContinuityItems
+                ? IndexedOccurrenceMove.Detect(current.Keys,next.Keys,k=>k.Value) : null;
             current = next;
             if (sameKeys) source.UpdateContent(next);
             else if (unchangedPrefix) source.AppendUnchangedPrefix(next, next.Items.Count);
-            else source.PublishQuery(next, next.Items.Count, null, continuity, appended);
+            else source.PublishQuery(next, next.Items.Count, null, continuity, appended, move: move);
             return sameKeys ? WidgetLoadedCollectionChange.Content : WidgetLoadedCollectionChange.Query;
         }
     }

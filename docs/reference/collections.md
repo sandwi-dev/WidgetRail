@@ -42,6 +42,28 @@ remembered entry; explicit indexed focus targets, return requests, notifications
 and navigation-cache restoration retain their existing semantics. This opt-in
 does not apply to grids or ordinary reading scrolls.
 
+## Reordering an existing queue item
+
+Give every occurrence a stable key. Use different keys for two copies of
+the same recording. With `PreserveOccurrences` on, the WinUI host can
+recognize a single move from two consecutive complete key maps (up to
+512 rows). Publish one final ordered list. Avoid removing the item in one
+snapshot and inserting it in another.
+
+For larger finite lists that support reordering, protocol 162 adds
+`WidgetLoadedCollectionOptions.ReportLargeMoves`. Set it alongside
+`PreserveOccurrences` and declare the corresponding minimum protocol in
+the manifest. When the query identity stays the same and exactly one
+move explains the entire new order, the SDK sends just the occurrence
+key and its old and new indexes. This optimization does not apply to
+end-following feeds. On a missed generation or an unrelated sort the
+host falls back to normal query replacement.
+
+The old leases and commands still retire. The host can keep the visible
+slots and focus while it acquires fresh rows. A reorder alone should not
+request a new scroll to the playing item. Reserve that for a change of
+playing occurrence or an explicit navigation action.
+
 ## Data and identity
 
 A query freezes membership, ordering and all values needed by item rendering.
@@ -66,6 +88,18 @@ collection, transfer old action leases, or create an explicit widget focus reque
 Use ordinary `PublishQuery` for a different search, filter, account or destination;
 that resets refresh lineage. Use `UpdateContent` when membership and order remain
 proven unchanged.
+
+Multi-select positions belong to a single query. To preserve selection across
+a same-filter change, resolve `KnownSelectionKeys` against the **new** revision
+and call `TryPublishRefresh(query, count, positions)`. The map contains one
+index per surviving key and null for each removed key. If input selected a
+new key during lookup, the method returns false without publishing. Reconcile
+again from the current selection. Direct selections already have a key.
+For range and prefix selections, use `ReadSelectedAsync` while the old
+revision is current to resolve unseen positions without rendering them.
+Positions without proven keys are dropped. A successful refresh advances the
+selection epoch and invalidates prior actions. Read the selection again before
+a batch operation so a mismatched key cannot authorize an unrelated row.
 
 UI virtualization and data retention are separate. WinUI creates controls only
 for realized items, but the provider or captured query may retain already loaded

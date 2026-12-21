@@ -269,6 +269,16 @@ headers can therefore use column flow without changing their semantic node,
 focus or action identities. Playnite uses this to separate long game titles
 from its right-aligned controller hints, with a readable raised dialog surface.
 
+## Indexed row menu button
+
+The opt-in [WRSS row menu](../reference/wrss.md#indexed-row-menus) lives
+in a trailing column in WidgetIndexedRowView. The button sends the exact
+container to the existing native context handler. The presenter retains
+the occurrence and validates the lease again before dispatch. A changed
+row cannot inherit a held press. The visual uses the resolved row ink
+because a widget can request the opposite contrast from the Windows
+button theme. Keep the ordinary controller badge on rows without a button.
+
 ## Focused-item context prompt
 
 The host draws a decorative controller badge at the top right of a focused

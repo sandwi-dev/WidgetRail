@@ -4,6 +4,44 @@ namespace WidgetRail.WidgetBridge;
 
 internal sealed partial class BridgeClientRegistry
 {
+    internal async Task PublishNativePlaybackAsync(BridgeNativePlayback request, CancellationToken token)
+    {
+        var origin = request.Origin;
+        if (origin?.Media is not { Presentation: MediaPlayerPresentation.Persistent, Options.ReportPlayback: true } ||
+            origin.IndexedOrigin != null || origin.PinnedLayoutId != null || origin.GalleryItemId != null ||
+            request.Playback?.IsWellFormed() != true || origin.ElementId != request.Playback.ElementId ||
+            request.Playback.Audio != null && !origin.Media.Options.ReportAudioDetails ||
+            origin.Media.Revision != request.Playback.Revision)
+            throw new BridgeProtocolException("Invalid playback observation.");
+        ClientRegistration registration;
+        BridgeClientPublication<ClientRegistration> publication;
+        lock (_gate)
+        {
+            DemandMediaPlayer(origin);
+            registration = _clients[origin.WidgetId];
+            publication = AdmitPublicationLocked(registration, registration);
+        }
+        using var held = publication;
+        await registration.OperationGate.WaitAsync(token).ConfigureAwait(false);
+        Task observation;
+        try
+        {
+            DemandMediaPlayer(origin);
+            observation = registration.Client.SendNativePlaybackAsync(request.Playback, token, origin.WorkerRun.StartOrdinal);
+        }
+        finally { registration.OperationGate.Release(); }
+        await observation.ConfigureAwait(false);
+        await registration.OperationGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            // As with tray commands, only the worker that actually handled this
+            // observation may supply one fresh hidden presentation.
+            if (registration.CachedWorkerRun == origin.WorkerRun && registration.CachedSnapshot is { } previous)
+                registration.NativePlaybackRefresh = (origin.WorkerRun, previous.Sequence);
+        }
+        finally { registration.OperationGate.Release(); }
+    }
+
     internal ConfiguredWidget DemandMediaPlayer(BridgeMediaPlayerRequest request)
     {
         lock (_gate)

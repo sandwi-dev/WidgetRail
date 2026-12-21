@@ -402,6 +402,7 @@ public sealed partial class PlayniteLibraryTests
             Assert.AreEqual(0, ViewSnapshotValidator.Validate(snapshot).Count);
             var control = Nodes(snapshot.Root).Single(node => node.Id == settingId);
             Assert.AreEqual(previous, control.SelectOptions.Single(option => option.IsSelected).Label);
+            Assert.AreEqual(previous, control.Text, "The native select supplies its own dropdown indicator.");
             if (previous == "1" && Environment.GetEnvironmentVariable("WIDGETRAIL_PLAYNITE_NEXT_ACTIVITY_FIXTURE") is { Length: > 0 } path)
                 RendererFixtureExporter.Write(path, snapshot,
                     RendererFixtureExporter.CompileTheme(Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss"));

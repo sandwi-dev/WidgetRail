@@ -23,6 +23,22 @@ internal static partial class GalleryTests
     }
 
 
+    internal static async Task SizeUsesAppropriateUnits()
+    {
+        foreach (var (bytes, expected) in new (long, string)[]
+        {
+            (12, "12 B"), (1024, "1 KiB"), (39598, $"{38.7:0.#} KiB"), (1048576, "1 MiB")
+        })
+        {
+            await using var fixture = new GalleryFixture();
+            fixture.Items[0] = fixture.Items[0] with { Media = fixture.Items[0].Media with { ByteLength = bytes } };
+            await fixture.Start();
+            using var host = await OpenEditingSource(fixture);
+            Check(fixture.Node("capture-library.metadata")?.Text?.EndsWith(" · " + expected) == true,
+                $"Capture size should be {expected}");
+        }
+    }
+
     internal static async Task DetailActionsAndInlineBindings()
     {
         foreach(var linked in new[]{false,true})

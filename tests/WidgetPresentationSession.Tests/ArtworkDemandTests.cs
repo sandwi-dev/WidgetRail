@@ -69,6 +69,8 @@ public sealed class ArtworkDemandTests
             var original = await EstablishAsync(session);
             var pending = session.ResolveArtworkAsync(original.Authority, Handle);
             var replacement = await session.RefreshAsync(original.Authority).WaitAsync(Deadline);
+            Assert.IsFalse(session.CanRetainArtwork(original.Authority, Handle));
+            Assert.IsTrue(session.CanRetainArtwork(replacement.Authority, Handle));
             var retired = await Assert.ThrowsAsync<WidgetPresentationSessionException>(async () => await pending.WaitAsync(Deadline));
             Assert.AreEqual("stale_artwork_authority", retired.Code);
             CollectionAssert.AreEqual(Artwork(4), (await session.ResolveArtworkAsync(replacement.Authority, Handle).WaitAsync(Deadline)).EncodedBytes.ToArray());
@@ -110,6 +112,7 @@ public sealed class ArtworkDemandTests
             var pending = admitAfterUpdate ? null : session.ResolveArtworkAsync(original.Authority, Handle);
             await session.RefreshAsync(original.Authority).WaitAsync(Deadline);
             refreshed.SetResult();
+            Assert.IsTrue(session.CanRetainArtwork(original.Authority, Handle));
             pending ??= session.ResolveArtworkAsync(original.Authority, Handle);
             CollectionAssert.AreEqual(expected, (await pending.WaitAsync(Deadline)).EncodedBytes.ToArray());
         }
@@ -141,6 +144,10 @@ public sealed class ArtworkDemandTests
             var pending = session.ResolveArtworkAsync(original.Authority, Handle);
             var removed = await session.RefreshAsync(original.Authority).WaitAsync(Deadline);
             var restored = await session.RefreshAsync(removed.Authority).WaitAsync(Deadline);
+            Assert.IsFalse(session.CanRetainArtwork(original.Authority, Handle));
+            Assert.IsFalse(session.CanRetainArtwork(removed.Authority, Handle));
+            Assert.IsFalse(session.CanRetainArtwork(restored.Authority with { }, Handle));
+            Assert.IsTrue(session.CanRetainArtwork(restored.Authority, Handle));
             var retired = await Assert.ThrowsAsync<WidgetPresentationSessionException>(async () => await pending.WaitAsync(Deadline));
             Assert.AreEqual("stale_artwork_authority", retired.Code);
             var readmit = await Assert.ThrowsAsync<WidgetPresentationSessionException>(async () =>

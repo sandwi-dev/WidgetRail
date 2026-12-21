@@ -113,8 +113,12 @@ public sealed record WrssSelector(
         if (IsRoot) return false;
         if (Role is not null && Role != "*" && !string.Equals(Role, element.Role, StringComparison.Ordinal)) return false;
         if (Id is not null && !string.Equals(Id, element.Id, StringComparison.Ordinal)) return false;
-        if (Classes.Any(@class => !element.Classes.Contains(@class))) return false;
-        return States.All(element.States.Contains);
+        for (var i = 0; i < Classes.Count; i++)
+            if (!element.Classes.Contains(Classes[i])) return false;
+        if (States.Count == 0) return true;
+        foreach (var state in States)
+            if (!element.States.Contains(state)) return false;
+        return true;
     }
 }
 
@@ -254,10 +258,15 @@ public sealed class WrssTheme
         var winners = new Dictionary<string, Winner>(StringComparer.Ordinal);
         foreach (var rule in _rules)
         {
-            var specificity = rule.Selectors
-                .Where(selector => (!part || string.Equals(selector.Role, element.Role, StringComparison.Ordinal)) && selector.Matches(element))
-                .Select(selector => (int?)selector.Specificity)
-                .Max();
+            // Each realized row resolves several states per node. Avoid building
+            // a LINQ pipeline for every rule, including rules that never match.
+            int? specificity = null;
+            foreach (var selector in rule.Selectors)
+            {
+                if (part && !string.Equals(selector.Role, element.Role, StringComparison.Ordinal)) continue;
+                if (specificity >= selector.Specificity) continue;
+                if (selector.Matches(element)) specificity = selector.Specificity;
+            }
             if (specificity is null) continue;
             foreach (var declaration in rule.Declarations)
             {
@@ -282,7 +291,7 @@ public sealed class WrssTheme
 
     internal sealed record CompiledDeclaration(string Property, WrssComputedValue Value, int Order);
     internal sealed record CompiledRule(
-        IReadOnlyList<WrssSelector> Selectors,
+        WrssSelector[] Selectors,
         IReadOnlyList<CompiledDeclaration> Declarations,
         int LayerPriority,
         int CascadeOrder);

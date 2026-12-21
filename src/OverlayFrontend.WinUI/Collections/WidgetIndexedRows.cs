@@ -130,6 +130,27 @@ internal sealed partial class WidgetIndexedRows : IAsyncDisposable
             continuationPublication?.TrySetResult();
     }
 
+    internal IndexedOccurrenceMove? SingleMove(WidgetPresentationBinding binding, ViewNode collection)
+    {
+        if (!presentation.Binding.SameInput(binding) || Frame.Authority.WorkerRun != binding.Frame.Authority.WorkerRun ||
+            Declaration.Id != collection.Id || Declaration.IndexedGroups != null || collection.IndexedGroups != null ||
+            Declaration.IndexedCollection is not { Discovery:null, EndFollowingEpoch:null } prior ||
+            collection.IndexedCollection is not { Discovery:null, EndFollowingEpoch:null } next ||
+            next.SourceId != prior.SourceId || next.Count != prior.Count || next.QueryGeneration <= prior.QueryGeneration)
+            return null;
+        var move = Declaration.IndexedOccurrenceKeys is { } before && collection.IndexedOccurrenceKeys is { } after
+            ? IndexedOccurrenceMove.Detect(before, after, key => key)
+            : next.QueryGeneration - 1 == prior.QueryGeneration ? next.Move : null;
+        return move != null && Items.CanMove(move) ? move : null;
+    }
+
+    internal void ApplyMove(WidgetPresentationBinding binding, ViewNode collection, IndexedOccurrenceMove move)
+    {
+        var next = collection.IndexedCollection!;
+        Volatile.Write(ref presentation, new(binding, collection));
+        Items.MoveOccurrence(Items.Query with { Generation = next.QueryGeneration }, next.ContentRevision, move);
+    }
+
     internal bool CanRebaseWindow(WidgetPresentationBinding binding, ViewNode collection) =>
         presentation.Binding.SameInput(binding) && Frame.Authority.WorkerRun == binding.Frame.Authority.WorkerRun &&
         Declaration.Id == collection.Id && Declaration.IndexedGroups is null && collection.IndexedGroups is null &&

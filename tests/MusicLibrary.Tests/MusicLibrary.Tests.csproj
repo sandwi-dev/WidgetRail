@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <Import Project="../../eng/NativeWidgetApplication.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../samples/MusicLibraryWidget/MusicLibraryWidget.csproj" />
+    <ProjectReference Include="../../src/WidgetStyling/WidgetStyling.csproj" />
+    <None Include="../../samples/MusicLibraryWidget/styles/default.wrss" Link="styles/default.wrss" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../samples/MusicLibraryWidget/manifest.json" Link="manifest.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

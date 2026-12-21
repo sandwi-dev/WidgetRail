@@ -118,6 +118,7 @@ internal sealed partial class OverlayShellPage
         if (desktop && borrowed == null && image != null && activity != null)
             borrowed = statusTiles.FirstOrDefault(source => source.Descriptor?.Id == descriptor.Id)?.BorrowLiveCover(activity, background);
         tile.AnimationBrowser = browserOwner;
+        tile.RailSignalTrack = desktop && activity?.Activity.Icon != null ? nativePlayback?.SignalTrack(activity) : null;
         var live = tile.PresentDockIcon(activity, borrowed, Appearance, systemUi.AnimationsEnabled,
             QueueWidgetStatusRefresh, owner?.Session, background);
         var name = folder == null ? descriptor.Name : folder.Name + " group";

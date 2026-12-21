@@ -8,7 +8,10 @@ public sealed partial class CaptureLibraryWidget : Widget
 {
     [Flags]
     private enum SettingsSection { None = 0, Gallery = 1, Storage = 2, Screenshots = 4, Recording = 8, Preparation = 16, Replay = 32 }
-    private sealed record State(CaptureLibraryPage? Page = null, CaptureAttachment? Preview = null,
+    // The indexed source owns the rows. Retaining the broker's first-page array
+    // would make identical reads compare unequal and republish Home.
+    private sealed record GallerySummary(int TotalCount, long StoredBytes);
+    private sealed record State(GallerySummary? Page = null, CaptureAttachment? Preview = null,
         string? SelectedId = null, bool Detail = false, bool Busy = false, bool Copying = false, bool ConfirmDelete = false, string? Message = null,
         WidgetNavigationOperation Navigation = WidgetNavigationOperation.Forward, bool Settings = false, CapturePreferences? Preferences = null, CaptureCapabilities? Capabilities = null, long PreferencesRevision = 0,
         bool LibraryAccessRequired = false, bool ReplayAccessRequired = false,
@@ -50,17 +53,19 @@ public sealed partial class CaptureLibraryWidget : Widget
     }
     protected override ValueTask OnActivatedAsync(CancellationToken token)
     {
-        WatchLibrary();
-        WatchReplay();
         var state = model.Value;
-        if (!state.Busy && state.SelectedId is { } id && state.Preview is { } preview &&
-            preview.ExpiresAtUnixMilliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
-            Work(async lifetime =>
-            {
-                var reopened = await HostServices.CaptureLibrary.OpenAsync(id, cancellationToken: lifetime);
-                model.Update(s => s with { Preview = reopened });
-            });
-        else if (!state.Busy) Load();
+        // Reopening a populated Home must accept input immediately. The watch
+        // reconciles after subscribing, including changes while suspended.
+        // Do not put that read on the foreground command's Busy lane as well.
+        var warm = state.Page is not null && preferencesLoaded && !state.LibraryAccessRequired;
+        // The subscribed gallery read owns change detection. Do not race its
+        // metadata check with an unconditional open of an expired preview.
+        lock (galleryGate)
+            expiredPreviewId = !state.Busy && state.SelectedId != null && state.Preview is { } preview &&
+                preview.ExpiresAtUnixMilliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() ? preview.Id : null;
+        WatchLibrary(recovering: warm);
+        WatchReplay();
+        if (!warm && !state.Busy) Load();
         return ValueTask.CompletedTask;
     }
 
@@ -87,7 +92,7 @@ public sealed partial class CaptureLibraryWidget : Widget
         {
             lock (galleryGate) galleryReturn = state.Copying
                 ? CreateFocusRequest().FocusElement("capture-library.copy.progress", "capture-library.copy.cancel")
-                : HasSelectionActions ? CreateFocusRequest().EnterGroup(SelectionActionsId)
+                : !state.LibraryAccessRequired && HasSelectionActions ? CreateFocusRequest().EnterGroup(SelectionActionsId)
                 : CreateFocusRequest().FocusElement("capture-library.search-row", "capture-library.search");
             Invalidate();
             return ValueTask.CompletedTask;
@@ -108,7 +113,17 @@ public sealed partial class CaptureLibraryWidget : Widget
                 Work(LoadSettingsAsync); break;
             case "capture-library.photo": Capture(WindowCaptureKind.Screenshot); break;
             case "capture-library.video": Capture(WindowCaptureKind.Video); break;
-            case "capture-library.refresh": Work(async token => { await HostServices.CaptureLibrary.RefreshAsync(cancellationToken: token); await RefreshAsync(token); WatchLibrary(); WatchReplay(); }); break;
+            case "capture-library.refresh":
+                Work(async token =>
+                {
+                    await HostServices.CaptureLibrary.RefreshAsync(cancellationToken: token);
+                    await RefreshAsync(token);
+                    // A new subscription reconciles on acknowledgement. Replacing a
+                    // healthy one here would immediately repeat the explicit read.
+                    if (!Operations.IsBusy(LibraryWatch)) WatchLibrary();
+                    if (!Operations.IsBusy(ReplayWatch)) WatchReplay();
+                });
+                break;
             case "capture-library.back":
                 Work(async token =>
                 {
@@ -225,12 +240,22 @@ public sealed partial class CaptureLibraryWidget : Widget
             return showApprovals ? settings.WithModal(ApprovalModal(state)) : WithSources(settings, state);
         }
         var items = new List<WidgetElement>();
+        // There is no longer a reviewable attachment. Keep navigation, but do
+        // not offer operations on a missing original or an unseen replacement.
+        var stale = state.Detail && state.Preview == null && state.SelectedId is { } id && warnedPreview?.Id == id;
+        var canNavigate = state.SelectedId != null && (!stale || warnedPreview?.Available == true);
         string initial;
         if (state.Preview is not null || state.Detail)
         {
-            items.Add(DetailHeader(state));
+            items.Add(DetailHeader(state, canNavigate));
             items.AddRange(CaptureActionFeedback(state));
-            items.Add(DetailBody(state));
+            items.Add(stale ? UI.Stack("capture-library.detail.unavailable",
+                UI.Text(warnedPreview?.Observed == null ? "This capture was removed." : "This capture changed.",
+                    "capture-library.unavailable").Classes("capture-heading", "capture-detail-name"),
+                UI.Text(warnedPreview?.Observed == null ? "Return to the library to choose another capture." :
+                    "Return to the library and reopen the capture to see the latest version.",
+                    "capture-library.reopen").Classes("capture-help"))
+                .Classes("capture-detail-layout", "capture-detail-unavailable") : DetailBody(state));
             initial = state.Preview is not null ? "capture-library.share" : "capture-library.back";
         }
         else
@@ -244,12 +269,15 @@ public sealed partial class CaptureLibraryWidget : Widget
         if (state.Preview is not null || state.Detail)
         {
             root = root.AddClasses("capture-detail-page").Shortcut(ControllerButton.B, "capture-library.back", label: "Library");
-            if(state.SelectedId is not null && !state.Busy)
+            if(canNavigate && !state.Busy)
                 root=root.Shortcut(ControllerButton.LeftBumper,"capture-library.viewer.previous",label:"Previous capture")
-                    .Shortcut(ControllerButton.RightBumper,"capture-library.viewer.next",label:"Next capture")
-                    .Shortcut(ControllerButton.Y,"capture-library.favorite",label:selectedCapture?.IsFavorite == true ? "Remove favorite" : "Favorite");
-            if (!state.Busy)
+                    .Shortcut(ControllerButton.RightBumper,"capture-library.viewer.next",label:"Next capture");
+            if (!state.Busy && !stale)
+            {
+                if (state.SelectedId != null)
+                    root = root.Shortcut(ControllerButton.Y,"capture-library.favorite",label:selectedCapture?.IsFavorite == true ? "Remove favorite" : "Favorite");
                 root = root.Shortcut(ControllerButton.LeftStick,"capture-library.focus-actions",label:"Capture actions");
+            }
         }
         else if (gallery.Selection?.IsActive == true) root = root.Shortcut(ControllerButton.B, "capture-library.selection.toggle", label: "Done selecting");
         else if (!state.Busy)
@@ -264,12 +292,12 @@ public sealed partial class CaptureLibraryWidget : Widget
         var view = new WidgetView(root.TransitionPage("capture-library.pages", state.Preview is not null || state.Detail ? "preview" : "home", state.Navigation), initial)
         {
             Surface = Surface(WidgetSurfaceAppearance.DesktopAcrylic),
-            FocusGroupEntryRequest = state.Preview is null && !state.Detail
-                ? GalleryReturnFocus() : detailEntry,
+            FocusGroupEntryRequest = state.LibraryAccessRequired ? null : state.Preview is null && !state.Detail
+                ? GalleryReturnFocus() : stale ? null : detailEntry,
         };
         if (showContexts) view = view.WithModal(ContextDetails()) with { FocusGroupEntryRequest = destinationFocus };
         else if (showBatchFailures) view = view.WithModal(BatchFailures());
-        else if (state.ConfirmDelete) view = view.WithModal(DeleteConfirmation(state));
+        else if (state.ConfirmDelete && !stale) view = view.WithModal(DeleteConfirmation(state));
         else if (pendingBatch is {Operation:"recycle" or "hide"} batch) view = view.WithModal(BatchConfirmation(state,batch));
         return WithSources(view,state);
     }
@@ -311,8 +339,16 @@ public sealed partial class CaptureLibraryWidget : Widget
             HeaderActions = UI.Row("capture-library.confirm.header-actions"),
         };
     }
+    private static string StorageSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1048576 => $"{bytes / 1024d:0.#} KiB",
+        < 1073741824 => $"{bytes / 1048576d:0.#} MiB",
+        _ => $"{bytes / 1073741824d:0.#} GiB"
+    };
+
     private static string Describe(CaptureAttachment media) => (media.SourceApplication?.ApplicationName is { } name ? name + " · " : "") +
-        (media.ContentType == "image/png" ? "Screenshot" : $"{media.DurationSeconds:0.#}-second clip") + $" · {media.Width} × {media.Height} · {media.ByteLength / 1048576d:0.0} MiB";
+        (media.ContentType == "image/png" ? "Screenshot" : $"{media.DurationSeconds:0.#}-second clip") + $" · {media.Width} × {media.Height} · {StorageSize(media.ByteLength)}";
     private static string Explain(string code) => code switch
     {
         "capture_library_source_overlap" => "This folder overlaps an existing capture-folder connection. Manage it from the widget or integration that connected it.",

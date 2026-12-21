@@ -6,7 +6,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Browser;
 /// <summary>Windows chooses paths; only the owning native browser receives them.</summary>
 internal static class BrowserFilePicker
 {
-    internal static async Task<string[]> PickAsync(WindowId windowId, BrowserFileRequest request, CancellationToken token, string? commitButtonText = null)
+    internal static async Task<string[]> PickAsync(WindowId windowId, BrowserFileRequest request, CancellationToken token, string? commitButtonText = null, string[]? extensions = null)
     {
         if (request.Save)
         {
@@ -20,7 +20,12 @@ internal static class BrowserFilePicker
             return chosen is null ? [] : [chosen.Path];
         }
         var openPicker = new FileOpenPicker(windowId) { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, CommitButtonText = commitButtonText ?? "Select for upload" };
-        openPicker.FileTypeFilter.Add("*");
+        if (extensions == null) openPicker.FileTypeFilter.Add("*");
+        else
+        {
+            openPicker.SuggestedStartLocation = PickerLocationId.Downloads;
+            foreach (var extension in extensions) openPicker.FileTypeFilter.Add(extension);
+        }
         if (request.Multiple)
         {
             var chosen = await Shell.NativeFilePickerLifetime.RunAsync(windowId, () => openPicker.PickMultipleFilesAsync().AsTask(), token);

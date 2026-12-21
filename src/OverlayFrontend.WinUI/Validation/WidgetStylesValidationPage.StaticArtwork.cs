@@ -16,6 +16,8 @@ internal sealed partial class WidgetStylesValidationPage
         Exception? failure = null;
         try
         {
+            Check(await IndexedSourceWindowScenarios.RunAsync(DispatcherQueue) > 12,
+                "Window changes and single moves retain matching rows and reject stale loads");
             var uri = "data:image/png;base64," + Convert.ToBase64String(await ArtworkPngAsync(32, 32));
             var different = "data:image/png;base64," + Convert.ToBase64String(await ArtworkPngAsync(48, 32));
             var node = new ViewNode { Id = "photo", Kind = ViewNodeKind.Image, ImageSource = uri, ImageFit = ImageFit.Cover, AccessibilityLabel = "Generated portrait" };

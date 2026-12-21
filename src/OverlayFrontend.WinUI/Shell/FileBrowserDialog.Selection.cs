@@ -16,9 +16,12 @@ public sealed partial class FileBrowserRow : INotifyPropertyChanged
         Entry = entry;
         Checked = selected;
         CheckVisibility = multi ? Visibility.Visible : Visibility.Collapsed;
-        Detail = reviewing ? Path.GetDirectoryName(entry.Path) ?? "" : entry.Folder ? "" : entry.Length >= 1048576
+        Detail = reviewing ? Path.GetDirectoryName(entry.Path) ?? "" :
+            entry.ModifiedUtc is { } modified ? ModifiedLabel(modified.ToLocalTime()) :
+            entry.Folder ? "" : entry.Length >= 1048576
             ? $"{entry.Length / 1048576d:0.#} MB" : $"{Math.Ceiling(entry.Length / 1024d):0} KB";
     }
+    private static string ModifiedLabel(DateTime local) => local.ToString(local.Date == DateTime.Today ? "t" : "d");
     internal FileBrowserItem Entry
     {
         get;
@@ -300,7 +303,7 @@ internal sealed partial class FileBrowserDialog
                         }
                         catch (FileNotFoundException) { /* A new filename is valid. */ }
                     }
-                    else if (!File.Exists(path) || !FileBrowserDirectory.MatchesType(path, request.Extension))
+                    else if (!File.Exists(path) || !request.Matches(path))
                         throw new FileNotFoundException();
                 }
                 return version;

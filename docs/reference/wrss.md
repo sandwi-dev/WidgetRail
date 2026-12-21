@@ -185,6 +185,23 @@ which defaults to `true`. A bar appears only for overflowing vertical content.
 It cannot be focused, clicked or dragged. Host accessibility policy still
 applies to its colors and transparency.
 
+## Indexed row menus
+
+An indexed action surface can show a **More options** button beside its
+content. Apply the property to the row root in its base style.
+
+```css
+.song-row { context-menu-button: visible; }
+```
+
+The default is `hidden`. A visible button requires existing context actions.
+It uses 36 logical pixels plus a 6-pixel gap, so check the available text
+width before enabling it on narrow items. The host supplies the accessible
+name, tooltip and native menu. Right-click, Shift+F10 and the declared
+controller shortcut still use the same commands. Selection mode hides
+the extra button. Reading groups and independent buttons keep their own
+interaction model. No new action ID or focus stop is required.
+
 ## Selectors and cascade
 
 Within a virtualized collection row, a nonfocusable decoration can use

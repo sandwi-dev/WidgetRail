@@ -44,13 +44,33 @@ internal sealed partial class WidgetViewPresenter
                 SetStaticArtworkPaint(binding, image, value);
     }
 
+    // Ordinary worker handles have an authority boundary, unlike package
+    // paint. Never export these through CaptureStaticArtworkPaint to rows,
+    // another projection or another presenter.
+    private readonly Dictionary<Binding,NativeArtworkDecode> scopeHandoff = [];
+
     private void RetainStaticArtworkPaint(Dictionary<string, Binding> next, Dictionary<string, Declaration> plan)
     {
         foreach (var (id, incoming) in next)
             if (incoming.Element is WidgetArtworkView { Source: null } image && bindings.TryGetValue(id, out var old) &&
-                !ReferenceEquals(old, incoming) && CaptureStaticArtwork(old) is { } value &&
-                plan.TryGetValue(id, out var declaration) && Matches(value, declaration.Node))
-                SetStaticArtworkPaint(incoming, image, value);
+                !ReferenceEquals(old, incoming) && plan.TryGetValue(id, out var declaration))
+            {
+                if (CaptureStaticArtwork(old) is { } value && Matches(value, declaration.Node))
+                    SetStaticArtworkPaint(incoming, image, value);
+                else if (fragmentRootId == null && !presentationOnly && presentationActive &&
+                    old.Identity.ItemPath.Length == 0 && incoming.Identity.ItemPath.Length == 0 &&
+                    declaration.Node.ArtworkHandle is { } handle && declarations[id].Node.ArtworkHandle == handle &&
+                    declaration.Node.ImageFit == declarations[id].Node.ImageFit &&
+                    imageDemands.TryGetValue(old, out var demand) && demand.Completed &&
+                    demand.Origin is { Selection:null } origin && demand.Identity == "handle::" + handle &&
+                    demand.Native?.LastDecode is { Image.IsAnimatedBitmap:false } decoded &&
+                    old.Element is WidgetArtworkView previous && ReferenceEquals(previous.Source, decoded.Image) &&
+                    Session?.CanRetainArtwork(origin.Frame.Authority, handle) == true)
+                {
+                    image.Source = decoded.Image;
+                    scopeHandoff.Add(incoming, decoded);
+                }
+            }
     }
 
     private void SetStaticArtworkPaint(Binding binding, WidgetArtworkView image, WidgetStaticArtworkPaint paint)

@@ -69,11 +69,12 @@ internal static partial class GalleryTests
         };
         var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.GroupsOverride = async (request, token) =>
+        // Unchanged pages skip group reads. Hold the actual reconciliation
+        // so this still exercises the pending Back transition.
+        fixture.BeforeQuery = async token =>
         {
             refreshing.TrySetResult();
             await finishRefresh.Task.WaitAsync(token);
-            return new([new("unknown", fixture.Items.Count)], fixture.Items.Count, request.Revision!);
         };
         await fixture.Action("capture-library.back");
         try

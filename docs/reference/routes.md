@@ -17,6 +17,19 @@ Give pages stable scope IDs. A Back action can then leave a nested page before
 returning from the widget to the tray. Do not make unrelated pages share control
 IDs just because their headers look similar.
 
+## Keyboard Back
+
+On the main widget surface, an unhandled **Escape** uses the active page’s
+pressed **B** shortcut. Call `navigator.Scope(snapshot, root)` to supply that
+shortcut on nested pages. Keep one non-repeating B binding on the scope root.
+A child binding takes precedence and prevents Escape from invoking the page
+shortcut. Indexed rows use the same validated input and return-focus path
+as controller Back.
+
+Editors, menus, dialogs, browser input, fullscreen media and interactive pins
+keep their own Escape behavior. Holding Escape cannot pop multiple pages.
+With no eligible page shortcut the host does not send a raw B press.
+
 ## Cancel route-specific work
 
 A request started for one route should not replace content after the user has

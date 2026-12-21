@@ -1,33 +1,67 @@
 # Media Player
 
-A standalone WidgetRail sample for Windows x64. Use a development host with
-protocol 158. The Native AOT sample needs full trust because it accepts local
-file paths. Neither WebView nor a helper process handles playback.
+Install **Media Player** from Catalogue on WidgetRail preview.50 or later. It
+requires full Windows access. Select **Open media** to choose a file, enter
+a direct link or try an included sample.
 
-Run `./samples/MediaPlayerWidget/Build.ps1` in PowerShell 7 from the repository
-root with the repository's .NET and Native AOT build tools. The script prints
-the unsigned package path and leaves installation to the developer. Use an
-isolated development catalogue. No signing or release credentials are needed.
+## Build for development
 
-Choose **Audio** to load a locally generated melody or **Video** to load the
-SDK Gallery clip. Select Play, then pin **Mini player**. Close the overlay to
-move the picture into the pin. Return to the widget or enter pin interaction to
-move it back and forth. **Stop** retires the track and removes its pin layout.
-The sample clips loop. An ordinary local or public file plays once.
+Build the unsigned Windows x64 package from the repository root
+with `./samples/MediaPlayerWidget/Build.ps1` in PowerShell 7. The script needs
+the repository's .NET and Native AOT toolchain. It validates and packs the
+widget without installing it.
 
-The audio view binds its own buttons, labels and sliders to the native player.
-The video view styles the host transport with WRSS. The mini player borrows the
-same decoder with compact controls. Windows receives the sample title or the
-generic name **Media Player** for a local or public file. No file path or
-address is published as system metadata.
+Local and picked audio use the same host-measured waveform in the main and Mini players. A simple progress line stays in place while the host analyzes the file or if the codec is unavailable. The bundled sample uses its packaged levels, and public streams use a conventional slider.
 
-You can also paste an absolute local path or direct public HTTPS media URL.
-The sample rejects links containing credentials, fragments or query parameters.
-Use media you have permission to play. A website address is not a media file.
-Remote MPD links use the host's existing public DASH policy. The host's codec,
-size and network limits apply. Paths are shared with the local host for
-playback. The widget saves no media history.
+## Opening and changing media
 
-The [SDK contract](../../docs/reference/widget-media-player.md#one-continuous-native-player)
-explains the ownership rules. Run `dotnet run --project tests/MediaPlayerWidget.Tests -c Release`
-for the offline presentation and input checks.
+- **Open file** opens the controller-friendly browser for one audio or video
+  file. Use **Windows picker** for other shell locations. Cancel to keep the
+  current source. Ctrl+F or controller Y searches the current folder. Sort
+  by name, modification date or file size. Escape clears a focused search.
+- **Open link** opens a text dialog for direct public HTTPS media files or
+  MPD manifests. It also accepts a quoted or unquoted local drive path for
+  compatibility. The file must be nonempty and have a supported audio or video
+  extension. A rejected path keeps the current session. The sample excludes
+  webpage links, credentials, query
+  parameters, fragments and non-default HTTPS ports.
+- **Try a sample** offers the *Morning light* melody and *Motion study* video.
+  Both loop after you press Play. Other sources play once.
+- During playback choose **Open**, or press Y, to change the source or stop.
+  B dismisses the source menu. **Stop playback** retires the track, removes
+  its mini-player layout and returns to the empty view.
+
+Choose **Mini player** from WidgetRail's pin controls. The main and pinned
+surfaces share a single persistent player, playback position and volume.
+Video uses the native overlay and compact transport. Click the picture to play or pause in the main widget, fullscreen or an interactive pin. Buttons, drags and click-through pins remain separate. Audio has custom buttons,
+a native timeline, elapsed and total time, mute and volume. Use the controller
+activation button to adjust volume, then B to return to navigation.
+
+For local video, the playback menu offers **Audio track** and **Subtitles**
+when Windows detects compatible embedded tracks. **Off** hides subtitles.
+In fullscreen, choose **Fill screen (crop)** when the picture and display
+have different proportions. **Fit to screen** restores the full picture.
+Leaving fullscreen restores the inline fit automatically.
+
+## What the sample demonstrates
+
+The [audio layout](PlayerWidget.Audio.cs) shows a drawing whose WRSS animation
+runs only during playback. The package includes original cover artwork and a
+173-bin envelope measured from the generated WAV at build time. The host clips
+the two halves at the current slider thumb, including during scrubbing.
+Other audio uses a standard seek bar. For audio picked through **Open file**,
+the [shared tag reader](../Shared/AudioTags.cs) checks up to 64 KiB for metadata
+and reads up to 3 MiB for embedded artwork on demand. Missing or unsupported
+metadata falls back to the filename and themed artwork.
+
+The picker grants a scoped reference. The widget sends its opaque ID to the
+host for playback. Video bytes stay out of the widget worker. The separate local path
+entry explains why this reference still uses full trust. The sample stores no
+history. Windows receives the sample title or **Media Player** for other
+sources. File paths, private filenames and URLs stay out of system metadata.
+
+See [native playback](../../docs/reference/widget-media-player.md),
+[drawings](../../docs/reference/drawings.md) and
+[selected files](../../docs/reference/file-sharing.md) for the contracts.
+Run `dotnet run --project tests/MediaPlayerWidget.Tests -c Release` for the
+offline presentation, grant lifetime and input checks.

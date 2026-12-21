@@ -312,7 +312,8 @@ public sealed partial class CaptureLibraryStore
             var item = previous?.Item ?? new(id, media, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
                 { Origin = OriginFor(source.Owner), SourceId = source.Id, FileName = file.Name };
             item = item with { Media = media, Available = true, Revision = pinned.Identity.ChangeTime, FileModifiedAtUnixMilliseconds = FileModifiedTime(file.LastWriteTimeUtc) };
-            var saved = new Saved(2, item, hash, file.Name, stamp) { RelativePath = relative.Replace('\\', '/'), ExternalIdentity = pinned.Identity };
+            var saved = RevalidatedImage(previous, pinned.Identity, hash) ??
+                new Saved(2, item, hash, file.Name, stamp) { RelativePath = relative.Replace('\\', '/'), ExternalIdentity = pinned.Identity };
             token.ThrowIfCancellationRequested(); WriteMetadata(saved); IndexPut(saved, file.Length);
             if (!trustedScan && HiddenRecord(id).Exists) throw Error("capture_library_link_removed");
             return ItemView(saved);

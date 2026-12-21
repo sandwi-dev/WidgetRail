@@ -219,7 +219,15 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
                     incoming.QuickActions.SequenceEqual(admitted.QuickActions) &&
                     incoming.AvailableTrayActions.SequenceEqual(admitted.AvailableTrayActions) &&
                     incoming.NotificationCategories.SequenceEqual(admitted.NotificationCategories) &&
-                    (incoming with { IconAssets = admitted.IconAssets, QuickActions = admitted.QuickActions, TrayActions = admitted.TrayActions, NotificationCategories = admitted.NotificationCategories }) == admitted)
+                    (incoming.DockPanels ?? []).SequenceEqual(admitted.DockPanels ?? []) &&
+                    (incoming with
+                    {
+                        IconAssets = admitted.IconAssets,
+                        QuickActions = admitted.QuickActions,
+                        TrayActions = admitted.TrayActions,
+                        NotificationCategories = admitted.NotificationCategories,
+                        DockPanels = admitted.DockPanels,
+                    }) == admitted)
                 {
                     widgets[index] = admitted;
                     byId[incoming.Id] = admitted;
@@ -331,6 +339,12 @@ public sealed partial class WidgetPresentationSession : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var descriptor = ValidateAuthority(authority);
+        return await ReadCheckpointAsync(descriptor, authority, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<WidgetPresentationFrame> ReadCheckpointAsync(
+        BridgeWidgetDescriptor descriptor, WidgetPresentationAuthority authority, CancellationToken cancellationToken)
+    {
         var response = await RequestAsync(
             BridgeMessageTypes.GetSnapshot,
             new BridgePresentationRequest(

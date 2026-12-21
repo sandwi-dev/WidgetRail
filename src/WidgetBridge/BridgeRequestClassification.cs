@@ -35,6 +35,7 @@ internal enum BridgeRequestKind
     ResolvePackageIcon,
     ResolveEmbeddedMedia,
     EmbeddedMediaPlaybackEvent,
+    NativePlayback,
     RestartWidget,
     StopWidget,
     StartWidget,
@@ -71,7 +72,7 @@ internal readonly record struct BridgeRequestKey
         // Preparation validates source authority under the registry operation gate,
         // then awaits author code on its own bounded lane. Do not hold the widget
         // FIFO while it runs: progress snapshots and cancellation must stay live.
-        BridgeRequestKind.PrepareIntent or BridgeRequestKind.CancelIntent or
+        BridgeRequestKind.PrepareIntent or BridgeRequestKind.CancelIntent or BridgeRequestKind.NativePlayback or
         BridgeRequestKind.AcquireIndexedRange or BridgeRequestKind.ReleaseIndexedLease or
         BridgeRequestKind.ResolveIndexedArtwork or BridgeRequestKind.CancelIndexedArtwork;
     internal bool IsIndexedProvider => Kind is BridgeRequestKind.SuggestText or BridgeRequestKind.ReadIndexedRange or BridgeRequestKind.AcquireIndexedRange or BridgeRequestKind.ResolveIndexedArtwork;
@@ -89,7 +90,7 @@ internal readonly record struct BridgeRequestKey
             BridgeRequestKind.ResolveArtwork or
             BridgeRequestKind.ResolvePackageIcon or
             BridgeRequestKind.ResolveEmbeddedMedia or
-            BridgeRequestKind.EmbeddedMediaPlaybackEvent or
+            BridgeRequestKind.EmbeddedMediaPlaybackEvent or BridgeRequestKind.NativePlayback or
             BridgeRequestKind.RestartWidget or BridgeRequestKind.StopWidget or BridgeRequestKind.StartWidget or
             BridgeRequestKind.SetWidgetLifecycle or BridgeRequestKind.BrowserRetention or
             BridgeRequestKind.PrepareIntent or BridgeRequestKind.CommitIntent or BridgeRequestKind.CancelIntent or BridgeRequestKind.Action or
@@ -111,7 +112,7 @@ internal readonly record struct BridgeRequestKey
             BridgeRequestKind.ResolveArtwork or
             BridgeRequestKind.ResolvePackageIcon or
             BridgeRequestKind.ResolveEmbeddedMedia or
-            BridgeRequestKind.EmbeddedMediaPlaybackEvent or
+            BridgeRequestKind.EmbeddedMediaPlaybackEvent or BridgeRequestKind.NativePlayback or
             BridgeRequestKind.RestartWidget or BridgeRequestKind.StopWidget or BridgeRequestKind.StartWidget or
             BridgeRequestKind.SetWidgetLifecycle or BridgeRequestKind.BrowserRetention or
             BridgeRequestKind.PrepareIntent or BridgeRequestKind.CommitIntent or BridgeRequestKind.CancelIntent or BridgeRequestKind.Action or
@@ -204,6 +205,7 @@ internal static class BridgeRequestClassifier
                 BridgeMessageTypes.ResolvePackageIcon => PackageIcon(request.Payload),
                 BridgeMessageTypes.ResolveEmbeddedMedia => EmbeddedMedia(request.Payload),
                 BridgeMessageTypes.EmbeddedMediaPlaybackEvent => EmbeddedMediaEvent(request.Payload),
+                BridgeMessageTypes.NativePlayback => Widget(BridgeJson.FromElement<BridgeNativePlayback>(request.Payload).Origin.WidgetId, BridgeRequestKind.NativePlayback),
                 BridgeMessageTypes.StopWidget => Widget(BridgeJson.FromElement<WidgetIdRequest>(request.Payload).WidgetId, BridgeRequestKind.StopWidget),
                 BridgeMessageTypes.StartWidget => Widget(BridgeJson.FromElement<WidgetIdRequest>(request.Payload).WidgetId, BridgeRequestKind.StartWidget),
                 BridgeMessageTypes.RestartWidget => Widget(

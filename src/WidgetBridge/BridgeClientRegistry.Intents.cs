@@ -144,11 +144,18 @@ internal sealed partial class BridgeClientRegistry
             var destination = summaryAction ? SummaryDestination(ticket) : null;
             if (summaryAction && destination is null) return new(ticket.SourceId, null, WidgetIntentLaunchKind.Rejected, []);
             var opensProvider = intent.ContractId == WidgetIntentContracts.OpenSummaryProvider;
-            var package = opensProvider ? intent.Payload.GetProperty("packageId").GetString() : null;
+            var addressedFiles = intent is { ContractId: WidgetIntentContracts.FileShare, Version: 2 };
+            var package = opensProvider || addressedFiles ? intent.Payload.GetProperty("packageId").GetString() : null;
+            if (addressedFiles && (intent.Presentation != WidgetIntentPresentation.OpenWidget ||
+                !WidgetManifestValidator.IsValidPackageIdentity(package) ||
+                !_clients.TryGetValue(ticket.SourceId, out var sender) ||
+                sender.Configured.PackageId != intent.Payload.GetProperty("sourcePackageId").GetString()))
+                return new(ticket.SourceId, null, WidgetIntentLaunchKind.Rejected, []);
             if (opensProvider && (intent.Presentation == WidgetIntentPresentation.PreferExistingSurface || !WidgetManifestValidator.IsValidPackageIdentity(package)))
                 return new(ticket.SourceId, null, WidgetIntentLaunchKind.Rejected, []);
             candidates = intent.Routing == WidgetIntentRouting.Windows ? [] : _catalog.IntentWidgets
-                .Where(widget => (opensProvider ? widget.PackageId == package : !widget.IsStopped) && (!ticket.HostSettings || widget.Id == "settings") &&
+                .Where(widget => (opensProvider ? widget.PackageId == package : !widget.IsStopped) &&
+                    (!addressedFiles || widget.PackageId == package) && (!ticket.HostSettings || widget.Id == "settings") &&
                     (destination is null || MatchesDestination(widget, destination)) &&
                     (ticket.WebNotification is null || widget.Id == ticket.SourceId)).SelectMany(widget =>
                 (widget.Intents?.Handles ?? []).Where(handler => handler.Id == intent.ContractId && handler.Version == intent.Version &&
@@ -294,7 +301,7 @@ internal sealed partial class BridgeClientRegistry
             operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             _activeIntentDeliveries.Add(request.TicketId, new(request.WidgetId, operation));
             held = AdmitPublicationLocked(target, target);
-            if (ticket.Request.ContractId == WidgetIntentContracts.FileShare && ticket.Request.Version == 1)
+            if (ticket.Request.ContractId == WidgetIntentContracts.FileShare && ticket.Request.Version is 1 or 2)
             {
                 var configured = _clients[ticket.SourceId].Configured;
                 fileShareSource = new(configured.PackageId, configured.PublisherId, configured.InstanceId);
@@ -329,7 +336,8 @@ internal sealed partial class BridgeClientRegistry
                         // Existing source/run/presentation checks remain in charge.
                         using var files = fileShareSource is null ? null : FileReferenceRegistry.Shared.AuthorizeShare(
                             fileShareSource, new(target.Configured.PackageId, target.Configured.PublisherId, target.Configured.InstanceId),
-                            ticket.Request.Payload.GetProperty("offerId").GetString()!);
+                            ticket.Request.Payload.GetProperty("offerId").GetString()!,
+                            generated: ticket.Request.Version == 2);
                         var wantsPin = ticket.Request.ContractId == WidgetIntentContracts.InvokeSummaryAction &&
                             ticket.Request.Payload.GetProperty("pin").GetBoolean();
                         WidgetSummaryExchange.ActionDelivery? deliveryGrant = null;

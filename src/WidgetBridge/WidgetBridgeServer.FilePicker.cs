@@ -16,7 +16,7 @@ public sealed partial class WidgetBridgeServer
         if (message.Type == BridgeMessageTypes.TakeFilePicker)
         {
             var prompt = valid ? new BridgeFilePickerPrompt(pending!.Id, descriptor!.Id, pending.Title, pending.Multiple)
-                { CommitLabel = pending.CommitLabel, IsWindowChoice = pending.IsWindowChoice, IsButtonChoice = pending.IsButtonChoice, ButtonPrompt = pending.ButtonPrompt } : null;
+                { CommitLabel = pending.CommitLabel, Filter = pending.Filter, IsWindowChoice = pending.IsWindowChoice, IsButtonChoice = pending.IsButtonChoice, ButtonPrompt = pending.ButtonPrompt } : null;
             await ReplyAsync(message.Type, message.RequestId, new BridgeFilePickerTake(prompt), token).ConfigureAwait(false);
         }
         else if (message.Type == BridgeMessageTypes.CheckFilePicker)

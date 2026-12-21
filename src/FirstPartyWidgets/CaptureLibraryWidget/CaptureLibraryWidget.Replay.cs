@@ -8,7 +8,8 @@ public sealed partial class CaptureLibraryWidget
 {
     private readonly WidgetResource<ReplayInterruptionSummary> replayInterruption;
     private const string ReplayOperation="capture-library.replay.command";
-    private void WatchReplay()=>Operations.RunLatest("capture-library.replay.watch",async context=>
+    private const string ReplayWatch = "capture-library.replay.watch";
+    private void WatchReplay()=>Operations.RunLatest(ReplayWatch,async context=>
     {
         try
         {

@@ -28,6 +28,11 @@ public sealed class WidgetEncodedArtwork : WidgetArtworkSource
         _bytes = bytes.ToArray();
     }
 
+    /// <summary>Identifies a bounded PNG, JPEG or WebP envelope accepted by the
+    /// worker transport, or returns null. This does not decode or verify pixels.</summary>
+    public static WidgetArtworkContentType? IdentifyContentType(ReadOnlySpan<byte> bytes) =>
+        WidgetEncodedArtworkContract.IdentifyContentType(bytes);
+
     public WidgetArtworkContentType ContentType { get; }
     public ReadOnlyMemory<byte> Bytes => _bytes;
 }
@@ -38,19 +43,17 @@ internal static class WidgetEncodedArtworkContract
     internal const string JpegContentType = "image/jpeg";
     internal const string WebPContentType = "image/webp";
 
-    internal static bool IsValid(WidgetEncodedArtwork? artwork)
+    internal static bool IsValid(WidgetEncodedArtwork? artwork) =>
+        artwork != null && IdentifyContentType(artwork.Bytes.Span) == artwork.ContentType;
+
+    internal static WidgetArtworkContentType? IdentifyContentType(ReadOnlySpan<byte> bytes)
     {
-        if (artwork is null || artwork.Bytes.Length is <= 0 or
-            > WidgetRail.WidgetProtocol.ProtocolConstants.MaximumEncodedArtworkBytes)
-            return false;
-        var bytes = artwork.Bytes.Span;
-        return artwork.ContentType switch
-        {
-            WidgetArtworkContentType.Png => IsPng(bytes),
-            WidgetArtworkContentType.Jpeg => IsJpeg(bytes),
-            WidgetArtworkContentType.WebP => IsWebP(bytes),
-            _ => false,
-        };
+        if (bytes.Length is <= 0 or > WidgetRail.WidgetProtocol.ProtocolConstants.MaximumEncodedArtworkBytes)
+            return null;
+        if (IsPng(bytes)) return WidgetArtworkContentType.Png;
+        if (IsJpeg(bytes)) return WidgetArtworkContentType.Jpeg;
+        if (IsWebP(bytes)) return WidgetArtworkContentType.WebP;
+        return null;
     }
 
     internal static string ContentTypeValue(WidgetArtworkContentType contentType) => contentType switch

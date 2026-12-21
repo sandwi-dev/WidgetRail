@@ -861,6 +861,11 @@ public abstract partial class Widget
         }
     }
 
+    /// <summary>Receives state changes for an opted-in persistent player. Compare the
+    /// main element ID and revision with the current occurrence before changing the queue.</summary>
+    public virtual ValueTask OnNativePlaybackAsync(NativePlaybackEvent playback, CancellationToken cancellationToken = default) =>
+        ValueTask.CompletedTask;
+
     /// <summary>
     /// Receives one validated playback observation from the exact current
     /// host-owned embedded-media session. The runtime republishes the widget

@@ -52,7 +52,7 @@ internal sealed partial class OverlayShellPage
         browserOwner.ActivityChanged += RefreshWebappStatus;
         browserOwner.StartHostedSessions();
         InitializeNotifications();
-        nativePlayback = new(owner.Session, DispatcherQueue, ReportNativeAudio, id => preferences.MediaAudio.GetValueOrDefault(id));
+        nativePlayback = new(owner.Session, DispatcherQueue, ReportNativeAudio, id => preferences.MediaAudio.GetValueOrDefault(id), options.SettingsRoot);
         mediaOwner = new(owner.Session, MediaParking, browserOwner.Runtime)
         {
             CreateStage = fullscreenLayer.CreateMediaStage,

@@ -154,7 +154,8 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem> : IWidgetInde
     internal void PublishQuery(TQuery query, int count, DiscoveredCollectionState? discovery)
         => PublishQuery(query, count, discovery, false);
 
-    internal void PublishQuery(TQuery query, int count, DiscoveredCollectionState? discovery, bool preserveEndFollowing, bool appended = false,bool preserveView=false)
+    internal bool PublishQuery(TQuery query, int count, DiscoveredCollectionState? discovery, bool preserveEndFollowing,
+        bool appended = false, bool preserveView = false, Dictionary<WidgetCollectionItemKey, int?>? positions = null, IndexedOccurrenceMove? move = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentOutOfRangeException.ThrowIfNegative(count);
@@ -166,16 +167,43 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem> : IWidgetInde
             previous = current;
             if(preserveView && options.FindIndex is null && (previous.Keys is null || keys is null))
                 throw new InvalidOperationException("Query refresh continuity requires key lookup or complete bounded occurrence keys.");
+            Dictionary<int, WidgetCollectionItemKey>? survivors = null;
+            int? anchor = null;
+            if (positions != null)
+            {
+                RequireSelection();
+                survivors = [];
+                foreach (var (oldIndex, key) in selectedKeys)
+                {
+                    if (!positions.TryGetValue(key, out var mapped)) return false;
+                    if (mapped is not int index) continue;
+                    if (keys != null && keys[index] != key.Value)
+                        throw new ArgumentException("Remapped position does not match the new occurrence key.");
+                    survivors.Add(index, key);
+                    if (oldIndex == selectionAnchor) anchor = index;
+                }
+            }
             current = new(query, current.Descriptor with { QueryGeneration = checked(current.Descriptor.QueryGeneration + 1), ContentRevision = 0, Count = count, Discovery = discovery,
+                Move = move,
                 RefreshFromQuery=preserveView?current.Descriptor.RefreshFromQuery??current.Descriptor.QueryGeneration:null,
                 RetainsAppendedPrefix = options.RetainsAppendedPrefix && count <= IndexedCollectionLimits.MaximumContinuityItems,
                 ObservesBoundaries=options.ObservesBoundaries,
                 EndFollowingPreviousQuery = preserveEndFollowing && appended && current.Descriptor.EndFollowingEpoch is not null ? current.Descriptor.EndFollowingPreviousQuery ?? current.Descriptor.QueryGeneration : null,
                 EndFollowingEpoch = current.Descriptor.EndFollowingEpoch is { } epoch ? preserveEndFollowing ? epoch : checked(epoch + 1) : null }, new(), keys);
             ResetSelectionLocked(selectionActive);
+            if (survivors != null)
+            {
+                foreach (var (index, key) in survivors)
+                {
+                    selectedIndices.Add(index);
+                    selectedKeys.Add(index, key);
+                }
+                selectionAnchor = anchor;
+            }
         }
         try { Retire(previous); }
         finally { changed(); }
+        return true;
     }
 
     // Only the loaded adaptor may call this, after proving immutable context,
@@ -308,7 +336,7 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem> : IWidgetInde
                 WidgetDeclarationSnapshot.Freeze(node with { CollectionItemKey = key.Value }, 1, ref nodeCount));
             result[index] = new(declaration,
                 (action, token) => action.CollectionSelection is { } selection
-                    ? ApplySelectionAsync(captured, context.Index, selection, token)
+                    ? ApplySelectionAsync(captured, context.Index, key, selection, token)
                     : options.OnAction(captured.Value, item, action, token),
                 options.ResolveArtwork is { } resolver ? (handle, token) => resolver(captured.Value, item, handle, token) : null,
                 options.ResolveArtworkSource is { } sourceResolver ? (handle, token) => sourceResolver(captured.Value, item, handle, token) : null);

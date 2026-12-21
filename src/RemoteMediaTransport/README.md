@@ -4,6 +4,8 @@ Host-owned acquisition of anonymous HTTPS media. This library is a transport
 boundary, not a decoder or a browser. It has no access to Discord sessions,
 cookies, credentials, WebView profiles, or widget permissions.
 
+Callers may opt into `RevalidateAsync` with a prior storable response for the exact same URI within the same account. Keep response lifetimes bounded by `FreshFor`. Discard stored bytes when a response withdraws storage permission. Validators apply to the first request only. `StatusCode` on access refusals and retry responses lets callers distinguish throttling from service-specific preparation without exposing request URLs or response text.
+
 `PublicMediaClient.DownloadAsync` applies the supplied `PublicMediaPolicy` on
 the initial URI and every redirect. A policy may list up to sixteen exact,
 canonical origins; it never interprets suffixes as authorization. The default

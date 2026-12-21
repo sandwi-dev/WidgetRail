@@ -576,6 +576,7 @@ public sealed class WindowsSpotifyPlatformBackend : IAsyncDisposable
             return _localPlayback.GetSummary(providerIdentity);
         });
 
+    internal SpotifyLibraryApi ExportApi => _libraryApi;
     public Task<SpotifyPlaylistPageSummary> GetSpotifyPlaylistsAsync(
         SpotifyIntegrationIdentity identity, SpotifyPlaylistPageRequest request,
         CancellationToken cancellationToken) => ApplicationCallAsync(async () =>

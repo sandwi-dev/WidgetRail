@@ -52,7 +52,7 @@ internal static class PlaybackRailIcon
         new(71, .54), new(80, -.16), new(89, .32), new(100, -.52)
     ], 0, 100, -1, 1);
 
-    private static void AddWaves(List<WidgetElement> children, string prefix, int row = 1)
+    internal static void AddWaves(List<WidgetElement> children, string prefix, int row = 1)
     {
         children.Add(Layer("bass", Bass));
         children.Add(Layer("lead", Lead));

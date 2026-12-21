@@ -3,6 +3,55 @@ using WidgetRail.WidgetSdk;
 
 internal static partial class GalleryTests
 {
+    internal static async Task ReplayDuringFilteredSelection()
+    {
+        await using var fixture = new GalleryFixture();
+        var seed = fixture.Items[0];
+        fixture.Items.Clear();
+        fixture.Items.AddRange(Enumerable.Range(1, 200).Select(i => seed with
+            { Id = i.ToString("x32"), Title = $"Screen {i:D3}" }));
+        fixture.Items.Add(seed with { Id = 201.ToString("x32"), Title = "Outside" });
+        await fixture.Start();
+        await fixture.Action("capture-library.replay.start");
+        await fixture.Until(() => !fixture.Busy && fixture.Node("capture-library.replay.stop") != null);
+        await fixture.Action("capture-library.filter.screenshots");
+        await fixture.Until(() => !fixture.Busy && fixture.LastQuery?.MediaKind == CaptureLibraryMediaKind.Screenshot);
+        await fixture.Action("capture-library.sort.Title");
+        await fixture.Until(() => !fixture.Busy && fixture.LastQuery?.Sort == CaptureLibrarySort.Title);
+        await fixture.Action("capture-library.search", "Screen");
+        await fixture.Until(() => !fixture.Busy && fixture.Collection?.IndexedCollection?.Count == 200);
+        var filter = fixture.LastQuery;
+        await fixture.Action("capture-library.selection.toggle");
+        using var host = WidgetTestHost.CreateIndexedCollectionHost(fixture.Widget, "gallery-replay", 100);
+        fixture.Host = host;
+        async Task Toggle(int index, string key, int expected)
+        {
+            var epoch = fixture.Collection!.IndexedSelection!.Epoch;
+            using var range = await host.AcquireAsync("capture-library.entries", index, 1);
+            Check(range.RouteSelection(key, new(epoch, IndexedSelectionGesture.Toggle)) != null, "Stale filtered selection");
+            await fixture.Until(() => fixture.Collection?.IndexedSelection?.Count == expected);
+        }
+        var distant = fixture.Items[170].Id;
+        await Toggle(1, fixture.Items[1].Id, 1);
+        await Toggle(170, distant, 2);
+        var before = fixture.Collection!;
+        int reads = 0;
+        fixture.BeforeQuery = _ => { Interlocked.Increment(ref reads); return Task.CompletedTask; };
+        for (var i = 0; i < 8; i++)
+            fixture.NotifyReplay(fixture.Replay with { Revision = 10 + i, TargetName = "Game " + i, BufferedDurationSeconds = 5 });
+        await fixture.Until(() => fixture.Node("capture-library.replay.status")?.Text?.Contains("Game 7") == true);
+        Check(Volatile.Read(ref reads) == 0 && before.IndexedCollection == fixture.Collection!.IndexedCollection &&
+            before.IndexedSelection!.Epoch == fixture.Collection.IndexedSelection!.Epoch,
+            "Replay ticks forced a gallery read or replaced a filtered selection");
+        fixture.Items.Insert(0, seed with { Id = 202.ToString("x32"), Title = "Screen 000" });
+        fixture.Notify();
+        await fixture.Until(() => fixture.Collection?.IndexedCollection?.Count == 201);
+        Check(fixture.LastQuery == filter && fixture.Collection?.IndexedSelection?.Count == 2 &&
+            fixture.Node("capture-library.replay.save") != null, "A matching arrival lost the filter, selection or replay controls");
+        await Toggle(171, distant, 1);
+        Check(fixture.ReplaySaves == 0 && fixture.ReplayStops == 0, "Changing selection affected replay");
+    }
+
     internal static async Task ReplayControllerShortcutsFollowSessionAndScope()
     {
         await using var fixture = new GalleryFixture { ReplayStartOutcome = CaptureReplayOutcome.Cancelled };

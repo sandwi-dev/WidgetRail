@@ -14,6 +14,10 @@ internal sealed class MediaFullscreenXamlMotion : IDisposable
     private Storyboard? storyboard;
     private TaskCompletionSource? completion;
     private WidgetMotionPose destination;
+#if ENABLE_WIDGET_VALIDATION
+    internal WidgetMotionPose DestinationForValidation => destination;
+    internal FrameworkElement TargetForValidation => element;
+#endif
 
     internal MediaFullscreenXamlMotion(FrameworkElement element)
     {
@@ -40,6 +44,15 @@ internal sealed class MediaFullscreenXamlMotion : IDisposable
         storyboard = new();
         Animate("ScaleX", x, target.Scale.X); Animate("ScaleY", y, target.Scale.Y);
         Animate("TranslateX", dx, target.Translation.X); Animate("TranslateY", dy, target.Translation.Y);
+        if (target.Opacity == 0)
+        {
+            // A missing inline slot fades the native video along with the
+            // backdrop. Stop releases the animation without changing local opacity.
+            var fade = new DoubleAnimation { From = element.Opacity, To = 0, Duration = duration };
+            Storyboard.SetTarget(fade, element);
+            Storyboard.SetTargetProperty(fade, nameof(UIElement.Opacity));
+            storyboard.Children.Add(fade);
+        }
         storyboard.Completed += Completed;
         storyboard.Begin();
         return result;
@@ -53,7 +66,12 @@ internal sealed class MediaFullscreenXamlMotion : IDisposable
         }
     }
 
-    private void Completed(object? sender, object args) { Stop(); Set(destination); }
+    private void Completed(object? sender, object args)
+    {
+        // Hold the last transparent frame until both motion clocks settle.
+        if (destination.Opacity == 0) completion?.TrySetResult();
+        else { Stop(); Set(destination); }
+    }
     internal void Cancel() { Stop(); Set(destination); }
     private void Stop()
     {

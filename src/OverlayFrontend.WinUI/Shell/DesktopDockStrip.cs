@@ -681,7 +681,8 @@ internal sealed class DesktopDockStrip : IDisposable
         var running = bar.ExecuteAsync(playing);
         var unavailable = playing with { Invoke = null };
         bar.Update([unavailable]);
-        var stable = !button.IsEnabled && button.Content != null && button == bar.ActionForTest("toggle");
+        var stable = !button.IsEnabled && button.Content != null && button == bar.ActionForTest("toggle") &&
+            (palette.HighContrast ? button.Opacity == 1 : button.Opacity is > 0 and < 1);
         pending.SetResult(TrayActionResult.Success);
         await running;
         var called = false;
@@ -690,7 +691,7 @@ internal sealed class DesktopDockStrip : IDisposable
         await bar.ExecuteAsync(unavailable);
         bar.Update([resumed]);
         await bar.ExecuteAsync(resumed);
-        return stable && called && button.IsEnabled && button == bar.ActionForTest("toggle") &&
+        return stable && called && button.IsEnabled && button.Opacity == 1 && button == bar.ActionForTest("toggle") &&
             AutomationProperties.GetName(button) == "Play" && !bar.ShowingProgress;
     }
 

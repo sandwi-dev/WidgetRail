@@ -19,6 +19,9 @@ internal static class PlaybackScrubber
     private static readonly DrawingElement CompactLead = Ribbon("lead",
         [4, 7, 3, 10, 5, 13, 3, 6, 9, 3, 11, 7, 4], .46);
 
+    // Decorative track for a host-owned stream with no decoded amplitude data.
+    internal static DrawingDefinition StreamRibbon => CompactBass.Drawing;
+
     internal static WidgetElement Decorate(ScrubberElement scrubber, bool playing, bool compact = false)
     {
         // Both sides share the same silhouette and amplitude envelope. WinUI

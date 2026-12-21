@@ -4,6 +4,41 @@ namespace WidgetRail.WidgetPresentationSession;
 
 public sealed partial class WidgetPresentationSession
 {
+    /// <summary>
+    /// Read one checkpoint after an acknowledged playback command or observation.
+    /// A status publication may have advanced the displayed sequence without
+    /// carrying the command's result. Never replay input or follow another worker.
+    /// </summary>
+    public async Task<WidgetPresentationFrame> RefreshAfterPlaybackAsync(
+        WidgetPresentationFrame origin, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        token.ThrowIfCancellationRequested();
+        WidgetPresentationAuthority authority;
+        BridgeWidgetDescriptor descriptor;
+        using (_gate.Enter())
+        {
+            authority = DemandPinnedFrameLocked(origin).Authority;
+            if (origin.Authority.WorkerRun is null || authority.WorkerRun != origin.Authority.WorkerRun)
+                throw MediaStale();
+            descriptor = ValidateAuthority(authority);
+        }
+        var result = await ReadCheckpointAsync(descriptor, authority, token).ConfigureAwait(false);
+        if (!SameIndexedOwner(authority, result.Authority) || result.Authority.WorkerRun != authority.WorkerRun)
+            throw MediaStale();
+        return result;
+    }
+
+    public async Task ObserveNativePlaybackAsync(WidgetPresentationFrame displayed, NativePlaybackEvent playback, CancellationToken token)
+    {
+        var media = ResolveMediaPlayer(displayed, playback.ElementId);
+        if (!playback.IsWellFormed() || !media.Options.ReportPlayback || media.Revision != playback.Revision) throw MediaStale();
+        var authority = displayed.Authority;
+        var origin = new BridgeMediaPlayerRequest(authority.WidgetId, authority.WorkerRun!, authority.SnapshotSequence, playback.ElementId, media);
+        await RequestAsync(BridgeMessageTypes.NativePlayback, new BridgeNativePlayback(origin, playback),
+            BridgeMessageTypes.Acknowledged, token).ConfigureAwait(false);
+    }
+
     public MediaPlayerDefinition ResolveMediaPlayer(WidgetPresentationFrame displayed, string elementId,
         WidgetPinnedSelection? selection = null, WidgetPinnedProjection? projection = null)
     {
@@ -89,6 +124,8 @@ public sealed partial class WidgetPresentationSession
         Uri.TryCreate(source.Uri, UriKind.Absolute, out var uri) && uri.Scheme is "file" or "http" or "https" &&
         (!(media.Source.Kind is MediaPlayerSourceKind.WebUrl or MediaPlayerSourceKind.WebImage) || source.Uri == media.Source.Location) &&
         (media.Source.Kind != MediaPlayerSourceKind.WebImage || source.IsImage && uri.Scheme == "https") &&
+        (media.Source.Kind != MediaPlayerSourceKind.PickedFile || uri.IsFile && source.PickedFileVersion is {Length:96}) &&
+        (media.Source.Kind != MediaPlayerSourceKind.StreamReference || MediaPlayerSource.IsPublicMediaLocation(source.Uri)) &&
         (!(media.Source.Kind is MediaPlayerSourceKind.SavedCapture or MediaPlayerSourceKind.Capture) || uri.IsFile);
     public async Task ReleaseMediaPlayerAsync(string playbackLeaseId, CancellationToken token = default)
     {

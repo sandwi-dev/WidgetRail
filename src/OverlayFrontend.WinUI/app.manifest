@@ -2,6 +2,10 @@
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="OverlayFrontend.WinUI.app"/>
 
+  <file name="WinUiWindowPreviewNative.dll">
+    <activatableClass name="WidgetRail.Audio.SignalEffect" threadingModel="both" xmlns="urn:schemas-microsoft-com:winrt.v1"/>
+  </file>
+
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- The ID below informs the system that this application is compatible with OS features first introduced in Windows 10.

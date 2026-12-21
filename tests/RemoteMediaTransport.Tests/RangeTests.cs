@@ -14,6 +14,29 @@ public sealed class RangeTests
         MaximumLength=128,MaximumTransferredBytes=128,MaximumQueuedReads=1 };
 
     [TestMethod]
+    public async Task OnlyAnActualSuccessfulRangeClearsTheCurrentReadersFailure()
+    {
+        using var server = new RangeServer();
+        await using var client = new PublicMediaClient(server,new());
+        await using var source = await PublicMediaBlockSource.OpenAsync(client,Source,Policy,Limits);
+        await using var other = await PublicMediaBlockSource.OpenAsync(client,Source,Policy,Limits);
+        server.ContinuationFailure = "gone";
+        var failure = await Assert.ThrowsAsync<PublicMediaException>(async () => await source.ReadAtAsync(8,new byte[1]));
+        Assert.AreEqual(PublicMediaFailure.LinkUnavailable, failure.Failure);
+        Assert.AreEqual(PublicMediaFailure.LinkUnavailable, source.RangeFailure);
+        Assert.IsNull(other.RangeFailure);
+        await source.ReadAtAsync(0,new byte[1]);
+        Assert.AreEqual(PublicMediaFailure.LinkUnavailable, source.RangeFailure);
+        server.ContinuationFailure = null;
+        await source.ReadAtAsync(8,new byte[1]);
+        Assert.IsNull(source.RangeFailure);
+        server.BeforeContinuation = token => Task.Delay(Timeout.Infinite,token);
+        using var cancel = new CancellationTokenSource(100);
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await source.ReadAtAsync(12,new byte[1],cancel.Token));
+        Assert.IsNull(source.RangeFailure);
+    }
+
+    [TestMethod]
     public async Task RandomReadsCrossBlocksSeekBackwardAndEvictWithinBudget()
     {
         using var server=new RangeServer();await using var client=new PublicMediaClient(server,new());
@@ -213,6 +236,7 @@ public sealed class RangeTests
             {
                 switch(ContinuationFailure)
                 {
+                    case "gone":return new(HttpStatusCode.Gone);
                     case "wrong-start":++start;break;
                     case "wrong-end":--end;break;
                     case "changed-length":++total;break;

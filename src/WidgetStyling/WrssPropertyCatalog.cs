@@ -53,6 +53,7 @@ public static partial class WrssPropertyCatalog
         BackgroundMaterial,
         OpacityOrAuto,
         InteractionStateSource,
+        ContextMenuButton,
     }
 
     private sealed record Definition(PropertyType Type, double Minimum = 0, double Maximum = 0, bool AllowNegative = false);
@@ -63,6 +64,7 @@ public static partial class WrssPropertyCatalog
             ["background"] = new(PropertyType.Color),
             ["background-material"] = new(PropertyType.BackgroundMaterial),
             ["interaction-state-source"] = new(PropertyType.InteractionStateSource),
+            ["context-menu-button"] = new(PropertyType.ContextMenuButton),
             ["background-tint-opacity"] = new(PropertyType.Opacity, 0, 1),
             ["background-luminosity-opacity"] = new(PropertyType.OpacityOrAuto, 0, 1),
             ["surface-shading"] = new(PropertyType.BoundedNumber, -0.25, 0.25, true),
@@ -379,6 +381,8 @@ public static partial class WrssPropertyCatalog
                 return TryLength(value, definition, out computed, out clamped, out error);
             case PropertyType.BackgroundMaterial:
                 return TryKeyword(value, ["standard", "acrylic"], out computed, out error);
+            case PropertyType.ContextMenuButton:
+                return TryKeyword(value, ["visible", "hidden"], out computed, out error);
             case PropertyType.InteractionStateSource:
                 return TryKeyword(value, ["self", "indexed-item"], out computed, out error);
             case PropertyType.FlexWrap:

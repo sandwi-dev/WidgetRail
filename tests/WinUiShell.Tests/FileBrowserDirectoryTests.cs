@@ -7,6 +7,47 @@ namespace WinUiShell.Tests;
 public sealed class FileBrowserDirectoryTests
 {
     [TestMethod]
+    public async Task FolderSearchSortsAllMatchesBeforePagingAndBreaksTiesByName()
+    {
+        var root = Directory.CreateTempSubdirectory("wr-picker-sort-");
+        try
+        {
+            var folder = root.CreateSubdirectory("Tracks");
+            File.WriteAllText(Path.Combine(folder.FullName, "Track nested.mp3"), "nested");
+            File.WriteAllText(Path.Combine(root.FullName, "Track notes.txt"), "notes");
+            var stamp = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            var names = Enumerable.Range(0, FileBrowserDirectory.PageSize + 5).Select(i => $"Track {i:000}.mp3").ToArray();
+            for (var i = 0; i < names.Length; i++)
+            {
+                var path = Path.Combine(root.FullName, names[i]);
+                File.WriteAllBytes(path, new byte[i % 4]);
+                File.SetLastWriteTimeUtc(path, stamp.AddMinutes(i % 3));
+            }
+            var request = new FileBrowserRequest(FileBrowserMode.Open, "Open", "Open", root.FullName)
+                { Filter = WidgetRail.WidgetProtocol.WidgetFileFilter.Audio };
+            foreach (var sort in Enum.GetValues<FileBrowserSort>())
+            {
+                Task<FileBrowserPage> Read(FileBrowserItem? after) =>
+                    FileBrowserDirectory.ReadAsync(root.FullName, request, "tRacK", after, default, sort: sort);
+                var first = await Read(null);
+                var second = await Read(first.Items[^1]);
+                Assert.IsTrue(first.HasMore && !second.HasMore);
+                Assert.AreEqual(folder.FullName, first.Items[0].Path);
+                var expected = Enumerable.Range(0, names.Length).OrderBy(i => sort switch
+                {
+                    FileBrowserSort.Newest => -(i % 3),
+                    FileBrowserSort.Oldest => i % 3,
+                    FileBrowserSort.Largest => -(i % 4),
+                    _ => 0
+                }).Select(i => names[i]);
+                CollectionAssert.AreEqual(expected.ToArray(), first.Items.Skip(1).Concat(second.Items)
+                    .Select(item => item.Name).ToArray(), sort.ToString());
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public void NewFolderRequiresAValidUniqueChildName()
     {
         var root = Directory.CreateTempSubdirectory("wr-create-folder-");

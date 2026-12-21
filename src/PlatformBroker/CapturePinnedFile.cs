@@ -17,7 +17,7 @@ internal sealed class CapturePinnedFile : IDisposable
     { Stream = stream; this.ancestors = ancestors; Identity = ReadIdentity(stream); }
     internal static CapturePinnedFile Open(string path)
     {
-        if (!OperatingSystem.IsWindows()) throw new BrokerException("capture_library_codec_unavailable", "Pinned playback requires Windows file identity.");
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Pinned playback requires Windows file identity.");
         path = Path.GetFullPath(path);
         var handles = new List<SafeFileHandle>(); FileStream? stream = null;
         try
@@ -41,6 +41,17 @@ internal sealed class CapturePinnedFile : IDisposable
             return new(stream, handles);
         }
         catch { stream?.Dispose(); foreach (var handle in handles) handle.Dispose(); throw; }
+    }
+    internal static byte[] VersionBytes(CaptureFileIdentity identity)
+    {
+        var bytes = new byte[48];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes, identity.VolumeSerialNumber);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(8), identity.FileIdLow);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(16), identity.FileIdHigh);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(24), identity.ChangeTime);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(32), identity.LastWriteTime);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(40), identity.Length);
+        return bytes;
     }
     internal static CaptureFileIdentity ReadIdentity(FileStream stream)
     {

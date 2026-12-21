@@ -4,11 +4,12 @@ using Windows.Storage;
 
 internal static class TestAudio
 {
+    internal const int SampleRate = 44100;
     // Silent PCM, encoded by Windows. No downloaded media, external tools or device volume changes.
     public static async Task<string> CreateAsync(string directory)
     {
         string path = Path.Combine(directory, "silence.wav");
-        const int rate = 44100, length = rate * 2 * 4;
+        const int rate = SampleRate, length = rate * 2 * 4;
         using (var output = new BinaryWriter(File.Create(path)))
         {
             output.Write("RIFF"u8);
@@ -25,12 +26,16 @@ internal static class TestAudio
             output.Write(length);
             output.Write(new byte[length]);
         }
-        var input = await StorageFile.GetFileFromPathAsync(path);
+        return await EncodeAsync(directory, "m4a", MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Medium));
+    }
+
+    internal static async Task<string> EncodeAsync(string directory, string extension, MediaEncodingProfile profile)
+    {
+        var input = await StorageFile.GetFileFromPathAsync(Path.Combine(directory, "silence.wav"));
         var folder = await StorageFolder.GetFolderFromPathAsync(directory);
-        var outputFile = await folder.CreateFileAsync("silence.m4a");
-        var job = await new MediaTranscoder().PrepareFileTranscodeAsync(input, outputFile,
-            MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Medium));
-        if (!job.CanTranscode) throw new InvalidOperationException("AAC encode failed: " + job.FailureReason);
+        var outputFile = await folder.CreateFileAsync("silence." + extension);
+        var job = await new MediaTranscoder().PrepareFileTranscodeAsync(input, outputFile, profile);
+        if (!job.CanTranscode) throw new InvalidOperationException(extension + " encode failed: " + job.FailureReason);
         await job.TranscodeAsync();
         return outputFile.Path;
     }

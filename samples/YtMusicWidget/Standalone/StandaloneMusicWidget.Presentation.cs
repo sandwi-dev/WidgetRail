@@ -67,6 +67,7 @@ public sealed partial class StandaloneMusicWidget
                     new() { Appearance = WidgetSurfaceAppearance.DesktopAcrylic, Mode = WidgetSurfaceMode.Compact, PreferredWidth = 360, PreferredHeight = 440, MinimumWidth = 320, MinimumHeight = 300 },
                     pinned, initialFocusId: "player.pinned.toggle")],
             };
+            view = ExportView(view);
             if (!state.Connected || state.Current is null)
                 return view.WithUnavailableTrayActions(state.Connected ? "Play a song in YouTube Music first." :
                     "Connect to YouTube Music to use playback controls.", "play-pause", "previous", "next");

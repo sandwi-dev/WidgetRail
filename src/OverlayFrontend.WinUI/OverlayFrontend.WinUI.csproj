@@ -4,7 +4,14 @@
     <ProjectReference Include="..\FirstPartyWidgets\CaptureLibraryWidget\CaptureLibraryWidget.csproj" />
   </ItemGroup>
   <Import Project="..\..\eng\WinUiNativeInputs.targets" />
+  <ItemGroup><Compile Include="../Shared/AudioPeakFiles.cs" Link="AudioPeakFiles.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/AudioEnvelope.cs" Link="Media/AudioEnvelope.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../Shared/CaptureReplayFeedback.cs" Link="CaptureReplayFeedback.cs" /></ItemGroup>
+  <!-- Validation already references the broker. Production shares only the
+       Windows file identity and path-pinning primitive, never broker state. -->
+  <ItemGroup Condition="'$(EnableWidgetValidation)' != 'true'">
+    <Compile Include="../PlatformBroker/CapturePinnedFile.cs" Link="Media/CapturePinnedFile.cs" />
+  </ItemGroup>
   <ItemGroup>
     <!-- Self-contained publishes use the serviced ComWrappers implementation.
          Keep the SDK's minimum runtime for framework-dependent development. -->

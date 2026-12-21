@@ -112,6 +112,36 @@ internal static class HiddenCaptureTests
         await Reject(() => f.Query(true), "capture_library_user_state_unavailable");
     }
 
+    internal static Task TouchDuringOpen() => Touch(false);
+    internal static Task TouchDuringScan() => Touch(true);
+    private static async Task Touch(bool scan)
+    {
+        using var f = new Fixture();
+        var item = await f.Add();
+        Task<CaptureLibraryContinuityPage> Read() => f.Store.QueryContinuityAsync(new(new()), default);
+        var before = await Read();
+        var write = File.GetLastWriteTimeUtc(f.Original);
+        File.SetAttributes(f.Original, File.GetAttributes(f.Original) ^ FileAttributes.Archive);
+        using (var file = CapturePinnedFile.Open(f.Original))
+            Check(file.Identity.ChangeTime != item.Revision && file.Identity.LastWriteTime == write.ToFileTimeUtc(),
+                "Fixture did not change only the file metadata");
+        if (scan) await f.Store.LinkAsync(new(f.Source!.Id, "capture.png"), Owner, default);
+        await using (var open = await f.Store.OpenAsync(item.Id, CaptureImageResolution.Original, item.Revision, default))
+            Check(open.Stream.Length == f.Bytes.Length, "Lost valid linked preview");
+        f.Store.Dispose(); f.Store = f.Create();
+        var after = await Read();
+        Check(after.Page.Items.Single().Revision == item.Revision && after.Page.Revision == before.Page.Revision &&
+            after.OrderingRevision == before.OrderingRevision, "Metadata alone invalidated gallery or content across restart");
+        // Replacing bytes without changing the length or mtime must still invalidate the old preview.
+        var changed = f.Bytes.ToArray(); changed[^1] ^= 1;
+        File.WriteAllBytes(f.Original, changed);
+        File.SetLastWriteTimeUtc(f.Original, write);
+        await Reject(() => f.Store.OpenAsync(item.Id, CaptureImageResolution.Original, item.Revision, default), "capture_library_content_changed");
+        var edited = await Read();
+        Check(edited.Page.Items.Single().Revision != item.Revision && edited.Page.Revision != after.Page.Revision,
+            "Changed bytes reused the content revision");
+    }
+
     internal static async Task FavoriteContinuity()
     {
         using var f = new Fixture(); var item = await f.Add();

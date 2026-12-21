@@ -17,6 +17,7 @@ internal sealed partial class NativePublicMediaStream : IAsyncDisposable
     private readonly HashSet<ReadView> views = [];
     private Task? retirement;
     internal long Length => blocks.Length;
+    internal PublicMediaFailure? RangeFailure => blocks.RangeFailure;
     internal PublicMediaBlockSource.BufferedSnapshot? TryTakeBufferedSnapshot() => blocks.TryTakeBufferedSnapshot();
 
     internal NativePublicMediaStream(PublicMediaBlockSource blocks, string contentType)

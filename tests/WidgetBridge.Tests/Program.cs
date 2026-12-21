@@ -248,6 +248,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Pinned action bridge rejects stale binding scope version and foreign artwork", PinnedActionBridgeScenarios.Authority),
     ("Discovered prefixes cross real worker bridge and session with retained action authority", DiscoveredBridgeScenarios.EndToEnd),
     ("Indexed styles failure releases acquired runtime semantics", BridgeIndexedLeaseRegistryScenarios.StylePreparationFailureReleasesExactRuntimeLease),
+    ("Native playback disabled style follows decoder availability", PreviewPartStyleScenarios.PlaybackAvailability),
     ("Preview component styles honor cascade and owner isolation", PreviewPartStyleScenarios.CascadeAndIsolation),
     ("Preview component styles retain bounded immutable transport", PreviewPartStyleScenarios.TransportBounds),
     ("Indexed styles match parent cascade and focus fragments", BridgeIndexedStyleScenarios.RangeStylesMatchSnapshotCascadeAndFragments),
@@ -320,6 +321,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Two provider-neutral media adapters resolve through one sealed contract", EmbeddedMediaAssetsAreProviderNeutral),
     ("Web session asset budgets preserve sealed bounds independently of media", WebSessionAssetBudgetTests.RunAsync),
     ("Built embedded media sample completes the typed playback loop", BuiltEmbeddedMediaSampleCompletesPlaybackLoop),
+    ("Request dispatcher native playback leaves input and snapshots responsive", NativePlaybackDoesNotBlockInput),
     ("Request dispatcher preserves FIFO and predecessor failure", RequestDispatcherOwnsWidgetOrdering),
     ("Request dispatcher rejects duplicates and global over-capacity", RequestDispatcherBoundsAdmission),
     ("Request dispatcher deadline quarantines cancellation-ignoring work", RequestDispatcherForcedDrainIsComplete),
@@ -403,7 +405,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Worker request diagnostics are bounded developer-only records", WorkerRequestDiagnosticsAreBounded),
     ("Current worker validator diagnostics persist and correlate across the Bridge", WorkerValidatorDiagnosticsPersistAndCorrelate),
     ("Controller mapping target crosses the presentation pipe and rejects stale identity", ControllerMappingExchange),
-    ("Controller profile foreground activation, stale ticket, manual override and restart", ControllerProfileScenarios.ForegroundSelection),
+    ("Controller profile modes, shared app assignments, stale tickets and confirmed output", ControllerProfileScenarios.ForegroundSelection),
     ("Controller settings gate persistence freshness and recovery", ControllerControlScenarios.GatingAndPersistence),
     ("Diagnostics projection is bounded sanitized and read only", BridgeDiagnosticsScenarios.ProjectionIsBoundedSanitizedAndReadOnly),
     ("Catalog diagnostics identify bounded isolated widget failures", BridgeDiagnosticsScenarios.CatalogRejectionsAreBoundedAndActionable),
@@ -2981,6 +2983,40 @@ static IEnumerable<ViewNode> Flatten(ViewNode root)
     foreach (var child in root.Children)
         foreach (var descendant in Flatten(child))
             yield return descendant;
+}
+
+static async Task NativePlaybackDoesNotBlockInput()
+{
+    static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    var start=Signal(); var release=Signal(); var firstInput=Signal();
+    var report=BridgeRequestClassifier.Classify(new BridgeEnvelope
+    {
+        Type=BridgeMessageTypes.NativePlayback, RequestId=1,
+        Payload=BridgeJson.ToElement(new BridgeNativePlayback(
+            new("music",new(1,1),1,"main",new(MediaPlayerSource.LocalFile(@"C:\test.wav"),new(){ReportPlayback=true})),
+            new("main",1,NativePlaybackState.Ended,90000,90000)))
+    });
+    Assert.Equal("music",report.WidgetId);
+    await using var dispatcher=new BridgeRequestDispatcher(CancellationToken.None,_=>{});
+    var observation=dispatcher.TryDispatch(1,report,async ct=>
+    {
+        start.TrySetResult();
+        await release.Task.WaitAsync(ct);
+    });
+    await start.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    var later=dispatcher.TryDispatch(2,report,_=>Task.CompletedTask);
+    var tab=dispatcher.TryDispatch(3,BridgeRequestKey.Widget(BridgeRequestKind.Action,"music"),
+        async ct=>await firstInput.Task.WaitAsync(ct));
+    var snapshot=dispatcher.TryDispatch(4,WidgetRequest("music"),_=>Task.CompletedTask);
+    try
+    {
+        Assert.False(snapshot.Completion!.IsCompleted,"Snapshot overtook normal input");
+        firstInput.SetResult();
+        await Task.WhenAll(tab.Completion!,snapshot.Completion!).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(later.Completion!.IsCompleted,"Second observation overlapped the pending event");
+    }
+    finally { release.TrySetResult(); }
+    await Task.WhenAll(observation.Completion!,later.Completion!).WaitAsync(TimeSpan.FromSeconds(3));
 }
 
 static async Task RequestDispatcherOwnsWidgetOrdering()

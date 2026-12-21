@@ -304,6 +304,8 @@ internal interface IBridgeWidgetClient : IAsyncDisposable
         await ResolveArtworkAsync(artworkHandle, token).ConfigureAwait(false);
     Task<WidgetArtworkSource?> ResolveRunningArtworkAsync(string handle, bool allowFile, int start, CancellationToken token) =>
         IsRunning && Starts == start ? ResolveArtworkSourceAsync(handle, allowFile, token) : Task.FromResult<WidgetArtworkSource?>(null);
+    Task SendNativePlaybackAsync(NativePlaybackEvent playback, CancellationToken token, int expectedStartOrdinal) =>
+        throw new BridgeProtocolException("Native playback requires a current worker.");
     Task SendEmbeddedMediaPlaybackEventAsync(
         EmbeddedMediaPlaybackEvent playbackEvent,
         CancellationToken cancellationToken, int expectedStartOrdinal);
@@ -402,6 +404,8 @@ internal sealed class WidgetProcessBridgeClient(WidgetProcessClient client, Work
         client.ResolveArtworkSourceAsync(artworkHandle, allowFileSource, token);
     public Task<WidgetArtworkSource?> ResolveRunningArtworkAsync(string handle, bool allowFile, int start, CancellationToken token) =>
         client.ResolveArtworkSourceAsync(handle, allowFile, token, start);
+    public Task SendNativePlaybackAsync(NativePlaybackEvent playback, CancellationToken token, int expectedStartOrdinal) =>
+        client.SendNativePlaybackAsync(playback, token, expectedStartOrdinal);
     public Task SendEmbeddedMediaPlaybackEventAsync(
         EmbeddedMediaPlaybackEvent playbackEvent,
         CancellationToken cancellationToken, int expectedStartOrdinal) =>
@@ -627,6 +631,13 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                     if (current && pending.Completion.IsCompletedSuccessfully && pending.Completion.Result.Handled)
                         residentStart = pending.Start;
                 }
+            }
+            if (registration.NativePlaybackRefresh is { } observation)
+            {
+                registration.NativePlaybackRefresh = null;
+                if (hiddenAndRestricted && registration.HasCurrentSnapshotWorker &&
+                    registration.CachedWorkerRun == observation.Run && registration.CachedSnapshot?.Sequence == observation.Sequence)
+                    residentStart = observation.Run.StartOrdinal;
             }
             preserveIdle |= residentStart.HasValue;
             if (hiddenAndRestricted && !residentStart.HasValue)
@@ -2844,6 +2855,7 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
         }
 
         internal (int Start, long Sequence, Task<TrayActionResult> Completion)? ResidentTrayUpdate { get; set; }
+        internal (BridgeWorkerRun Run, long Sequence)? NativePlaybackRefresh { get; set; }
         internal ViewSnapshot? CachedSnapshot { get; private set; }
         private int _cachedSnapshotWorkerStart;
         internal BridgeWorkerRun CachedWorkerRun => new(Generation, _cachedSnapshotWorkerStart);

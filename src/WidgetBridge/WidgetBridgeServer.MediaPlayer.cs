@@ -20,7 +20,18 @@ public sealed partial class WidgetBridgeServer
         request = request with { Media = request.Media.SelectGalleryItem(request.GalleryItemId) };
         var widget = admission.Widget;
         HostMediaPlayerSource resolved;
-        if (request.Media.Source.Kind == MediaPlayerSourceKind.SavedCapture)
+        if (request.Media.Source.Kind == MediaPlayerSourceKind.PickedFile)
+        {
+            var identity = new BrokerWidgetIdentity(widget.PackageId, widget.PublisherId, widget.InstanceId);
+            var selected = FileReferenceRegistry.Shared.ResolvePlayback(identity, request.Media.Source.Location!);
+            resolved = new(request.Media, new Uri(selected.Path).AbsoluteUri) { PickedFileVersion = selected.Version };
+        }
+        else if (request.Media.Source.Kind == MediaPlayerSourceKind.StreamReference)
+        {
+            var identity = new BrokerWidgetIdentity(widget.PackageId, widget.PublisherId, widget.InstanceId);
+            resolved = new(request.Media, FileReferenceRegistry.Shared.TakeStream(identity, request.Media.Source.Location!));
+        }
+        else if (request.Media.Source.Kind == MediaPlayerSourceKind.SavedCapture)
         {
             var identity = new BrokerWidgetIdentity(widget.PackageId, widget.PublisherId, widget.InstanceId);
             if (!await CaptureAllowedAsync(identity, token, PlatformCapabilities.CaptureLibraryReadV1).ConfigureAwait(false))
@@ -46,6 +57,9 @@ public sealed partial class WidgetBridgeServer
             if (request.PlaybackLeaseId is { } retired) mediaPlaybackLeases.Release(retired);
             throw new BridgeProtocolException("Media package changed during resolution.");
         }
+        if (widget.ExecutionTrust == WidgetExecutionTrust.FullTrustCurrentUser &&
+            request.Media is { Presentation: MediaPlayerPresentation.Persistent, Options.ReportPlayback: true })
+            resolved = resolved with { AllowsAudibleQueue = true };
         await ReplyAsync(envelope.Type, envelope.RequestId, resolved, token).ConfigureAwait(false);
     }
 }

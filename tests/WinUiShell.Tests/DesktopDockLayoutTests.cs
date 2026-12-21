@@ -43,6 +43,19 @@ public sealed class DesktopDockLayoutTests
     }
 
     [TestMethod]
+    public void HighContrastKeepsPanelAccessInOneRowWithoutChangingTheRequests()
+    {
+        Item[] items = [new("plain"), new("mixer",192,Panels:1), new("music",256,Actions:true,Panels:2)];
+        var dock = DesktopDockLayout.Fit(items,1200,900,14,40,1,highContrast:true);
+        Assert.AreEqual(64d,dock.Height);
+        Assert.IsTrue(dock.Slots.All(s => !s.Actions && s.Height == 64 && s.Y == 0));
+        Assert.IsTrue(dock.Slots[1] is { Split:true, Panels:1, BodyWidth:64 });
+        Assert.IsTrue(dock.Slots[2] is { Split:true, Panels:2, BodyWidth:64 });
+        var restored = DesktopDockLayout.Fit(items,1200,900,14,40,1);
+        Assert.IsTrue(restored.Height>64 && restored.Slots[2] is { Actions:true, Split:false, Panels:2 });
+    }
+
+    [TestMethod]
     public void ScreenSeamsRespectPortraitNegativeCoordinatesAndGaps()
     {
         var primary = new DesktopDockLayout.Screen(0, 0, 3840, 2160);

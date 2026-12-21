@@ -98,6 +98,12 @@ summary that changes with selection, without duplicating the list itself.
 supported trusted-artwork path. Declaring an encoded format is not permission
 to read arbitrary files or a promise of animated WebP playback.
 
+For downloaded or embedded artwork, call
+`WidgetEncodedArtwork.IdentifyContentType(bytes.Span)` before constructing a
+resource. A null result means the bytes fail the worker's format or size checks.
+Keep a previous good cover in that case. A recognized format still needs native
+decoding to confirm that its pixels can be displayed.
+
 For diagnostic text, `UI.CodeText` provides a semantic text helper. It is not
 a browser editor or an arbitrary syntax-highlighting runtime.
 

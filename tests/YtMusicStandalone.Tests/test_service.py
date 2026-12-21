@@ -125,6 +125,97 @@ class StreamCacheTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.TestCase):
+    def test_selected_playlists_and_album_stay_scoped_to_the_current_account(self):
+        service = self.service
+        service.auth = {"fake": "test"}
+        calls = []
+        song = {"videoId": "abcdefghijk", "title": "First"}
+
+        class Fake:
+            def get_library_playlists(self, limit):
+                return [{"playlistId": "PL" + policy, "privacy": policy, "title": policy}
+                        for policy in ("PUBLIC", "PRIVATE")]
+
+            def get_library_albums(self, limit):
+                return [{"browseId": "MPREa", "title": "Studio"}]
+
+            def get_playlist(self, key, limit):
+                calls.append(key)
+                if key == "PLrevoked":
+                    raise PermissionError()
+                if key == "PLstale":
+                    service.generation += 1
+                return {"trackCount": 3, "tracks": [song, None, song]}
+
+            def get_album(self, key):
+                calls.append(key)
+                return {"title": "Studio", "tracks": [song]}
+
+        args = {"accountGeneration": service.generation, "kind": "scope"}
+        with patch.object(music, "make_client", return_value=Fake()):
+            args["scope"] = service.export_collection(args)["scope"]
+            menu = service.export_collection(dict(args, kind="menu"))
+            self.assertEqual([], calls)
+            for choice in menu["choices"][2:4]:
+                result = service.export_collection(dict(args, kind="tracks", key=choice["id"]))
+                self.assertEqual(3, result["total"])
+                self.assertEqual(result["tracks"][0], result["tracks"][2])
+                self.assertTrue(result["tracks"][1]["unavailable"])
+            result = service.export_collection(dict(args, kind="tracks", key="album.MPREa"))
+            self.assertEqual("Studio", result["tracks"][0]["album"])
+            self.assertEqual(["PLPUBLIC", "PLPRIVATE", "MPREa"], calls)
+            with self.assertRaises(PermissionError):
+                service.export_collection(dict(args, kind="tracks", key="playlist.PLrevoked"))
+            with self.assertRaisesRegex(ValueError, "account_changed"):
+                service.export_collection(dict(args, kind="tracks", key="playlist.PLstale"))
+            self.assertIsNone(service.export_page)
+
+    def test_export_preserves_oversize_playlist_and_account_boundaries(self):
+        class Fake:
+            def get_library_playlists(self, limit):
+                return [{"title": "Test list", "playlistId": "PLone"}]
+
+            def get_library_albums(self, limit):
+                return [{"title": "Album", "browseId": "MPREa"}]
+
+            def get_liked_songs(self, limit):
+                return {"trackCount": 3, "tracks": [{"videoId": "abcdefghijk", "title": "Song"}]}
+
+            def get_album(self, key):
+                return {"title": "Studio", "trackCount": 4,
+                        "tracks": [{"videoId": "abcdefghijk", "title": "Song"}, None]}
+
+            def get_library_songs(self, limit, order):
+                return ([{"title": "Song", "videoId": "abcdefghijk", "duration_seconds": 32,
+                          "album": {"name": "Studio"}, "artists": [{"name": "Artist"}]}] * 512
+                        + [{"isAvailable": False, "videoId": "abcdefghijk"}])
+
+        service = self.service
+        service.auth = {"fake": "test"}
+        args = {"accountGeneration": service.generation, "kind": "scope"}
+        with patch.object(music, "make_client", return_value=Fake()):
+            args["scope"] = service.export_collection(args)["scope"]
+            menu = service.export_collection(dict(args, kind="menu"))
+            self.assertEqual(["songs", "likes", "playlist.PLone", "album.MPREa"], [ch["id"] for ch in menu["choices"]])
+            partial = service.export_collection(dict(args, kind="tracks", key="likes"))
+            self.assertEqual((1, 3), (partial["total"], partial["reported"]))
+            album = service.export_collection(dict(args, kind="tracks", key="album.MPREa"))
+            self.assertEqual((2, 4), (album["total"], album["reported"]))
+            self.assertTrue(album["tracks"][1]["unavailable"])
+            batch = service.export_collection(dict(args, kind="tracks", key="songs"))
+            self.assertEqual(513, batch["total"])
+            self.assertEqual(256, len(batch["tracks"]))
+            self.assertEqual(32000, batch["tracks"][0]["ms"])
+            self.assertNotIn("artwork", batch["tracks"][0])
+            cursor = dict(args, kind="continue", ticket=batch["ticket"], offset=256)
+            self.assertEqual(batch["tracks"], service.export_collection(cursor)["tracks"])
+            self.assertTrue(service.export_collection(dict(cursor, offset=512))["tracks"][0]["unavailable"])
+            with self.assertRaises(ValueError):
+                service.export_collection(cursor)
+            service.generation += 1
+            with self.assertRaises(ValueError):
+                service.export_collection(dict(args, kind="tracks", key="songs"))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.service = music.MusicService(self.directory.name)

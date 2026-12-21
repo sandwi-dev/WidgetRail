@@ -415,6 +415,7 @@ public static class ViewSnapshotValidator
             return focus > fallback ? path[..(focus + ".focusPresentation".Length)] : path[..(fallback + ".defaultFocusPresentation".Length)];
         }
         HashSet<string>? disclosureContentIds = null;
+        HashSet<string>? overlayPlayers = null;
         foreach (var (_, entry) in ids)
         {
             // Match the presenter's binding boundary. A matching ID alone can
@@ -425,6 +426,28 @@ public static class ViewSnapshotValidator
                  viewport.ScopeKey != entry.ScopeKey || FragmentRoot(viewport.Path) != FragmentRoot(entry.Path)))
                 Add(entry.Path + ".playbackBinding", "invalid_media_binding",
                     "A native control requires a persistent player on the same surface and in the same input scope.");
+            if (entry.Node.Drawing is { UsesAudio:true, RailPlaybackRevision:0 } &&
+                (entry.Node.PlaybackBinding is not { Role: NativeMediaRole.DrawingMotion } sound ||
+                 string.IsNullOrEmpty(sound.PlayerId) || !ids.TryGetValue(sound.PlayerId, out var playerEntry) ||
+                 playerEntry.Node.MediaPlayer?.Options?.EnableAudioSignals != true))
+                Add(entry.Path + ".drawing", "invalid_media_binding",
+                    "An audio drawing requires a persistent player with audio signals enabled on this surface.");
+            if (entry.Node.Drawing is { RailPlaybackRevision: > 0 } && entry.Node.PlaybackBinding != null)
+                Add(entry.Path + ".drawing", "invalid_media_binding", "A passive live icon cannot bind a viewport.");
+            if (entry.Node.PlaybackBinding is { Role: NativeMediaRole.AudioEnvelope } waveform &&
+                (entry.Node.Drawing?.SliderTrack is not { } band || string.IsNullOrEmpty(band.SliderId) ||
+                 !ids.TryGetValue(band.SliderId, out var timeline) ||
+                 timeline.Node.PlaybackBinding is not { Role: NativeMediaRole.Timeline } seek ||
+                 seek.PlayerId != waveform.PlayerId))
+                Add(entry.Path + ".playbackBinding", "invalid_media_binding",
+                    "A waveform must follow the timeline of its own native player.");
+            if (entry.Node.PlaybackBinding is { Role: NativeMediaRole.VideoOverlay, PlayerId: { Length: > 0 } playerId } &&
+                ids.TryGetValue(playerId, out var video) &&
+                (video.Node.MediaChrome?.Layout != MediaControlLayout.Overlay ||
+                 video.Path.StartsWith(entry.Path + ".", StringComparison.Ordinal) ||
+                 !(overlayPlayers ??= new(StringComparer.Ordinal)).Add(playerId)))
+                Add(entry.Path + ".playbackBinding", "invalid_media_binding",
+                    "A video overlay must accompany one overlay player and cannot contain that player.");
             if (entry.Node.Drawing?.SliderTrack is { } track &&
                 (deferredFocusContent || string.IsNullOrEmpty(track.SliderId) ||
                  !ids.TryGetValue(track.SliderId, out var slider) || slider.Node.Kind != ViewNodeKind.Slider ||
@@ -2199,6 +2222,8 @@ public static class ViewSnapshotValidator
                     aggregateStrings += StringLength(alternate.AssetId);
                 }
                 aggregateStrings += StringLength(node.MediaPlayer?.SystemTitle) + StringLength(node.PlaybackBinding?.PlayerId);
+                if (node.PlaybackBinding?.Cues is { Count: <= 500 } cues)
+                    foreach (var cue in cues) aggregateStrings += StringLength(cue?.Text);
                 aggregateStrings += StringLength(node.Drawing?.SliderTrack?.SliderId);
                 if (node.Drawing is { } drawing && !drawings.Admit(drawing))
                     Add(pin ? "$.pinnedLayouts" : "$.root", "invalid_drawing", drawings.Failure ?? "Invalid drawing.");

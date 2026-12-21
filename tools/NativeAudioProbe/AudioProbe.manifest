@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity type="win32" name="WidgetRailProbe.Audio" version="1.0.0.0" processorArchitecture="amd64"/>
+  <file name="Meter.dll">
+    <activatableClass name="WidgetRailProbe.Meter" threadingModel="both" xmlns="urn:schemas-microsoft-com:winrt.v1"/>
+  </file>
+</assembly>

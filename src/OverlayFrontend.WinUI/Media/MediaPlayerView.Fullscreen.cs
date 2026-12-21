@@ -12,6 +12,7 @@ internal sealed partial class MediaPlayerView
     private MediaControlsVisibility imageChrome = null!;
     private bool changingPlacement;
     private Control? idleVideoControl;
+    internal void SetTransportOverlay(FrameworkElement? header) => videoChrome.SetAccessory(header);
     private void InitializeMediaChrome()
     {
         videoChrome = new([videoControls], () => input && IsPlaying && !changingPlacement && Track?.AudioOnly != true &&
@@ -24,7 +25,8 @@ internal sealed partial class MediaPlayerView
                     idleVideoControl = FocusManager.GetFocusedElement(XamlRoot) as Control;
                     video.Focus(FocusState.Programmatic);
                 }
-            }, () => adjustingVolume || HasOptionsMenu || Input.PointerCaptureLifetime.HasCaptureWithin(toolbar),
+            }, () => adjustingVolume || HasOptionsMenu || Input.PointerCaptureLifetime.HasCaptureWithin(toolbar) ||
+                chrome.ShowSkipButtons && KeepsChromeFocus(toolbar),
             () => highContrastChrome ? TimeSpan.Zero : MediaFullscreenLayer.Find(this)?.ControlsFadeDuration ?? TimeSpan.Zero,
             hideWhileHovered: true);
         videoChrome.Initialize();
@@ -41,33 +43,77 @@ internal sealed partial class MediaPlayerView
         imageViewport.PointerMoved += (_, _) => { if (IsImage && input) RevealImageControls(); };
         toolbar.GotFocus += (_, _) => { idleVideoControl = null; if (input && IsVideo && !changingPlacement) videoChrome.Reveal(); };
         video.PointerMoved += GalleryPointerMoved;
-        video.PointerPressed += (_, _) => { if (input) { videoChrome.Enter(); PreferredFocus.Focus(FocusState.Pointer); } };
+        video.PointerPressed += VideoPointerPressed;
+        video.Tapped += PictureTapped;
         stage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         stage.PointerPressed += (_, _) =>
         {
             if (!input && previewPlayback && active) RequestPreviewInteraction?.Invoke();
             if (input && IsVideo && !IsExpanded) { videoChrome.Enter(); PreferredFocus.Focus(FocusState.Pointer); }
         };
-        video.GotFocus += (_, _) =>
-        {
-            if (input && IsVideo && !changingPlacement && !videoChrome.Entered) RevealVideoControls();
-            InteractionChanged?.Invoke();
-        };
+        video.GotFocus += VideoGotFocus;
         imageViewport.GotFocus += (_, _) =>
         {
             if (input && IsImage && !changingPlacement && !imageChrome.Entered) EnterCurrentChrome();
         };
-        video.PreviewKeyDown += (_, args) =>
-        {
-            if (args.Handled || !input || Input.GamepadKeyBoundary.Owns(this, args)) return;
-            if (args.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space or
-                Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right or Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down)
-                args.Handled = RevealVideoControls();
-        };
+        video.PreviewKeyDown += VideoPreviewKeyDown;
         card.KeyDown += OnMediaKeyDown;
         inlineChrome.KeyDown += OnMediaKeyDown;
         // Resident video is a sibling of the chrome, so its keys do not bubble through the card.
         video.KeyDown += OnMediaKeyDown;
+    }
+    // MediaPlayerElement can outlive its presenter even when no video is
+    // attached. Its routed handlers would then retain the entire old view.
+    private void DetachVideoInput()
+    {
+        video.PointerMoved -= GalleryPointerMoved;
+        video.PointerPressed -= VideoPointerPressed;
+        video.Tapped -= PictureTapped;
+        video.GotFocus -= VideoGotFocus;
+        video.PreviewKeyDown -= VideoPreviewKeyDown;
+        video.KeyDown -= OnMediaKeyDown;
+    }
+    private void VideoPointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        picturePress = CanClickPicture && args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
+            args.GetCurrentPoint(video).Properties.IsLeftButtonPressed ? Track : null;
+        if (!input) return;
+        videoChrome.Enter();
+        PreferredFocus.Focus(FocusState.Pointer);
+    }
+
+    // Use WinUI's completed gesture on the picture itself. A click to enter a
+    // preview, a drag, or a press on a sibling transport must not toggle video.
+    private NativePlaybackOwner.Track? picturePress;
+    // A captured pointer can finish a tap after the layer starts closing,
+    // before the card is detached and changingPlacement becomes true.
+    private bool CanClickPicture => input && CurrentPlaybackView && !changingPlacement &&
+        expandedHost?.IsTransitioning != true && !HasOptionsMenu &&
+        Track is { Ready: true, AudioOnly: false } && mountedPlayer != null && chrome.ShowPlay &&
+        chrome.Layout != WidgetRail.WidgetProtocol.MediaControlLayout.None && !previewPlayback && !PassiveAnimation;
+
+    private void PictureTapped(object sender, TappedRoutedEventArgs args)
+    {
+        var pressed = picturePress;
+        picturePress = null;
+        if (args.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse || pressed == null ||
+            pressed != Track || !CanClickPicture) return;
+        if (video.Stretch == Stretch.Uniform && !MediaTransitionGeometry.Fit(
+            new Rect(0,0,video.ActualWidth,video.ActualHeight),VideoAspectRatio).Contains(args.GetPosition(video))) return;
+        Toggle();
+        args.Handled = true;
+    }
+    private void VideoGotFocus(object sender, RoutedEventArgs args)
+    {
+        if (input && IsVideo && !changingPlacement && !videoChrome.Entered) RevealVideoControls();
+        InteractionChanged?.Invoke();
+    }
+    private void VideoPreviewKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || !input || Input.GamepadKeyBoundary.Owns(this, args)) return;
+        if (args.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space or
+            Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right or Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down)
+            args.Handled = RevealVideoControls();
     }
     private void OnMediaKeyDown(object sender, KeyRoutedEventArgs args)
     {
@@ -93,6 +139,12 @@ internal sealed partial class MediaPlayerView
             (ReferenceEquals(restore, position) || controls.Contains(restore)) ? restore : PreferredFocus).Focus(FocusState.Keyboard);
         return true;
     }
+#if ENABLE_WIDGET_VALIDATION
+    internal Task ValidationExpandAsync() => ToggleExpandedAsync();
+    internal Windows.Foundation.Rect ValidationVideoBounds => MediaFullscreenLayer.Find(this)?.BoundsOf(video) ?? default;
+    internal Windows.Foundation.Rect ValidationVideoRootBounds => video.TransformToVisual((UIElement)XamlRoot.Content)
+        .TransformBounds(new(0, 0, video.ActualWidth, video.ActualHeight));
+#endif
     private Task ToggleExpandedAsync()
     {
         if (expandedHost is { } existing) { existing.Close(); return Task.CompletedTask; }
@@ -100,12 +152,22 @@ internal sealed partial class MediaPlayerView
         var previous = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as Control;
         var fromThumbnail = FocusedThumbnail is not null;
         var gallery = galleryDeclaration is not null ? new Grid() : null;
+        // The fullscreen viewport can be twice as wide as its picture on an
+        // ultrawide. Moving the whole card also moved both opaque side bars
+        // into Home, then dropped them in a single frame on reattachment.
+        var standalone = gallery is null && IsVideo && Track != null && video.Stretch == Stretch.Uniform;
+        var returnSlot = standalone ? new Border
+        {
+            Padding = card.Padding, BorderThickness = card.BorderThickness,
+            Child = new Grid(), IsHitTestVisible = false
+        } : null;
         var content = (FrameworkElement?)gallery ?? card;
         carousel?.StopSlide();
         var origin = gallery is not null ? FittedGalleryBounds(host, (FrameworkElement?)embeddedViewport ?? body) : host.BoundsOf(IsVideo ? video : card);
         if (gallery is null && IsVideo && origin is { } viewport) origin = MediaTransitionGeometry.Fit(viewport, VideoAspectRatio);
         var imageState = CaptureImageViewportForPlacement();
         ClearPendingImageViewportRestore();
+        picturePress = null;
         changingPlacement = true;
         expandedHost = host;
         // The shell collapses the original reading row after entry. The native
@@ -124,11 +186,19 @@ internal sealed partial class MediaPlayerView
             },
             () =>
             {
+                picturePress = null;
                 if (!changingPlacement) imageState = CaptureImageViewportForPlacement();
                 ClearPendingImageViewportRestore();
                 changingPlacement = true;
                 expandedHost = null;
                 if (gallery is not null) RestoreInlineGallery(gallery);
+                if (standalone)
+                {
+                    cropFullscreen = false;
+                    card.SizeChanged -= FitFullscreenStage;
+                    stage.ClearValue(MaxWidthProperty);
+                    stage.ClearValue(MaxHeightProperty);
+                }
                 SetExpandedLayout(false);
                 if (!disposed && gallery is null) Content = card;
                 if (!disposed && IsInlineVideo) ObserveMediaPlacement(this);
@@ -153,15 +223,70 @@ internal sealed partial class MediaPlayerView
             }, Origin: origin,
             Prepare: () => RestoreImageViewport(imageState), Chrome: FullscreenControls(), UseXamlTransform: IsVideo,
             MotionContent: gallery is null ? null : GalleryMotionContent,
-            MediaBounds: gallery is not null ? FullscreenGalleryBounds : IsVideo ? () => MediaTransitionGeometry.Fit(video.TransformToVisual(card)
-                .TransformBounds(new(0, 0, video.ActualWidth, video.ActualHeight)), VideoAspectRatio) : null,
-            ReturnOrigin: gallery is not null ? () => FittedGalleryBounds(host, inlineGallerySlot) : null,
+            MediaBounds: gallery is not null ? FullscreenGalleryBounds : IsVideo ? () =>
+            {
+                var bounds = video.TransformToVisual(card).TransformBounds(new(0, 0, video.ActualWidth, video.ActualHeight));
+                return cropFullscreen ? bounds : MediaTransitionGeometry.Fit(bounds, VideoAspectRatio);
+            } : null,
+            PrepareReturn: standalone ? target => PrepareCropReturn(host, target) : null,
+            ReturnOrigin: gallery is not null ? () => FittedGalleryBounds(host, inlineGallerySlot)
+                : returnSlot is not null ? () => FittedGalleryBounds(host, returnSlot.Child as FrameworkElement) : null,
             Detach: () =>
             {
-                if (gallery is null) Content = null;
+                if (gallery is null) Content = returnSlot;
                 else ExpandGalleryViewport(gallery);
                 SetExpandedLayout(true);
+                if (standalone)
+                {
+                    card.SizeChanged += FitFullscreenStage;
+                    FitFullscreenStage(card, null);
+                }
             }, RepeatedNavigate: (direction, repeated) => MoveFocus(direction, repeated)));
+    }
+
+    private MediaFullscreenLayer.ReturnMotion? PrepareCropReturn(MediaFullscreenLayer host, Rect target)
+    {
+        if (!cropFullscreen || video.Stretch != Stretch.UniformToFill ||
+            host.BoundsOf(video) is not { Width: > 0, Height: > 0 } bounds) return null;
+        var fit = MediaTransitionGeometry.Fit(bounds, VideoAspectRatio);
+        var (from, to) = MediaCropMotion.Return(new((float)bounds.Width, (float)bounds.Height),
+            new((float)fit.Width, (float)fit.Height),
+            new((float)(target.X - bounds.X), (float)(target.Y - bounds.Y)),
+            new((float)target.Width, (float)target.Height));
+
+        // Give the decoder the same aspect ratio on both sides of the
+        // handoff. Zoom its fitted stage, leaving the toolbar on its own fade.
+        cropFullscreen = false;
+        video.Stretch = Stretch.Uniform;
+        FitFullscreenStage(card, null);
+        card.UpdateLayout();
+        return new(stage, from, to);
+    }
+
+    private bool cropFullscreen;
+    private bool CanChangeFullscreenFit => IsExpanded && fullscreenGallery == null && Track is { Ready: true, AudioOnly: false } &&
+        chrome.Fit == WidgetRail.WidgetProtocol.MediaVideoFit.Uniform && (cropFullscreen || Math.Abs(card.ActualWidth - card.ActualHeight * VideoAspectRatio) > 1);
+
+    private void ToggleFullscreenFit()
+    {
+        if (!CanChangeFullscreenFit) return;
+        cropFullscreen = !cropFullscreen;
+        FitFullscreenStage(card, null);
+        ReflowTransport();
+    }
+
+    private void FitFullscreenStage(object sender, SizeChangedEventArgs? args)
+    {
+        if (cropFullscreen)
+        {
+            stage.ClearValue(MaxWidthProperty);
+            stage.ClearValue(MaxHeightProperty);
+            return;
+        }
+        if (card.ActualWidth <= 0 || card.ActualHeight <= 0) return;
+        var fitted = MediaTransitionGeometry.Fit(new(0, 0, card.ActualWidth, card.ActualHeight), VideoAspectRatio);
+        stage.MaxWidth = fitted.Width;
+        stage.MaxHeight = fitted.Height;
     }
 
     private double VideoAspectRatio => player?.PlaybackSession is { NaturalVideoWidth: > 0, NaturalVideoHeight: > 0 } playback

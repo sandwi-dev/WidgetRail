@@ -35,9 +35,28 @@ internal static class ControllerProfileAuthority
             await Request(ordinary, "profiles.read", new("read"), "capability_not_declared");
             mapper.SetLifecycle(BrokerLifecycleState.Visible);
             await Request(mapper, "profiles.read", new("read"));
+            var nextPage = new ControllerMappingCommand("read", Guid.NewGuid()) { Page = 1 };
+            await Request(mapper, "profiles.read", nextPage);
+            await Request(mapper, "profiles.read", nextPage with { Revision = Guid.Empty }, "invalid_payload");
+            await Request(mapper, "profiles.read", nextPage with { Page = ControllerMappingSnapshot.PageCountLimit }, "invalid_payload");
             await Request(mapper, "profiles.read", new("save"), "invalid_payload");
             await Request(mapper, "profiles.delete", new("delete", ProfileId: Guid.NewGuid()), "lifecycle_denied");
+            var mode = new ControllerMappingCommand("mode") { Mode = ControllerMappingMode.Desktop };
+            var assignment = new ControllerMappingCommand("assign", ProfileId: Guid.NewGuid(), TargetTicket: Guid.NewGuid());
+            await Request(mapper, "profiles.mode", mode, "lifecycle_denied");
+            await Request(mapper, "profiles.assign", assignment, "lifecycle_denied");
             mapper.SetLifecycle(BrokerLifecycleState.Interactive);
+            await Request(mapper, "profiles.mode", mode);
+            await Request(mapper, "profiles.mode", mode with { ProfileId = assignment.ProfileId }, "invalid_payload");
+            await Request(mapper, "profiles.mode", new("mode"), "invalid_payload");
+            await Request(mapper, "profiles.assign", assignment);
+            await Request(mapper, "profiles.assign", assignment with { TargetTicket = null, AssignmentId = Guid.NewGuid() });
+            await Request(mapper, "profiles.assign", assignment with { AssignmentId = Guid.NewGuid() }, "invalid_payload");
+            await Request(mapper, "profiles.assign", assignment with { TargetTicket = null }, "invalid_payload");
+            await Request(mapper, "profiles.assign", assignment with { TargetTicket = Guid.Empty }, "invalid_payload");
+            await Request(mapper, "profiles.assign", assignment with { Name = "Not a trusted identity" }, "invalid_payload");
+            await Request(mapper, "profiles.save", new("save", Name:"Test", Bindings:ControllerLayout.Default.Bindings,
+                TargetTicket: assignment.TargetTicket, ClearAssociation:true), "invalid_payload");
             var reading = mapper.ExecuteAsync(new(1, 2, identity, capability, "profiles.identify", BrokerJson.ToElement(new {})));
             var prompt = FilePickerRequests.Pending;
             if (prompt is not { IsButtonChoice: true } || FilePickerRequests.CompleteWindow(prompt.Id, null) ||
@@ -83,7 +102,7 @@ internal static class ControllerProfileAuthority
             await Request(mapper, "profiles.delete", new("delete", ProfileId: Guid.NewGuid()));
             mapper.SetLifecycle(BrokerLifecycleState.Background);
             await Request(mapper, "profiles.read", new("read"), "lifecycle_denied");
-            if (calls != 2) throw new Exception("Unexpected number of controller profile calls.");
+            if (calls != 6) throw new Exception("Unexpected number of controller profile calls.");
         }
         finally { root.Delete(true); }
     }

@@ -56,6 +56,16 @@
     "screenshots": ["https://raw.githubusercontent.com/sandwi-dev/WidgetRail/d7fecbcb0cd5af92b465d015d284c5ce7fc89145/docs/images/widgets/playnite-home.png", "https://raw.githubusercontent.com/sandwi-dev/WidgetRail/d7fecbcb0cd5af92b465d015d284c5ce7fc89145/docs/images/widgets/playnite-library.png", "https://raw.githubusercontent.com/sandwi-dev/WidgetRail/d7fecbcb0cd5af92b465d015d284c5ce7fc89145/docs/images/widgets/playnite-details.png", "https://raw.githubusercontent.com/sandwi-dev/WidgetRail/d7fecbcb0cd5af92b465d015d284c5ce7fc89145/docs/images/widgets/playnite-achievements.png"]
   },
   {
+    "id": "widgetrail.samples.music-library", "publisher": "widgetrail.samples", "name": "Music Library",
+    "description": "Browse your local music, import playlists and build a queue. Connect optional Eclipse add-ons and save eligible music for offline listening. Requires full Windows access.",
+    "setupRequirements": ["Choose a music folder or connect a source in Settings. Imported playlists need a matching audio source. Third-party services may require a separate account."]
+  },
+  {
+    "id": "widgetrail.samples.media-player", "publisher": "widgetrail.samples", "name": "Media Player",
+    "description": "Play audio and video from local files or direct media links. Switch between the overlay, fullscreen video and a compact pin. Requires full Windows access.",
+    "setupRequirements": ["Open a file or direct media link in a format supported by Windows. Streaming service webpages are not media links."]
+  },
+  {
     "id": "widgetrail.samples.spotify", "publisher": "widgetrail.samples", "name": "Spotify",
     "description": "Browse your Spotify library and control playback with your controller.",
     "setupRequirements": ["Requires your own Spotify developer app Client ID.", "Register http://127.0.0.1:43827/callback/ as the app's redirect URI. Spotify developer-mode access restrictions apply.", "Spotify Premium is required for playback controls and listening through WidgetRail."],

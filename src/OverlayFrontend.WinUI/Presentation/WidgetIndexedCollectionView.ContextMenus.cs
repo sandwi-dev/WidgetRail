@@ -6,6 +6,13 @@ namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 internal sealed partial class WidgetIndexedCollectionView
 {
     internal Action? ContextChanged { get; set; }
+    internal Action<FrameworkElement>? ContextButtonInvoked { get; set; }
+    internal void OpenRowMenu(WidgetIndexedRow row, FrameworkElement anchor)
+    {
+        if (SelectionActive || !IsContextRowCurrent(row, anchor)) return;
+        CancelPendingActivation();
+        ContextButtonInvoked?.Invoke(anchor);
+    }
     internal (WidgetIndexedRow Row, FrameworkElement Anchor)? CaptureContextRow()
     {
         if (disposed || !CanReceiveInput || source is null || FocusedIndex() is not { } index ||

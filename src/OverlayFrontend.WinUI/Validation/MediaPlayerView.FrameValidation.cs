@@ -56,7 +56,20 @@ internal sealed partial class MediaPlayerView
             Apply(_ => Task.FromResult(new HostCaptureAttachment(clip, mp4)), clip, () => true);
             await Until(() => player?.PlaybackSession.NaturalDuration.TotalSeconds > 0 && video.IsLoaded);
             var decoder = player;
-            expansion = ToggleExpandedAsync(); await Until(() => IsExpanded && !changingPlacement);
+            expansion = ToggleExpandedAsync();
+            Check(IsExpanded && card.Background == null,
+                "The first fullscreen frame leaves the bars to the stationary backdrop");
+            Theme(false);
+            Check(card.Background == null, "A theme refresh cannot paint solid bars on the moving video card");
+            adapter.Update(Frame(3, 1, 8));
+            Check(card.Background == null && card.Padding == new Thickness(0),
+                "Restyling during entry keeps the fullscreen video frame clear");
+            await Until(() => IsExpanded && !changingPlacement);
+            Theme(true);
+            Check(card.Background == null && toolbar.Background is SolidColorBrush { Color.A: 255 },
+                "Contrast preserves opaque controls without duplicating the fullscreen backdrop");
+            Theme(false);
+            adapter.Update(Frame(0, 0, 0));
             Check(ReferenceEquals(decoder, player) && card.Padding == new Thickness(0) && card.BorderThickness == new Thickness(0),
                 "Borderless video expands with its existing decoder in-tree element");
             expandedHost!.Close(); await expansion; await Until(() => !IsExpanded && !changingPlacement);

@@ -4,6 +4,7 @@ namespace WidgetRail.PlatformBroker;
 public sealed record HostFilePickerRequest(string Id,BrokerWidgetIdentity Widget,string Title,bool Multiple)
 {
     public string? CommitLabel { get; init; }
+    public WidgetFileFilter Filter { get; init; }
     public bool IsWindowChoice { get; init; }
     public ControllerButtonPrompt? ButtonPrompt { get; init; }
     public bool IsButtonChoice => ButtonPrompt is not null;
@@ -17,7 +18,7 @@ public static class FilePickerRequests
     private static Request? pending;
     public static HostFilePickerRequest? Pending {get{lock(Gate){RetireStale();return pending?.View;}}}
     internal static Task<string[]> ChooseAsync(BrokerWidgetIdentity widget,WidgetFileChoiceRequest choice,Func<bool> current,CancellationToken token) =>
-        ChooseAsync(new(Guid.NewGuid().ToString("N"), widget, choice.Title, choice.Multiple) { CommitLabel = choice.CommitLabel }, current, token);
+        ChooseAsync(new(Guid.NewGuid().ToString("N"), widget, choice.Title, choice.Multiple) { CommitLabel = choice.CommitLabel, Filter = choice.Filter }, current, token);
 
     internal static async Task<string?> ChooseWindowAsync(BrokerWidgetIdentity widget, string title, Func<bool> current, CancellationToken token)
     {

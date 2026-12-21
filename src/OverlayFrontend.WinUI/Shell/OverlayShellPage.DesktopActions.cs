@@ -84,6 +84,25 @@ internal sealed partial class OverlayShellPage
             result.Add(new(definition.Id, shown.Label, presentation, glyph,
                 available ? () => RunDesktopCommandAsync(item, binding, shown, railContext) : null, icon));
         }
+        // A native queue can expose its host-owned transport without a worker
+        // round trip. Keep authored actions, and never displace a third slot.
+        if (railContext == null && nativePlayback?.QueueTransport(item.Id) is { } transport &&
+            result.Count(a => a.Presentation != null) < 3 &&
+            !result.Any(a => a.Presentation?.Glyph is WidgetGlyph.Play or WidgetGlyph.Pause))
+        {
+            var generation = selectionVersion;
+            var visibility = visibleSince;
+            var glyph = transport.Playing ? WidgetGlyph.Pause : WidgetGlyph.Play;
+            result.Add(new(DesktopDockCommands.NativeTransport, transport.Playing ? "Pause" : "Play",
+                new(WidgetGlyph.Play, 1) { PlayingGlyph = WidgetGlyph.Pause }, glyph, () =>
+                {
+                    bool current = !visible && !retired && !reordering && !HostChoiceActive && !LocalInstallActive &&
+                        !SystemFilePickerOpen && !PinnedInputActive && generation == selectionVersion &&
+                        visibility == visibleSince && CanOpenDesktopTile(item) && !runningDesktopCommands.Contains(item.Id);
+                    return Task.FromResult(current && transport.Apply() ? TrayActionResult.Success :
+                        TrayActionResult.Unavailable("Playback changed. Try again."));
+                }));
+        }
         return result.ToArray();
     }
 
@@ -99,6 +118,13 @@ internal sealed partial class OverlayShellPage
         if (!runningDesktopCommands.Add(item.Id)) return TrayActionResult.Unavailable("An action is already in progress.");
         try
         {
+            if (closingPanels.TryGetValue(item.Id, out var release))
+            {
+                await release;
+                if (!Current() || owner == null || desktopPanel?.Item.Id == item.Id ||
+                    closingPanels.TryGetValue(item.Id, out var later) && later != release)
+                    return unavailable;
+            }
             var current = ResolveTrayOffer(binding);
             if (shown.Command != current.Command || shown.Action != current.Action ||
                 shown.ExpectedCommand != current.ExpectedCommand || shown.Frame?.Authority.WorkerRun != current.Frame?.Authority.WorkerRun)
@@ -115,8 +141,11 @@ internal sealed partial class OverlayShellPage
             if (frame == null || current.Action is not { TrayOffer: { NeedsPermission: false } offer } action) return unavailable;
             if (offer.CaptureCommand?.Operation is "capture.save-screenshot" or "capture.record-clip" or "capture.replay.start")
                 return TrayActionResult.Unavailable("Open the overlay to choose a capture target.");
-            return await owner.Session.RunTrayActionAsync(frame, action, ++dashboardInputSequence,
+            var followQueue = nativePlayback?.PrepareQueueCommand(frame);
+            var result = await owner.Session.RunTrayActionAsync(frame, action, ++dashboardInputSequence,
                 ControllerInputOrigin.AccessibilityAutomation, lifetime.Token, null);
+            if (result.Handled && followQueue != null) await followQueue();
+            return result;
         }
         catch (OperationCanceledException) when (retired) { return unavailable; }
         catch (WidgetRail.WidgetPresentationSession.WidgetPresentationSessionException e)

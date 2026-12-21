@@ -12,6 +12,32 @@ public sealed class WidgetIndexedSelectionException : Exception
 public sealed partial class WidgetIndexedCollection<TQuery, TItem>
 {
     private readonly SortedSet<int> selectedIndices = [];
+    private readonly Dictionary<int, WidgetCollectionItemKey> selectedKeys = [];
+
+    /// <summary>Known occurrence keys of the current selection. Range and prefix
+    /// selection can include unseen rows. ReadSelectedAsync resolves those keys.</summary>
+    public IReadOnlyList<WidgetCollectionItemKey> KnownSelectionKeys
+    {
+        get
+        {
+            lock (gate) return selectedIndices.Where(selectedKeys.ContainsKey).Select(i => selectedKeys[i]).ToArray();
+        }
+    }
+
+    /// <summary>Publish same-filter membership with verified new positions for selected keys.
+    /// Supply null for a removed occurrence. False leaves the old query untouched when a
+    /// newly selected key still needs lookup. Unresolved positions never carry over.</summary>
+    public bool TryPublishRefresh(TQuery query, int count, IReadOnlyDictionary<WidgetCollectionItemKey, int?> positions)
+    {
+        ArgumentNullException.ThrowIfNull(positions);
+        if (positions.Count > IndexedCollectionSelection.MaximumItems) throw new ArgumentOutOfRangeException(nameof(positions));
+        var frozen = new Dictionary<WidgetCollectionItemKey, int?>(positions);
+        var seen = new HashSet<int>();
+        foreach (var (key, index) in frozen)
+            if (string.IsNullOrEmpty(key.Value) || index is int i && (i < 0 || i >= count || !seen.Add(i)))
+                throw new ArgumentException("Invalid selection position or duplicate occurrence.", nameof(positions));
+        return PublishQuery(query, count, null, false, preserveView: true, positions: frozen);
+    }
     private bool selectionActive, selectionLimitReached;
     private int? selectionAnchor;
     private long selectionEpoch, selectionRevision;
@@ -37,6 +63,7 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem>
     }
     private void ResetSelectionLocked(bool active)
     {
+        selectedKeys.Clear();
         selectedIndices.Clear(); selectionAnchor = null; selectionLimitReached = false;
         selectionActive = active; selectionEpoch = checked(selectionEpoch + 1); ++selectionRevision;
     }
@@ -52,7 +79,7 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem>
     }
     public void ClearSelection()
     {
-        lock (gate) { RequireSelection(); selectedIndices.Clear(); selectionAnchor = null; selectionLimitReached = false; ++selectionRevision; }
+        lock (gate) { RequireSelection(); selectedIndices.Clear(); selectedKeys.Clear(); selectionAnchor = null; selectionLimitReached = false; ++selectionRevision; }
         PublishSelection();
     }
     /// <summary>Selects every matching position only when the entire query fits the 256-item bound. Rejection is atomic.</summary>
@@ -86,12 +113,17 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem>
             selectionAnchor == anchor && !selectionLimitReached) return true;
         selectedIndices.Clear();
         selectedIndices.UnionWith(Enumerable.Range(0, count));
+        PruneKeysLocked();
         selectionAnchor = anchor;
         selectionLimitReached = false;
         ++selectionRevision;
         return true;
     }
-    private ValueTask ApplySelectionAsync(Query captured, int index, IndexedSelectionInput input, CancellationToken token)
+    private void PruneKeysLocked()
+    {
+        foreach (var i in selectedKeys.Keys.Where(i => !selectedIndices.Contains(i)).ToArray()) selectedKeys.Remove(i);
+    }
+    private ValueTask ApplySelectionAsync(Query captured, int index, WidgetCollectionItemKey key, IndexedSelectionInput input, CancellationToken token)
     {
         lock (gate)
         {
@@ -111,6 +143,8 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem>
                 ApplySelectionLocked(index,input.Gesture);
                 if(revision==selectionRevision)return ValueTask.CompletedTask;
             }
+            PruneKeysLocked();
+            if (selectedIndices.Contains(index)) selectedKeys[index] = key;
         }
         PublishSelection(); return ValueTask.CompletedTask;
     }
@@ -160,6 +194,7 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem>
         lifetime.CancelAfter(options.ReadTimeout);
         var token = lifetime.Token;
         var result = new List<TItem>(indexes.Length);
+        var resolvedKeys = new WidgetCollectionItemKey[indexes.Length];
         var keys = new HashSet<string>(StringComparer.Ordinal);
         try
         {
@@ -194,12 +229,23 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem>
                 StableIdentifier.Validate(key, nameof(options.ItemKey));
                 if (!keys.Add(key) || captured.Keys is { } order && order[index] != key)
                     throw new InvalidOperationException("Selected occurrences do not match the declared query.");
+                resolvedKeys[position - 1] = new(key);
                 result.Add(item);
             }
             lock (gate) Current();
         }
         lifetime.Token.ThrowIfCancellationRequested();
-        lock (gate) Current();
+        lock (gate)
+        {
+            Current();
+            for (int i = 0; i < indexes.Length; i++)
+            {
+                if (selectedKeys.TryGetValue(indexes[i], out var expected) && expected != resolvedKeys[i])
+                    throw new WidgetIndexedSelectionException(WidgetIndexedSelectionFailure.Changed,
+                        "Selected occurrence moved before the operation.");
+            }
+            for (int i = 0; i < indexes.Length; i++) selectedKeys[indexes[i]] = resolvedKeys[i];
+        }
         return Array.AsReadOnly(result.ToArray());
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !widgetLifetime.IsCancellationRequested)

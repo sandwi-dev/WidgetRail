@@ -162,12 +162,13 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
         var layout = declaration.CollectionLayout ?? throw new InvalidDataException("Indexed collection layout is missing.");
         var replaceView = view is null || layoutKind != layout.Kind || axis != declaration.ScrollAxis;
         var replaceSource = source is null || !source.CanUpdate(binding, declaration);
-        var rebaseSource = replaceSource && !replaceView && source?.CanRebaseWindow(binding, declaration) == true;
+        var move = replaceSource && !replaceView ? source?.SingleMove(binding, declaration) : null;
+        var rebaseSource = move != null || replaceSource && !replaceView && source?.CanRebaseWindow(binding, declaration) == true;
         if(replaceView || replaceSource)CancelHeldSelection();
         var rebasedEntry=replaceSource&&!replaceView?RebaseEntry(entry,binding,declaration):null;
         var userScrollPending = IsViewportScrollPending;
         if (replaceView || replaceSource) ScrollOwnerChanging?.Invoke(rebaseSource);
-        var continuity = rebasedEntry is not null?null:replaceSource && !replaceView ? CaptureContinuity(binding, declaration, !userScrollPending) :
+        var continuity = rebasedEntry is not null?null:replaceSource && !replaceView ? CaptureContinuity(binding, declaration, !userScrollPending, move) :
             !replaceView && !userScrollPending && !HasReadingOwner && source?.Declaration.IndexedCollection is { EndFollowingEpoch: not null } prior &&
             declaration.IndexedCollection is { } next && (next.ContentRevision > prior.ContentRevision || next.RetainsAppendedPrefix && prior.Count > 0 && next.Count > prior.Count) &&
             presentationActive && inputActive && (pendingContinuity?.FollowEnd == true || ViewportAtEnd())
@@ -177,7 +178,7 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
         // Default entry and same-request query refresh need this just as much as
         // exact-item requests; WinUI otherwise focuses the empty ListView itself.
         if ((replaceView || replaceSource) && !(rebaseSource && CaptureFocusedItem() is { } focused &&
-            declaration.IndexedOccurrenceKeys!.Contains(focused.ItemKey))) ParkFocusForQueryReplacement();
+            (move != null || declaration.IndexedOccurrenceKeys!.Contains(focused.ItemKey)))) ParkFocusForQueryReplacement();
         if (view is null || replaceView)
         {
             CancelNavigation();
@@ -225,7 +226,12 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
             };
             Content = CreateSelectionContent(view, declaration.IndexedSelection is not null);
         }
-        if (rebaseSource)
+        if (move != null)
+        {
+            CancelNavigation();
+            source!.ApplyMove(binding, declaration, move);
+        }
+        else if (rebaseSource)
         {
             CancelNavigation();
             if (continuity?.Viewport is not null && declaration.IndexedCollection?.EndFollowingEpoch is not null &&
@@ -293,6 +299,7 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
         else RestoreEntry(rebasedEntry);
         if (continuity is not null) BeginContinuity(continuity);
         ValidatePendingActivation();
+        if (pendingActivation?.Publication != null) QueueActivation();
         RefreshSelectionState();
         ContextChanged?.Invoke();
         AttachViewportObservation();
@@ -445,9 +452,16 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
             }
         return false;
     }
-    internal async Task<bool> InvokeFocusedInputAsync(ControllerButton button, ControllerEventPhase phase)
+    internal async Task<bool> InvokeFocusedInputAsync(ControllerButton button, ControllerEventPhase phase, Task? publication = null)
     {
         if(ReturnReadingGroup(button,phase))return true;
+        if (button == ControllerButton.B && phase == ControllerEventPhase.Pressed && publication != null &&
+            FocusedRow() is { } candidate && (!publication.IsCompleted || !candidate.Lease.IsCurrent || candidate.Owner.HasPendingPresentation) &&
+            ScopeBack(candidate) is { } back)
+        {
+            CancelPendingActivation();
+            if (DeferActivation(candidate, back, publication)) return true;
+        }
         if (button != ControllerButton.A && phase == ControllerEventPhase.Pressed) CancelPendingActivation();
         if (!CanReceiveInput || view?.XamlRoot is null) return false;
         for (var focused = FocusManager.GetFocusedElement(view.XamlRoot) as DependencyObject;
@@ -458,16 +472,34 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
                 return item.Slot.Value is not { } row || await InvokeAsync(row, button, phase);
         return false;
     }
+    partial void TracePrimaryInput(ControllerButton button, ControllerEventPhase phase, string stage,
+        WidgetRail.WidgetSdk.WidgetOperationAdmission? admission = null);
+
     private async Task<bool> InvokeAsync(WidgetIndexedRow row, ControllerButton button, ControllerEventPhase phase = ControllerEventPhase.Pressed, bool allowDeferredActivation = true)
     {
+        TracePrimaryInput(button, phase, "entered");
         if (disposed || !CanReceiveInput || source is null) return true;
+        if (button == ControllerButton.A && phase == ControllerEventPhase.Pressed && pendingActivation?.Publication != null)
+            CancelPendingActivation();
         if (SelectionActive && button == ControllerButton.A)
-        { if (phase == ControllerEventPhase.Pressed) await SelectRowAsync(row, IndexedSelectionGesture.Toggle); return true; }
+        {
+            if (phase != ControllerEventPhase.Pressed || pendingActivation != null) return true;
+            // Focus can be restored before the retained row's input lease.
+            // Use the same bounded, identity-checked handoff as activation.
+            if (!row.Lease.IsCurrent && allowDeferredActivation) DeferActivation(row);
+            else await SelectRowAsync(row, IndexedSelectionGesture.Toggle);
+            return true;
+        }
         if(ActivateReadingGroup(row,button,phase))return true;
         if (button == ControllerButton.A && phase == ControllerEventPhase.Pressed)
         {
             if (pendingActivation is not null) return true;
-            if (!row.Lease.IsCurrent) { if (allowDeferredActivation) DeferActivation(row); return true; }
+            if (!row.Lease.IsCurrent)
+            {
+                if (allowDeferredActivation) DeferActivation(row);
+                TracePrimaryInput(button, phase, "expired-lease");
+                return true;
+            }
         }
         if (!row.Lease.IsCurrent) return true;
         if (button == ControllerButton.A && phase == ControllerEventPhase.Pressed &&
@@ -481,10 +513,13 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
         var displayed = capturedBinding.Frame;
         try
         {
+            TracePrimaryInput(button, phase, "checking-claim");
             if (!row.Lease.ClaimsInput(displayed, row.Item.Key, button, phase)) return false;
+            TracePrimaryInput(button, phase, "checking-interaction");
             var inputSequence = ++sequence;
             var timestamp = Environment.TickCount64 * 1000;
             if (EnsureInteractionAsync is { } admit && !await admit(displayed.Authority, CancellationToken.None)) return true;
+            TracePrimaryInput(button, phase, "revalidating");
             if (disposed || !CanReceiveInput || !ReferenceEquals(source, capturedSource) || !capturedBinding.SameInput(capturedSource.Presentation) ||
                 !row.Lease.IsCurrent || !row.Lease.ClaimsInput(displayed, row.Item.Key, button, phase)) return true;
             if (button == ControllerButton.A && phase == ControllerEventPhase.Pressed &&
@@ -495,8 +530,10 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
                     PinnedSelection = capturedBinding.Selection, PinnedProjection = capturedBinding.Projection });
                 return true;
             }
-            await row.Lease.AdmitInputAsync(displayed, row.Item.Key, button, phase,
+            TracePrimaryInput(button, phase, "sending");
+            var admission = await row.Lease.AdmitInputAsync(displayed, row.Item.Key, button, phase,
                 sequence: inputSequence, monotonicTimestampMicroseconds: timestamp);
+            TracePrimaryInput(button, phase, "reply", admission);
             // A null reply also denotes a worker publication racing IPC. It must
             // remain consumed for an input that the displayed declaration owns.
             return true;

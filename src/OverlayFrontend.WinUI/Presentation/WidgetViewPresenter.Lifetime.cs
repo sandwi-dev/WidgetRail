@@ -54,6 +54,7 @@ internal sealed partial class WidgetViewPresenter
                     imageDemands.Remove(binding); demand.Lifetime.Cancel(); demand.Lifetime.Dispose();
                 }
         }
+        bool hasPlaybackBindings = false;
         foreach (var binding in bindings.Values)
         {
             if (nativeStyles.TryGetValue(binding, out var adapter)) adapter.FocusDecoration?.RefreshSettledVisibility();
@@ -76,10 +77,18 @@ internal sealed partial class WidgetViewPresenter
                 }
                 if (binding.Element is WidgetWindowPreview preview) preview.Dispose();
             }
-            else if (declarations.TryGetValue(binding.Identity.Id, out var declaration)) Update(binding, declaration.Node);
+            else if (declarations.TryGetValue(binding.Identity.Id, out var declaration))
+            {
+                Update(binding, declaration.Node);
+                hasPlaybackBindings |= declaration.Node.PlaybackBinding != null;
+            }
         }
         if (active)
         {
+            // Update restores authored button icons and accessible names. Bind
+            // after the whole tree, just like Apply. The player may have kept
+            // playing throughout suspension, so no state change will repair them.
+            if (hasPlaybackBindings) BindNativeControls();
             // Update reapplies authored dimensions to each retained layout host.
             // Restore the modal's viewport constraints after that pass, just as
             // snapshot, appearance and responsive updates do. The viewport may

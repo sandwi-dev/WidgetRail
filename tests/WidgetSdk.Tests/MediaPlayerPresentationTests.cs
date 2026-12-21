@@ -12,6 +12,47 @@ internal static class MediaPlayerPresentationTests
         var snapshot = new WidgetView(UI.Stack("main-root", player), "main")
             { PinnedLayouts = [pin] }.CreateSnapshot("persistent.fixture", 1);
         Check(snapshot.ProtocolVersion == 157);
+        var reactive = UI.PersistentMediaPlayer(source, "feature", options:new() { EnableAudioSignals=true });
+        foreach (var kind in Enum.GetValues<AudioVisualizerKind>())
+        {
+            var meter = UI.AudioVisualizer(reactive, "meter", new(kind));
+            var audio = new WidgetView(UI.Stack("root",reactive,meter)).CreateSnapshot("signals.fixture",1);
+            Check(audio.ProtocolVersion==ProtocolConstants.AudioSignalsVersion);
+            var roundtrip=SnapshotJson.Deserialize(SnapshotJson.Serialize(audio));
+            Check(ViewSnapshotValidator.Validate(roundtrip).Count==0 && roundtrip.Root.Children[1].Drawing?.UsesAudio==true);
+            Check(ViewSnapshotValidator.Validate(audio with { ProtocolVersion=163 }).Any(e=>e.Code=="feature_requires_version"));
+            var absent=audio with { Root=audio.Root with { Children = [audio.Root.Children[1]] } };
+            Check(ViewSnapshotValidator.Validate(absent).Any(e=>e.Code=="invalid_media_binding"));
+            var unapproved=audio.Root.Children[0] with { MediaPlayer=player.Media };
+            Check(ViewSnapshotValidator.Validate(audio with { Root=audio.Root with { Children=[unapproved,audio.Root.Children[1]] } })
+                .Any(e=>e.Code=="invalid_media_binding"));
+        }
+        var layer = new DrawingLayer("x",DrawingShape.Rectangle,DrawingPaint.Foreground,Width:5,Height:8);
+        bool Allowed(AudioDrawingBinding binding) => new DrawingDefinition(10,10,[layer with { Audio=binding }]).IsWellFormed();
+        Check(Allowed(new(AudioSignal.Band,AudioProperty.OffsetY,-5,5,15)));
+        Check(!Allowed(new(AudioSignal.Band,AudioProperty.OffsetY,-5,5,16)));
+        Check(!Allowed(new(AudioSignal.Peak,AudioProperty.Opacity,0,double.NaN)));
+        Check(!Allowed(new(AudioSignal.History,AudioProperty.ScaleY,0,1,32)));
+        Check(!Allowed(new(AudioSignal.Mid,AudioProperty.StrokeWidth,1,5)));
+        Check(!Allowed(new((AudioSignal)99,AudioProperty.Scale,0,1)));
+        Check(!Allowed(new(AudioSignal.Bass,(AudioProperty)99,0,1)));
+        var timeline = player.Timeline("time");
+        var outline = UI.Drawing(new(32, 12, [new("wave", DrawingShape.Ellipse, DrawingPaint.Foreground,
+            X: 1, Y: 2, Width: 30, Height: 8)]), "ink");
+        var envelope = outline.AsSliderTrack(timeline.Id).WithAudioEnvelope(player);
+        var wave = new WidgetView(UI.Stack("root", player, timeline, envelope)).CreateSnapshot("persistent.fixture", 2);
+        Check(wave.ProtocolVersion == ProtocolConstants.AudioEnvelopeVersion);
+        Check(ViewSnapshotValidator.Validate(SnapshotJson.Deserialize(SnapshotJson.Serialize(wave))).Count==0);
+        Check(ViewSnapshotValidator.Validate(wave with { ProtocolVersion=162 }).Any(e=>e.Code=="feature_requires_version"));
+        var volume = wave.Root.Children[1] with { PlaybackBinding = new(player.Id, NativeMediaRole.Volume) };
+        var wrong = wave with { Root = wave.Root with { Children = [wave.Root.Children[0],
+            volume, wave.Root.Children[2]] } };
+        Check(ViewSnapshotValidator.Validate(wrong).Any(e=>e.Code=="invalid_media_binding"));
+        var stale = wave.Root.Children[2] with { PlaybackBinding = new("different",NativeMediaRole.AudioEnvelope) };
+        Check(ViewSnapshotValidator.Validate(wave with { Root = wave.Root with { Children =
+            [wave.Root.Children[0], wave.Root.Children[1], stale] } }).Any(e=>e.Code=="invalid_media_binding"));
+        try { outline.WithAudioEnvelope(player); throw new InvalidOperationException("Missing timeline accepted"); }
+        catch (ArgumentException) { }
         Check(ViewSnapshotValidator.Validate(snapshot).Count == 0);
         Check(ViewSnapshotValidator.Validate(snapshot with { ProtocolVersion = 156 }).Count > 0);
         Check(SnapshotJson.Deserialize(SnapshotJson.Serialize(snapshot)).Root.Children[0].MediaPlayer == player.Media);

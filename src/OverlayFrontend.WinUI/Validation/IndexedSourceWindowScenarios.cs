@@ -64,7 +64,24 @@ internal static partial class IndexedSourceWindowScenarios
         duplicate.Dispose();
         await Until(() => source.ResidentSlots == 0 && leases.All(lease => lease.Releases == 1));
         Check(source.Count == 4 && source.RetainedIndices == 0, "Eviction bounds slots and releases all old/new leases exactly once");
-        Check(!IndexedItemsSource<string>.CanRebaseWindow(new[]{"a", "b"}, new[]{"b", "a"}), "Reordering uses existing replacement behavior");
+        Check(!IndexedItemsSource<string>.CanRebaseWindow(new[]{"a", "b"}, new[]{"b", "a"}), "A move is not an insert/remove edit");
+        using (var held = source.Retain(2))
+        {
+            Complete(await Next(),next);
+            await Until(()=>held.Slot.Value=="2:b");
+            var beforeMove=held.Slot;
+            Check(!source.CanMove(new(2,1,"other")), "Cannot move a different occupant");
+            source.MoveOccurrence(source.Query with { Generation=3 },0,new(2,0,"b"));
+            Check(held.Slot==beforeMove && held.Slot.Index==0 && held.Slot.Value=="2:b" &&
+                changes.Last()==NotifyCollectionChangedAction.Move,"Move preserves the retained slot and its pixels");
+            var superseded=await Next();
+            source.MoveOccurrence(source.Query with { Generation=4 },0,new(0,3,"b"));
+            var late=Complete(superseded,["b","x","a","c"]);
+            Complete(await Next(),["x","a","c","b"]);
+            await Until(()=>late.Releases==1 && held.Slot.Value=="4:b");
+            Check(held.Slot.Index==3 && ReferenceEquals(held.Slot,source[3]),"Old move response cannot replace current occupant");
+        }
+        await Until(()=>leases.All(l=>l.Releases==1));
         Check(!IndexedItemsSource<string>.CanRebaseWindow(new[]{"a", "b"}, new[]{"c", "d"}), "Unrelated membership cannot reuse old rows");
         Check(!IndexedItemsSource<string>.CanRebaseWindow(new[]{"a", "b"}, new[]{"a", "a"}), "Duplicate occurrence identity is rejected");
         Check(!IndexedItemsSource<string>.CanRebaseWindow(Enumerable.Range(0,513).Select(index=>index.ToString()).ToArray(), new[]{"0"}),

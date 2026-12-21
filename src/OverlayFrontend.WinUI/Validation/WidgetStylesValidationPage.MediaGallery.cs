@@ -69,6 +69,77 @@ internal sealed partial class WidgetStylesValidationPage
         var pressed = 0; var clicks = 0;
         try
         {
+            if (Environment.GetCommandLineArgs().Contains("--gallery-video-handoff"))
+            {
+                const string thumb = "https://example.invalid/test.png";
+                var bytes = await File.ReadAllBytesAsync(imagePath);
+                media.ApplyFrameStyle(new SolidColorBrush(Microsoft.UI.Colors.Transparent), null, new(0), new(0), new(0));
+                media.ValidationImagePayload = _ => new(bytes);
+                declared = UI.MediaGallery(new[] { first with { PublicThumbnail = thumb },
+                    videoItem with { PublicThumbnail = thumb }, duplicate with { PublicThumbnail = thumb } },
+                    "gallery", inlineCarousel: true).Media;
+                media.SetActive(true, true);
+                Publish();
+                await Wait(() => media.IsImage && Find<Button>("MediaPlayer.Thumbnail.clip", root)?.Content is Grid g &&
+                    g.Children.OfType<Image>().Any(i => i.Source != null));
+                var handoffVideo = Find<MediaPlayerElement>("MediaPlayer.Video.Viewport", media)!;
+                for (var i = 0; i < 3; i++)
+                {
+                    delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var tile = Find<Button>("MediaPlayer.Thumbnail.clip",root)!;
+                    Check(tile.Focus(FocusState.Keyboard), "Focus the clip from a still");
+                    await Wait(() => media.SelectedGalleryItemId == "clip" && handoffVideo.PosterSource != null);
+                    var poster = handoffVideo.PosterSource;
+                    var mat = Find<Grid>("MediaPlayer.Carousel.VideoBacking",media);
+                    bool Covered() => mat is { IsLoaded:true, Visibility: Visibility.Visible, ActualWidth: > 0, ActualHeight: > 0,
+                        Background: SolidColorBrush { Color.A: 255 } } &&
+                        mat.Children.OfType<Border>().FirstOrDefault()?.Background is ImageBrush brush &&
+                        ReferenceEquals(brush.ImageSource,poster) && mat.Children.Last() == handoffVideo;
+                    root.UpdateLayout();
+                    Check(Covered(), "The selected thumbnail has independent opaque coverage before opening");
+                    // Model the native swap chain dropping its poster before presenting a frame.
+                    handoffVideo.PosterSource = null;
+                    await Task.Delay(90);
+                    Check(Covered(), "Coverage survives the platform poster disappearing");
+                    if (i == 0) await CaptureGallery("poster-gap.png");
+                    delayed.SetResult(Resolve(declared.SelectGalleryItem("clip")));
+                    await Wait(() => media.IsPlaying);
+                    root.UpdateLayout();
+                    Check(Covered() && Math.Abs(mat!.ActualWidth - handoffVideo.ActualWidth) <= 1 &&
+                        Math.Abs(mat.ActualHeight - handoffVideo.ActualHeight) <= 1, "The backing fits the playing video");
+                    if (i == 2)
+                    {
+                        var originalPlayer = handoffVideo.MediaPlayer;
+                        declared = declared with { InlineCarousel = false };
+                        Publish();
+                        Check(Find<Grid>("MediaPlayer.Carousel.VideoBacking",media) == null,
+                            "Plain galleries do not acquire a carousel backing");
+                        declared = declared with { InlineCarousel = true };
+                        Publish();
+                        root.UpdateLayout();
+                        mat = Find<Grid>("MediaPlayer.Carousel.VideoBacking",media);
+                        Check(mat is { Visibility: Visibility.Visible, ActualWidth: > 0 } && originalPlayer != null &&
+                            ReferenceEquals(handoffVideo.MediaPlayer,originalPlayer), "Changing layout retains the playing picture");
+                    }
+                    Check(Find<Button>("MediaPlayer.Thumbnail." + (i%2==0 ? "duplicate" : "first"),root)!.Focus(FocusState.Keyboard),
+                        "Return to a still");
+                    await Wait(() => media.IsImage);
+                    Check(mat is { Visibility: Visibility.Collapsed } && mat.Children.OfType<Border>().First().Background == null,
+                        "A still does not retain the previous trailer poster");
+                }
+                return;
+            }
+            if (Environment.GetCommandLineArgs().Contains("--native-matched-return"))
+            {
+                declared = UI.MediaGallery((MediaPlayerGalleryItem[])[videoItem,first], "gallery").Media;
+                media.SetActive(true,true);
+                Publish();
+                await Wait(() => media.IsVideo && media.IsPlaying);
+                await media.ValidateMatchedReturnAsync(fullscreen, line =>
+                    File.AppendAllText(Path.Combine(directory,"trace.txt"),line+Environment.NewLine));
+                Check(true,"Gallery restores the same playing picture, focus and decoder");
+                return;
+            }
             if (Environment.GetCommandLineArgs().Contains("--gallery-image-switch-only"))
             {
                 declared = UI.MediaGallery((MediaPlayerGalleryItem[])[first, duplicate with {
@@ -433,6 +504,23 @@ internal sealed partial class WidgetStylesValidationPage
             Publish();
             await Wait(() => media.SelectedGalleryItemId == "clip" && media.CanControl);
             Check(true, "Removing a selected occurrence chooses a bounded surviving position");
+            if (Environment.GetCommandLineArgs().Contains("--native-return-pixels"))
+            {
+                await Wait(() => media.IsPlaying);
+                var returnVideo = Find<MediaPlayerElement>("MediaPlayer.Video.Viewport", media)!;
+                var decoder = returnVideo.MediaPlayer;
+                var sample = Shell.OverlayShellPage.ReturnSampler(returnVideo);
+                var expanded = media.ValidationExpandAsync();
+                await Wait(() => media.IsExpanded && !media.IsMovingPresentation);
+                var pixels = sample();
+                await Task.Delay(120);
+                fullscreen.Route(ControllerButton.B, ControllerEventPhase.Pressed);
+                fullscreen.Route(ControllerButton.B, ControllerEventPhase.Released);
+                await expanded.WaitAsync(TimeSpan.FromSeconds(5));
+                await File.WriteAllTextAsync(Path.Combine(directory, "return.txt"), await pixels);
+                Check(media.IsPlaying && !media.IsExpanded && decoder != null && returnVideo.MediaPlayer == decoder,
+                    "Gallery return preserves the live video and decoder");
+            }
             failDuplicate = true;
             media.Handle(ControllerButton.LeftBumper, ControllerEventPhase.Pressed);
             media.Handle(ControllerButton.LeftBumper, ControllerEventPhase.Released);
@@ -474,13 +562,33 @@ internal sealed partial class WidgetStylesValidationPage
             await Wait(() => media.IsPlaying && Find<Button>("MediaPlayer.Thumbnail.clip", root) is { IsLoaded: true });
             var clipTile = Find<Button>("MediaPlayer.Thumbnail.clip", root)!;
             Check(clipTile.Focus(FocusState.Keyboard), "The playing trailer can be browsed from its thumbnail");
+            var beforePublish = media.PreviewChromeVisibleForValidation;
             Publish();
             await Task.Delay(150);
-            Check(!media.PreviewChromeVisibleForValidation && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), clipTile),
-                "A playing trailer and an ordinary republication leave focused thumbnails unobstructed");
+            var galleryFocusTarget = FocusManager.GetFocusedElement(XamlRoot);
+            var focusId = galleryFocusTarget is DependencyObject focusObject ? AutomationProperties.GetAutomationId(focusObject) : null;
+            Check(ReferenceEquals(galleryFocusTarget, clipTile),
+                $"Republishing keeps focus on the playing thumbnail (focus {galleryFocusTarget?.GetType().Name} {focusId}, controls {beforePublish} → {media.PreviewChromeVisibleForValidation})");
+            Check(!media.PreviewChromeVisibleForValidation,
+                $"A playing trailer leaves focused thumbnails unobstructed (controls before publication {beforePublish})");
             Check(media.MoveFocus(FocusNavigationDirection.Up) && media.PreviewChromeVisibleForValidation &&
                 ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), media.PreviewPlayControlForValidation),
                 "One Up from a thumbnail reveals and focuses the native transport");
+            Check(media.MoveFocus(FocusNavigationDirection.Down) && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), clipTile),
+                "Down returns from video controls to the selected thumbnail");
+            await Task.Delay(150);
+            Check(media.IsPlaying && !media.PreviewChromeVisibleForValidation,
+                "Returning to the selected thumbnail restores unobstructed browsing while playing");
+            Check(media.MoveFocus(FocusNavigationDirection.Up) && media.PreviewChromeVisibleForValidation &&
+                ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), media.PreviewPlayControlForValidation),
+                "Up re-enters the transport after returning to the same thumbnail");
+            media.Toggle();
+            await Wait(() => !media.IsPlaying);
+            Check(media.MoveFocus(FocusNavigationDirection.Down) && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot),clipTile)
+                && media.PreviewChromeVisibleForValidation, "Pausing keeps controls available when returning to the thumbnail");
+            Check(media.MoveFocus(FocusNavigationDirection.Up), "Return to the paused transport");
+            media.Toggle();
+            await Wait(() => media.IsPlaying);
             await Wait(() => !media.PreviewChromeVisibleForValidation);
             Check(media.IsPlaying, "Idle controls disappear after entry while the trailer continues");
             Check(clipTile.Focus(FocusState.Keyboard) && media.MoveFocus(FocusNavigationDirection.Right),
@@ -578,6 +686,9 @@ internal sealed partial class WidgetStylesValidationPage
                 var center = Find<MediaGalleryCarousel>("MediaPlayer.Carousel", media)!.Center;
                 await Wait(() => ring.IsActive && center.ActualHeight > 0);
                 root.UpdateLayout();
+                Check(Find<Grid>("MediaPlayer.Carousel.VideoBacking",media) is
+                    { Visibility: Visibility.Visible, ActualWidth: > 0, ActualHeight: > 0, Background: SolidColorBrush { Color.A: 255 } },
+                    "A delayed public trailer without a thumbnail still covers the desktop");
                 var ringBounds = ring.TransformToVisual(center).TransformBounds(new(0, 0, ring.ActualWidth, ring.ActualHeight));
                 Check(Math.Abs(ringBounds.X + ringBounds.Width / 2 - center.ActualWidth / 2) < 1 &&
                     Math.Abs(ringBounds.Y + ringBounds.Height / 2 - center.ActualHeight / 2) < 1,

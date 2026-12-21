@@ -19,7 +19,9 @@ On Playnite Home, scroll up to the top of Recent Activity, then scroll up
 again to return to Games. You can leave the pointer over the activity cards.
 Use the D-pad, left stick or arrow keys to resume moving between items.
 
-With a keyboard, use arrows, Enter and Escape to navigate. **Shift + F1** opens
+With a keyboard, use arrows to move and Enter to select. Press **Escape** to
+dismiss an open menu or dialog, or go back one page in a widget that offers
+a page-level Back action. **Shift + F1** opens
 and closes the overlay by default on new profiles. Existing profiles keep their
 saved settings. In **Settings → Controllers → Overlay keyboard shortcut**, you can
 disable the shortcut, record a different combination or reset the keys to
@@ -73,30 +75,24 @@ switches to browsing and Menu (Options) cancels. Press one button at a time.
 
 From any mapping row press Left to reach the main action in the header.
 Right or Down from the main action returns to your row. The action hint
-and edit status appear above the list. The profile menu separates **Saved profiles** from
-**Create or import**. **Editing** identifies the layout you are changing.
-**Active profile** shows the layout used outside WidgetRail. **Current app**
-shows the application you were using when you opened the overlay. If Desktop
-is linked to ChatGPT with automatic activation off, Default stays active
-until you activate Desktop from **Profiles**. An all-apps override stays
-active when you switch apps.
-When Exclusive control is off or waiting for a controller, the mapper shows
-that status instead.
+and edit status appear above the list. Open the profile list with Menu
+or the button under **Editing**. This picks the layout to edit and leaves
+your controller mode alone.
 
-In **Options**, changing a saved profile’s name, linked app or automatic activation
-turns **Done** into **Save**. The button pulses while edits are pending unless
-motion is reduced. **Cancel** or Back discards those edits. Pending
-button and stick changes stay in **Review changes** with Undo available.
-If the app already uses another automatic profile, confirm the replacement
-before saving. Changing saved profiles ends manual session overrides.
+**Current app** shows the app you were using when you opened the overlay.
+**Active profile** shows the layout the host confirmed for that app.
+**Pending** means the host still needs to confirm the saved choice.
+You can edit layouts while Exclusive control is off, paused or waiting for
+a controller.
 
-**Swap** exchanges the two assignments. **Use both** gives
-both buttons the same output and can leave an action without a button.
+**Swap** exchanges the two assignments. **Use both** gives both buttons
+the same output and can leave an action without a button.
 
-The first edit creates a copy of Default. Use **Options** to name the layout
-and link it to the app you were using before opening WidgetRail. **Activate
-automatically** starts on for new controller layouts and off for desktop layouts. An unlinked layout never
-activates automatically.
+The first edit to **Default** creates a copy. Name it in **Options**.
+Choose **Review changes** and **Save layout** to keep your mapping edits.
+To rename a saved profile, open **Options**, edit its name and select
+**Save**. The name changes immediately. Pending button and stick changes
+stay in **Review changes** with Undo available.
 
 In **Settings → Controllers → Exclusive control**, turn on **Preferred
 controller at startup** to remember the active device. WidgetRail will
@@ -138,24 +134,36 @@ controls and use the D-pad. WidgetRail passes the original controller buttons
 through without your remaps. Release the controls again after dismissing the
 prompt to resume navigation in the overlay.
 
-## Switch profiles manually
+## Choose a mode and assign profiles
 
-From **Profiles**, choose **Activate** beside a saved profile. You can also
-choose **Activate** in the editor after saving. The profile name opens it for
-editing. Activating a saved layout preserves any unsaved edits.
+Use the selector at the top of Controller Mapper. WidgetRail starts in
+**Auto** and remembers the mode you choose across restarts.
 
-- **Activate for current app** shows the app you will return to. The override
-  ends when you change apps. If the app cannot be identified, select it in
-  Task Switcher and reopen the mapper.
-- **Activate across all apps** follows you between apps. This includes any
-  mouse and keyboard assignments in the profile.
-- **Return to automatic** clears either override and reapplies the saved
-  rules for the current app. It is also available on the active profile row.
+| Mode | Controls outside the overlay |
+| --- | --- |
+| **Default** | Original controller buttons in every app |
+| **Desktop** | Your editable Desktop layout in every app |
+| **Auto** | The current app’s assigned layout, with Default for unassigned or unidentified apps |
 
-Both choices work for controller and desktop layouts, regardless of the
-saved app link or automatic activation setting. Restarting WidgetRail or
-changing a saved profile clears the manual choice. The built-in Default
-layout can temporarily restore original controls for the current app.
+Open WidgetRail over the app you want to configure. Choose **Assign profile**
+and pick a saved layout, including Desktop. Or choose **Create profile for**
+the current app, check the suggested name, choose a starting layout and
+select **Create and assign**. Cancel leaves the app and profiles unchanged.
+If the app cannot be identified, use **Task switcher** to switch to it,
+then reopen Controller Mapper.
+
+Open **App mappings** to reassign an app or remove its assignment. Several
+apps can share one profile. Saving edits to that profile updates all of
+them. Deleting the profile lists the affected apps before you confirm.
+Changing an assignment leaves your mode alone. Choose **Auto** to use it.
+
+For a separate layout, open the profile list and choose **New profile**
+or **Duplicate current layout**. Neither choice assigns an app.
+
+On upgrade, existing automatic links become app mappings when the choice
+is unambiguous. Manual links stay inactive. If several automatic links
+conflict for one app, assign the app again. A profile you previously named
+Desktop appears as **Desktop (custom)** and keeps its own mappings.
 
 When WidgetRail automatically switches layouts, a brief Controller Mapper
 banner shows the layout and application names. Switching to an app without a
@@ -165,14 +173,12 @@ the layout ready without announcing changes. Reconnecting does not replay
 those changes. Reopening the overlay for the same app stays quiet. These banners
 follow Controller Mapper’s notification preferences and leave no unread entry.
 
-Use **Test layout** to check one assignment at a time, then **Review changes**
-and **Save layout**. You can edit with Exclusive control off. Applying a
-layout requires Exclusive control. If the mapper shows **Exclusive control
-is off**, choose **Set up Exclusive control** to go directly to its switch
-in Settings. Review the driver status and turn it on there. If it already
-says **Waiting for controller**, reconnect it or use the overlay shortcut
-on the replacement controller. The mapper
-can stay closed while WidgetRail runs.
+Applying a layout requires Exclusive control. If the mapper shows
+**Exclusive control is off**, choose **Set up Exclusive control** to go
+directly to its switch in Settings. Review the driver status and turn it on
+there. If it says **Waiting for controller**, reconnect it or use the overlay
+shortcut on the replacement controller. The mapper can stay closed while
+WidgetRail runs.
 
 Overlay controls and opening shortcuts stay unchanged. LT and RT (L2 and R2)
 normally send analog values to the game. Assign a mouse click or key to
@@ -181,18 +187,13 @@ to go back. A held mouse click supports dragging. Keys fire once per pull.
 
 ## Use a controller on the desktop
 
-Open the profile list and choose **New desktop profile**. Choose
-**Review changes → Save layout** to confirm the new assignments. Saving
-alone leaves this preset off.
-With Exclusive control active, choose **Activate** and select the current
-app or all apps. The layout takes effect when you close the overlay.
+Choose **Desktop** at the top of Controller Mapper for mouse and keyboard
+controls across apps. To use Desktop only for certain apps, assign it to
+each app and choose **Auto**.
 
-For an app-specific profile, open **Options** while the desired app is the
-return destination and select **Use for** that app. Leave **Activate
-automatically** off for manual control. You can activate the layout
-temporarily for a different app without editing the link.
-Turn on **Activate automatically**
-if you want the layout to return with the app. Use a linked copy per app.
+To customize the built-in layout, choose **Desktop** under **Editing**.
+To restore the preset, select **Options → Reset Desktop**, then review and
+save your changes.
 
 | Control | Desktop preset |
 | --- | --- |
@@ -228,8 +229,8 @@ Check the warnings before creating the draft. Inactive slots, shifted actions,
 macros, mixed devices, touchpads, unsupported keys, incomplete axes, standalone
 modifiers and ambiguous combinations are skipped. Unmatched controls keep
 their usual behavior. An empty output doesn’t identify a physical button, so
-disable any unwanted buttons in the draft. Link an app yourself before
-using automatic activation. The original file stays unchanged.
+disable any unwanted buttons in the draft. Save the layout and choose
+**Assign profile** to use it in Auto. The original file stays unchanged.
 
 ## Type into a game
 

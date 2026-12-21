@@ -23,7 +23,41 @@ public sealed record DrawingLayer(string Id, [property: JsonRequired] DrawingSha
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Width = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Height = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Radius = 0,
-    IReadOnlyList<DrawingCommand>? Commands = null);
+    IReadOnlyList<DrawingCommand>? Commands = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AudioDrawingBinding? Audio { get; init; }
+}
+
+public enum AudioSignal { Energy, Peak, Bass, Mid, Treble, Band, History }
+public enum AudioProperty { Scale, ScaleX, ScaleY, Opacity, OffsetX, OffsetY, Rotation, StrokeWidth }
+
+/// <summary>Map a normalized input onto one property. Index selects a frequency band or recent energy sample.
+/// Translation is in drawing units, rotation in degrees. Other properties retain their authored values.</summary>
+public sealed record AudioDrawingBinding([property: JsonRequired] AudioSignal Signal,
+    [property: JsonRequired] AudioProperty Property, double From, double To, int Index = 0)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Threshold { get; init; }
+
+    internal bool Valid(DrawingLayer layer) =>
+        Threshold is >= 0 and <= 1 && Enum.IsDefined(Signal) && (Signal switch
+        {
+            AudioSignal.Band => Index is >= 0 and < 16,
+            AudioSignal.History => Index is >= 0 and < 32,
+            _ => Index == 0
+        }) && InRange(From, layer) && InRange(To, layer);
+
+    private bool InRange(double value, DrawingLayer layer) => Property switch
+    {
+        AudioProperty.Scale or AudioProperty.ScaleX or AudioProperty.ScaleY => value is >= 0 and <= 4,
+        AudioProperty.Opacity => value is >= 0 and <= 1,
+        AudioProperty.OffsetX or AudioProperty.OffsetY => value is >= -4096 and <= 4096,
+        AudioProperty.Rotation => value is >= -360 and <= 360,
+        AudioProperty.StrokeWidth => layer.Stroke != null && value is >= 0 and <= 64,
+        _ => false
+    };
+}
 
 /// <summary>Flat, back-to-front layers. Clipped to the fitted viewport.</summary>
 public sealed record DrawingDefinition(double Width, double Height, IReadOnlyList<DrawingLayer> Layers,
@@ -36,6 +70,19 @@ public sealed record DrawingDefinition(double Width, double Height, IReadOnlyLis
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DrawingSliderTrack? SliderTrack { get; init; }
+
+    /// <summary>Only for a passive live icon. The host resolves the issuing worker and current revision.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long RailPlaybackRevision { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int AudioSmoothingMilliseconds { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? AudioFallbackOpacity { get; init; }
+
+    [JsonIgnore]
+    public bool UsesAudio => Layers?.Any(layer => layer?.Audio != null) == true;
 
     public const int MaximumLayers = 64;
     public const int MaximumCommands = 2048;
@@ -68,10 +115,15 @@ public sealed record DrawingDefinition(double Width, double Height, IReadOnlyLis
         if (Width is not (>= 1 and <= 4096) || Height is not (>= 1 and <= 4096) ||
             !Enum.IsDefined(Stretch) || !Align(Horizontal) || !Align(Vertical) || Layers is null || Layers.Count < 1 ||
             Layers.Count > (rail ? MaximumRailLayers : MaximumLayers)) return false;
+        if (RailPlaybackRevision is < 0 or > 9_007_199_254_740_991 || AudioSmoothingMilliseconds is < 0 or > 1000 ||
+            (rail && UsesAudio && RailPlaybackRevision == 0) ||
+            AudioFallbackOpacity is not (null or (>= 0 and <= 1)) ||
+            ((AudioFallbackOpacity != null || AudioSmoothingMilliseconds != 0 || RailPlaybackRevision != 0) && !UsesAudio) ||
+            (UsesAudio && SliderTrack != null)) return false;
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var layer in Layers)
         {
-            if (layer is null || layer.Id is not { Length: <= 48 } ||
+            if (layer is null || layer.Audio is { } audio && !audio.Valid(layer) || layer.Id is not { Length: <= 48 } ||
                 !ProtocolValidationIdentifierContext.IsSafeIdentifier(layer.Id) || !ids.Add(layer.Id) ||
                 layer.Fill is null && layer.Stroke is null ||
                 layer.Fill is { } fill && !Enum.IsDefined(fill) || layer.Stroke is { } stroke && !Enum.IsDefined(stroke) ||

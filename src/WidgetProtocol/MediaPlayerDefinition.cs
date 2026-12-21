@@ -2,7 +2,25 @@ using System.Text.Json.Serialization;
 namespace WidgetRail.WidgetProtocol;
 
 [JsonConverter(typeof(JsonStringEnumConverter<MediaPlayerSourceKind>))]
-public enum MediaPlayerSourceKind { Capture, PackageAsset, WebUrl, LocalFile, SavedCapture, WebImage, EmbeddedSession }
+public enum MediaPlayerSourceKind { Capture, PackageAsset, WebUrl, LocalFile, SavedCapture, WebImage, EmbeddedSession, PickedFile, StreamReference }
+
+public enum NativePlaybackState { Playing, Paused, Ended, Failed }
+/// <summary>Technical properties reported by the native reader. Zero means unknown.</summary>
+public sealed record NativeAudioDetails(string? Codec, uint SampleRate, uint Channels, uint BitsPerSample, uint Bitrate, long ByteLength)
+{
+    public bool IsWellFormed() => (Codec == null || Codec is { Length: > 0 and <= 32 } && Codec.All(c =>
+        char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')) && SampleRate <= 768000 && Channels <= 64 &&
+        BitsPerSample <= 64 && Bitrate <= 100_000_000 && ByteLength >= 0;
+}
+
+public sealed record NativePlaybackEvent(string ElementId, long Revision, NativePlaybackState State, long PositionMilliseconds, long DurationMilliseconds)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NativeAudioDetails? Audio { get; init; }
+    public bool IsWellFormed() => Audio?.IsWellFormed() != false && ElementId is {Length: > 0 and <= 128} && !ElementId.Any(char.IsControl) &&
+        Revision is > 0 and <= 9_007_199_254_740_991 && Enum.IsDefined(State) &&
+        PositionMilliseconds is >= 0 and <= 922337203685477 && DurationMilliseconds is >= 0 and <= 922337203685477;
+}
 
 [JsonConverter(typeof(JsonStringEnumConverter<MediaPlayerPresentation>))]
 public enum MediaPlayerPresentation { Interactive, Animation, Inline, Persistent }
@@ -38,6 +56,8 @@ public sealed record MediaPlayerSource(MediaPlayerSourceKind Kind, string? Locat
     /// <summary>An HTTPS image decoded with the host's bounded artwork pipeline and shown with native image controls.</summary>
     public static MediaPlayerSource WebImage(string url) => new(MediaPlayerSourceKind.WebImage, url);
     public static MediaPlayerSource LocalFile(string path) => new(MediaPlayerSourceKind.LocalFile, path);
+    public static MediaPlayerSource PickedFile(WidgetFileReference file) =>
+        file.IsWellFormed() ? new(MediaPlayerSourceKind.PickedFile, file.Id) : throw new ArgumentException("Invalid file reference.", nameof(file));
     public bool IsWellFormed() => (Kind == MediaPlayerSourceKind.EmbeddedSession || EmbeddedMediaKey is null) &&
         (!IsAdaptiveDash || IsPublicMedia && Kind == MediaPlayerSourceKind.WebUrl) &&
         (!IsPublicMedia || Kind is MediaPlayerSourceKind.WebUrl or MediaPlayerSourceKind.WebImage && IsPublicMediaLocation(Location)) &&
@@ -49,6 +69,7 @@ public sealed record MediaPlayerSource(MediaPlayerSourceKind Kind, string? Locat
         MediaPlayerSourceKind.WebImage => Attachment is null && WebBrowserDocument.IsWebUrl(Location) &&
             Uri.TryCreate(Location, UriKind.Absolute, out var imageUri) && imageUri.Scheme == Uri.UriSchemeHttps,
         MediaPlayerSourceKind.LocalFile => Attachment is null && IsLocalPath(Location),
+        MediaPlayerSourceKind.PickedFile or MediaPlayerSourceKind.StreamReference => Attachment is null && WidgetFileContract.Token(Location),
         MediaPlayerSourceKind.EmbeddedSession => Attachment is null && Location is { Length: > 0 and <= 128 } &&
             Location.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_') &&
             EmbeddedMediaKey is { Length: > 0 and <= ProtocolConstants.MaximumEmbeddedMediaKeyLength } &&
@@ -74,7 +95,16 @@ public sealed record MediaPlayerOptions(bool AutoPlay = false, bool Loop = false
     /// <summary>Decorative motion: respect reduced-motion and viewport visibility, while allowing explicit playback in an interactive viewer.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsAnimation { get; init; }
-    public bool IsWellFormed() => double.IsFinite(Volume) && Volume is >= 0 and <= 1 &&
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long StartPositionMilliseconds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReportPlayback { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReportAudioDetails { get; init; }
+    /// <summary>Allow optional host-only analysis for same-session drawings. No samples or levels go to the worker.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EnableAudioSignals { get; init; }
+    public bool IsWellFormed() => (!ReportAudioDetails || ReportPlayback) && StartPositionMilliseconds is >= 0 and <= 922337203685477 && double.IsFinite(Volume) && Volume is >= 0 and <= 1 &&
         double.IsFinite(PlaybackRate) && PlaybackRate is >= 0.5 and <= 2;
 }
 
@@ -110,8 +140,11 @@ public sealed record MediaPlayerDefinition(MediaPlayerSource Source, MediaPlayer
     public bool IsWellFormed() => Source?.IsWellFormed() == true && Options?.IsWellFormed() == true && Revision is >= 1 and <= 9_007_199_254_740_991 &&
         (SystemTitle == null || Presentation == MediaPlayerPresentation.Persistent && SystemTitle.Length <= 160 &&
             !string.IsNullOrWhiteSpace(SystemTitle) && !SystemTitle.Any(char.IsControl)) &&
+        (Presentation == MediaPlayerPresentation.Persistent || (!Options.EnableAudioSignals && !Options.ReportPlayback && Options.StartPositionMilliseconds == 0 &&
+            Source.Kind is not (MediaPlayerSourceKind.PickedFile or MediaPlayerSourceKind.StreamReference) &&
+            Gallery?.Any(item => item?.Source?.Kind is MediaPlayerSourceKind.PickedFile or MediaPlayerSourceKind.StreamReference || item?.Options is { StartPositionMilliseconds: > 0 } or { ReportPlayback: true } or { EnableAudioSignals: true }) != true)) &&
         (Presentation != MediaPlayerPresentation.Persistent || Gallery is null && !Options.IsAnimation &&
-            (Source.Kind is MediaPlayerSourceKind.LocalFile or MediaPlayerSourceKind.PackageAsset ||
+            (Source.Kind is MediaPlayerSourceKind.LocalFile or MediaPlayerSourceKind.PackageAsset or MediaPlayerSourceKind.PickedFile or MediaPlayerSourceKind.StreamReference ||
              Source.Kind == MediaPlayerSourceKind.WebUrl && Source.IsPublicMedia)) &&
         Enum.IsDefined(Presentation) && (Presentation!=MediaPlayerPresentation.Inline || Gallery is null &&
             Options is { AutoPlay:false,IsAnimation:false } && Source.Kind!=MediaPlayerSourceKind.WebImage) &&

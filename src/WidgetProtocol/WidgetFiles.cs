@@ -15,19 +15,33 @@ public sealed record WidgetFileMetadata(string Name,string ContentType,long Byte
 {
     public bool IsWellFormed()=>WidgetFileContract.Name(Name)&&WidgetFileContract.Type(ContentType)&&ByteLength is >=0 and <=WidgetFileContract.MaximumFileBytes;
 }
+public enum WidgetFileFilter { All, Audio, Media }
 public sealed record WidgetFileChoiceRequest(string Title="Choose files",bool Multiple=true)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public WidgetFileFilter Filter { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? CommitLabel { get; init; }
-    public bool IsWellFormed()=>Title is {Length:>0 and <=120}&&!Title.Any(char.IsControl) &&
+    public bool IsWellFormed()=>Enum.IsDefined(Filter) && Title is {Length:>0 and <=120}&&!Title.Any(char.IsControl) &&
         (CommitLabel is null || !string.IsNullOrWhiteSpace(CommitLabel) && CommitLabel.Length <= 32 && !CommitLabel.Any(char.IsControl));
 }
 public sealed record WidgetFileSelection(IReadOnlyList<WidgetFileReference> Files);
 public sealed record WidgetFileIdReference(string Id);
+public sealed record WidgetStreamRequest(string Url)
+{
+    public override string ToString() => "Temporary media stream";
+}
 public sealed record WidgetFileFromCaptureRequest(CaptureAttachment Attachment,string? Name=null);
 public sealed record WidgetFileReadRequest(string Id,long Offset,int Count=WidgetFileContract.ChunkBytes);
 public sealed record WidgetFileReadChunk(long Offset,byte[] Bytes,bool EndOfFile);
 public sealed record WidgetFileOfferRequest(IReadOnlyList<string> FileIds);
+/// <summary>One bounded in-memory document. The name is only a display label.</summary>
+public sealed record WidgetGeneratedFile(string Name, string ContentType, byte[] Bytes)
+{
+    public bool IsWellFormed() => WidgetFileContract.Name(Name) && WidgetFileContract.Type(ContentType)
+        && Bytes is { Length: > 0 and <= WidgetFileContract.ChunkBytes };
+    public override string ToString() => "Generated widget document";
+}
 public sealed record WidgetFileShareOffer(string Id,IReadOnlyList<WidgetFileMetadata> Files,long ExpiresAtUnixMilliseconds)
 {
     public bool IsWellFormed()=>WidgetFileContract.Token(Id)&&Files is {Count:>0 and <=WidgetFileContract.MaximumFiles}&&

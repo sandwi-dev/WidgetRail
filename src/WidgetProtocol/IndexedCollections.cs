@@ -2,9 +2,37 @@ using System.Text.Json.Serialization;
 
 namespace WidgetRail.WidgetProtocol;
 
+/// <summary>One occurrence changed index since the immediately preceding query.
+/// Presentation continuity only. All actions still require the new lease.</summary>
+public sealed record IndexedOccurrenceMove(int From, int To, string Key)
+{
+    public int Map(int index) => index == From ? To :
+        From < index && index <= To ? index - 1 :
+        To <= index && index < From ? index + 1 : index;
+
+    public static IndexedOccurrenceMove? Detect<T>(IReadOnlyList<T> before, IReadOnlyList<T> after, Func<T,string> key)
+    {
+        if (before.Count != after.Count) return null;
+        var first = 0;
+        var last = before.Count - 1;
+        while (first <= last && key(before[first]) == key(after[first])) first++;
+        if (first >= last) return null;
+        while (last > first && key(before[last]) == key(after[last])) last--;
+        // Adjacent swaps have two equivalent representations.
+        var move = key(before[last]) == key(after[first])
+            ? new IndexedOccurrenceMove(last, first, key(before[last]))
+            : new IndexedOccurrenceMove(first, last, key(before[first]));
+        for (int i=first; i<=last; i++)
+            if (key(before[i]) != key(after[move.Map(i)])) return null;
+        return move;
+    }
+}
+
 /// <summary>Exact indexed query identity. Payload eviction never changes Count.</summary>
 public sealed record IndexedCollectionDescriptor(string SourceId, long QueryGeneration, long ContentRevision, int Count)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public IndexedOccurrenceMove? Move { get; init; }
     /// <summary>Earliest query in an explicit same-filter refresh chain; normal query replacement clears this proof.</summary>
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public long? RefreshFromQuery { get; init; }
@@ -186,6 +214,14 @@ public static class IndexedCollectionContract
     public static void ValidateDescriptor(IndexedCollectionDescriptor source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        if (source.Move is { } move)
+        {
+            RequireId(move.Key);
+            if (source.QueryGeneration <= 0 || source.Discovery != null || source.RefreshFromQuery != null ||
+                source.EndFollowingEpoch != null || source.Count <= IndexedCollectionLimits.MaximumContinuityItems ||
+                move.From == move.To || (uint)move.From >= source.Count || (uint)move.To >= source.Count)
+                throw new ArgumentException("A move requires distinct positions in a large finite successor.", nameof(source));
+        }
         if(source.RefreshFromQuery is {} refresh && (refresh<0 || refresh>=source.QueryGeneration || source.Discovery is not null))
             throw new ArgumentException("Refresh provenance requires an earlier finite query.",nameof(source));
         RequireId(source.SourceId);

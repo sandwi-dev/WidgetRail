@@ -10,9 +10,27 @@ internal enum FileBrowserFilter
 {
     All, Images, Videos, Audio, Documents
 }
+internal enum FileBrowserSort
+{
+    Name, Newest, Oldest, Largest
+}
 internal sealed record FileBrowserRequest(FileBrowserMode Mode, string Title, string CommitLabel, string StartFolder,
-    string? Extension = null, string? SuggestedName = null, int Limit = 1);
-internal sealed record FileBrowserItem(string Path, string Name, bool Folder, long Length = 0);
+    string? Extension = null, string? SuggestedName = null, int Limit = 1)
+{
+    internal WidgetRail.WidgetProtocol.WidgetFileFilter Filter { get; init; }
+    private static readonly string[] Audio = [".mp3", ".wav", ".m4a", ".aac", ".flac", ".wma", ".ogg", ".opus"];
+    private static readonly string[] Media = [.. Audio, ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".wmv", ".avi", ".mpg", ".mpeg"];
+    internal string[]? Extensions => Filter switch
+    {
+        WidgetRail.WidgetProtocol.WidgetFileFilter.Audio => Audio,
+        WidgetRail.WidgetProtocol.WidgetFileFilter.Media => Media,
+        _ => null
+    };
+    internal bool Matches(string path) => Extensions is { } list
+        ? list.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)
+        : FileBrowserDirectory.MatchesType(path, Extension);
+}
+internal sealed record FileBrowserItem(string Path, string Name, bool Folder, long Length = 0, DateTime? ModifiedUtc = null);
 internal sealed record FileBrowserPage(string Directory, FileBrowserItem[] Items, bool HasMore);
 
 /// <summary>Enumerate one directory, never file contents. Keep only a bounded sorted window even on large shares.</summary>
@@ -20,14 +38,24 @@ internal static partial class FileBrowserDirectory
 {
     internal const int PageSize = 128;
     private static readonly SemaphoreSlim readers = new(3);
-    private static readonly IComparer<FileBrowserItem> order = Comparer<FileBrowserItem>.Create((left, right) =>
+    private static int Compare(FileBrowserItem left, FileBrowserItem right, FileBrowserSort sort)
     {
         var kind = right.Folder.CompareTo(left.Folder);
         if (kind != 0)
             return kind;
+        var primary = sort switch
+        {
+            FileBrowserSort.Newest => Nullable.Compare(right.ModifiedUtc, left.ModifiedUtc),
+            FileBrowserSort.Oldest => Nullable.Compare(left.ModifiedUtc, right.ModifiedUtc),
+            FileBrowserSort.Largest => right.Length.CompareTo(left.Length),
+            _ => 0
+        };
+        if (primary != 0)
+            return primary;
+        // Equal timestamps and sizes must still give every item a distinct page position.
         var name = StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
         return name != 0 ? name : StringComparer.Ordinal.Compare(left.Path, right.Path);
-    });
+    }
 
     internal static string FullPath(string path)
     {
@@ -51,7 +79,7 @@ internal static partial class FileBrowserDirectory
         return filter switch
         {
             FileBrowserFilter.Images => extension is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp" or ".avif" or ".heic" or ".tiff",
-            FileBrowserFilter.Videos => extension is ".mp4" or ".mkv" or ".mov" or ".avi" or ".webm" or ".m4v" or ".wmv",
+            FileBrowserFilter.Videos => extension is ".mp4" or ".mkv" or ".mov" or ".avi" or ".webm" or ".m4v" or ".wmv" or ".mpg" or ".mpeg",
             FileBrowserFilter.Audio => extension is ".wav" or ".mp3" or ".flac" or ".aac" or ".m4a" or ".opus" or ".ogg" or ".wma",
             FileBrowserFilter.Documents => extension is ".pdf" or ".txt" or ".md" or ".doc" or ".docx" or ".odt" or ".xlsx" or ".csv" or ".pptx",
             _ => false
@@ -83,29 +111,28 @@ internal static partial class FileBrowserDirectory
     }
 
     internal static Task<FileBrowserPage> ReadAsync(string directory, FileBrowserRequest request, string query,
-        FileBrowserItem? after, CancellationToken token, FileBrowserFilter filter = FileBrowserFilter.All) => InspectAsync(() =>
+        FileBrowserItem? after, CancellationToken token, FileBrowserFilter filter = FileBrowserFilter.All,
+        FileBrowserSort sort = FileBrowserSort.Name) => InspectAsync(() =>
         {
             var location = FullPath(directory);
+            var order = Comparer<FileBrowserItem>.Create((left, right) => Compare(left, right, sort));
             var items = new SortedSet<FileBrowserItem>(order);
             var options = new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System };
             foreach (var entry in new DirectoryInfo(location).EnumerateFileSystemInfos("*", options))
             {
                 token.ThrowIfCancellationRequested();
                 var folder = entry is DirectoryInfo;
-                if ((!folder && (request.Mode == FileBrowserMode.Folder || !MatchesType(entry.Name, request.Extension) || !MatchesFilter(entry.Name, filter))) ||
+                if ((!folder && (request.Mode == FileBrowserMode.Folder || !request.Matches(entry.Name) || !MatchesFilter(entry.Name, filter))) ||
                     !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
                     continue;
-                long size = 0;
-                if (entry is FileInfo file)
+                FileBrowserItem item;
+                try
                 {
-                    try
-                    {
-                        size = file.Length;
-                    }
-                    catch (IOException) { continue; }
-                    catch (UnauthorizedAccessException) { continue; }
+                    item = new(entry.FullName, entry.Name, folder, entry is FileInfo file ? file.Length : 0,
+                        sort is FileBrowserSort.Newest or FileBrowserSort.Oldest ? entry.LastWriteTimeUtc : null);
                 }
-                var item = new FileBrowserItem(entry.FullName, entry.Name, folder, size);
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
                 if (after is not null && order.Compare(item, after) <= 0)
                     continue;
                 if (items.Count > PageSize && order.Compare(item, items.Max!) >= 0)

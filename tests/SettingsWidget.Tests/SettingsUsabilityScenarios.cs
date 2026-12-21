@@ -66,7 +66,7 @@ internal static class SettingsUsabilityScenarios
         if (ViewSnapshotValidator.Validate(snapshot).Count != 0 || nodes.Count(node => node.Kind == ViewNodeKind.Select) != 1)
             throw new Exception("Setting row duplicated control authority.");
         var control = nodes.Single(node => node.Id == "mode");
-        if (control.AccessibilityLabel != "Mode" || control.AccessibilityValue != "Alpha" || control.Text!.StartsWith("Mode:"))
+        if (control.AccessibilityLabel != "Mode" || control.AccessibilityValue != "Alpha" || control.Text != "Alpha")
             throw new Exception("External label lost accessibility or remained duplicated.");
         if (nodes[0].Kind != ViewNodeKind.Grid || nodes[0].GridMaximumColumns != 2)
             throw new Exception("Setting row must use native responsive layout.");

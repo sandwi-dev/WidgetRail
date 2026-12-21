@@ -12,13 +12,38 @@ internal static partial class SourceTests
         fixture.Store = new(Path.Combine(fixture.Root, "index"), fixture.Public, WindowsCaptureImageCodec.CreateContextAsync,
             WindowsCaptureImageCodec.CreateThumbnailAsync, WindowsCaptureImageCodec.InspectAsync);
         File.Copy(Path.GetFullPath(image), Path.Combine(fixture.Provider, "image.png"));
+        var original = Path.Combine(fixture.Provider, "image.png");
+        File.SetLastAccessTimeUtc(original, DateTime.UtcNow.AddDays(-5));
+        CaptureFileIdentity Identity()
+        {
+            using var pinned = CapturePinnedFile.Open(original);
+            return pinned.Identity;
+        }
+        var baseline = Identity();
+        void VerifyRead(string operation)
+        {
+            var actual = Identity();
+            Check(actual == baseline, $"Linked PNG identity changed during {operation}: change={actual.ChangeTime != baseline.ChangeTime}, write={actual.LastWriteTime != baseline.LastWriteTime}, size={actual.Length != baseline.Length}");
+        }
         File.Copy(Path.GetFullPath(video), Path.Combine(fixture.Provider, "video.mp4"));
         var source = await fixture.Store.AddSourceAsync(fixture.Provider, "Synthetic codec probe", Owner, default);
         var screenshot = (await fixture.Store.LinkAsync(new(source.Id, "image.png"), Owner, default)).Item;
+        VerifyRead("inspection");
         var recording = (await fixture.Store.LinkAsync(new(source.Id, "video.mp4"), Owner, default)).Item;
         Check(screenshot.Media.IsWellFormed() && screenshot.Media.Width > 1 && screenshot.Media.Height > 1, "Real linked PNG did not decode");
         Check(recording.Media.IsWellFormed() && recording.Media.DurationSeconds > 5 && recording.Media.Properties is null, "Real linked MP4 requires fabricated encoder telemetry");
         var pngThumbnail = await fixture.Store.ThumbnailAsync(screenshot.Id, default);
+        VerifyRead("thumbnail generation");
+        for (var i = 0; i < 3; i++)
+        {
+            await fixture.Store.ThumbnailAsync(screenshot.Id, default);
+            VerifyRead("cached thumbnail");
+            await using (var imageLease = await fixture.Store.OpenAsync(screenshot.Id, CaptureImageResolution.Original, screenshot.Revision, default))
+                await imageLease.Stream.CopyToAsync(Stream.Null);
+            VerifyRead("preview read and release");
+            Check((await fixture.Store.GetMetadataAsync(screenshot.Id, default)).Revision == screenshot.Revision,
+                "Reading a preview changed its gallery revision");
+        }
         var videoThumbnail = await fixture.Store.ThumbnailAsync(recording.Id, default);
         Check(pngThumbnail.IsWellFormed() && videoThumbnail.IsWellFormed(), "Real linked thumbnails failed");
         await using var lease = await fixture.Store.OpenAsync(recording.Id, CaptureImageResolution.Original, default);

@@ -53,7 +53,9 @@ internal sealed partial class MediaFullscreenLayer
     {
         var width = Math.Max(1, presentation.Content.ActualWidth);
         var height = Math.Max(1, presentation.Content.ActualHeight);
-        var origin = closing ? presentation.ReturnOrigin?.Invoke() ?? presentation.Origin : presentation.Origin;
+        // A live destination that disappeared cannot be replaced by its old
+        // coordinates. Only fixed placements reuse the opening rectangle.
+        var origin = closing && presentation.ReturnOrigin is { } resolve ? resolve() : presentation.Origin;
         if (origin is not { Width: > 0, Height: > 0 } rect)
             return WidgetMotionPose.Identity with { Scale = new(.9f, .9f, 1), Translation = new((float)width * .05f, (float)height * .05f, 0), Opacity = 0 };
         // Map the rendered media, not the letterboxed outer fullscreen layer.
@@ -85,11 +87,15 @@ internal sealed partial class MediaFullscreenLayer
         })) CompleteClose(presentation, version, restoreFocus: false);
     }
 
-    private void CreateMotionTargets(Presentation presentation)
+    private void CreateMotionTargets(Presentation presentation, ReturnMotion? returning = null)
     {
         if (transition is not null) return;
         var size = new Vector2((float)Math.Max(1, ActualWidth), (float)Math.Max(1, ActualHeight));
-        if (presentation.UseXamlTransform) xamlMotion = new(presentation.MotionContent ?? presentation.Content);
+        if (presentation.UseXamlTransform)
+        {
+            xamlMotion = new(returning?.Target ?? presentation.MotionContent ?? presentation.Content);
+            if (returning != null) xamlMotion.Set(returning.From);
+        }
         else
         {
             contentMotion = WidgetCompositionTarget.ForClippedDialog(presentation.MotionContent ?? presentation.Content, size);
@@ -104,8 +110,16 @@ internal sealed partial class MediaFullscreenLayer
     private async Task<WidgetMotionOutcome> AnimateAsync(Presentation presentation, bool opening)
     {
         var duration = MotionDuration;
+        // A reversal already has an active transform. Let it finish from its
+        // actual position instead of resetting it to the expanded pose.
+        var returning = !opening && transition == null && presentation.UseXamlTransform &&
+            presentation.PrepareReturn is { } prepare &&
+            presentation.ReturnOrigin?.Invoke() is { Width: > 0, Height: > 0 } target
+                ? prepare(target) : null;
+        // Even an immediate return can require native layout preparation.
+        // Fit a cropped video while its stage is still mounted.
         if (duration == TimeSpan.Zero) { CancelMotion(); return WidgetMotionOutcome.Completed; }
-        CreateMotionTargets(presentation);
+        CreateMotionTargets(presentation, returning);
         var full = WidgetMotionPose.Identity;
         var hidden = full with { Opacity = 0 };
         var items = new List<WidgetMotionPlayback>
@@ -121,7 +135,7 @@ internal sealed partial class MediaFullscreenLayer
             items.Add(new(chrome, new(opening ? hidden : full, opening ? full : hidden, duration)));
         var compositorPlayback = transition!.PlayAsync(items);
         if (xamlMotion is not null)
-            await Task.WhenAll(compositorPlayback, xamlMotion.PlayAsync(opening ? full : InlinePose(presentation), duration));
+            await Task.WhenAll(compositorPlayback, xamlMotion.PlayAsync(opening ? full : returning?.To ?? InlinePose(presentation), duration));
         return await compositorPlayback;
     }
 

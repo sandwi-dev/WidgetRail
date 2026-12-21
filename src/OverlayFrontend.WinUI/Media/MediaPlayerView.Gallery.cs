@@ -29,6 +29,8 @@ internal sealed partial class MediaPlayerView
     private string? galleryItemId;
     private object? galleryOwner;
     private Viewbox? galleryVideoFit;
+    private Grid? carouselVideoBacking;
+    private Border? carouselPoster;
     private Func<string?, string?, CancellationToken, Task<HostMediaPlayerSource>>? galleryResolver;
     private Func<bool>? galleryCurrent;
     private Func<string, Task>? galleryRelease;
@@ -86,6 +88,7 @@ internal sealed partial class MediaPlayerView
             if (galleryVideoFit is not null)
             {
                 var index = stage.Children.IndexOf(galleryVideoFit);
+                UnwrapCarouselVideo();
                 galleryVideoFit.Child = null;
                 stage.Children.RemoveAt(index);
                 galleryVideoFit = null;
@@ -106,6 +109,28 @@ internal sealed partial class MediaPlayerView
             galleryVideoFit = new Viewbox { Stretch = Stretch.Uniform, Child = video };
             SizeGalleryVideo();
             stage.Children.Insert(index, galleryVideoFit);
+        }
+        if (galleryVideoFit is not null && next.InlineCarousel != (carouselVideoBacking is not null))
+        {
+            if (next.InlineCarousel)
+            {
+                // The swap chain can drop PosterSource before presenting its first frame.
+                // Keep the same still beneath it, inside the fitted video rectangle only.
+                galleryVideoFit.Child = null;
+                carouselPoster = new Border { IsHitTestVisible = false };
+                carouselVideoBacking = new Grid
+                {
+                    Background = new SolidColorBrush(Microsoft.UI.Colors.Black),
+                    Children = { carouselPoster, video },
+                    Visibility = Visibility.Collapsed
+                };
+                AutomationProperties.SetAutomationId(carouselVideoBacking, "MediaPlayer.Carousel.VideoBacking");
+                galleryVideoFit.Child = carouselVideoBacking;
+                // Changing only the gallery layout can reuse the active player
+                // without re-entering the source loading path.
+                if (IsVideo) SetCarouselVideoBacking(true, video.PosterSource);
+            }
+            else UnwrapCarouselVideo();
         }
         var key = sameOwner && next.DeclaresGalleryItem(galleryItemId) && galleryItemId is not null
             ? galleryItemId : next.Gallery[sameOwner ? Math.Min(oldIndex, next.Gallery.Count - 1) : 0].Id;
@@ -129,6 +154,24 @@ internal sealed partial class MediaPlayerView
         ApplyGallerySelection();
     }
 
+    private void UnwrapCarouselVideo()
+    {
+        if (carouselVideoBacking is null || galleryVideoFit is null) return;
+        carouselVideoBacking.Children.Remove(video);
+        galleryVideoFit.Child = video;
+        carouselVideoBacking = null;
+        carouselPoster = null;
+    }
+
+    private void SetCarouselVideoBacking(bool visible, ImageSource? poster)
+    {
+        if (carouselVideoBacking is null || carouselPoster is null) return;
+        carouselPoster.Background = visible && poster is not null
+            ? new ImageBrush { ImageSource = poster, Stretch = Stretch.UniformToFill } : null;
+        carouselVideoBacking.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (visible) SizeGalleryVideo();
+    }
+
     private void SizeGalleryVideo()
     {
         // Keep the native picture at its decoded pixel size. Resizing its
@@ -139,6 +182,11 @@ internal sealed partial class MediaPlayerView
         var scale = XamlRoot?.RasterizationScale ?? 1;
         video.Width = (size is { NaturalVideoWidth: > 0 } ? size.NaturalVideoWidth : 640) / scale;
         video.Height = (size is { NaturalVideoHeight: > 0 } ? size.NaturalVideoHeight : 360) / scale;
+        if (carouselVideoBacking is not null)
+        {
+            carouselVideoBacking.Width = video.Width;
+            carouselVideoBacking.Height = video.Height;
+        }
     }
 
     private void ApplyGallerySelection()

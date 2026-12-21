@@ -107,6 +107,33 @@ internal static class IndexedSelectionTests
     }
     internal static async Task Lookup()
     {
+        var selectable = new Fixture(4, lookup: true);
+        try
+        {
+            var source = selectable.Source;
+            source.BeginSelection();
+            source.SelectAll();
+            await source.ReadSelectedAsync();
+            var keys = source.KnownSelectionKeys;
+            Check(keys.Count == 4 && selectable.Renders == 0, "Bulk resolution must not realize rows.");
+            var epoch = source.Selection!.Epoch;
+            var positions = new Dictionary<WidgetCollectionItemKey, int?> { [keys[0]] = 0, [keys[1]] = null, [keys[2]] = 2 };
+            Check(!source.TryPublishRefresh("missing", 4, positions) && source.Selection!.Epoch == epoch,
+                "Incomplete resolution invalidated the previous selection.");
+            positions[keys[3]] = 2;
+            try { source.TryPublishRefresh("duplicate",4,positions); throw new Exception("Duplicate accepted"); }
+            catch (ArgumentException) { }
+            positions[keys[3]] = 3;
+            Check(source.TryPublishRefresh("survivors", 4, positions) && source.Selection!.Epoch > epoch &&
+                source.Selection.Indices.SequenceEqual([0,2,3]), "Missing row was retained or others were dropped.");
+            positions[keys[2]] = 1;
+            Check(source.TryPublishRefresh("incorrect-map", 4, positions), "Missing second generation");
+            try { await source.ReadSelectedAsync(); throw new Exception("A changed key was allowed to authorize a batch"); }
+            catch (WidgetIndexedSelectionException ex) when (ex.Reason == WidgetIndexedSelectionFailure.Changed) { }
+            source.PublishQuery("reset",4);
+            Check(source.KnownSelectionKeys.Count == 0 && source.Selection!.Count == 0, "A filter leaked its selection");
+        }
+        finally { await WidgetTestHost.DestroyAsync(selectable); }
         var widget = new Fixture(100_000, selection: false, lookup: true);
         using var host = WidgetTestHost.CreateIndexedCollectionHost(widget, "lookup-test");
         try

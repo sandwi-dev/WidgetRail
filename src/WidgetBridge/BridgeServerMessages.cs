@@ -21,6 +21,8 @@ internal sealed class BridgeStaleControllerInputAuthorityException(string messag
     : Exception(message);
 internal sealed class BridgeStalePinnedInputAuthorityException(string message)
     : Exception(message);
+internal sealed class BridgeRetiredIndexedLeaseException()
+    : Exception("The indexed row lease is no longer available.");
 internal sealed class BridgeStaleIndexedInputAuthorityException(string message)
     : Exception(message);
 internal sealed class BridgeStaleMediaAuthorityException(string message, bool command = false)

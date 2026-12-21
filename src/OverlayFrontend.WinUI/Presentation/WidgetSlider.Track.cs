@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 
@@ -12,13 +14,34 @@ internal sealed partial class WidgetSlider
     private Thumb? thumb;
     private UIElement? track, decrease;
     private bool highContrast;
+    private SolidColorBrush? contrastOutline;
     private long minToken, maxToken;
 
     internal void TrackContrast(bool value)
     {
+        if (value || highContrast)
+            UpdateContrastOutline(value);
         if (highContrast == value) return;
         highContrast = value;
         RefreshTrack();
+    }
+
+    // Slider.Background paints the unplayed segment. In the app's contrast
+    // mode it can be the same color as the window. Outline only the native
+    // track so the full range remains visible even at zero or on pointer over.
+    private void UpdateContrastOutline(bool enabled)
+    {
+        if (GetTemplateChild("HorizontalTrackRect") is not Rectangle rail) return;
+        if (enabled)
+        {
+            if (rail.Stroke != null && !ReferenceEquals(rail.Stroke, contrastOutline)) return;
+            var color = Shell.ShellChromePalette.WindowColors().Foreground;
+            contrastOutline ??= new SolidColorBrush(color);
+            if (contrastOutline.Color != color) contrastOutline.Color = color;
+            if (rail.Stroke == null) rail.Stroke = contrastOutline;
+        }
+        else if (contrastOutline != null && ReferenceEquals(rail.Stroke, contrastOutline))
+            rail.ClearValue(Shape.StrokeProperty);
     }
 
     internal void ObserveTrack(Action update)

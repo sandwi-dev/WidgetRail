@@ -5,6 +5,47 @@ namespace WidgetRail.OverlayFrontend.WinUI.Collections;
 
 internal sealed partial class IndexedItemsSource<T> where T : notnull
 {
+    // A move retires the exact query like every membership edit. Only resident
+    // slots move with their occurrence. Never enumerate the complete list.
+    internal bool CanMove(IndexedOccurrenceMove move) =>
+        (uint)move.From < Count && (uint)move.To < Count && move.From != move.To &&
+        (!slots.TryGetValue(move.From, out var source) || source.Key == null || source.Key == move.Key) &&
+        !slots.Values.Any(slot => slot.Index != move.From && slot.Key == move.Key);
+
+    internal void MoveOccurrence(IndexedQueryIdentity query, long revision, IndexedOccurrenceMove move)
+    {
+        CheckAccess();
+        if (query.Authority != Query.Authority || query.Generation <= Query.Generation || revision < 0 || !CanMove(move))
+            throw new InvalidOperationException("The indexed move is no longer current.");
+        RetireWindow(query, revision);
+        var moved = GetSlot(move.From);
+        var affected = slots.Values.Where(slot => move.Map(slot.Index) != slot.Index).ToArray();
+        foreach (var slot in affected) slots.Remove(slot.Index);
+        foreach (var slot in affected)
+        {
+            slot.Reindex(move.Map(slot.Index));
+            slots.Add(slot.Index, slot);
+        }
+        CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Move, moved, move.To, move.From));
+        foreach (var slot in affected)
+        {
+            if (disposed || Query != query || ContentRevision != revision) return;
+            slot.NotifyIndexChanged();
+        }
+        if (disposed || Query != query || ContentRevision != revision) return;
+        RebuildDemand();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RetireWindow(IndexedQueryIdentity query, long revision)
+    {
+        foreach (var fetch in ownedFetches) { fetch.Cancellation.Cancel(); ++CancelledLoads; }
+        fetching.Clear(); failedPages.Clear();
+        foreach (var page in pages.Values) Release(page.Lifetime);
+        pages.Clear();
+        Query = query; ContentRevision = revision;
+    }
+
     // Bounded occurrence maps are an explicit continuity contract. Restrict this
     // path to insert/remove edits: arbitrary reorder still uses query replacement.
     internal static bool CanRebaseWindow(IReadOnlyList<string> before, IReadOnlyList<string> after)
@@ -27,13 +68,7 @@ internal sealed partial class IndexedItemsSource<T> where T : notnull
             throw new InvalidOperationException("The query is not an ordered bounded occurrence update.");
         prepared?.Validate(query, revision, after, pageSize);
 
-        // Cancel even admitted batches that have yielded between slot updates.
-        // Retained pixels never keep their old range/action authority alive.
-        foreach (var fetch in ownedFetches) { fetch.Cancellation.Cancel(); ++CancelledLoads; }
-        fetching.Clear(); failedPages.Clear();
-        foreach (var page in pages.Values) Release(page.Lifetime);
-        pages.Clear();
-        Query = query; ContentRevision = revision;
+        RetireWindow(query, revision);
         var ready = prepared?.Take();
         if (ready is not null)
             foreach (var range in ready) pages.Add(range.StartIndex / pageSize, range);

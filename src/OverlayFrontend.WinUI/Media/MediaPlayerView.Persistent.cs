@@ -18,6 +18,7 @@ internal sealed partial class MediaPlayerView
     internal void Mount(MediaPlayer? next)
     {
         if (ReferenceEquals(mountedPlayer, next)) return;
+        picturePress = null;
         mountedPlayer = next;
         video.SetMediaPlayer(next);
         video.Visibility = next == null ? Visibility.Collapsed : Visibility.Visible;

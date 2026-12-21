@@ -69,7 +69,9 @@ internal sealed partial class OverlayShellPage
                 await Until(() => App.Window is MainWindow { ValidationOwnsForeground: true });
                 Check(activeWidget == widgetId, "The real first-party Capture Library is active with its actual broker data");
                 Check(Node("capture-library.active.type") is null, "Smoke starts with the existing All captures media filter");
-                if(Environment.GetCommandLineArgs().Contains("--capture-selection-navigation"))
+                if (Environment.GetCommandLineArgs().Contains("--capture-selection-churn"))
+                    await SelectionChurnAsync();
+                else if(Environment.GetCommandLineArgs().Contains("--capture-selection-navigation"))
                     await SelectionNavigationAsync();
                 else if(favoriteOnly) await FavoriteContinuityAsync();
                 else if(Environment.GetCommandLineArgs().Contains("--capture-detail-focus-only"))
@@ -279,6 +281,236 @@ internal sealed partial class OverlayShellPage
                 ? Walk(chrome).OfType<FrameworkElement>().FirstOrDefault(element => AutomationProperties.GetAutomationId(element) == "Widget." + id) : null;
             async Task Button(ControllerButton button)
             { await Until(() => MainFocusEnabled); await RouteButtonAsync(button, ControllerEventPhase.Pressed); await RouteButtonAsync(button, ControllerEventPhase.Released); }
+            async Task SelectionChurnAsync()
+            {
+                ControllerTestProfile(path);
+                const string id = "capture-library.entries";
+                WidgetIndexedCollectionView? Gallery() => surface is null ? null : Walk(surface).OfType<WidgetIndexedCollectionView>()
+                    .SingleOrDefault(view => AutomationProperties.GetAutomationId(view) == "Widget." + id);
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var epoch = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                var identity = new Dictionary<string,int>(StringComparer.Ordinal);
+                var timeline = new List<object>();
+                // One UI-thread heartbeat measures intervals the dispatcher was
+                // unavailable to this probe. This is not a GPU frame counter.
+                var heartbeat = DispatcherQueue.CreateTimer();
+                heartbeat.Interval = TimeSpan.FromMilliseconds(16);
+                long lastTick = 0, peakGap = 0, busyMs = 0;
+                int samples = 0;
+                bool wasBusy = false;
+                void Measure()
+                {
+                    long now = clock.ElapsedMilliseconds;
+                    peakGap = Math.Max(peakGap, now - lastTick);
+                    if (wasBusy) busyMs += now - lastTick;
+                    lastTick = now;
+                    wasBusy = Node("capture-library.more")?.IsBusy == true;
+                    samples++;
+                }
+                heartbeat.Tick += (_,_) => Measure();
+                void Trace(string phase)
+                {
+                    var gallery = Gallery();
+                    var node = Node(id);
+                    var descriptor = node?.IndexedCollection;
+                    var focused = gallery?.CaptureFocusedItem();
+                    var viewport = gallery == null ? null : Walk(gallery).OfType<ScrollViewer>().FirstOrDefault();
+                    Measure();
+                    int? occurrence = null;
+                    if (focused?.ItemKey is { } key)
+                    {
+                        if (!identity.TryGetValue(key,out var known)) identity[key] = known = identity.Count + 1;
+                        occurrence = known;
+                    }
+                    // Record only positions and equality, never file paths or search text.
+                    timeline.Add(new
+                    {
+                        phase, ms = clock.ElapsedMilliseconds, epoch, visible, MainFocusEnabled, occurrence,
+                        maxDispatchGapMs = peakGap, busyMs, samples,
+                        count = descriptor?.Count, query = descriptor?.QueryGeneration, revision = descriptor?.ContentRevision,
+                        selected = node?.IndexedSelection?.Count, index = focused?.Index, offset = viewport?.VerticalOffset,
+                        rows = gallery?.PerformanceStatistics(), busy = Node("capture-library.more")?.IsBusy
+                    });
+                    peakGap = busyMs = samples = 0;
+                }
+                bool Settled() => Gallery() is { HasPendingNativeNavigation: false,
+                    HasPendingContinuityForValidation: false, HasCurrentPresentedRowsForValidation: true };
+                var count = Node(id)!.IndexedCollection!.Count;
+                Check(count >= 150, "Large linked fixture spans multiple pages");
+                heartbeat.Start();
+                try { await ExerciseAsync(); }
+                finally
+                {
+                    heartbeat.Stop();
+                    // Serializing or opening a file in a measured phase can
+                    // itself delay the next UI dispatch, especially on first use.
+                    await Task.Run(() => File.WriteAllLines(path + ".timeline",
+                        timeline.Select(sample => JsonSerializer.Serialize(sample))));
+                }
+
+                async Task ExerciseAsync()
+                {
+                    Trace("initial");
+                    step = "enter selection";
+                    Check(surface!.FocusHostTarget("capture-library.selection.toggle"), "Selection toolbar accepts focus");
+                    await Button(ControllerButton.A);
+                    await Until(() => Settled() && Gallery()?.CaptureFocusedItem()?.Index == 0);
+                    Trace("selecting");
+                    await Button(ControllerButton.A);
+                    await Until(() => Node(id)?.IndexedSelection?.Count == 1);
+                    Trace("first");
+                    while (Gallery()!.CaptureFocusedItem()!.Index < 108)
+                    {
+                        var before = Gallery()!.CaptureFocusedItem()!.Index;
+                        step = $"advance from {before}";
+                        surface.MoveFocus(FocusNavigationDirection.Down, false);
+                        await Until(() => Settled() && Gallery()?.CaptureFocusedItem()?.Index > before);
+                        await Task.Delay(70);
+                    }
+                    await Button(ControllerButton.A);
+                    await Until(() => Node(id)?.IndexedSelection?.Count == 2);
+                    var deep = Gallery()!.CaptureFocusedItem()!;
+                    var descriptor = Node(id)!.IndexedCollection!;
+                    Trace("deep");
+                    await Task.Delay(1000);
+                    Trace("idle");
+                    if (Environment.GetCommandLineArgs().Contains("--capture-settled-toggle"))
+                    {
+                        await Task.Delay(6000);
+                        Trace("quiet");
+                    }
+                    Check(Gallery()?.HasFailedRowForValidation == false, "No failed gallery pages when idle");
+                    Check(Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey &&
+                        Node(id)?.IndexedCollection?.QueryGeneration == descriptor.QueryGeneration, "Idle selection holds its occurrence and query");
+                    step = "warm reactivation";
+                    ImmediateHideRequested?.Invoke();
+                    await Until(() => !visible && !App.Window!.AppWindow.IsVisible);
+                    await Task.Delay(350);
+                    Trace("hidden");
+                    ((MainWindow)App.Window!).ShowOverlay();
+                    await Until(() => visible && MainFocusEnabled && Gallery()?.CaptureFocusedItem() != null);
+                    Trace("warm");
+                    Check(Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey && Node(id)?.IndexedSelection?.Count == 2,
+                        "Warm reopen preserves both checked items and the focused key");
+                    // Exercise the first action as soon as the host advertises
+                    // input. A retained viewport can outlive its row leases.
+                    if (Environment.GetCommandLineArgs().Contains("--capture-early-toggle"))
+                    {
+                        step = "first toggle after reopen";
+                        await Button(ControllerButton.A);
+                        await Until(() => Node(id)?.IndexedSelection?.Count == 1);
+                        Trace("first-toggle");
+                        await Until(Settled);
+                        Check(Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey, "First toggle keeps its original occurrence");
+                        await Button(ControllerButton.A);
+                        await Until(() => Node(id)?.IndexedSelection?.Count == 2);
+                        Trace("toggle-back");
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--capture-abandon-toggle"))
+                    {
+                        step = "withdraw first toggle by moving away";
+                        await Button(ControllerButton.A);
+                        Check(Gallery()?.PendingToggleForValidation == true, "Toggle waiting for the same occurrence");
+                        surface.MoveFocus(FocusNavigationDirection.Down, false);
+                        Check(Gallery()?.PendingToggleForValidation == false, "Navigation withdraws the waiting toggle");
+                        await Until(() => Settled() && Gallery()?.CaptureFocusedItem()?.Index > deep.Index);
+                        await Task.Delay(300);
+                        Check(Node(id)?.IndexedSelection?.Count == 2, "No selection delivered to a retired or replacement row");
+                        Trace("withdrawn-toggle");
+                        surface.MoveFocus(FocusNavigationDirection.Up, false);
+                        await Until(() => Settled() && Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey);
+                    }
+                    step = "first movement";
+                    surface.MoveFocus(FocusNavigationDirection.Down, false);
+                    await Until(() => Gallery()?.CaptureFocusedItem()?.Index > deep.Index);
+                    Trace("first-down");
+                    surface.MoveFocus(FocusNavigationDirection.Up, false);
+                    await Until(() => Settled() && Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey);
+                    await Task.Delay(350);
+                    Trace("return");
+                    // Startup may have displayed the saved index before the first
+                    // watcher reconciliation. Measure the single external change
+                    // against the settled deep query, not the cold preview count.
+                    count = Node(id)!.IndexedCollection!.Count;
+                    Check(count == descriptor.Count, "No library mutation between deep selection and the insertion signal");
+                    step = "arrival";
+                    await File.WriteAllTextAsync(path + ".ready", "ready");
+                    await Until(() => Node(id)?.IndexedCollection?.Count == count + 1 && Settled());
+                    await Task.Delay(450);
+                    Trace("arrival");
+                    Check(Gallery()?.HasFailedRowForValidation == false, "No failed gallery pages after insertion");
+                    Check(Node(id)?.IndexedSelection?.Count == 2, "Arrival preserves both selections");
+                    Check(Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey &&
+                        Gallery()?.CaptureFocusedItem()?.Index == deep.Index + 1, "Arrival keeps the same focused capture after insertion");
+                    step = "toggle shifted row";
+                    await Button(ControllerButton.A);
+                    await Until(() => Node(id)?.IndexedSelection?.Count == 1);
+                    Trace("toggle");
+                    await Button(ControllerButton.B);
+                    step = "exit selection";
+                    await Until(() => Node(id)?.IndexedSelection?.IsActive == false);
+                    Trace("exit-published");
+                    // Publication can replace the focused visual before WinUI has
+                    // applied the collection entry request. Observe both phases.
+                    await Until(() => Settled() && Gallery()?.CaptureFocusedItem() != null);
+                    Trace("exit-focused");
+                    Check(Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey, "Exiting selection preserves the shifted capture");
+                    step = "open shifted capture";
+                    await Button(ControllerButton.A);
+                    await Until(() => Node("capture-library.preview")?.MediaPlayer?.Source.Attachment != null &&
+                        Node("capture-library.back") is { IsBusy: not true });
+                    Trace("preview");
+                    await Button(ControllerButton.B);
+                    step = "return from preview";
+                    await Until(() => Settled() && Gallery()?.CaptureFocusedItem() != null);
+                    Trace("preview-return");
+                    Check(Gallery()?.HasFailedRowForValidation == false, "No failed gallery pages on return from preview");
+                    Check(Gallery()?.CaptureFocusedItem()?.ItemKey == deep.ItemKey, "Preview returns to the same shifted capture");
+                    if (Environment.GetCommandLineArgs().Contains("--capture-trace-refresh"))
+                    {
+                        // Repeat the first-press measurement once the insertion and
+                        // preview are settled. No mutation of the active library.
+                        await Task.Delay(800);
+                        await Until(Settled);
+                        var stable = Node(id)!.IndexedCollection!;
+                        var firstItem = Gallery()!.CaptureFocusedItem()!;
+                        Trace("settled");
+                        ImmediateHideRequested?.Invoke();
+                        await Until(() => !visible && !App.Window!.AppWindow.IsVisible);
+                        await Task.Delay(350);
+                        Trace("settled-hidden");
+                        ((MainWindow)App.Window!).ShowOverlay();
+                        await Until(() => visible && MainFocusEnabled && Gallery()?.CaptureFocusedItem()!=null);
+                        Trace("settled-warm");
+                        Check(Gallery()!.CaptureFocusedItem()!.ItemKey == firstItem.ItemKey,
+                            "Unchanged settled reopen retains the highlighted capture");
+                        step = "first action after settled reopen";
+                        await Button(ControllerButton.A);
+                        await Until(() => Node("capture-library.preview")?.MediaPlayer?.Source.Attachment != null &&
+                            Node("capture-library.back") is { IsBusy: not true });
+                        Trace("settled-open");
+                        await Button(ControllerButton.B);
+                        await Until(() => Settled() && Gallery()?.CaptureFocusedItem()?.ItemKey == firstItem.ItemKey);
+                        Trace("settled-back");
+                        step = "explicit refresh";
+                        Check(surface.FocusHostTarget("capture-library.more"),"Refresh menu takes focus");
+                        await Button(ControllerButton.A);
+                        await Until(()=>FocusId()=="Widget.capture-library.more.Option.refresh");
+                        Trace("refresh-request");
+                        await Button(ControllerButton.A);
+                        await Until(()=>Node("capture-library.more")?.IsBusy==true);
+                        Trace("refresh-busy");
+                        await Until(() => Settled() && Node("capture-library.more") is { IsBusy: not true });
+                        Trace("refresh-ready");
+                        await Task.Delay(400);
+                        Trace("refresh-complete");
+                        Check(Node(id)?.IndexedCollection is { } final && stable.Count == final.Count &&
+                            stable.QueryGeneration == final.QueryGeneration,
+                            "Explicit refresh of an unchanged gallery preserves its query and count");
+                    }
+                }
+            }
+
             async Task SelectionNavigationAsync()
             {
                 ControllerTestProfile(path);

@@ -199,6 +199,27 @@ internal sealed class ProtocolVersionRequirements
                 node.MediaChrome != null || node.PlaybackBinding != null || node.MediaPlayer?.SystemTitle != null)
                 Add("native-presentation", ProtocolConstants.NativePresentationVersion, path,
                     "Responsive drawings and custom native playback require protocol version 158 or later.");
+            if (node.MediaChrome?.ShowSkipButtons == true || node.PlaybackBinding?.Role is NativeMediaRole.Back10 or NativeMediaRole.Forward10 or NativeMediaRole.VideoOverlay)
+                Add("native-skip-buttons", ProtocolConstants.MediaLibraryVersion, path,
+                    "Native skip buttons and video overlays require protocol version 159 or later.");
+            if (node.MediaPlayer?.Options.EnableAudioSignals == true || node.Drawing?.UsesAudio == true)
+                Add("native-audio-signals", ProtocolConstants.AudioSignalsVersion, path,
+                    "Playback-driven audio drawings require protocol version 164 or later.");
+            if (node.MediaPlayer?.Options.ReportAudioDetails == true)
+                Add("native-audio-details", ProtocolConstants.NativeAudioDetailsVersion, path,
+                    "Native audio details require protocol version 161 or later.");
+            if (node.PlaybackBinding?.Role == NativeMediaRole.TimedText)
+                Add("timed-text", ProtocolConstants.TimedTextVersion, path,
+                    "Native timed text requires protocol version 160 or later.");
+            if (node.PlaybackBinding?.Role == NativeMediaRole.AudioEnvelope)
+                Add("native-audio-envelope", ProtocolConstants.AudioEnvelopeVersion, path,
+                    "Measured native playback waveforms require protocol version 163 or later.");
+            if (node.PlaybackBinding?.Role == NativeMediaRole.DrawingMotion)
+                Add("drawing-playback-motion", ProtocolConstants.MediaLibraryVersion, path,
+                    "Playback-controlled drawing motion requires protocol version 159 or later.");
+            if (node.MediaPlayer is { Source.Kind: MediaPlayerSourceKind.PickedFile or MediaPlayerSourceKind.StreamReference } or { Options.StartPositionMilliseconds: > 0 } or { Options.ReportPlayback: true })
+                Add("media-library", ProtocolConstants.MediaLibraryVersion, path,
+                    "Referenced media and playback resume require protocol version 159 or later.");
             if (node.MediaPlayer?.Presentation == MediaPlayerPresentation.Persistent)
                 Add("persistent-media", ProtocolConstants.PersistentMediaVersion, path,
                     "Persistent native media requires protocol version 157 or later.");
@@ -348,6 +369,9 @@ internal sealed class ProtocolVersionRequirements
             if (node.Kind == ViewNodeKind.IndexedCollection || node.IndexedCollection is not null)
                 Add("indexed-collection", ProtocolConstants.IndexedCollectionVersion, path,
                     "Indexed collection sources require protocol version 60 or later.");
+            if (node.IndexedCollection?.Move != null)
+                Add("indexed-move",ProtocolConstants.IndexedMoveVersion,path+".indexedCollection.move",
+                    "Single-occurrence move continuity requires protocol version 162 or later.");
             if (node.IndexedCollection?.CanLocateItems == true)
                 Add("indexed-lookup", ProtocolConstants.IndexedLookupVersion, path + ".indexedCollection.canLocateItems",
                     "Indexed lookup requires protocol version 113 or later.");

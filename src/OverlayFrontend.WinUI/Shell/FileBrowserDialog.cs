@@ -31,11 +31,13 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
     private string? createdFolder;
     private bool returnToNewFolder;
     private readonly Button editLocation = new() { Content = new SymbolIcon(Symbol.Edit), MinWidth = 36 };
-    private readonly TextBox search = new() { PlaceholderText = "Search this folder", IsSpellCheckEnabled = false };
+    private readonly TextBox search = new() { PlaceholderText = "Search this folder (Ctrl+F)", IsSpellCheckEnabled = false };
     private readonly ComboBox typeFilter = new() { MinWidth = 80, MaxWidth = 124, HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly ComboBox sortBox = new() { Width = 140, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly Grid filterBar = new() { ColumnSpacing = 6 };
-    private FileBrowserFilter filter;
+    private readonly FileBrowserFilter[] filters;
     private FileBrowserFilter appliedFilter;
+    private FileBrowserSort appliedSort;
     private readonly TextBox filename = new() { PlaceholderText = "File name", IsSpellCheckEnabled = false };
     private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly TextBlock empty = new()
@@ -59,7 +61,7 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
     private readonly Button clear = new() { Content = "Clear selection" };
     private readonly Grid footer = new() { ColumnSpacing = 8, RowSpacing = 4 };
     private readonly Dictionary<string, string> picked = new(StringComparer.OrdinalIgnoreCase);
-    private sealed record Visit(string Path, string Query, FileBrowserFilter Filter, FileBrowserItem? Cursor, string? Focus, double Offset, FileBrowserItem?[] PageHistory);
+    private sealed record Visit(string Path, string Query, FileBrowserFilter Filter, FileBrowserSort Sort, FileBrowserItem? Cursor, string? Focus, double Offset, FileBrowserItem?[] PageHistory);
     private readonly List<Visit> history = [];
     private readonly Stack<FileBrowserItem?> pages = new();
     private readonly RightStickScroll scroll = new();
@@ -69,7 +71,7 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
     private Visit? beforeSearch;
     private string appliedQuery = "";
     private string? pendingSearch;
-    private int filterCursor;
+    private int choiceCursor;
     private bool reviewing, showingPlaces, suppressText, closed, confirming, committing;
     private bool enteringLocation;
     private string[] crumbPaths = [];
@@ -105,7 +107,7 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
         {
             (newFolder,"NewFolder","New folder"), (up,"Parent","Parent folder"), (places,"Places","Places"), (choosePlace,"ShowPlaces","Choose location"),
             (location,"Location","Location"), (crumbs,"Breadcrumb","Current folder"), (editLocation,"EditLocation","Enter or paste a location"),
-            (search,"Search","Search this folder"), (typeFilter,"Type","Filter by file type"), (filename,"Name","File name"),
+            (search,"Search","Search this folder"), (typeFilter,"Type","Filter by file type"), (sortBox,"Sort","Sort by"), (filename,"Name","File name"),
             (files,"List","Folder contents"), (review,"Selection","Review selected files"), (windows,"System","Browse in Windows"),
             (previous,"Previous","Previous files"), (next,"Next","Next files"), (clear,"Clear","Clear selection")
         })
@@ -160,25 +162,42 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
         {
             Width = GridLength.Auto
         });
+        filterBar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        filterBar.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        filterBar.RowDefinitions.Add(new() { Height = GridLength.Auto });
         filterBar.Children.Add(search);
         filterBar.Children.Add(typeFilter);
         Grid.SetColumn(typeFilter, 1);
-        typeFilter.ItemsSource = new[] { "All files", "Images", "Videos", "Audio", "Documents" };
-        typeFilter.SelectedIndex = 0;
-        typeFilter.Visibility = request.Extension is null && request.Mode is FileBrowserMode.Open or FileBrowserMode.Multiple ? Visibility.Visible : Visibility.Collapsed;
-        typeFilter.DropDownOpened += (_, _) => filterCursor = typeFilter.SelectedIndex;
-        typeFilter.SelectionChanged += (_, _) =>
+        filterBar.Children.Add(sortBox);
+        Grid.SetColumn(sortBox, 2);
+        filters = request.Filter switch
         {
-            if (typeFilter.SelectedIndex < 0 || typeFilter.SelectedIndex == (int)filter)
-                return;
-            filter = (FileBrowserFilter)typeFilter.SelectedIndex;
-            if (!suppressText && page is not null)
-                _ = NavigateAsync(page.Directory, search.Text, null, null, false, false);
+            WidgetFileFilter.Audio => [FileBrowserFilter.All],
+            WidgetFileFilter.Media => [FileBrowserFilter.All, FileBrowserFilter.Videos, FileBrowserFilter.Audio],
+            _ => Enum.GetValues<FileBrowserFilter>()
         };
+        typeFilter.ItemsSource = filters.Select(value => value == FileBrowserFilter.All
+            ? (request.Filter == WidgetFileFilter.Media ? "All media" : "All files") : value.ToString()).ToArray();
+        typeFilter.Visibility = filters.Length > 1 && request.Extension is null && request.Mode is FileBrowserMode.Open or FileBrowserMode.Multiple
+            ? Visibility.Visible : Visibility.Collapsed;
+        sortBox.ItemsSource = request.Mode == FileBrowserMode.Folder
+            ? new[] { "Name A–Z", "Newest first", "Oldest first" }
+            : new[] { "Name A–Z", "Newest first", "Oldest first", "Largest first" };
+        ToolTipService.SetToolTip(sortBox, request.Mode == FileBrowserMode.Folder
+            ? "Sort by name or date modified" : "Sort by name, date modified or file size");
+        foreach (var selector in new[] { typeFilter, sortBox })
+        {
+            selector.SelectedIndex = 0;
+            selector.DropDownOpened += (_, _) => choiceCursor = selector.SelectedIndex;
+            selector.SelectionChanged += (_, _) =>
+            {
+                if (!suppressText && selector.SelectedIndex >= 0 && page is not null)
+                    _ = NavigateAsync(page.Directory, search.Text, null, null, false, false);
+            };
+        }
         Put(address, 0, 0, 2);
-        Put(filterBar, 1, 1);
-        Put(places, 1, 0);
-        Grid.SetRowSpan(places, 2);
+        Put(filterBar, 1, 0, 2);
+        Put(places, 2, 0);
         Put(files, 2, 1);
         Put(empty, 2, 1);
         Put(loading, 2, 1);
@@ -333,6 +352,11 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
         body.Width = Math.Clamp(area.Width - 96, 180, 760);
         body.Height = Math.Clamp(area.Height - 232, 150, 460);
         var compact = body.Width < 540;
+        var stackFilters = body.Width < (typeFilter.Visibility == Visibility.Visible ? 480 : 350);
+        Grid.SetColumnSpan(search, stackFilters ? 3 : 1);
+        Grid.SetRow(typeFilter, stackFilters ? 1 : 0);
+        Grid.SetRow(sortBox, stackFilters ? 1 : 0);
+        filterBar.RowSpacing = stackFilters ? 6 : 0;
         LayoutShortcuts(compact);
         placesColumn.Width = new(compact ? 0 : 148);
         choosePlace.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
@@ -426,12 +450,14 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
         replaceVersion = null;
         PrimaryButtonText = request.CommitLabel;
     }
-    private void SetSearch(string value)
+    private void SyncListingControls()
     {
         suppressText = true;
         try
         {
-            search.Text = value;
+            typeFilter.SelectedIndex = Array.IndexOf(filters, appliedFilter);
+            sortBox.SelectedIndex = (int)appliedSort;
+            search.Text = appliedQuery;
         }
         finally { suppressText = false; }
     }
@@ -444,7 +470,7 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
             return;
         pendingSearch = query;
         if (appliedQuery.Length == 0 && query.Length != 0 && beforeSearch is null)
-            beforeSearch = new(current.Directory, "", appliedFilter, cursor, FocusedRow()?.Entry.Path ?? selectedPath,
+            beforeSearch = new(current.Directory, "", appliedFilter, appliedSort, cursor, FocusedRow()?.Entry.Path ?? selectedPath,
                 (fileScroll ??= FindViewport(files))?.VerticalOffset ?? 0, pages.Reverse().ToArray());
         var restore = query.Length == 0 ? beforeSearch : null;
         try
@@ -473,7 +499,8 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
                 await Task.Delay(140, token);
             _ = ShowSlowReadAsync(operation);
             var full = FileBrowserDirectory.FullPath(target);
-            var requestedFilter = returnTo?.Filter ?? filter;
+            var requestedFilter = returnTo?.Filter ?? filters[typeFilter.SelectedIndex];
+            var requestedSort = returnTo?.Sort ?? (FileBrowserSort)sortBox.SelectedIndex;
             if (enterList && after is null && await FileBrowserDirectory.InspectAsync(() => File.Exists(full), token))
             {
                 if (!FileBrowserDirectory.MatchesType(full, request.Extension) || request.Mode == FileBrowserMode.Folder)
@@ -482,11 +509,11 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
                 full = Path.GetDirectoryName(full)!;
                 requestedFilter = FileBrowserFilter.All;
             }
-            var result = await FileBrowserDirectory.ReadAsync(full, request, query, after, token, requestedFilter);
+            var result = await FileBrowserDirectory.ReadAsync(full, request, query, after, token, requestedFilter, requestedSort);
             if (focus is not null && result.HasMore && !result.Items.Any(row => row.Path.Equals(focus, StringComparison.OrdinalIgnoreCase)))
             {
                 query = Path.GetFileName(focus);
-                result = await FileBrowserDirectory.ReadAsync(full, request, query, null, token, requestedFilter);
+                result = await FileBrowserDirectory.ReadAsync(full, request, query, null, token, requestedFilter, requestedSort);
             }
             token.ThrowIfCancellationRequested();
             if (remember && page is { } old && !old.Directory.Equals(full, StringComparison.OrdinalIgnoreCase))
@@ -494,16 +521,17 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
                 if (history.Count == 48)
                     history.RemoveAt(0);
                 var returnItem = old.Items.FirstOrDefault(item => item.Folder && string.Equals(item.Path, full, StringComparison.OrdinalIgnoreCase));
-                history.Add(new(old.Directory, appliedQuery, appliedFilter, cursor, returnItem?.Path ?? FocusedRow()?.Entry.Path ?? selectedPath,
+                history.Add(new(old.Directory, appliedQuery, appliedFilter, appliedSort, cursor, returnItem?.Path ?? FocusedRow()?.Entry.Path ?? selectedPath,
                     (fileScroll ??= FindViewport(files))?.VerticalOffset ?? 0, pages.Reverse().ToArray()));
             }
-            if (page?.Directory != result.Directory || appliedQuery != query || appliedFilter != requestedFilter)
+            var listingChanged = page?.Directory != result.Directory || appliedFilter != requestedFilter || appliedSort != requestedSort;
+            if (listingChanged || appliedQuery != query)
                 pages.Clear();
             else if (pageStep > 0)
                 pages.Push(cursor);
             else if (pageStep < 0)
                 pages.Pop();
-            if (page?.Directory != result.Directory || query.Length == 0)
+            if (listingChanged || query.Length == 0)
                 beforeSearch = null;
             if (returnTo is not null)
             {
@@ -516,18 +544,13 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
             cursor = after;
             appliedQuery = query;
             appliedFilter = requestedFilter;
+            appliedSort = requestedSort;
             selectedPath = focus;
             anchor = null;
             reviewing = false;
             showingPlaces = false;
-            suppressText = true;
-            try
-            {
-                typeFilter.SelectedIndex = (int)requestedFilter;
-            }
-            finally { suppressText = false; }
             ShowLocation(result.Directory);
-            SetSearch(query);
+            SyncListingControls();
             PresentRows(result.Items, focus, enterList && (!debounce || FocusedRow() is not null));
             if (offset is { } y && (fileScroll ??= FindViewport(files)) is { } viewport)
             {
@@ -535,7 +558,7 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
                 viewport.ChangeView(null, Math.Clamp(y, 0, viewport.ScrollableHeight), null, true);
             }
             Message("");
-            empty.Text = query.Length != 0 || filter != FileBrowserFilter.All ? "No matching items in this folder." : request.Mode == FileBrowserMode.Folder
+            empty.Text = query.Length != 0 || appliedFilter != FileBrowserFilter.All ? "No matching items in this folder." : request.Mode == FileBrowserMode.Folder
                 ? $"No subfolders. Select “{request.CommitLabel}” to use this folder." :
                 request.Extension is { } extension ? $"No {extension} files in this folder." : "This folder is empty.";
             empty.Visibility = result.Items.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -552,7 +575,7 @@ internal sealed partial class FileBrowserDialog : FrameworkDialog
                 {
                     if (!enteringLocation)
                         location.Text = prior.Directory;
-                    SetSearch(appliedQuery);
+                    SyncListingControls();
                 }
             }
         }

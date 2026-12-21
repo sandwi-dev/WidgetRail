@@ -20,8 +20,13 @@ namespace WidgetRail.OverlayFrontend.WinUI.Media
     }
     internal sealed partial class NativePublicMediaSource
     {
+        internal long TransferredForValidation => stream.TransferredForValidation;
         internal static Action<string>? OpenStageForValidation { get; set; }
         static partial void ObserveOpenStage(string stage) => OpenStageForValidation?.Invoke(stage);
+    }
+    internal sealed partial class NativePublicMediaStream
+    {
+        internal long TransferredForValidation => blocks.TransferredBytes;
     }
 }
 

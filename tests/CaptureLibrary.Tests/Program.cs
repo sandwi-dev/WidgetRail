@@ -7,8 +7,10 @@ using WidgetRail.FirstPartyWidgets.CaptureLibrary;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
-if (args is ["--selection-fixture", var outputRoot, var fixturePng])
+if (args is ["--selection-fixture", var outputRoot, var fixturePng, ..] && args.Length <= 4)
 {
+    int count = args.Length == 4 ? int.Parse(args[3]) : 36;
+    if (count is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(count));
     var root = Path.GetFullPath(outputRoot);
     if (Directory.Exists(root)) throw new IOException("Choose a new directory for the isolated selection fixture.");
     var folder = Directory.CreateDirectory(Path.Combine(root, "screens")).FullName;
@@ -16,7 +18,7 @@ if (args is ["--selection-fixture", var outputRoot, var fixturePng])
         WindowsCaptureImageCodec.CreateContextAsync, WindowsCaptureImageCodec.CreateThumbnailAsync, WindowsCaptureImageCodec.InspectAsync);
     var identity = new BrokerWidgetIdentity("widgetrail.tests.selection", "widgetrail.tests", "selection");
     var source = await store.AddSourceAsync(folder, "Selection fixture", identity, default);
-    for (int i = 0; i < 36; i++)
+    for (int i = 0; i < count; i++)
     {
         var name = $"Screenshot {i + 1:D2}.png";
         File.Copy(fixturePng, Path.Combine(folder, name));
@@ -65,6 +67,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Hidden gallery filter restores captures without deleting originals", GalleryTests.HiddenFilterRestoresWithoutDeletingOriginal),
     ("Hidden gallery batch restoration keeps empty selection exit available", GalleryTests.HiddenBatchRestoresAndKeepsSelectionExitAvailable),
     ("Hidden captures survive rebuild and restore exact metadata",HiddenCaptureTests.RebuildAndRestore),
+    ("Linked PNG metadata touch during open preserves gallery and content",HiddenCaptureTests.TouchDuringOpen),
+    ("Linked PNG metadata touch during rescan preserves gallery and content",HiddenCaptureTests.TouchDuringScan),
+    ("Linked PNG changed preview warns once per real change",GalleryTests.PreviewChangeNotifications),
+    ("Expired preview removed while inactive warns once",GalleryTests.ExpiredPreviewRemoval),
+    ("Expired preview renews only the same capture revision",GalleryTests.ExpiredPreviewRevision),
     ("Hidden captures continuity proves only favorite changes",HiddenCaptureTests.FavoriteContinuity),
     ("Hidden captures retain canonical choice across interrupted publication",HiddenCaptureTests.InterruptedPublication),
     ("Hidden captures broker operations retain read and manage admission",HiddenCaptureTests.BrokerAdmission),
@@ -109,6 +116,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Navigation failure keeps the current capture", GalleryTests.NavigationFailureKeepsCurrentCapture),
     ("Cancelled navigation releases late preview leases", GalleryTests.CancelledNavigationReleasesLatePreview),
     ("Editing saved and linked captures creates a separate copy", GalleryTests.EditSavedAndLinkedCreatesSeparateCopy),
+    ("Replay overlap keeps an open editor on its original capture during an arrival", GalleryTests.EditorKeepsLeaseDuringReplayAndSourceUpdate),
+    ("Replay overlap keeps filtered selection through replay ticks and a matching arrival", GalleryTests.ReplayDuringFilteredSelection),
+    ("Capture size uses readable units for small images", GalleryTests.SizeUsesAppropriateUnits),
+    ("Explicit refresh retains subscriptions and reads once", GalleryTests.ExplicitRefreshReusesActiveWatches),
+    ("Explicit refresh recovers retired subscriptions", GalleryTests.ExplicitRefreshRestartsEndedWatches),
     ("Editing cancellation and unsupported formats preserve the preview", GalleryTests.EditCancelAndUnsupportedKeepPreview),
     ("Late edited save cannot navigate a newer gallery route", GalleryTests.EditLateSaveCannotNavigate),
     ("Late edited preview open releases its unclaimed lease", GalleryTests.EditLateOpenReleasesUnclaimedLease),
@@ -179,8 +191,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Linked sources reviewed updates and exact owner retirement preserve authority", SourceTests.ReviewedOwnerLifecycle),
     ("Gallery exposes cancellation while saving copies", GalleryTests.CopyCanBeCancelledFromGallery),
     ("Cancelled batch reply preserves a newer confirmation", GalleryTests.CancelledBatchReplyDoesNotClearNewConfirmation),
+    ("Warm gallery reconciles changes without churning rows and retires revoked data", GalleryTests.GalleryRevalidation),
+    ("Warm gallery reopen accepts input while the provider is delayed", GalleryTests.WarmReopen),
     ("Gallery startup subscription cannot lose a newer snapshot", GalleryTests.InitialSnapshotCannotBeatPostSubscriptionRefresh),
     ("Gallery presentation changes preserve the pending library refresh", GalleryTests.PresentationChangesKeepPendingLibraryRefresh),
+    ("Gallery anchor never triggers preview notifications after Back", GalleryTests.GalleryAnchorDoesNotWarn),
     ("Gallery watch read cannot warn the newer explicit preview", GalleryTests.WatchReadCannotWarnNewPreview),
     ("Gallery watch read cannot remap a newer Back request", GalleryTests.WatchReadCannotRemapNewBack),
     ("Gallery metadata edit cannot authorize recycling a changed preview", GalleryTests.MetadataEditDoesNotAuthorizeRecyclingChangedPreviewContent),

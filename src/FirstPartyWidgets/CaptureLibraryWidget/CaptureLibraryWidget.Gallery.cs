@@ -30,6 +30,8 @@ public sealed partial class CaptureLibraryWidget
     private static readonly CaptureLibraryQuery DefaultGalleryFilter = new() { AvailableOnly = true };
     private GalleryQuery galleryQuery = new(DefaultGalleryFilter);
     private CaptureLibraryItem? selectedCapture;
+    private (string Id, long Original, long? Observed, bool? Available)? warnedPreview;
+    private string? expiredPreviewId;
     private int? detailIndex;
     private FocusGroupEntryRequest? galleryReturn;
     private string dateFilter = "all";
@@ -66,16 +68,30 @@ public sealed partial class CaptureLibraryWidget
     {
         lock(galleryGate)
         {
-            var selecting=gallery.Selection!.IsActive;
-            if(galleryQuery.Selecting==selecting)return;
-            galleryQuery=galleryQuery with{Selecting=selecting};
-            gallery.UpdateContent(galleryQuery);
+            var selection = gallery.Selection!;
+            if (galleryQuery.Selecting != selection.IsActive)
+            {
+                galleryQuery = galleryQuery with { Selecting = selection.IsActive };
+                gallery.UpdateContent(galleryQuery);
+            }
+            // Gestures carry row keys. A prefix or Shift range can also
+            // select rows which never had a native control.
+            if (selection.Count > 0 && gallery.KnownSelectionKeys.Count < selection.Count)
+                Operations.RunLatest("capture-library.selection-keys", async context =>
+                {
+                    try { await gallery.ReadSelectedAsync(context.CancellationToken); }
+                    catch (WidgetIndexedSelectionException) { } // Do not reapply an obsolete batch.
+                    catch (TimeoutException) { }
+                    catch (WidgetCapabilityException) { } // A stale range schedules reconciliation.
+                }, WidgetOperationLifetime.Active);
         }
     }
 
+    private const string LibraryWatch = "capture-library.changes";
+
     private void WatchLibrary(bool recovering = false)
     {
-        Operations.RunLatest("capture-library.changes", async context =>
+        Operations.RunLatest(LibraryWatch, async context =>
         {
             var subscribed = false;
             try
@@ -156,13 +172,22 @@ public sealed partial class CaptureLibraryWidget
             {
                 var snapshot = await HostServices.CaptureLibrary.QueryContinuityAsync(request.Filter, count: CaptureLibraryLimits.PageSize, cancellationToken: token);
                 var page = snapshot.Page;
-                var applications = await HostServices.CaptureLibrary.ApplicationsAsync(request.Filter, limit: 126, cancellationToken: token);
+                // A new filter always clears Revision. For the same snapshot
+                // keep its aggregates, but recheck folders independently since
+                // an empty source can be renamed without changing any captures.
+                var unchanged = request.Revision == page.Revision && gallery.Descriptor.Count == page.TotalCount;
+                var applications = unchanged
+                    ? new CaptureLibraryApplications(request.Applications, request.MoreApplications)
+                    : await HostServices.CaptureLibrary.ApplicationsAsync(request.Filter, limit: 126, cancellationToken: token);
                 var folders = await HostServices.CaptureLibrary.FoldersAsync(request.Filter, page.Revision, token);
-                var groups = request.Filter.Sort is CaptureLibrarySort.Newest or CaptureLibrarySort.Oldest
+                var groups = unchanged ? request.Groups : request.Filter.Sort is CaptureLibrarySort.Newest or CaptureLibrarySort.Oldest
                     ? (await HostServices.CaptureLibrary.GroupsAsync(request.Filter, page.Revision, token)).Items : [];
                 var position = anchor is null ? null : await HostServices.CaptureLibrary.FindAsync(request.Filter, anchor, page.Revision, token);
                 var returnIndex = position?.Index;
                 var returnKey = anchor;
+                var reorder = request.Revision != null && !unchanged &&
+                    (request.OrderingRevision != snapshot.OrderingRevision || gallery.Descriptor.Count != page.TotalCount);
+                var positions = reorder ? await LocateSelectionAsync(request.Filter, page, token) : null;
                 if (returnIndex is null && navigation.CollectionReturnFocus is { } previousFocus && page.TotalCount > 0)
                 {
                     var nearest = Math.Min(priorIndex ?? previousFocus.Item.Index, page.TotalCount - 1);
@@ -173,7 +198,9 @@ public sealed partial class CaptureLibraryWidget
                 }
                 CaptureLibraryItem? latest = null;
                 string? notice = null;
-                if (selected is not null)
+                // Back keeps the selected row as a scroll and focus anchor. Only
+                // the preview route owns a capture to revalidate or warn about.
+                if (navigation.Route == GalleryRoute.Preview && selected is not null)
                 {
                     try
                     {
@@ -194,17 +221,24 @@ public sealed partial class CaptureLibraryWidget
                     // response for a different filter or library ordering.
                     var current = galleryQuery;
                     if (!ReferenceEquals(current.Filter, request.Filter) || current.Revision != request.Revision) return;
-                    var ownsPreview = ReferenceEquals(selectedCapture, selected) && galleryNavigation.Value.Revision == navigation.Revision;
-                    if (ownsPreview && position?.Index is { } currentIndex) detailIndex = currentIndex;
+                    var ownsSelection = ReferenceEquals(selectedCapture, selected) && galleryNavigation.Value.Revision == navigation.Revision;
+                    var ownsPreview = ownsSelection && navigation.Route == GalleryRoute.Preview;
+                    if (ownsSelection && position?.Index is { } currentIndex) detailIndex = currentIndex;
                     if (latest is not null && notice is null && ownsPreview) selectedCapture = latest;
                     if (request.Revision != page.Revision || gallery.Descriptor.Count != page.TotalCount)
                     {
                         var contentOnly = request.Revision is not null && request.OrderingRevision == snapshot.OrderingRevision && gallery.Descriptor.Count == page.TotalCount;
-                        galleryQuery = current with { Revision = page.Revision, OrderingRevision = snapshot.OrderingRevision, Applications = applications.Items, MoreApplications = applications.HasMore, Groups = groups,
+                        var next = current with { Revision = page.Revision, OrderingRevision = snapshot.OrderingRevision, Applications = applications.Items, MoreApplications = applications.HasMore, Groups = groups,
                             Folders = folders.Items, FolderLabel = folders.Items.FirstOrDefault(folder => folder.SourceId == current.Filter.SourceId)?.Label ?? current.FolderLabel };
-                        if (contentOnly) gallery.UpdateContent(galleryQuery);
-                        else if (request.Revision is not null) gallery.PublishRefresh(galleryQuery, page.TotalCount);
-                        else gallery.PublishQuery(galleryQuery, page.TotalCount);
+                        if (contentOnly) gallery.UpdateContent(next);
+                        else if (request.Revision == null) gallery.PublishQuery(next, page.TotalCount);
+                        else if (!gallery.TryPublishRefresh(next, page.TotalCount, positions!))
+                        {
+                            // Input selected another key during lookup.
+                            QueueGalleryRefresh();
+                            return;
+                        }
+                        galleryQuery = next;
                     }
                     else if (!current.Folders.SequenceEqual(folders.Items))
                     {
@@ -217,22 +251,68 @@ public sealed partial class CaptureLibraryWidget
                     // A newer Next/Back owns its own warning and return target.
                     // This read can still publish current library data, but may
                     // remap only the exact return intent it captured on entry.
-                    if (ownsPreview && navigation.CollectionReturnFocus is { } returning &&
+                    if (ownsSelection && navigation.CollectionReturnFocus is { } returning &&
                         (galleryReturn is null || galleryReturn.RequestId == returning.RequestId) &&
                         ReferenceEquals(galleryNavigation.Value.CollectionReturnFocus, returning))
                         galleryReturn = returnIndex is { } index
                             ? gallery.Enter(GalleryId, returning.RequestId, gallery.FocusTarget(GalleryId,new(returnKey!),index))
                                 with { RestoreViewport = returnKey == returning.Item.ItemKey }
                             : new() { RequestId = returning.RequestId, GroupId = "capture-library.search-row", TargetId = "capture-library.search" };
-                    model.Update(s => s with { Page = new(page.Items, 0, page.TotalCount, page.StoredBytes), LibraryAccessRequired = false,
+                    model.Update(s => s with { Page = new(page.TotalCount, page.StoredBytes), LibraryAccessRequired = false,
                         Message = ownsPreview ? notice ?? s.Message : s.Message,
                         PermissionRequired = ownsPreview && notice is not null ? false : s.PermissionRequired });
-                    if (ownsPreview && notice is not null) PublishFeedback(notice);
+                    if (ownsPreview)
+                    {
+                        // Re-subscribing checks the same stale preview on every activation.
+                        // Keep its original authority until the user actually reopens it.
+                        if (notice is null || selected is null) warnedPreview = null;
+                        else
+                        {
+                            var change = (selected.Id, selected.Revision, latest?.Revision, latest?.Available);
+                            if (warnedPreview != change) PublishFeedback(notice);
+                            warnedPreview = change;
+                        }
+                        if (expiredPreviewId is { } expired && selected != null &&
+                            model.Value is { Busy:false, Preview: { } preview } original &&
+                            original.SelectedId == selected.Id && preview.Id == expired)
+                        {
+                            expiredPreviewId = null;
+                            RenewPreview(original, notice == null ? latest : null);
+                        }
+                    }
                 }
                 return;
             }
             catch (WidgetCapabilityException error) when (attempt == 0 && error.ErrorCode == "capture_library_query_changed") { }
         }
+    }
+
+    private async Task<Dictionary<WidgetCollectionItemKey, int?>> LocateSelectionAsync(
+        CaptureLibraryQuery filter, CaptureLibraryQueryPage page, CancellationToken token)
+    {
+        var positions = gallery.KnownSelectionKeys.ToDictionary(key => key, _ => (int?)null);
+        if (positions.Count == 0) return positions;
+        // Use the existing first page for free. Read a bounded prefix for
+        // bulk selections, then use indexed lookups for scattered survivors.
+        var remaining = positions.Count;
+        var range = page;
+        while (true)
+        {
+            for (int i = 0; i < range.Items.Count; i++)
+            {
+                var key = new WidgetCollectionItemKey(range.Items[i].Id);
+                if (!positions.ContainsKey(key)) continue;
+                positions[key] = range.Offset + i;
+                remaining--;
+            }
+            var start = range.Offset + range.Items.Count;
+            if (remaining == 0 || start >= page.TotalCount) return positions;
+            if (remaining < 4 || start >= IndexedCollectionSelection.MaximumItems || range.Items.Count == 0) break;
+            range = await HostServices.CaptureLibrary.QueryAsync(filter, start, CaptureLibraryLimits.MaximumQueryItems, page.Revision, token);
+        }
+        foreach (var key in positions.Where(pair => pair.Value == null).Select(pair => pair.Key).ToArray())
+            positions[key] = (await HostServices.CaptureLibrary.FindAsync(filter, key.Value, page.Revision, token)).Index;
+        return positions;
     }
 
     private ValueTask OpenGalleryItemAsync(GalleryQuery query, CaptureLibraryItem item, WidgetActionEvent action, CancellationToken token)
@@ -251,7 +331,7 @@ public sealed partial class CaptureLibraryWidget
                 if (action.ActionId != "capture-library.open-item" ||
                     galleryNavigation.PushFromCollectionAction(GalleryRoute.Preview, action, gallery.Descriptor) != WidgetNavigationResult.Changed)
                     return ValueTask.CompletedTask;
-                selectedCapture = item; galleryReturn = null;
+                selectedCapture = item; galleryReturn = null; warnedPreview = null;
                 detailIndex = action.FocusedCollectionItem!.Index;
                 model.Update(s => s with { Detail = true, SelectedId = item.Id, Navigation = WidgetNavigationOperation.Forward });
             }
@@ -278,6 +358,41 @@ public sealed partial class CaptureLibraryWidget
         // Reconcile the authoritative query: Favorites-only membership can change,
         // and an unrelated filesystem update can arrive during the command.
         await RefreshGalleryAsync(token);
+    });
+
+    private void RenewPreview(State original, CaptureLibraryItem? expected) => Work(async token =>
+    {
+        CaptureAttachment? renewed = null;
+        try
+        {
+            if (expected is not { Available:true }) return;
+            renewed = await HostServices.CaptureLibrary.OpenAsync(expected.Id, cancellationToken: token);
+            // Open takes only an ID. Check the revision again under the new read lease.
+            var current = await HostServices.CaptureLibrary.GetMetadataAsync(expected.Id, token);
+            token.ThrowIfCancellationRequested();
+            if (current.Revision != expected.Revision || !current.Available)
+            {
+                QueueGalleryRefresh();
+                return;
+            }
+            lock (galleryGate)
+            {
+                if (!SamePreviewSource(original) || selectedCapture?.Revision != expected.Revision) return;
+                model.Update(s => s with { Preview = renewed });
+                renewed = null;
+            }
+        }
+        catch (WidgetCapabilityException error) when (error.ErrorCode == "capture_library_not_found")
+        {
+            QueueGalleryRefresh();
+        }
+        finally
+        {
+            lock (galleryGate)
+                if (SamePreviewSource(original)) model.Update(s => s with { Preview = null, ConfirmDelete = false });
+            await ReleaseAsync(original, CancellationToken.None);
+            if (renewed != null) await ReleaseAsync(original with { Preview = renewed }, CancellationToken.None);
+        }
     });
 
     private void OpenCapture(CaptureLibraryItem item) => Work(async token =>
@@ -411,7 +526,7 @@ public sealed partial class CaptureLibraryWidget
             lock (galleryGate)
             {
                 if (!SamePreviewSource(original)) return;
-                selectedCapture = next;
+                selectedCapture = next; warnedPreview = null;
                 detailIndex = index;
                 galleryReturn = null;
                 contexts = null; contextError = null; showContexts = false;
@@ -512,7 +627,9 @@ public sealed partial class CaptureLibraryWidget
 
     private IEnumerable<WidgetElement> GalleryControls(State state)
     {
-        GalleryQuery query; lock (galleryGate) query = galleryQuery;
+        // A retained page is only valid while read access is granted. Omit
+        // its rows and private filter choices from the recovery presentation.
+        GalleryQuery query; lock (galleryGate) query = state.LibraryAccessRequired ? new(DefaultGalleryFilter) : galleryQuery;
         var filter = query.Filter;
         var selection = gallery.Selection!;
         var activeFilters = (filter.MediaKind != CaptureLibraryMediaKind.All || filter.FavoritesOnly || filter.HiddenOnly || filter.UnavailableOnly ? 1 : 0) +
@@ -530,7 +647,7 @@ public sealed partial class CaptureLibraryWidget
             { Preview = new(420, 580, AnchorPlacement.Below) { EnterButton = ControllerButton.A, SizeToContentHeight = true } },
             ViewControl(query),
             UI.IconButton(CaptureIcon("select",WidgetGlyph.Check), "capture-library.selection.toggle", "capture-library.selection.toggle",selection.IsActive ? "Done selecting" : "Select captures",IconButtonVariant.Quiet)
-                .Selected(selection.IsActive).Disabled(!selection.IsActive && state.Page?.TotalCount is not > 0),MoreCommands(state.Busy))
+                .Selected(selection.IsActive && !state.LibraryAccessRequired).Disabled(state.LibraryAccessRequired || !selection.IsActive && state.Page?.TotalCount is not > 0),MoreCommands(state.Busy))
             .RememberChildFocus("capture-library.search").Classes("capture-header-tools");
         yield return UI.Grid("capture-library.header",[],[GridTrack.Auto(),GridTrack.Star()],
             UI.Stack("capture-library.heading-row",UI.Text("Capture Library","capture-library.title").Classes("capture-title"),
@@ -540,6 +657,7 @@ public sealed partial class CaptureLibraryWidget
         if (state.Replay is {} replay && (replay.Settings.Enabled || ReplaySettingsLocked(replay) || replay.Phase==CaptureReplayPhase.Error))
             yield return ReplayToolbar(state);
         else if (state.ReplayNotice is {} notice) yield return UI.Text(notice,"capture-library.replay.notice").Classes("capture-help");
+        if (state.LibraryAccessRequired) yield break;
         if (filter.Reference is not null)
             yield return UI.Row("capture-library.related-filter",
                 UI.Text(query.RelatedLabel ?? "Related captures", "capture-library.related-filter.label").Classes("capture-heading", "capture-related-name"),

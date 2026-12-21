@@ -350,6 +350,14 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         return ArtworkPayloadReader.Read(payload, allowFileSource);
     }
 
+    internal async Task SendNativePlaybackAsync(NativePlaybackEvent playback, CancellationToken token, int expectedStartOrdinal)
+    {
+        var response = await RequestConnectedAsync(DemandInputWorker(expectedStartOrdinal),
+            MessageTypes.NativePlayback, playback, token).ConfigureAwait(false);
+        if (response.Type != MessageTypes.Acknowledged)
+            throw new WidgetProtocolViolationException("Native playback observation was not acknowledged.");
+    }
+
     public async Task SendEmbeddedMediaPlaybackEventAsync(
         EmbeddedMediaPlaybackEvent playbackEvent,
         CancellationToken cancellationToken = default)
@@ -635,7 +643,10 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         }, cancellationToken).ConfigureAwait(false);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_options.RequestTimeout);
+        // Only an asynchronous native queue observation can wait on the
+        // provider. Normal calls retain their short responsiveness deadline.
+        var deadline = type == MessageTypes.NativePlayback ? TimeSpan.FromSeconds(25) : _options.RequestTimeout;
+        timeout.CancelAfter(deadline);
         try
         {
             return await request.Response.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -643,7 +654,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             var exception = new TimeoutException(
-                $"Widget request '{type}' exceeded {_options.RequestTimeout.TotalMilliseconds:0} ms.");
+                $"Widget request '{type}' exceeded {deadline.TotalMilliseconds:0} ms.");
             if (TryBeginCurrentPublication(
                     session, "request-timeout", out var publication))
             {

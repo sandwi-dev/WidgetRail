@@ -85,20 +85,30 @@ public sealed partial class CaptureLibraryStore
                       UPDATE library_revision SET sequence=sequence+1 WHERE id=1; END;
                     CREATE TRIGGER IF NOT EXISTS library_revision_removed AFTER DELETE ON captures BEGIN
                       UPDATE library_revision SET sequence=sequence+1 WHERE id=1; END;
-                    CREATE TRIGGER IF NOT EXISTS library_revision_changed AFTER UPDATE ON captures BEGIN
-                      UPDATE library_revision SET sequence=sequence+1 WHERE id=1; END;
                     CREATE TABLE IF NOT EXISTS library_ordering(id INTEGER PRIMARY KEY CHECK(id=1),sequence INTEGER NOT NULL);
                     INSERT OR IGNORE INTO library_ordering VALUES(1,0);
                     CREATE TRIGGER IF NOT EXISTS library_ordering_added AFTER INSERT ON captures BEGIN
                       UPDATE library_ordering SET sequence=sequence+1 WHERE id=1; END;
                     CREATE TRIGGER IF NOT EXISTS library_ordering_removed AFTER DELETE ON captures BEGIN
                       UPDATE library_ordering SET sequence=sequence+1 WHERE id=1; END;
-                    CREATE TRIGGER IF NOT EXISTS library_ordering_changed AFTER UPDATE ON captures
-                      WHEN NOT (json_extract(old.data,'$.Item.IsFavorite') IS NOT json_extract(new.data,'$.Item.IsFavorite')
-                        AND json_remove(old.data,'$.Item.IsFavorite','$.Item.MetadataRevision')=json_remove(new.data,'$.Item.IsFavorite','$.Item.MetadataRevision')
-                        AND old.saved_at=new.saved_at AND old.hash=new.hash AND old.name IS new.name
-                        AND old.available=new.available AND old.bytes=new.bytes)
-                      BEGIN UPDATE library_ordering SET sequence=sequence+1 WHERE id=1; END;
+                    -- Replace the original two triggers atomically on existing indexes.
+                    -- Refreshing a verified file stamp alone changes neither rows nor order.
+                    BEGIN;
+                    DROP TRIGGER IF EXISTS library_revision_changed;
+                    DROP TRIGGER IF EXISTS library_ordering_changed;
+                    CREATE TRIGGER IF NOT EXISTS library_capture_changed AFTER UPDATE ON captures
+                      WHEN NOT (old.saved_at=new.saved_at AND old.hash=new.hash AND old.name IS new.name
+                        AND old.available=new.available AND old.bytes=new.bytes
+                        AND json_remove(old.data,'$.ExternalIdentity.ChangeTime')=json_remove(new.data,'$.ExternalIdentity.ChangeTime'))
+                      BEGIN
+                        UPDATE library_revision SET sequence=sequence+1 WHERE id=1;
+                        UPDATE library_ordering SET sequence=sequence+1 WHERE id=1 AND NOT (
+                          json_extract(old.data,'$.Item.IsFavorite') IS NOT json_extract(new.data,'$.Item.IsFavorite')
+                          AND json_remove(old.data,'$.Item.IsFavorite','$.Item.MetadataRevision')=json_remove(new.data,'$.Item.IsFavorite','$.Item.MetadataRevision')
+                          AND old.saved_at=new.saved_at AND old.hash=new.hash AND old.name IS new.name
+                          AND old.available=new.available AND old.bytes=new.bytes);
+                      END;
+                    COMMIT;
                     CREATE TABLE IF NOT EXISTS capture_associations(key_hash TEXT PRIMARY KEY,capture_id TEXT NOT NULL,association_id TEXT NOT NULL UNIQUE,
                       origin_package TEXT NOT NULL,origin_publisher TEXT NOT NULL,origin_instance TEXT NOT NULL,recorded_at INTEGER NOT NULL,data TEXT NOT NULL);
                     CREATE INDEX IF NOT EXISTS association_capture ON capture_associations(capture_id,recorded_at DESC,association_id);
@@ -275,7 +285,7 @@ public sealed partial class CaptureLibraryStore
         }
         if (!unchanged && (previous?.Item.Available != false || file.Exists)) { verified.Remove(id); DeleteThumbnails(id); }
         IndexPut(saved with { Item = saved.Item with { Available=available,
-            Revision = saved.Item.SourceId is not null ? saved.ExternalIdentity?.ChangeTime ?? saved.Item.Revision : file.Exists ? file.LastWriteTimeUtc.Ticks : saved.MediaStamp } },available ? file.Length : 0);
+            Revision = saved.Item.SourceId is not null ? saved.Item.Revision : file.Exists ? file.LastWriteTimeUtc.Ticks : saved.MediaStamp } },available ? file.Length : 0);
     }
     private Saved ReadMetadata(string path)
     {

@@ -3,6 +3,7 @@ namespace WidgetRail.WidgetBridge;
 public sealed record BridgeFilePickerPrompt(string RequestId, string WidgetId, string Title, bool Multiple)
 {
     public string? CommitLabel { get; init; }
+    public WidgetRail.WidgetProtocol.WidgetFileFilter Filter { get; init; }
     public bool IsWindowChoice { get; init; }
     public bool IsButtonChoice { get; init; }
     public WidgetRail.WidgetProtocol.ControllerButtonPrompt? ButtonPrompt { get; init; }

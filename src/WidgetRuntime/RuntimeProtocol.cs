@@ -48,6 +48,7 @@ internal static class MessageTypes
     public const string RevalidatedControllerInput = "revalidated-controller-input";
     public const string RevalidatedControllerInputResult = "revalidated-controller-input-result";
     public const string EmbeddedMediaPlaybackEvent = "embedded-media-playback-event";
+    public const string NativePlayback = "native-playback";
     public const string IntentControl = "intent-control-v1";
     public const string DeliverIntent = "deliver-intent-v1";
     public const string CancelIntent = "cancel-intent-v1";

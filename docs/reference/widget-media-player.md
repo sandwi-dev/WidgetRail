@@ -207,6 +207,11 @@ return new WidgetView(UI.Stack("main", Viewport("full")), "full")
   then a passive pin. Only one viewport displays the video. Audio transport
   stays visible without requiring hover. A hidden session has no active
   viewport. Pausing and switching views does not resume a paused track.
+- On an interactive persistent video with the built-in Play control, clicking
+  the picture toggles playback even when the controls are hidden. A click
+  must start and finish on the same player in the same placement. Drags,
+  letterbox bars in Fit mode and presses across fullscreen changes are
+  ignored. Use the fullscreen control to expand or return.
 - Use sealed package files, full-trust local files, or public HTTPS media
   through `PublicFile` or `PublicDash`. The host reuses its checked
   public transport and existing decoder budget. Credentials and private
@@ -228,6 +233,14 @@ Overlay centers a floating toolbar and uses normal video idle hiding. Set
 `ShowExpand` to remove specific parts. The host can still hide controls
 that do not fit. Video `Fit` accepts `Uniform`, `UniformToFill`, `Fill` and `None`.
 
+The built-in playback options for persistent local video use the same
+[Windows playback item](https://learn.microsoft.com/windows/apps/develop/media-playback/media-playback-with-mediasource)
+across main and pinned views. The host offers audio selection for multiple supported
+tracks and a subtitle menu for embedded caption or subtitle tracks. Track selection
+does not grant access to neighboring files. For fitted fullscreen video, users can
+crop to the display and return to the authored fit on exit. These options require
+the built-in options menu. They do not change gallery or embedded web players.
+
 ```csharp
 var player = UI.PersistentMediaPlayer(source, "player", "Music")
     .WithSystemControls("Public track title")
@@ -244,14 +257,59 @@ return new WidgetView(
 ```
 
 Keep the viewport in the layout even for audio. It carries loading and error
-feedback. Apply WRSS classes, focus neighbors and custom glyphs to the ordinary
+feedback. Reserve enough space for a wrapped message at enlarged text sizes.
+The reference player places its status viewport over the artwork and timeline,
+keeping Open outside it so a listener can replace a failed track. Once audio
+is ready, the status viewport lets pointer input reach the timeline beneath it.
+Test this in the smallest pin as well as the main view.
+
+Apply WRSS classes, focus neighbors and custom glyphs to the ordinary
 SDK elements. `PlayPause` and `Mute` also accept a pair of `WidgetIcon`
 values so both states can use manifest-declared package SVGs with fallback
 glyphs. The host refreshes their values locally while visible. Each
 binding must target a persistent viewport on the same surface and in the
 same input scope. The host disables custom controls while the source is
-unavailable and restores them when playback is ready. Use distinct element
+unavailable and restores them when playback is ready. Bound buttons and
+sliders can use the WRSS `:disabled` state for these changes without a
+new widget snapshot. Keep the control dimensions stable across states.
+Use distinct element
 IDs in a pin. See the [sample](../../samples/MediaPlayerWidget/PlayerWidget.cs).
+
+### Directional seeking
+
+A native `Timeline` uses the built-in player's time steps for Left and Right.
+A press seeks half a second for clips up to ten seconds long and five seconds
+for longer media. Seeking stops at either end and preserves the playback state.
+Pointer dragging and range automation retain the fine percentage grid.
+A slider with a custom `Step` different from the default 0.1 uses that
+percentage step for directional input too.
+
+For a player with a wide seek bar above several actions, connect the timeline
+and primary button with `FocusDown` and `FocusUp`. This makes Down return to
+Play even when Previous is disabled. Use `RequireControllerActivation()` on
+the timeline if Left and Right should navigate until A enters adjustment.
+B then ends adjustment while keeping focus on the timeline.
+
+### Timed text
+
+Protocol 160 adds a plain text binding to the same playback clock. Use it
+for a caption, chapter label or the current lyric. A seek updates the line
+in the presenter, including when playback is paused. No worker timer is needed.
+
+```csharp
+var line = player.TimedText("chapter", [
+    new NativeTextCue(1000, "Introduction"),
+    new NativeTextCue(24000, "First movement")
+], "Overture");
+```
+
+The fallback appears before the first cue. Each line lasts up to the next
+cue. Use an empty string to clear a line. Supply 1–500 cues in strictly
+increasing order with nonnegative start times in milliseconds, up to seven
+days. Text is limited to 256 characters per cue and 32,000 per binding.
+Pinned copies count towards the total presentation budget. Declare each
+binding beside its own viewport and reserve enough space for the longest
+line. For a long transcript, keep an independently scrollable collection.
 
 WRSS uses semantic part selectors, like the preview frame. Attach `player`
 as a class on the viewport. The host maintains minimum hit targets and
@@ -455,6 +513,129 @@ geometry. A query refresh, including a favorite/title update, can retire the
 preview and restart it: the host does not reuse an old indexed proof merely
 because the capture's content revision is unchanged.
 
+## Picked files and native queues
+
+Protocol 159 adds picked files, temporary stream references and state callbacks to
+`UI.PersistentMediaPlayer`. See [Media Player](../../samples/MediaPlayerWidget/README.md)
+for the picker and [Music Library](../../samples/MusicLibraryWidget/README.md)
+for a queue with local and remote sources.
+
+```csharp
+var files = await HostServices.Files.ChooseAsync(
+    new WidgetFileChoiceRequest("Open audio or video", Multiple: false)
+    { Filter = WidgetFileFilter.Media, CommitLabel = "Open" }, cancellationToken);
+if (files.Count == 0) return;
+var source = MediaPlayerSource.PickedFile(files[0]);
+```
+
+Use `WidgetFileFilter.Audio` to narrow the file list. Filtering helps people find
+files. The host still checks the owner, file identity and decoder before playback.
+Keep the grant until replacement or stop. A selected local file stays open for
+the decoder's lifetime even after an unused picker reference would have expired.
+Reopening a retired source can require a new selection. A transferred file or
+capture reference uses its own authorization path.
+
+For expiring HTTPS links, call `await HostServices.Files.PrepareStreamAsync(url, token)`
+immediately before publishing the player. It returns a single-use reference
+that expires in two minutes if unused. Pass the same definition to every pin.
+The checked public transport permits same-origin redirects only. Never persist
+the reference, place the URL in the UI, or include credentials in diagnostics.
+The provider owns account isolation, origin checks and renewal. Verify the exact
+recording and file version again before resuming a renewed link.
+
+Set `MediaPlayerOptions.ReportPlayback` and override `OnNativePlaybackAsync`
+to receive play, pause, seek position, failure and natural completion. Compare
+the main element ID and revision with the current queue occurrence before
+acting. A seek can report the same state with a new position. Use a new revision
+for each occurrence, including repeats. Set `StartPositionMilliseconds` to
+restore a saved position on a seekable source. Keep automatic advancement
+bounded, cancellation-aware and independent of presentation visibility.
+Complete the callback after publishing the successor or stop state. Do not
+hold the widget state lock while resolving the next source. The host gives this
+callback 20 seconds and continues accepting other input.
+
+Starting with protocol 161, set `ReportAudioDetails = true` alongside
+`ReportPlayback` to receive optional `NativePlaybackEvent.Audio` details
+for an audio-only item. The host reuses the selected local audio track or
+the existing stream admission check. Reading Info needs no additional
+download. The codec, sample rate in Hz, channel count, bits per sample,
+bitrate in bits per second and stream length in bytes are advisory. Omit
+unknown values (null or zero). Local file size comes from the widget's own
+file reference. Reset the displayed details on every playback revision.
+Workers that leave the option off receive the original event shape.
+
+Only a full-trust queue with playback reporting enabled can request an audible
+automatic start. Set `AutoPlay` only in response to Play or continuation of an
+existing listening session. Preserve a paused session across renewal.
+Restoring a library or browsing an album should never start playback.
+
+Use `player.Back10(id)` and `player.Forward10(id)` in a custom transport, or set
+`ShowSkipButtons` on the native overlay or compact layout. A sibling header
+created with `player.VideoOverlay(UI.Grid(...))` follows the overlay transport
+fade. Keep a separate keyboard or controller route to Open while the header
+is hidden. A playback-controlled drawing uses `drawing.WhilePlaying(player)`.
+
+### Live audio visualizers
+
+Set `hostApi.minimumProtocolVersion` to 164. Add the same `EnableAudioSignals` option to every declaration of the persistent session, including pins. Only a visible, eligible drawing creates analysis demand. The player remains usable when Windows cannot provide analysis. A widget receives no audio samples, levels or playback-rate callbacks.
+
+```csharp
+var player = UI.PersistentMediaPlayer(MediaPlayerSource.PackageAsset("payload/demo.mp4"),
+    "feature", options: new() { EnableAudioSignals = true });
+var spectrum = UI.AudioVisualizer(player, "bands", new(AudioVisualizerKind.Spectrum, Count: 12));
+return new WidgetView(UI.Stack("root", player, spectrum.Classes("spectrum")));
+```
+
+```css
+.spectrum { width: 100%; height: 48px; color: var(--accent); }
+```
+
+Choose Spectrum or Radial for frequency bands, Pulse for overall energy, Meter for peak level, or Waveform for a short history of the player's energy. Use `AudioVisualizerOptions` for width, height, theme paint, count (2–32), spacing (0–0.9), smoothing (0–1,000 ms) and stationary fallback opacity (0–1). Spectrum uses 16 measured bands. Higher bar counts repeat bands. Foreground paint follows WRSS color. For a passive live icon, use `UI.RailAudioVisualizer(player.Media.Revision, "levels", new(Count: 12))` and keep within the rail limits. The host checks the worker and active revision. Compact artwork can remain static.
+
+Use a custom layer for motion with your own visual identity. The following code uses the same player.
+
+```csharp
+var pulse = UI.Drawing(new DrawingDefinition(80, 80, [
+    new DrawingLayer("ring", DrawingShape.Ellipse, Stroke: DrawingPaint.Foreground,
+        StrokeWidth: 3, X: 4, Y: 4, Width: 72, Height: 72)
+    {
+        Audio = new(AudioSignal.Bass, AudioProperty.Scale, .65, 1)
+    }
+]) { AudioSmoothingMilliseconds = 120, AudioFallbackOpacity = 0 }, "ring-view")
+    .WhilePlaying(player);
+```
+
+Each layer maps one normalized signal from `From` at silence to `To` at full scale. A positive `Threshold` gates it to either endpoint. Energy and bands use square-root compression of RMS, peak is linear. Band indexes 0–15 split at 60, 90, 130, 180, 250, 360, 510, 720, 1,020, 1,450, 2,050, 2,900, 4,100, 5,800 and 8,200 Hz. Bass combines 0–4, Mid 5–10 and Treble 11–15. History indexes 0–31 run from newest to oldest visible sample. The host aligns measurements to the playback clock and smooths rising values faster than falling values.
+
+Scale, ScaleX and ScaleY use factors from 0 to 4. OffsetX and OffsetY use drawing units from −4,096 to 4,096, Rotation uses degrees from −360 to 360, Opacity uses 0–1, and StrokeWidth uses 0–64 on stroked layers. Out-of-range values and missing or cross-surface players fail validation. Layer transforms compose inside the drawing's WRSS motion. Reduced motion, high contrast and unavailable data use the static drawing with the optional fallback opacity. Keep transport and accessible labels independent of these effects.
+
+For existing widgets, leave player options unchanged unless adopting visualization. Continue using `WithAudioEnvelope` for the seek track. No change is needed for decorative playback-gated drawings.
+
+### Measured audio seek tracks
+
+Use protocol 163 or newer for `WithAudioEnvelope`. Supply the fallback drawing and style each half of the seek track. Both drawings must refer to the timeline on the same persistent player. Put them behind the slider in a single grid cell. Keep slider hit testing, focus and accessibility on the native control.
+
+```csharp
+var seek = player.Timeline("seek");
+var line = new DrawingDefinition(100, 32, [
+    new("line", DrawingShape.Rectangle, DrawingPaint.Foreground,
+        X: 0, Y: 14, Width: 100, Height: 4)
+]) { Stretch = DrawingStretch.Fill };
+
+DrawingElement Band(string id, bool remaining) =>
+    UI.Drawing(line, id).AsSliderTrack(seek.Id, remaining)
+        .WithAudioEnvelope(player).Classes(remaining ? "remaining" : "played");
+
+var timeline = UI.Grid("wave", [GridTrack.Auto()], [GridTrack.Star()],
+    Band("played", false), Band("remaining", true), seek);
+```
+
+Declare the player once on each surface and use distinct IDs. A short fallback ribbon can use an infinite WRSS animation. Its motion follows playback. When measured peaks arrive, the drawing stays still and the slider changes the played portion. Set the height and foreground on both bands. Let the native slider keep its normal hit area.
+
+The Windows host measures eligible audio on a fixed local drive after playback opens. It uses the resolved local file or file-picker grant and shares the result across visible surfaces. Remote streams use the authored fallback without another download. A completed offline copy becomes eligible when playback opens that file. Flat audio uses the normal slider. Long, inaccessible and unsupported sources can use the fallback. The current limits are 20 minutes, 512 MiB of file or decoded data and a 12-second analysis deadline checked between reads.
+
+Only the host sees the sample data. A widget cannot request samples by file path, query the system mix or read another player's peaks. The bounded profile cache stores the envelope and checksum without a readable path, song name or stream URL. Changes to file identity, publisher, duration or analysis version invalidate reuse.
+
 ## Shared controls
 
 The timeline supports pointer scrubbing and controller left/right adjustment.
@@ -523,7 +704,9 @@ The separate pinned window still uses the existing asynchronous cross-root trans
 A preview starts with its transport hidden. Autoplay, source readiness, updates
 to the same presentation, and a pointer resting over the picture leave it hidden.
 Moving focus from the thumbnail strip into the video reveals and focuses a
-control in one move. Clicking the picture also reveals the controls. An inline
+control in one move. Returning to the same thumbnail hides the controls while
+the trailer keeps playing. Paused playback keeps its controls available.
+Clicking the picture also reveals the controls. An inline
 video's Play button starts playback on explicit activation. During
 playback, video controls hide after three seconds of inactivity, including when
 a button has focus or the pointer rests over it. An active adjustment or open

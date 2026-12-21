@@ -157,6 +157,7 @@ var tests = new (string Name, Func<Task> Run, string Group)[]
     ("Dev builds a scaffold into a catalog-valid package", DevBuildsIsolatedPackage, "development"),
     ("Dev builds isolate transitive project restore and compiler outputs", DevBuildsProjectGraph, "development"),
     ("Dev builds cannot leave persistent compiler or build servers", DevBuildDisablesPersistentServers, "development"),
+    ("Native publication notices missing methods even beyond the diagnostic output cap", NativeCompilerDiagnostics, "development"),
     ("Dev diagnostics are bounded and single-line", DevDiagnosticsAreSanitized, "development"),
     ("Dev rejects absent or forged readiness without replacing last good", DevReadinessFailsClosed, "development"),
     ("Dev rejects a broken worker entrypoint without replacing last good", DevBrokenEntrypointRetainsLastGood, "development"),
@@ -2483,6 +2484,19 @@ static Task DevDiagnosticsAreSanitized()
         "Dev diagnostic retained control characters.");
     Assert.True(message.Length <= 1_001, "Dev diagnostic exceeded its output bound.");
     return Task.CompletedTask;
+}
+
+static async Task NativeCompilerDiagnostics()
+{
+    foreach (var failed in new[] { false, true })
+    {
+        var text = string.Concat(Enumerable.Repeat("Building\n", 515)) + (failed
+            ? "ILC: Method 'Test.Run()' will always throw because: Missing method 'Test.Read()'"
+            : "ILC: Method 'Test.Run()' compiled");
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
+        using var reader = new StreamReader(stream);
+        Assert.Equal(failed, await DevGenerationBuilder.PumpBuildOutputAsync(reader, TextWriter.Null, default));
+    }
 }
 
 static Task DevBuildDisablesPersistentServers()

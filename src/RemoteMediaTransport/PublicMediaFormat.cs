@@ -13,6 +13,20 @@ public static class PublicMediaFormat
             System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header) is >= 16 and <= 1024 * 1024) return "video/mp4";
         if (header.Length >= 4 && header[..4].SequenceEqual(new byte[] { 0x1a, 0x45, 0xdf, 0xa3 })) return "video/webm";
         if (header.Length >= 4 && header[..4].SequenceEqual("OggS"u8)) return "audio/ogg";
+        // A FLAC stream begins with a 34-byte STREAMINFO block. Require the
+        // complete block, a legal block size, sample rate and bit depth.
+        if (header.Length >= 42 && header[..4].SequenceEqual("fLaC"u8) && (header[4] & 0x7f) == 0 &&
+            header[5] == 0 && header[6] == 0 && header[7] == 34)
+        {
+            var minimum = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(header[8..]);
+            var maximum = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(header[10..]);
+            var fields = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[18..]);
+            if (minimum >= 16 && maximum >= minimum && fields >> 12 is > 0 and <= 655350 && ((fields >> 4) & 31) >= 3)
+                return "audio/flac";
+        }
+        if (header.Length >= 12 && header[..4].SequenceEqual("RIFF"u8) && header[8..12].SequenceEqual("WAVE"u8)) return "audio/wav";
+        if (header.Length >= 7 && header[0] == 0xff && (header[1] & 0xf6) == 0xf0 && ((header[2] >> 2) & 15) < 13 &&
+            (((header[3] & 3) << 11) | (header[4] << 3) | (header[5] >> 5)) >= 7) return "audio/aac";
         if (header.Length >= 3 && header[..3].SequenceEqual("ID3"u8) ||
             header.Length >= 4 && header[0] == 0xff && (header[1] & 0xe0) == 0xe0 && (header[1] & 0x18) != 0x08 &&
             (header[1] & 6) != 0 && (header[2] & 0xf0) is not (0 or 0xf0) && (header[2] & 0x0c) != 0x0c) return "audio/mpeg";

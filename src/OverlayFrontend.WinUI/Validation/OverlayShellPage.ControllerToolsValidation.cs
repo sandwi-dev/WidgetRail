@@ -326,9 +326,10 @@ internal sealed partial class OverlayShellPage
                     if (profileOptions)
                     {
                         var app = new ControllerApplication(new string('C', 64), appName);
-                        await store.SaveAsync(Guid.Empty, mapperListing ?
-                            new(Guid.NewGuid(), "Desktop", ControllerLayout.Desktop, app) :
-                            new(Guid.NewGuid(), "Desk controls", ControllerLayout.Default, app));
+                        var initial = await store.LoadAsync();
+                        var saved = mapperListing ? await store.AssignAsync(Guid.Empty, app, initial.Desktop.Id) :
+                            await store.SaveAsync(Guid.Empty, new(Guid.NewGuid(), "Desk controls", ControllerLayout.Default), app);
+                        fixtureTarget = fixtureTarget with { AppliedProfile = saved.Resolve(app.Key)!.Id, AppliedRevision = saved.Revision };
                         await owner!.Session.ExchangeControllerControlAsync(new(ControllerControlState.Active, true, true, true));
                         if (await ExchangeMappingAsync(fixtureTarget) is null)
                             throw new InvalidOperationException("Profile validation target was rejected");
@@ -376,14 +377,18 @@ internal sealed partial class OverlayShellPage
                         }
                         await Capture("buttons");
                         foreach (var key in ControllerLayout.Inputs.Skip(1))
+                        {
                             await Move(FocusNavigationDirection.Down, "row." + key);
+                            if (key == ControllerButton.RightTrigger) await Capture("triggers");
+                        }
                         await Move(FocusNavigationDirection.Down, "mapper.stick.left");
                         await Move(FocusNavigationDirection.Down, "mapper.stick.right");
                         await Capture("sticks");
                         File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks }));
                         return;
                     }
-                    await Move(FocusNavigationDirection.Left, profileOptions ? "mapper.activate" : "mapper.refresh");
+                    if (profileOptions) UseSolidBackdrop();
+                    await Move(FocusNavigationDirection.Left, "mapper.refresh");
                     await Move(FocusNavigationDirection.Right, "row.A");
                     await CaptureSettingsListAsync(surface!, path + ".buttons.png");
                     foreach (var key in ControllerLayout.Inputs.Skip(1))
@@ -408,14 +413,19 @@ internal sealed partial class OverlayShellPage
                         await Focus("options");
                         await Command(ControllerButton.A);
                         await Until(() => Focused() == "Widget.dialog.edit.name");
-                        await Move(FocusNavigationDirection.Down, "dialog.edit.automatic");
                         FrameworkElement OptionsLayer()
                         {
                             // Modal content lives in the shell portal, outside the page subtree.
                             var node = (DependencyObject)FocusManager.GetFocusedElement(XamlRoot);
-                            while (node is not Presentation.WidgetModalLayer && VisualTreeHelper.GetParent(node) is { } parent)
+                            while (node is not Presentation.WidgetModalPanel && VisualTreeHelper.GetParent(node) is { } parent)
                                 node = parent;
-                            return (FrameworkElement)node;
+                            return node as Presentation.WidgetModalPanel ??
+                                throw new InvalidOperationException("The focused mapper dialog is unavailable.");
+                        }
+                        async Task CaptureModal(string name)
+                        {
+                            await Task.Delay(300);
+                            await CaptureSettingsListAsync(OptionsLayer(), path + "." + name + ".png");
                         }
                         async Task CheckCommit(bool pending)
                         {
@@ -430,21 +440,34 @@ internal sealed partial class OverlayShellPage
                                 return string.Equals(actual?.Text, label, StringComparison.OrdinalIgnoreCase) &&
                                     surface.RunningAnimations == loops;
                             });
-                            if (Focused() != "Widget.dialog.edit.automatic")
+                            if (Focused() != "Widget.dialog.edit.name")
                                 throw new InvalidOperationException("Options changed focus while updating Save");
                         }
-                        await CaptureSettingsListAsync(OptionsLayer(), path + ".clean.png");
+                        async Task Rename(string name)
+                        {
+                            await Command(ControllerButton.A);
+                            await Until(() => surface!.ControllerTextEntry is { IsLoaded: true });
+                            var dialog = surface!.ControllerTextEntry!;
+                            // Buffered text uses the native TextBox selection. Ctrl+A via
+                            // the live-edit keyboard handler only selects in browser dialogs.
+                            var inputBox = Descendants(dialog).OfType<TextBox>().Single();
+                            inputBox.SelectAll();
+                            dialog.InsertForValidation(name);
+                            if (inputBox.Text != name) throw new InvalidOperationException("The profile name was not replaced.");
+                            dialog.HandleKeyboardKey(Windows.System.VirtualKey.Enter);
+                            await Until(() => surface.ControllerTextEntry == null && Focused() == "Widget.dialog.edit.name");
+                        }
+                        await CaptureModal("clean");
                         await CheckCommit(false);
-                        await Command(ControllerButton.A);
+                        await Rename("Game controls");
                         await CheckCommit(true);
                         await Task.Delay(560);
-                        await CaptureSettingsListAsync(OptionsLayer(), path + ".pending.png");
-                        await Command(ControllerButton.A);
+                        await CaptureModal("pending");
+                        await Rename("Desk controls");
                         await CheckCommit(false);
-                        await Command(ControllerButton.A);
+                        await Rename("Game controls");
                         await CheckCommit(true);
                         checks.Add("Save follows edits and reverts without stealing focus, motion policy " + Appearance.Motion);
-                        await Move(FocusNavigationDirection.Up, "dialog.edit.name");
                         await Move(FocusNavigationDirection.Up, "dialog.edit.dismiss");
                         await Move(FocusNavigationDirection.Right, "dialog.edit.done");
                         await Command(ControllerButton.A);
@@ -452,60 +475,57 @@ internal sealed partial class OverlayShellPage
                         await Until(() => MainFocusEnabled && Find("mapper.review") != null && !Focused().StartsWith("Widget.dialog."));
                         await Task.Delay(360);
                         var saved = (await store.LoadAsync()).Items.Single();
-                        if (saved.Automatic || saved.Layout.Controls.Active || surface!.RunningAnimations != 0)
+                        if (saved.Name != "Game controls" || saved.Layout.Controls.Active || surface!.RunningAnimations != 0)
                             throw new InvalidOperationException("Save left a pulse running or failed to isolate the pending remap");
                         await CaptureSettingsListAsync(surface!, path + ".saved.png");
                         await Focus("undo");
                         await Command(ControllerButton.A);
                         await Until(() => Find("mapper.review") == null && Find("options") != null);
-                        checks.Add("Options save persisted automatic activation only, pending stick change remained undoable");
+                        checks.Add("Rename saved directly, pending stick change remained undoable");
 
                         await Focus("profiles");
                         await Command(ControllerButton.A);
-                        var key = saved.Id.ToString("N");
-                        await Until(() => Focused() == "Widget.dialog.profiles.load." + key);
-                        await Move(FocusNavigationDirection.Right, "dialog.profiles.activate." + key);
-                        await CaptureSettingsListAsync(OptionsLayer(), path + ".profiles.png");
-                        await Command(ControllerButton.A);
-                        await Until(() => Focused() == "Widget.dialog.activate.apply");
-                        await Move(FocusNavigationDirection.Down, "dialog.activate.apply.all");
-                        await CaptureSettingsListAsync(OptionsLayer(), path + ".activate.png");
-                        await Command(ControllerButton.A);
-                        step = "activate across apps";
-                        await Until(() => MainFocusEnabled && Find("mapper.resume") != null);
-                        if ((await ExchangeMappingAsync(fixtureTarget))?.DesktopSession != saved.Id)
-                            throw new InvalidOperationException("Global activation lost");
+                        await Until(() => Focused() == "Widget.dialog.profiles.load." + saved.Id.ToString("N"));
+                        await CaptureModal("profiles");
+                        await Command(ControllerButton.B);
+                        async Task ChangeMode(ControllerMappingMode mode)
+                        {
+                            await Focus("mapper.mode." + mode);
+                            await Command(ControllerButton.A);
+                            await Until(() => Find("mapper.mode." + mode) is { } control &&
+                                AutomationProperties.GetName(control).EndsWith(", Selected", StringComparison.Ordinal));
+                            var current = await store.LoadAsync();
+                            if (current.Mode != mode || current.Items.Single().Id != saved.Id ||
+                                current.AssignmentFor(fixtureTarget.Key)?.ProfileId != saved.Id)
+                                throw new InvalidOperationException("Mode switch changed the app mapping or saved layout");
+                        }
+                        await ChangeMode(ControllerMappingMode.Desktop);
                         await CaptureSettingsListAsync(surface!, path + ".global.png");
-                        step = "open activation from toolbar";
-                        await Focus("mapper.activate");
-                        await Command(ControllerButton.A);
-                        await Until(() => Focused() is "Widget.dialog.activate.apply" or "Widget.dialog.activate.apply.all");
-                        if (Focused() == "Widget.dialog.activate.apply.all")
-                            await Move(FocusNavigationDirection.Up, "dialog.activate.apply");
-                        await Command(ControllerButton.A);
-                        step = "replace global with current app";
-                        await Until(() => MainFocusEnabled && Find("mapper.resume") != null && !Focused().StartsWith("Widget.dialog."));
-                        await Task.Delay(350);
-                        var appliedSession = await ExchangeMappingAsync(fixtureTarget);
-                        if (appliedSession == null || appliedSession.Ticket != fixtureTarget.Ticket || appliedSession.ProfileId != saved.Id || appliedSession.DesktopSession != null)
-                            throw new InvalidOperationException("Current app manual selection failed");
-                        await Focus("mapper.resume");
-                        await Command(ControllerButton.A);
-                        step = "return to automatic";
-                        await Until(() => Find("mapper.resume") == null && MainFocusEnabled);
-                        var returned = await ExchangeMappingAsync(fixtureTarget);
-                        var final = (await store.LoadAsync()).Items.Single();
-                        if (returned == null || returned.ProfileId != null || returned.DesktopSession != null ||
-                            final.Automatic || final.Application != saved.Application)
-                            throw new InvalidOperationException("Return to automatic changed a saved profile");
-                        checks.Add("Saved row activation, replace all apps with current target, resume automatic without changing link");
-                        string? ProfileText(string id) => Descendants(surface!).OfType<TextBlock>()
-                            .FirstOrDefault(text => AutomationProperties.GetAutomationId(text) == "Widget." + id)?.Text;
-                        await Until(() => ProfileText("mapper.active.name") == "Default" &&
-                            ProfileText("mapper.target") == "ChatGPT" &&
-                            ProfileText("mapper.active.reason")?.Contains("requires manual activation") == true);
+                        await ChangeMode(ControllerMappingMode.Default);
                         await CaptureSettingsListAsync(surface!, path + ".default.png");
-                        checks.Add("Default fallback, current app and manual-only link shown separately");
+                        await ChangeMode(ControllerMappingMode.Auto);
+                        await Focus("mapper.assign");
+                        await Command(ControllerButton.A);
+                        await Until(() => Focused() == "Widget.dialog.assign.dismiss");
+                        await CaptureModal("activate");
+                        await Move(FocusNavigationDirection.Down, "dialog.assign.new.app");
+                        await Command(ControllerButton.A);
+                        await Until(() => Focused() == "Widget.dialog.create.name");
+                        await CaptureModal("create");
+                        await Command(ControllerButton.B);
+                        await Until(() => Focused().StartsWith("Widget.dialog.assign."));
+                        await Command(ControllerButton.B);
+                        await Until(() => MainFocusEnabled);
+                        await Focus("mapper.mappings");
+                        await Command(ControllerButton.A);
+                        await Until(() => Focused() == "Widget.dialog.mappings.dismiss");
+                        await CaptureModal("mappings");
+                        await Command(ControllerButton.B);
+                        await Until(() => MainFocusEnabled);
+                        var final = await store.LoadAsync();
+                        if (final.Items.Length != 1 || final.Assignments.Single().ProfileId != saved.Id)
+                            throw new InvalidOperationException("Cancelling creation changed the existing app assignment");
+                        checks.Add("Default, Desktop and Auto preserve the editing profile and app assignment. App creation cancels cleanly");
                         foreach (var decision in new uint[] { 3, 0, 2, 4 })
                         {
                             step = "replacement controller confirmation " + decision;
@@ -655,8 +675,7 @@ internal sealed partial class OverlayShellPage
                     }
                     var originalLayout = "dialog.profiles.load." + Guid.Empty.ToString("N");
                     await To(originalLayout, FocusNavigationDirection.Right, "dialog.profiles.new");
-                    await To("dialog.profiles.new", FocusNavigationDirection.Down, "dialog.profiles.desktop");
-                    await To("dialog.profiles.desktop", FocusNavigationDirection.Down, "dialog.profiles.copy");
+                    await To("dialog.profiles.new", FocusNavigationDirection.Down, "dialog.profiles.copy");
                     await To("dialog.profiles.copy", FocusNavigationDirection.Down, "dialog.profiles.import");
                     step = "select fixture";
                     await Command(ControllerButton.A);
@@ -873,21 +892,35 @@ internal sealed partial class OverlayShellPage
                     await Command(ControllerButton.A);
                     // The profiles menu restores its last focused action (Import).
                     await To("dialog.profiles.import", FocusNavigationDirection.Up, "dialog.profiles.copy");
-                    await To("dialog.profiles.copy", FocusNavigationDirection.Up, "dialog.profiles.desktop");
+                    await To("dialog.profiles.copy", FocusNavigationDirection.Up, "dialog.profiles.new");
                     await Command(ControllerButton.A);
                     // Resetting the individual rows kept our unsaved profile copy.
                     await To("dialog.discard.dismiss", FocusNavigationDirection.Down, "dialog.discard.discard");
                     await Command(ControllerButton.A);
-                    step = "desktop options";
-                    await Until(() => Focused() == "Widget.dialog.edit.name");
+                    step = "new profile with desktop starting layout";
+                    await Until(() => Focused() == "Widget.dialog.create.name");
+                    await To("dialog.create.name", FocusNavigationDirection.Down, "dialog.create.default");
+                    await To("dialog.create.default", FocusNavigationDirection.Right, "dialog.create.desktop");
+                    await Command(ControllerButton.A);
+                    await To("dialog.create.desktop", FocusNavigationDirection.Down, "dialog.create.create.save");
+                    await Command(ControllerButton.A);
+                    await Until(() => MainFocusEnabled && Find("mapper.refresh") != null && !Focused().StartsWith("Widget.dialog."));
                     if (linkedKey != null)
                     {
-                        await To("dialog.edit.name", FocusNavigationDirection.Down, "dialog.edit.automatic");
-                        await To("dialog.edit.automatic", FocusNavigationDirection.Down, "dialog.edit.link");
+                        var id = (await new ControllerProfileStore(new(options.SettingsRoot)).LoadAsync()).Items.Single().Id;
+                        await Focus("mapper.assign");
                         await Command(ControllerButton.A);
-                        await Until(() => Focused() != "Widget.dialog.edit.link");
+                        await To("dialog.assign.dismiss", FocusNavigationDirection.Down, "dialog.assign.new.app");
+                        await To("dialog.assign.new.app", FocusNavigationDirection.Down,
+                            "dialog.assign.bind." + ControllerProfiles.Empty.Desktop.Id.ToString("N"));
+                        await To("dialog.assign.bind." + ControllerProfiles.Empty.Desktop.Id.ToString("N"), FocusNavigationDirection.Down,
+                            "dialog.assign.bind." + id.ToString("N"));
+                        await Command(ControllerButton.A);
+                        await Until(() => MainFocusEnabled && !Focused().StartsWith("Widget.dialog."));
                     }
-                    await Command(ControllerButton.B);
+                    await Focus("row.B");
+                    await Command(ControllerButton.X);
+                    await Until(() => Find("mapper.review") != null);
                     await Focus("row.B");
                     await Task.Delay(200);
                     await To("row.B", FocusNavigationDirection.Up, "row.A");
@@ -895,8 +928,8 @@ internal sealed partial class OverlayShellPage
                     await To("row.A", FocusNavigationDirection.Left, "mapper.review");
                     await Task.Delay(140);
                     await CaptureSettingsListAsync(surface!, path + ".review.png");
-                    await To("mapper.review", FocusNavigationDirection.Left, "test");
-                    await To("test", FocusNavigationDirection.Right, "mapper.review");
+                    await To("mapper.review", FocusNavigationDirection.Left, "undo");
+                    await To("undo", FocusNavigationDirection.Right, "mapper.review");
                     await To("mapper.review", FocusNavigationDirection.Right, "row.A");
                     foreach (var row in new[] { "row.LeftBumper", "row.RightTrigger" })
                     {
@@ -914,16 +947,20 @@ internal sealed partial class OverlayShellPage
                     await To("mapper.stick.right", FocusNavigationDirection.Left, "mapper.review");
                     checks.Add("Buttons, triggers and inline stick selectors reach header and restore remembered rows");
                     await Command(ControllerButton.A);
-                    step = "save desktop preset";
+                    step = "review the pending reset without changing the saved desktop preset";
                     await Until(() => Focused() == "Widget.dialog.review.save");
+                    await Command(ControllerButton.B);
+                    await Focus("undo");
                     await Command(ControllerButton.A);
                     await Until(() => MainFocusEnabled && Find("mapper.refresh") != null);
-                    var savedDesktop = (await new ControllerProfileStore(new(options.SettingsRoot)).LoadAsync()).Items.Single();
-                    if (savedDesktop.Automatic || savedDesktop.Application?.Key != linkedKey ||
+                    var savedMappings = await new ControllerProfileStore(new(options.SettingsRoot)).LoadAsync();
+                    var savedDesktop = savedMappings.Items.Single();
+                    if (savedMappings.Assignments.SingleOrDefault()?.Application.Key != linkedKey ||
+                        savedMappings.Mode != ControllerMappingMode.Auto ||
                         !savedDesktop.Layout.Compile().SequenceEqual(ControllerLayout.Desktop.Compile()))
                         throw new InvalidOperationException("Desktop profile changed during round trip");
-                    checks.Add(linkedKey is null ? "Desktop preset saved through the native editor without linking or activating" :
-                        "Linked " + savedDesktop.Application!.Name + " via controller navigation and verified manual activation and all bindings");
+                    checks.Add(linkedKey is null ? "Desktop preset saved through the native editor without assigning an app" :
+                        "Assigned the verified app through controller navigation and retained all bindings");
                     await Focus("profiles");
                     await Command(ControllerButton.A);
                     await Until(() => Focused().StartsWith("Widget.dialog.profiles."));

@@ -3,119 +3,257 @@ using WidgetRail.WidgetSdk;
 
 namespace WidgetRail.Samples.MediaPlayer;
 
-public sealed class PlayerWidget : Widget
+public sealed partial class PlayerWidget : Widget
 {
-    private sealed record Item(MediaPlayerSource Source, string Title, string Origin);
-    private sealed record State(Item? Current, long Revision, string? Error = null);
+    private enum Panel { None, Sources, Samples }
+    private sealed record Item(MediaPlayerSource Source, string Title, string Origin, bool Audio,
+        WidgetFileReference? File = null, string? Artwork = null)
+    {
+        internal Shared.PickedAudioCover? Cover { get; } = Audio && File != null ? new(File) : null;
+    }
+    private sealed record State(Item? Current = null, long Revision = 0, Panel Panel = Panel.None, string? Error = null,
+        FocusGroupEntryRequest? Focus = null, string? ReturnId = null);
 
-    private static readonly Item Video = new(MediaPlayerSource.PackageAsset("payload/demo.mp4"), "Motion study", "Video sample");
-    private static readonly Item Audio = new(MediaPlayerSource.PackageAsset("payload/demo.wav"), "Morning light", "Audio sample");
+    private static readonly Item Video = new(MediaPlayerSource.PackageAsset("payload/demo.mp4"),
+        "Motion study", "Video sample", false);
+    private static readonly Item Audio = new(MediaPlayerSource.PackageAsset("payload/demo.wav"),
+        "Morning light", "WidgetRail · Piano study", true);
+    private const string Picker = "player.choose";
     private readonly WidgetModel<State> model;
 
-    public PlayerWidget() => model = CreateModel(new State(Video, 1));
-
-    public override WidgetView Render()
-    {
-        var state = model.Value;
-        var item = state.Current;
-        var audio = item != null && (item == Audio || Path.GetExtension(item.Source.Location)?.ToLowerInvariant() is
-            ".mp3" or ".wav" or ".m4a" or ".aac" or ".flac" or ".ogg" or ".opus" or ".wma");
-        var main = new List<WidgetElement>
-        {
-            UI.Row("heading",
-                UI.Stack("identity",
-                    UI.Text("Media Player", "title").Classes("name"),
-                    UI.Text(item?.Origin ?? "Choose a source", "origin").Classes("subtle")).Classes("identity"),
-                UI.Button("Audio", "demo.audio", "audio").Classes("chip"),
-                UI.Button("Video", "demo.video", "video").Classes("chip"),
-                UI.Button("Stop", "stop", "stop").Classes("chip")).Classes("heading")
-        };
-        if (item != null)
-        {
-            if (audio)
-                main.Add(UI.Row("album", Disc(), UI.Stack("info",
-                    UI.Text("Now loaded", "label").Classes("subtle"),
-                    UI.Text(item.Title, "track").Classes("track")).Classes("identity")).Classes("album"));
-            else main.Add(UI.Text(item.Title, "track").Classes("track"));
-            var mainPlayer = Player("main.player", audio ? MediaControlLayout.None : MediaControlLayout.Overlay);
-            main.Add(mainPlayer.Classes(audio ? "audio-status" : "player"));
-            if (audio)
-            {
-                main.Add(UI.Row("scrubber", mainPlayer.Position("elapsed").Classes("clock"),
-                    mainPlayer.Timeline("seek").Classes("progress"), mainPlayer.Duration("length").Classes("clock")).Classes("scrubber"));
-                main.Add(UI.Row("transport",
-                    mainPlayer.PlayPause("play").FocusUp("seek").FocusRight("mute").Classes("play"),
-                    mainPlayer.Mute("mute").FocusLeft("play").FocusRight("volume").Classes("mute"),
-                    mainPlayer.Volume("volume").RequireControllerActivation().FocusLeft("mute").Classes("volume")).Classes("transport"));
-            }
-        }
-        main.Add(UI.TextEntry("", "Paste a local file path or public HTTPS media link", "open", "location", 2048).Classes("location"));
-        main.Add(UI.Text(state.Error ?? "Play continues when you close the overlay. Pin the mini player for desktop controls.",
-            "help").Classes(state.Error == null ? "subtle" : "warning"));
-
-        return new WidgetView(UI.Stack("main", main.ToArray()).Classes("surface"),
-            item == null ? "audio" : audio ? "play" : "main.player",
-            Surface: new WidgetSurfaceHints
-            {
-                PreferredWidth = 748, PreferredHeight = item == null ? 244 : audio ? 450 : 610,
-                MinimumWidth = 480, MinimumHeight = item == null ? 210 : 420,
-                WidthMode = WidgetSurfaceAxisMode.Preferred, HeightMode = WidgetSurfaceAxisMode.Preferred,
-                Appearance = WidgetSurfaceAppearance.DesktopAcrylic
-            })
-        {
-            PinnedLayouts = item == null ? [] : [WidgetView.PinnedLayout("mini", "Mini player", new()
-            {
-                Mode = WidgetSurfaceMode.Compact, Appearance = WidgetSurfaceAppearance.DesktopAcrylic,
-                PreferredWidth = 480, PreferredHeight = audio ? 180 : 322, MinimumWidth = 360, MinimumHeight = audio ? 180 : 244
-            }, UI.Stack("pin",
-                audio ? UI.Row("mini.album", Disc("mini.disc").Classes("mini-disc"),
-                    UI.Text(item.Title, "mini.title").Classes("mini-title")).Classes("mini-album")
-                    : UI.Text(item.Title, "mini.title").Classes("mini-title"),
-                Player("mini.player", MediaControlLayout.Compact).Classes(audio ? "mini-audio" : "player"))
-                .Classes(audio ? "mini-music" : "mini"), initialFocusId: "mini.player")]
-        };
-
-        MediaPlayerElement Player(string id, MediaControlLayout layout) =>
-            UI.PersistentMediaPlayer(item!.Source, id, item.Title,
-                new(Loop: item == Audio || item == Video, Volume: .35), state.Revision)
-                .WithSystemControls(item == Audio || item == Video ? item.Title : "Media Player")
-                .WithControls(new(layout));
-    }
-
-    private static WidgetElement Disc(string id = "disc") => UI.Drawing(new(96, 96, [
-        new("sleeve", DrawingShape.Rectangle, DrawingPaint.Foreground, Width: 96, Height: 96, Radius: 12),
-        new("vinyl", DrawingShape.Ellipse, DrawingPaint.Surface, X: 8, Y: 8, Width: 80, Height: 80),
-        new("outer", DrawingShape.Ellipse, Stroke: DrawingPaint.Muted, Opacity: .38, X: 14, Y: 14, Width: 68, Height: 68),
-        new("inner", DrawingShape.Ellipse, Stroke: DrawingPaint.Muted, Opacity: .38, X: 21, Y: 21, Width: 54, Height: 54),
-        new("label", DrawingShape.Ellipse, DrawingPaint.Foreground, X: 32, Y: 32, Width: 32, Height: 32),
-        new("hole", DrawingShape.Ellipse, DrawingPaint.Surface, X: 44, Y: 44, Width: 8, Height: 8)
-    ]), id).Classes("disc");
+    public PlayerWidget() => model = CreateModel(new State());
 
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsActive) return ValueTask.CompletedTask;
+        var state = model.Value;
         switch (action.ActionId)
         {
-            case "demo.audio": Select(Audio); break;
-            case "demo.video": Select(Video); break;
-            case "stop": Select(null); break;
-            case "open" when action.CommittedText is { } input:
-                var text = input.Trim().Trim('"');
-                if (text.Length == 0) break;
-                if (MediaPlayerSource.IsLocalPath(text) && File.Exists(text))
-                    Select(new(MediaPlayerSource.LocalFile(text), Label(Path.GetFileName(text)), "Local file"));
-                else if (MediaPlayerSource.IsPublicMediaLocation(text) && Uri.TryCreate(text, UriKind.Absolute, out var uri)
-                         && !uri.IsLoopback && uri.Query.Length == 0)
-                    Select(new(uri.AbsolutePath.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase)
-                        ? MediaPlayerSource.PublicDash(text) : MediaPlayerSource.PublicFile(text),
-                        Label(Path.GetFileName(uri.AbsolutePath)), uri.IdnHost));
-                else model.Update(s => s with { Error = "Use an existing local file or a direct public HTTPS link without credentials or query parameters." });
+            case "jump.header" or "jump.transport" when state.Current != null && state.Panel == Panel.None:
+                var target = action.ActionId == "jump.header" ? "open" : state.Current.Audio ? "play" : "main.player";
+                var returning = action.FocusedElementId == target && state.ReturnId != null;
+                model.Update(s => s with { Focus = CreateFocusRequest().FocusElement("main", returning ? state.ReturnId! : target),
+                    ReturnId = returning ? null : action.FocusedElementId });
+                break;
+            case "sources" when state.Current != null && state.Panel == Panel.None:
+                Show(Panel.Sources);
+                break;
+            case "samples" when state.Current == null && state.Panel == Panel.None:
+                Show(Panel.Samples);
+                break;
+            case "dismiss" when state.Panel != Panel.None:
+                Show(Panel.None);
+                break;
+            case "demo.audio" when state.Panel != Panel.None:
+                Select(Audio);
+                break;
+            case "demo.video" when state.Panel != Panel.None:
+                Select(Video);
+                break;
+            case "stop" when state.Panel == Panel.Sources:
+                Select(null);
+                break;
+            case "file" when CanOpen(state):
+                Operations.RunLatest(Picker, operation => ChooseAsync(state, operation));
+                break;
+            case "open" when CanOpen(state) && action.CommittedText is { } input:
+                Open(state, input);
                 break;
         }
         return ValueTask.CompletedTask;
     }
 
-    private void Select(Item? item) => model.Update(s => new State(item, s.Revision + 1));
-    private static string Label(string name) => WidgetPlayerTimeline.Label(name, "Media");
+    private static bool CanOpen(State state) => state.Panel == Panel.Sources ||
+        state is { Current: null, Panel: Panel.None };
+
+    private void Show(Panel panel)
+    {
+        Operations.Cancel(Picker);
+        model.Update(s => s with { Panel = panel, Error = null, Focus = null, ReturnId = null });
+    }
+
+    private void Open(State origin, string input)
+    {
+        var text = input.Trim().Trim('"');
+        if (text.Length == 0) return;
+        if (MediaPlayerSource.IsLocalPath(text))
+        {
+            // Typed paths bypass the picker. Opening a placeholder or a mapped
+            // drive can block, so use the same replaceable operation as Open file.
+            Operations.RunLatest(Picker, async operation =>
+            {
+                var error = await Task.Run(() => CheckLocalFile(text), operation.CancellationToken).ConfigureAwait(false);
+                if (error != null) SelectionError(origin, operation, error);
+                else CommitSelection(origin, operation, new(MediaPlayerSource.LocalFile(text), TitleFor(text), "Local file", IsAudio(text)));
+            });
+            return;
+        }
+        if (!MediaPlayerSource.IsPublicMediaLocation(text) || !Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
+            uri.IsLoopback || uri.Query.Length != 0)
+        {
+            Reject("Use a direct public HTTPS link without credentials, query parameters or a fragment.");
+            return;
+        }
+        var path = uri.AbsolutePath;
+        var dash = path.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase);
+        if (!dash && !IsAudio(path) && !IsVideo(path))
+        {
+            Reject("Link to an audio or video file or a DASH manifest (.mpd). Web pages cannot play here.");
+            return;
+        }
+        Select(new(dash ? MediaPlayerSource.PublicDash(text) : MediaPlayerSource.PublicFile(text),
+            TitleFor(Uri.UnescapeDataString(path)), uri.IdnHost, IsAudio(path)));
+
+        void Reject(string message)
+        {
+            Operations.Cancel(Picker);
+            model.Update(s => s with { Error = message });
+        }
+    }
+
+    private static string? CheckLocalFile(string text)
+    {
+        if (!IsAudio(text) && !IsVideo(text)) return "Choose an audio or video file.";
+        try
+        {
+            // A successful metadata query does not imply read access. Close the
+            // probe before committing. The host opens the source independently.
+            using var file = File.OpenHandle(text, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return RandomAccess.GetLength(file) == 0 ? "Choose a nonempty audio or video file." : null;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return "File not found. Choose it again with Open file.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return "Couldn’t read this file. Check access or choose another file.";
+        }
+    }
+
+    private void SelectionError(State origin, WidgetOperationContext operation, string message) =>
+        model.Update(s => ReferenceEquals(s, origin) && operation.IsCurrent ? s with { Error = message } : s);
+
+    private bool CommitSelection(State origin, WidgetOperationContext operation, Item item)
+    {
+        // Stop, dismissal or a newer selection may win while the file opens.
+        var update = model.Update(s => ReferenceEquals(s, origin) && operation.IsCurrent
+            ? new State(item, s.Revision + 1) : s);
+        if (!update.Changed) return false;
+        Retire(update.Previous.Current);
+        return true;
+    }
+
+    private async ValueTask ChooseAsync(State origin, WidgetOperationContext operation)
+    {
+        WidgetFileReference? file = null;
+        try
+        {
+            var files = await HostServices.Files.ChooseAsync(new("Open audio or video", Multiple: false)
+            {
+                CommitLabel = "Open", Filter = WidgetFileFilter.Media
+            }, operation.CancellationToken);
+            if (files.Count == 0) return;
+            file = files[0];
+            if (!operation.IsCurrent) return;
+            if (file.ExpiresAtUnixMilliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+            {
+                Error("The file selection expired. Choose the file again.");
+                return;
+            }
+            var audio = file.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+            var video = file.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase);
+            if (file.ContentType == "application/octet-stream")
+            {
+                audio = IsAudio(file.Name);
+                video = IsVideo(file.Name);
+            }
+            if (file.ByteLength == 0 || !audio && !video)
+            {
+                Error("Choose a nonempty audio or video file.");
+                return;
+            }
+
+            var item = new Item(MediaPlayerSource.PickedFile(file), TitleFor(file.Name), "Local file", audio, file);
+            if (audio)
+            {
+                try
+                {
+                    await using var input = await HostServices.Files.OpenReadAsync(file, operation.CancellationToken);
+                    var (tags, _) = await Shared.AudioTags.ReadAsync(input, file.Name, false, operation.CancellationToken);
+                    var credit = string.Join(" · ", new[] { tags.Artist, tags.Album }.Where(t => t.Length > 0));
+                    item = item with
+                    {
+                        Title = tags.Title,
+                        Origin = WidgetPlayerTimeline.Label(credit, item.Origin),
+                        Artwork = tags.HasArt ? "cover." + Guid.NewGuid().ToString("N") : null
+                    };
+                }
+                catch (Exception e) when (OptionalMetadataFailure(e)) { }
+                operation.CancellationToken.ThrowIfCancellationRequested();
+            }
+            if (CommitSelection(origin, operation, item)) file = null;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException
+            or InvalidDataException or NotSupportedException or IOException)
+        {
+            Error("Couldn’t open this file. Choose it again or open a direct link.");
+        }
+        finally
+        {
+            if (file != null && model.Value.Current?.File?.Id != file.Id)
+                await ReleaseAsync(file, CancellationToken.None);
+        }
+
+        void Error(string message) => SelectionError(origin, operation, message);
+    }
+
+    private static bool OptionalMetadataFailure(Exception error) => error is WidgetCapabilityException
+        or WidgetCapabilityUnavailableException or IOException or UnauthorizedAccessException or InvalidDataException
+        or ArgumentException or NotSupportedException;
+
+    public override async ValueTask<WidgetEncodedArtwork?> OnResolveArtworkAsync(WidgetArtworkHandle handle,
+        CancellationToken cancellationToken = default)
+    {
+        if (model.Value.Current is not { Cover: { } selected, Artwork: { } key } || handle.Value != key) return null;
+        try
+        {
+            var cover = await selected.GetAsync(HostServices.Files, cancellationToken);
+            return model.Value.Current?.Artwork == key ? cover : null;
+        }
+        catch (Exception e) when (OptionalMetadataFailure(e)) { return null; }
+    }
+
+    private void Select(Item? item)
+    {
+        Operations.Cancel(Picker);
+        var change = model.Update(s => new State(item, s.Revision + 1));
+        Retire(change.Previous.Current);
+    }
+
+    private void Retire(Item? item)
+    {
+        if (item?.File is not { } file || model.Value.Current?.File?.Id == file.Id) return;
+        Operations.RunSerial("player.release", operation => ReleaseAsync(file, operation.CancellationToken),
+            WidgetOperationLifetime.Widget);
+    }
+
+    private async ValueTask ReleaseAsync(WidgetFileReference file, CancellationToken token)
+    {
+        try { await HostServices.Files.ReleaseAsync(file, token); }
+        catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException
+            or NotSupportedException or OperationCanceledException or IOException) { }
+        // The broker also retires all outstanding references on worker teardown.
+    }
+
+    private static string TitleFor(string name) =>
+        WidgetPlayerTimeline.Label(Path.GetFileNameWithoutExtension(name), "Media");
+
+    private static bool IsAudio(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".mp3" or ".wav" or ".m4a" or ".aac" or ".flac" or ".ogg" or ".opus" or ".wma";
+
+    private static bool IsVideo(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".mp4" or ".m4v" or ".mkv" or ".mov" or ".avi" or ".mpeg" or ".mpg" or ".wmv" or ".webm" or ".ts";
 }

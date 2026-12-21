@@ -91,7 +91,10 @@ internal sealed partial class WidgetViewPresenter
     {
         var instruction = node.SliderInteractionMode != SliderInteractionMode.ActivateToAdjust ? string.Empty :
             ReferenceEquals(adjustingSlider?.Element, slider) ? "Adjustment active. Left/right to adjust; A or B to finish." : "Press A to adjust.";
-        AutomationProperties.SetHelpText(slider, string.Join(" ", new[] { node.AccessibilityValue, instruction }.Where(value => !string.IsNullOrWhiteSpace(value))));
+        // Native playback supplies the live value through RangeValue. Its
+        // declaration only has the initial placeholder, which goes stale.
+        AutomationProperties.SetHelpText(slider, node.PlaybackBinding != null ? instruction :
+            string.Join(" ", new[] { node.AccessibilityValue, instruction }.Where(value => !string.IsNullOrWhiteSpace(value))));
     }
     private bool HandleSliderButton(ControllerButton button, ControllerEventPhase phase)
     {
@@ -134,6 +137,15 @@ internal sealed partial class WidgetViewPresenter
     private void StepSlider(Binding binding, Slider slider, FocusNavigationDirection direction)
     {
         var node = declarations[binding.Identity.Id].Node;
+        // MediaPlayerElement.Timeline uses a fine percentage grid for dragging.
+        // A directional press should seek in time like the built-in transport.
+        // An explicitly different slider step keeps the author's range behavior.
+        if (node is { PlaybackBinding: { Role: NativeMediaRole.Timeline } timeline, Step: 0.1 })
+        {
+            if (!disposed && !presentationOnly && frame != null && CanDispatchAction && Eligible(binding))
+                NativeControlOwner(binding.Identity, timeline)?.StepTimeline(direction == FocusNavigationDirection.Right);
+            return;
+        }
         slider.Value = direction == FocusNavigationDirection.Left
             ? SliderMath.Decrement(slider.Value, node.Minimum!.Value, node.Maximum!.Value, node.Step!.Value)
             : SliderMath.Increment(slider.Value, node.Minimum!.Value, node.Maximum!.Value, node.Step!.Value);

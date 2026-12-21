@@ -17,6 +17,36 @@ internal sealed class MediaControlsVisibility(FrameworkElement[] controls, Func<
     private long visibilityVersion;
     private Point? lastPointerPosition;
     internal bool Entered { get; private set; }
+    private FrameworkElement? accessory;
+
+    internal void SetAccessory(FrameworkElement? next)
+    {
+        if (ReferenceEquals(accessory, next)) return;
+        Stop();
+        if (accessory != null)
+        {
+            accessory.PointerEntered -= AccessoryEntered;
+            accessory.PointerExited -= AccessoryExited;
+            accessory.GotFocus -= AccessoryFocused;
+            accessory.LostFocus -= AccessoryFocused;
+            accessory.Visibility = Visibility.Visible;
+            accessory.IsHitTestVisible = true;
+            controls = controls[..^1];
+        }
+        accessory = next;
+        if (next == null) return;
+        controls = [.. controls, next];
+        next.PointerEntered += AccessoryEntered;
+        next.PointerExited += AccessoryExited;
+        next.GotFocus += AccessoryFocused;
+        next.LostFocus += AccessoryFocused;
+        next.IsHitTestVisible = !Entered || Visible;
+        next.Visibility = next.IsHitTestVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (Entered && Visible) Reveal();
+    }
+    private void AccessoryEntered(object sender, PointerRoutedEventArgs args) { pointerOverControls = true; timer.Stop(); }
+    private void AccessoryExited(object sender, PointerRoutedEventArgs args) { pointerOverControls = false; Reveal(); }
+    private void AccessoryFocused(object sender, RoutedEventArgs args) => Reveal();
     internal bool PointerMoved(PointerRoutedEventArgs args)
     {
         // Hiding the hovered control can retarget a move at the same coordinates.
@@ -65,13 +95,17 @@ internal sealed class MediaControlsVisibility(FrameworkElement[] controls, Func<
         ReleaseMotion();
         foreach (var control in controls)
         {
-            control.Visibility = Visibility.Collapsed;
-            control.IsHitTestVisible = false;
+            // During a load or replacement only the transport is unavailable.
+            // Keep the author's Open action usable even if decoding fails.
+            var available = ReferenceEquals(control, accessory);
+            control.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+            control.IsHitTestVisible = available;
         }
     }
     internal void Hide()
     {
-        if (fadeDuration is not null && !Visible || ownsInteraction?.Invoke() == true) return;
+        if (fadeDuration is not null && !Visible || ownsInteraction?.Invoke() == true ||
+            accessory != null && Presentation.DialogChoiceNavigation.ContainsFocus(accessory)) return;
         timer.Stop(); beforeHide();
         foreach (var control in controls) control.IsHitTestVisible = false;
         SetVisibility(false);
@@ -122,6 +156,16 @@ internal sealed class MediaControlsVisibility(FrameworkElement[] controls, Func<
         if (fadeDuration is null) return;
         var visible = Visible;
         ++visibilityVersion; ReleaseMotion();
-        foreach (var control in controls) control.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var control in controls)
+        {
+            // Stop also runs while swapping the inline decoder. Its transport
+            // starts collapsed, but the widget's source menu must stay reachable.
+            if (ReferenceEquals(control, accessory) && !Entered)
+            {
+                control.IsHitTestVisible = true;
+                control.Visibility = Visibility.Visible;
+            }
+            else control.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 }

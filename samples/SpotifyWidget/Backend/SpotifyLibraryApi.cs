@@ -4,7 +4,7 @@ using WidgetRail.Samples.SpotifyWidget;
 namespace WidgetRail.WindowsSpotifyProvider;
 
 /// <summary>Track library operations using Spotify's current unified library API.</summary>
-internal sealed class SpotifyLibraryApi(ISpotifyAuthorizedRequestSender sender)
+internal sealed partial class SpotifyLibraryApi(ISpotifyAuthorizedRequestSender sender)
 {
     private readonly ISpotifyAuthorizedRequestSender _sender =
         sender ?? throw new ArgumentNullException(nameof(sender));

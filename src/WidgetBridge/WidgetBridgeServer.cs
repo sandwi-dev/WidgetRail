@@ -820,6 +820,10 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 cancellationToken).ConfigureAwait(false);
             break;
         }
+        case BridgeMessageTypes.NativePlayback:
+            await _registry.PublishNativePlaybackAsync(BridgeJson.FromElement<BridgeNativePlayback>(request.Payload), cancellationToken).ConfigureAwait(false);
+            await ReplyAsync(BridgeMessageTypes.Acknowledged, request.RequestId, new BridgeEmptyPayload(), cancellationToken).ConfigureAwait(false);
+            break;
         case BridgeMessageTypes.EmbeddedMediaPlaybackEvent:
         {
             var playbackRequest = BridgeJson.FromElement<BridgeEmbeddedMediaPlaybackEventRequest>(
@@ -1136,7 +1140,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         catch (Exception exception) when (exception is BridgeProtocolException or
             BridgeStaleControllerInputAuthorityException or
             BridgeStalePinnedInputAuthorityException or
-            BridgeStaleIndexedInputAuthorityException or BridgeStaleMediaAuthorityException or
+            BridgeStaleIndexedInputAuthorityException or BridgeRetiredIndexedLeaseException or BridgeStaleMediaAuthorityException or
             BridgeStaleArtworkAuthorityException or
             BridgeStalePackageIconAuthorityException or BridgeWidgetStoppedException or
             BridgeStalePresentationBaseException or JsonException)
@@ -1208,6 +1212,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 BridgeStaleControllerInputAuthorityException => "stale_controller_input_authority",
                 BridgeStalePinnedInputAuthorityException => "stale_pinned_input_authority",
                 BridgeStaleIndexedInputAuthorityException => "stale_indexed_input_authority",
+                BridgeRetiredIndexedLeaseException => "indexed_retired",
                 BridgeStaleMediaAuthorityException media => media.Code,
                 BridgeStaleArtworkAuthorityException => "stale_artwork_authority",
                 BridgeStalePackageIconAuthorityException => "stale_package_icon_authority",

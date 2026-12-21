@@ -77,6 +77,18 @@ public sealed partial class WidgetPresentationSession
             throw new WidgetPresentationSessionException("stale_artwork_authority", "Rail artwork retired.");
     }
 
+    /// <summary>Checks that an ordinary image remained declared through every
+    /// publication since it was decoded. Does not grant any input or file access.</summary>
+    public bool CanRetainArtwork(WidgetPresentationAuthority origin, string handle)
+    {
+        using (_gate.Enter())
+        {
+            if (_disposed) return false;
+            try { DemandOrdinaryArtworkLocked(origin, handle); return true; }
+            catch (WidgetPresentationSessionException) { return false; }
+        }
+    }
+
     private void DemandOrdinaryArtworkLocked(WidgetPresentationAuthority origin, string handle)
     {
         ArgumentNullException.ThrowIfNull(origin);

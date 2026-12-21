@@ -44,7 +44,8 @@ public sealed partial class ControllerMapperWidget
         var glyph = UI.ControllerGlyph(key, id + ".glyph", Name(key, data)).Classes(
             key is Button.LeftBumper or Button.RightBumper ? "map-bumper" : "map-symbol");
         if (face && !faceLabel) return glyph;
-        return UI.Row(id, glyph, UI.Text(face ? "Button" : Name(key, data), id + ".name").Classes("map-key-name"))
+        var label = UI.Text(face ? "Button" : Name(key, data), id + ".name").Classes("map-key-name");
+        return UI.Row(id, glyph, faceLabel ? label.AddClasses("map-column") : label)
             .Classes("map-column", "map-inline");
     }
 
@@ -80,14 +81,19 @@ public sealed partial class ControllerMapperWidget
         ]), id + ".marker").Classes("map-controller", "map-highlight");
     }
 
+    // Both the static SVG and the changing focus marker use the same
+    // constrained row. Reserve caption space even on a short surface.
+    private static readonly GridTrackDefinition[] DiagramRows =
+        [GridTrack.Star(minimum: 40), GridTrack.Star(5, maximum: 264), GridTrack.Star(minimum: 40)];
+
     private static WidgetElement Diagram(string id, Button source, ControllerMappingSnapshot data, Draft draft, WidgetElement? movement = null)
     {
         var input = data.PlayStation ? "PlayStation layout" : "Xbox layout";
         var output = data.DualSenseOutput ? "DualSense output" : "Xbox 360 output";
-        return UI.Grid(id, [GridTrack.Star(), GridTrack.Pixel(264), GridTrack.Star()], [GridTrack.Star()],
+        return UI.Grid(id, DiagramRows, [GridTrack.Star()],
             UI.Text(data.Exclusive ? $"{input}  ·  {output}" : input, id + ".device").Classes("mapper-muted")
                 .AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Center),
-            Marker(id, source, data.PlayStation).InGrid(1).AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Center),
+            Marker(id, source, data.PlayStation).InGrid(1).AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Stretch),
             (movement ?? UI.Row(id + ".caption", Key(id + ".input", source, data, false),
                 UI.Icon(WidgetGlyph.Forward, id + ".arrow", "sends").Classes("map-arrow"),
                 Output(id + ".output", draft.Layout, source, data, false)).Classes("map-inline", "map-caption"))
@@ -114,7 +120,7 @@ public sealed partial class ControllerMapperWidget
             selector.PresentOnFocus(Diagram(id + ".figure", key, data, draft, caption)).InGrid(column: 1)).Classes("stick-row");
     }
 
-    private static WidgetElement MappingRow(Button key, ControllerMappingSnapshot data, Draft draft, bool test, string actionId)
+    private static WidgetElement MappingRow(Button key, ControllerMappingSnapshot data, Draft draft, string actionId)
     {
         var id = "row." + key;
         var output = draft.Layout.ControllerOutput(key);
@@ -128,7 +134,7 @@ public sealed partial class ControllerMapperWidget
             UI.Icon(WidgetGlyph.Forward, id + ".arrow", "sends").Classes("map-arrow"),
             Output(id + ".out", draft.Layout, key, data),
             status.Classes("map-trailing"));
-        if (!test && output != key)
+        if (output != key)
         {
             var pair = output is { } partner && draft.Layout.ControllerOutput(partner) == key;
             row = row.Shortcut(Button.X, pair ? "Reset pair" : "Reset", actionId: "reset." + key);
@@ -148,44 +154,37 @@ public sealed partial class ControllerMapperWidget
                 UI.Button("Retry", "refresh", "start.retry").Busy(s.Busy))
                 .Classes("mapper"), "start.retry", Surface: Size);
         var dirty = draft.Dirty(data);
-        var current = data.Profiles.FirstOrDefault(p => p.Id == data.SelectedProfile);
-        var target = data.DetectionFailed ? "Not identified" : data.TargetName ?? "None";
-        var app = UI.Stack("mapper.current-app",
-            UI.Text("Current app", "mapper.target.label").Classes("map-profile-label"),
-            UI.Text(target, "mapper.target").Classes("map-target")).Classes("map-status-field");
-        var needsSetup = !data.Exclusive && !data.Waiting;
-        var primary = PrimaryAction(s, draft, data, dirty).FocusRight("mapper.scroll").FocusDown("mapper.scroll");
+        var current = data.Waiting ? "Waiting" : data.PausedForXboxMode ? "Paused" : !data.Exclusive ? "Unavailable" :
+            data.AppliedProfile is { } active ? Label(data, active) : "Pending";
+        var target = data.TargetName ?? "Not identified";
+        var needsSetup = !data.Exclusive && !data.Waiting && !data.OutputUnavailable;
+        var primary = PrimaryAction(s, dirty).FocusRight("mapper.scroll").FocusDown("mapper.scroll");
+        var modes = new[] { ControllerMappingMode.Default, ControllerMappingMode.Desktop, ControllerMappingMode.Auto };
         var toolbar = new List<WidgetElement>
         {
-            UI.Text("Controller mapper", "mapper.title").Classes("mapper-title", "map-grow"),
-            UI.Text("Editing", "mapper.editing").Classes("mapper-muted"),
-            UI.Button(draft.Name + "  ▾", "profiles", "profiles").Classes("map-profile"),
-            UI.Button(s.Testing ? "Try button" : "Remap button", "identify", "identify"),
-            UI.Button("Options", "options", "options"),
-            UI.Button(s.Testing ? "Finish test" : "Test layout", "test", "test")
+            UI.SegmentedTabs("mapper.modes", "mapper.mode." + data.Mode, modes.Select(mode =>
+                new SegmentedTab("mapper.mode." + mode, mode.ToString(), "mode." + mode,
+                    mode + " controller mode", s.Stale)).ToArray()).Classes("map-modes"),
+            UI.Spacer("mapper.head.gap").Classes("map-grow"),
+            UI.Button("Remap button", "identify", "identify"),
+            UI.Button("Options", "options", "options")
         };
-        if (s.Previous is not null && !s.Testing) toolbar.Add(UI.Button("Undo", "undo", "undo"));
-        if (primary.Id == "mapper.activate")
-            toolbar.Add(UI.IconButton(WidgetGlyph.Refresh, "refresh", "mapper.refresh", "Refresh profiles"));
+        if (s.Previous is not null) toolbar.Add(UI.Button("Undo", "undo", "undo"));
         toolbar.Add(primary);
         var top = UI.Row("mapper.head", toolbar.ToArray()).Classes("map-inline");
-        var rows = ControllerLayout.Inputs.Select(b => MappingRow(b, data, draft, s.Testing, primary.Id)).ToList();
-        if (!s.Testing)
-        {
-            rows.Add(UI.Divider("mapper.sticks.rule"));
-            rows.Add(UI.Text("Stick movement", "mapper.sticks.heading").Classes("map-key-name"));
-            rows.Add(StickRow(true, draft.Layout.Controls.Left, primary.Id, data, draft));
-            rows.Add(StickRow(false, draft.Layout.Controls.Right, primary.Id, data, draft));
-            // Leave the last selector's focus outline clear of the scroll cue.
-            rows.Add(UI.Spacer("mapper.scroll.inset").Classes("map-scroll-inset"));
-        }
+        var rows = ControllerLayout.Inputs.Select(b => MappingRow(b, data, draft, primary.Id)).ToList();
+        rows.Add(UI.Divider("mapper.sticks.rule"));
+        rows.Add(UI.Text("Stick movement", "mapper.sticks.heading").Classes("map-key-name"));
+        rows.Add(StickRow(true, draft.Layout.Controls.Left, primary.Id, data, draft));
+        rows.Add(StickRow(false, draft.Layout.Controls.Right, primary.Id, data, draft));
+        rows.Add(UI.Spacer("mapper.scroll.inset").Classes("map-scroll-inset"));
         var count = draft.Layout.ChangesFrom(draft.Base).Length +
             (draft.Layout.Controls.Left != draft.Base.Controls.Left ? 1 : 0) +
             (draft.Layout.Controls.Right != draft.Base.Controls.Right ? 1 : 0);
-        var summary = s.Testing ? "Test mode · Select a button" : s.Stale ? "Profile changed" :
+        var summary = s.Stale ? "Profile changed" :
             count > 0 ? $"{count} unsaved " + (count == 1 ? "change" : "changes") :
             dirty ? "Unsaved profile" : draft.IsDefault ? "Edit a button to create a copy" :
-            data.Exclusive && draft.Id != data.SelectedProfile ? "Editing an inactive profile" : "Saved layout";
+            draft.Id != data.AppliedProfile ? "Editing an inactive profile" : "Saved layout";
         var legend = new List<WidgetElement>
         {
             UI.Text("Mappings", "mapper.buttons").Classes("map-key-name"),
@@ -203,14 +202,39 @@ public sealed partial class ControllerMapperWidget
             .Classes("map-column-body");
         var editor = UI.FocusPresentationSurface(body, Diagram("mapper.idle", s.Source, data, draft), "mapper.editor") with
             { RetainLastPresentation = true };
-        var bodyImage = UI.Grid("mapper.body", [GridTrack.Star()], [GridTrack.Star()],
+        var bodyImage = UI.Grid("mapper.body", DiagramRows, [GridTrack.Star()],
             UI.Icon(WidgetIcon.PackageSvg(data.PlayStation ? "sony-body" : "xbox-body",
                 WidgetPackageIconColorMode.OriginalColor, WidgetGlyph.Connection), "mapper.art", "Controller")
-                .Classes("map-controller").AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Center))
+                .Classes("map-controller").InGrid(1).AlignInGrid(GridCellAlignment.Center, GridCellAlignment.Stretch))
             .Classes("map-base");
-        var stage = UI.Grid("mapper.stage", [GridTrack.Star()], [GridTrack.Pixel(494), GridTrack.Star()],
+        var stage = UI.Grid("mapper.stage", [GridTrack.Star()], [GridTrack.Pixel(440), GridTrack.Star()],
             bodyImage, editor.Classes("map-editor").InGrid(columnSpan: 2)).Classes("map-grow");
-        var sections = new List<WidgetElement> { top };
+        var editing = draft.Id == Guid.Empty ? draft.Name : Label(data, draft.Id);
+        var status = new List<WidgetElement>
+        {
+            UI.Stack("mapper.current-app",
+                UI.Text("Current app", "mapper.target.label").Classes("map-profile-label"),
+                UI.Text(target, "mapper.target", target).Classes("map-target")).Classes("map-status-field"),
+            UI.Stack("mapper.profile",
+                UI.Text("Active profile", "mapper.active.label").Classes("map-profile-label"),
+                UI.Text(current, "mapper.active.name", current).Classes("map-active-name")).Classes("map-status-field").InGrid(column: 1),
+            UI.Stack("mapper.edit",
+                UI.Text("Editing", "mapper.editing").Classes("map-profile-label"),
+                UI.Button(editing, "profiles", "profiles") with { AccessibilityLabel = "Choose profile to edit, " + editing })
+                .Classes("map-status-field").InGrid(column: 2),
+            // Align the actions with the profile button below its Editing label.
+            UI.Button("App mappings", "mappings", "mapper.mappings").Disabled(s.Stale)
+                .InGrid(column: 4).AlignInGrid(GridCellAlignment.Center, GridCellAlignment.End),
+        };
+        if (data.TargetTicket.HasValue)
+            status.Add(UI.Button("Assign profile", "assign", "mapper.assign").Disabled(s.Stale)
+                .InGrid(column: 3).AlignInGrid(GridCellAlignment.Center, GridCellAlignment.End));
+        var sections = new List<WidgetElement>
+        {
+            top,
+            UI.Grid("mapper.active", [GridTrack.Auto()], [GridTrack.Star(), GridTrack.Star(), GridTrack.Star(), GridTrack.Auto(), GridTrack.Auto()],
+                status.ToArray()).Spacing(0, 12).Classes("map-profile-status"),
+        };
         if (needsSetup)
         {
             sections.Add(UI.Row("mapper.setup",
@@ -224,64 +248,47 @@ public sealed partial class ControllerMapperWidget
                         WidgetIntentPresentation.OpenWidget)
                     .Classes("map-primary")).Classes("map-inline", "map-warning"));
         }
+        else if (data.OutputUnavailable)
+            sections.Add(UI.Text(data.PausedForXboxMode ? "Xbox mode has paused Exclusive control. You can still edit profiles." :
+                "Exclusive control is unavailable. You can still edit profiles.", "mapper.unavailable").Classes("mapper-muted"));
         else if (data.Waiting)
-        {
-            sections.Add(UI.Row("mapper.waiting",
-                UI.Stack("mapper.waiting.copy",
-                    UI.Text("Waiting for controller", "mapper.waiting.label").Classes("map-key-name"),
-                    UI.Text("Reconnect it or use the overlay shortcut on another controller to switch.", "mapper.waiting.help")
-                        .Classes("mapper-muted")).Classes("map-grow"),
-                app).Classes("map-inline", "map-profile-status"));
-        }
+            sections.Add(UI.Text("Waiting for controller. Reconnect or use the overlay shortcut on another controller.",
+                "mapper.waiting.help").Classes("mapper-muted"));
         else
         {
-            var allApps = data.DesktopSession.HasValue;
-            var manual = allApps || data.ManualForTarget;
-            var status = new List<WidgetElement>
+            var next = Label(data, data.SelectedProfile ?? Guid.Empty);
+            var reason = data.Mode switch
             {
-                UI.Icon(WidgetGlyph.Check, "mapper.active.check", "Active").Classes("map-active-icon"),
-                UI.Stack("mapper.profile",
-                    UI.Text("Active profile", "mapper.active.label").Classes("map-profile-label"),
-                    UI.Text(current?.Name ?? "Default", "mapper.active.name").Classes("map-active-name"))
-                    .Classes("map-status-field"),
-                app,
-                UI.Text(ActivationReason(data, current), "mapper.active.reason").Classes("map-reason", "map-grow")
+                ControllerMappingMode.Default => "Default keeps the original controls in every app.",
+                ControllerMappingMode.Desktop => "Desktop uses the same layout in every app.",
+                _ when data.TargetTicket is null => "Auto uses Default until the app is identified.",
+                _ when data.Assignments.Any(row => row.MatchesTarget) => $"Auto uses {next} for this app.",
+                _ => "No assignment for this app. Auto uses Default.",
             };
-            if (manual && !s.Testing && !s.Stale)
-                status.Add(UI.Button("Return to automatic", "automatic.resume", "mapper.resume"));
-            sections.Add(UI.Row("mapper.active", status.ToArray()).Classes("map-inline", "map-profile-status"));
+            if (data.AppliedProfile is null) reason += " Checked when you leave the overlay.";
+            sections.Add(UI.Text(reason, "mapper.active.reason").Classes("mapper-muted"));
         }
         sections.Add(stage);
         var root = UI.Stack("mapper.root", sections.ToArray())
-            .InputScope("mapper.scope").Shortcut(Button.Y, "test", s.Testing ? "Finish test" : "Test layout")
+            .InputScope("mapper.scope")
             .Shortcut(Button.Menu, "profiles", "Profiles").Classes("mapper");
         var view = new WidgetView(root, "row." + s.Source, Surface: Size);
         return s.Panel is Panel.None ? view : view.WithModal(Dialog(s, data, draft));
     }
 
-    private static string ActivationReason(ControllerMappingSnapshot data, ControllerMappingItem? current)
+    private static string Label(ControllerMappingSnapshot data, Guid id)
     {
-        if (data.DesktopSession.HasValue) return "Manually activated for all apps";
-        if (data.ManualForTarget) return "Manually activated for this app";
-        if (data.DetectionFailed) return "Use Task switcher to identify the app";
-        if (!data.TargetTicket.HasValue) return "No app detected";
-        if (current is { Automatic: true, MatchesTarget: true }) return "Activated automatically for this app";
-        var linked = data.Profiles.Where(item => item.MatchesTarget && !item.Automatic).Take(2).ToArray();
-        return linked.Length switch
-        {
-            0 => "No automatic profile for this app",
-            1 => $"{linked[0].Name} is linked but requires manual activation",
-            _ => "Linked profiles require manual activation"
-        };
+        if (id == Guid.Empty) return "Default";
+        var profile = data.Profiles.FirstOrDefault(p => p.Id == id);
+        if (profile is null) return "Unavailable";
+        return id != data.DesktopId && profile.Name.Equals("Desktop", StringComparison.OrdinalIgnoreCase)
+            ? profile.Name + " (custom)" : profile.Name;
     }
 
-    private static ButtonElement PrimaryAction(State state, Draft draft, ControllerMappingSnapshot data, bool dirty)
+    private static ButtonElement PrimaryAction(State state, bool dirty)
     {
         if (state.Stale) return UI.Button("Save a copy", "copy", "mapper.copy");
-        if (!state.Testing && dirty) return UI.Button("Review changes", "review", "mapper.review").Classes("map-primary", "map-review");
-        if (!state.Testing && data.Exclusive && (!draft.IsDefault ||
-            data.TargetTicket.HasValue && data.SelectedProfile is { } selected && selected != Guid.Empty))
-            return UI.Button("Activate", "activate", "mapper.activate").Classes("map-primary");
+        if (dirty && !state.NeedsRefresh) return UI.Button("Review changes", "review", "mapper.review").Classes("map-primary", "map-review");
         return UI.IconButton(WidgetGlyph.Refresh, "refresh", "mapper.refresh", "Refresh profiles");
     }
 
@@ -299,27 +306,22 @@ public sealed partial class ControllerMapperWidget
         WidgetElement Saved(Guid id, string label, string detail)
         {
             var editing = id == draft.Id && (id != Guid.Empty || draft.IsDefault);
-            var active = data.Exclusive && (data.SelectedProfile ?? Guid.Empty) == id;
+            var active = data.AppliedProfile == id;
             var status = (editing, active) switch
             {
                 (true, true) => "Editing · Active", (true, false) => "Editing", (false, true) => "Active", _ => ""
             };
             var edit = Choice(Load(id), label, status.Length == 0 ? detail : status + " · " + detail);
-            if (id == Guid.Empty || !data.Exclusive || state.Stale || state.Testing)
-                return edit.FocusRight("profiles.actions");
-            var activate = "activate." + id.ToString("N");
-            return UI.Grid(prefix + "row." + id.ToString("N"),
-                [GridTrack.Auto()], [GridTrack.Star(), GridTrack.Auto()],
-                edit.FocusRight(prefix + activate),
-                UI.Button("Activate", activate, prefix + activate)
-                    .FocusLeft(prefix + Load(id)).FocusRight("profiles.actions").InGrid(column: 1))
-                .Classes("profile-actions");
+            return edit.FocusRight("profiles.actions");
         }
 
-        var saved = new List<WidgetElement> { Saved(Guid.Empty, "Default", "Original controls") };
+        var saved = new List<WidgetElement> { Saved(Guid.Empty, "Default", "Original controls · Read only") };
         foreach (var item in data.Profiles)
-            saved.Add(Saved(item.Id, item.Name, item.AppName is null ? "No linked app" :
-                item.Automatic ? $"Activates automatically for {item.AppName}" : $"Linked to {item.AppName} · Manual only"));
+        {
+            var count = data.Assignments.Count(row => row.ProfileId == item.Id);
+            var detail = count == 0 ? "Unassigned" : count == 1 ? "1 app" : $"{count} apps";
+            saved.Add(Saved(item.Id, Label(data, item.Id), item.Id == data.DesktopId ? "Built in · " + detail : detail));
+        }
         WidgetElement Create(string action, string label, string detail) =>
             Choice(action, label, detail).FocusLeft("profiles.saved");
 
@@ -329,8 +331,7 @@ public sealed partial class ControllerMapperWidget
             UI.VerticalScroll("profiles.saved", saved.ToArray()).RememberChildFocus(initial)
                 .Classes("profiles-list").InGrid(row: 1),
             UI.VerticalScroll("profiles.actions",
-                Create("new", "New controller profile", "Start with standard controls"),
-                Create("desktop", "New desktop profile", "Pointer, scrolling and shortcuts"),
+                Create("new", "New profile", "Choose a starting layout without assigning an app"),
                 Create("copy", "Duplicate current layout", "Copy " + draft.Name + " without its app link"),
                 Create("import", "Import PadForge", "Open a .pfprofile file"))
                 .RememberChildFocus(prefix + "new").Classes("profiles-list").InGrid(1, 1)).Classes("profiles-body");
@@ -339,38 +340,76 @@ public sealed partial class ControllerMapperWidget
         return new("dialog.profiles." + current.ToString("N"), "Profiles", body, initial, "dismiss") { StyleClass = "profiles-dialog" };
     }
 
+    private static string AssignmentHint(ControllerMappingSnapshot data) => data.Mode == ControllerMappingMode.Auto
+        ? "Auto uses the assigned profile when the app is in front."
+        : $"Your mode stays on {data.Mode}. Switch to Auto to use app mappings.";
+
+    private static string Usage(ControllerMappingSnapshot data, Guid id)
+    {
+        var apps = data.Assignments.Count(a => a.ProfileId == id);
+        return apps switch { 0 => "No assigned apps", 1 => "Used by 1 app", _ => $"Used by {apps} apps" };
+    }
+
     private static WidgetModal Dialog(State s, ControllerMappingSnapshot data, Draft draft)
     {
         var id = "dialog." + s.Panel.ToString().ToLowerInvariant();
         var rows = new List<WidgetElement>();
         string title, first;
-        var existing = data.Profiles.FirstOrDefault(p => p.Id == draft.Id);
         WidgetElement? header = null;
         ButtonElement Option(string text, string action) => UI.Button(text, action, id + "." + action);
         switch (s.Panel)
         {
             case Panel.Profiles: return ProfileDialog(s, data, draft);
-            case Panel.Activate:
-                var chosen = s.ActivationFromList ?? draft.Id;
-                var profile = data.Profiles.FirstOrDefault(p => p.Id == chosen);
-                title = "Activate " + (profile?.Name ?? "Default");
-                first = data.TargetTicket.HasValue ? "apply" : "apply.all";
-                WidgetElement Scope(string action, string label, string hint) =>
-                    UI.ActionSurface(action, id + "." + action, label + ", " + hint, ActionSurfaceOrientation.Vertical,
-                        UI.Text(label, id + "." + action + ".label").Classes("map-key-name"),
-                        UI.Text(hint, id + "." + action + ".hint").Classes("profile-detail", "map-muted-detail"))
-                        .Classes("profile-choice");
-                if (data.TargetTicket.HasValue)
-                    rows.Add(Scope("apply", "Activate for current app", $"{data.TargetName} · Until you switch apps"));
-                else
-                    rows.Add(UI.Text("Current app unavailable. Switch to the app and reopen WidgetRail.", id + ".unavailable")
-                        .Classes("mapper-muted"));
-                if (chosen != Guid.Empty)
-                    rows.Add(Scope("apply.all", "Activate across all apps", "Until you return to automatic, change saved profiles or restart"));
-                if (data.DesktopSession.HasValue || data.ManualForTarget)
-                    rows.Add(Scope("automatic.resume", "Return to automatic", "Use saved app rules again"));
-                if (s.ActivationFromList.HasValue && draft.Dirty(data) && chosen == draft.Id)
-                    rows.Add(UI.Text("Only the saved mappings will be used.", id + ".saved").Classes("mapper-muted"));
+            case Panel.Create:
+                var creating = s.Creating!;
+                title = creating.Ticket.HasValue ? "Create profile for " + data.TargetName : "New profile";
+                first = "name";
+                header = Option("Cancel", "dismiss");
+                rows.Add(UI.Text("Profile name", id + ".label").Classes("map-key-name"));
+                rows.Add(UI.TextEntry(creating.Name, "Profile name", "create.name", id + ".name", 64));
+                rows.Add(UI.Text("Starting layout", id + ".start").Classes("map-key-name"));
+                rows.Add(UI.SegmentedTabs(id + ".templates", id + (creating.Desktop ? ".desktop" : ".default"),
+                    new(id + ".default", "Default", "start.default"), new(id + ".desktop", "Desktop", "start.desktop")));
+                rows.Add(UI.Text(creating.Desktop ? "Mouse, keyboard and scrolling." : "Original controller buttons.", id + ".template"));
+                rows.Add(UI.Text(creating.Ticket.HasValue ? AssignmentHint(data) : "No app will be assigned.", id + ".hint").Classes("mapper-muted"));
+                rows.Add(Option(creating.Ticket.HasValue ? "Create and assign" : "Create", "create.save")
+                    .Disabled(!ValidNewName(data, creating.Name)).Busy(s.Busy).Classes("map-primary"));
+                break;
+            case Panel.Mappings:
+                title = "App mappings";
+                first = "dismiss";
+                header = Option("Done", first);
+                if (data.MigrationNotice is { } notice)
+                    rows.Add(UI.Text(notice, id + ".migration"));
+                var hint = data.Assignments.Count > 0 ? AssignmentHint(data) :
+                    data.TargetTicket.HasValue ? "No apps assigned. Choose Assign profile for the current app." :
+                    data.DetectionFailed ? "No apps assigned. Close this dialog and use Task switcher to select an app." :
+                    "No apps assigned. Open the app you want to map, then reopen WidgetRail over it.";
+                rows.Add(UI.Text(hint, id + ".hint").Classes("mapper-muted"));
+                foreach (var app in data.Assignments.OrderBy(a => a.AppName, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var action = "mapping." + app.Id.ToString("N");
+                    var profileName = Label(data, app.ProfileId);
+                    rows.Add(UI.ActionSurface(action, id + "." + action, $"{app.AppName}, {profileName}",
+                        ActionSurfaceOrientation.Vertical, UI.Text(app.AppName, id + "." + action + ".app").Classes("map-key-name"),
+                        UI.Text(profileName + (app.MatchesTarget ? " · Current app" : ""), id + "." + action + ".profile")
+                            .Classes("profile-detail")).Classes("profile-choice"));
+                }
+                break;
+            case Panel.Assign:
+                var existing = Assignment(s, data);
+                var target = existing?.AppName ?? data.TargetName;
+                title = "Assign profile";
+                first = "dismiss";
+                header = Option("Cancel", first);
+                rows.Add(UI.Text(target + " · " + Label(data, existing?.ProfileId ?? Guid.Empty), id + ".target").Classes("map-key-name"));
+                rows.Add(UI.Text(AssignmentHint(data), id + ".hint").Classes("mapper-muted"));
+                if (s.AssignmentId is null) rows.Add(Option("Create profile for " + target, "new.app"));
+                if (existing is not null) rows.Add(Option("Remove assignment", "bind." + Guid.Empty.ToString("N")));
+                rows.Add(UI.Text("Saved profiles", id + ".saved").Classes("map-key-name"));
+                foreach (var profile in data.Profiles)
+                    rows.Add(Option(Label(data, profile.Id), "bind." + profile.Id.ToString("N"))
+                        .Selected(existing?.ProfileId == profile.Id).Disabled(existing?.ProfileId == profile.Id));
                 break;
             case Panel.Edit:
                 title = "Profile options";
@@ -380,22 +419,24 @@ public sealed partial class ControllerMapperWidget
                     rows.Add(UI.Text("Default always sends the original buttons.", "options.help"));
                     rows.Add(Option("Duplicate Default", "copy"));
                 }
+                else if (draft.Id == data.DesktopId)
+                {
+                    first = "reset.desktop";
+                    rows.Add(UI.Text("Desktop is built in. Reset restores mouse, keyboard and scrolling controls.", "options.desktop"));
+                    rows.Add(Option("Reset Desktop", first));
+                    rows.Add(Option("Duplicate Desktop", "copy"));
+                }
                 else
                 {
                     first = "name";
+                    rows.Add(UI.Text("Profile name", id + ".label").Classes("map-key-name"));
                     rows.Add(UI.TextEntry(draft.Name, "Profile name", "rename", id + ".name", 64));
                     if (draft.Layout.Controls.Active)
                         rows.Add(UI.Text($"Left stick  ·  {draft.Layout.Controls.Left}     Right stick  ·  {draft.Layout.Controls.Right}", "options.sticks"));
-                    rows.Add(UI.Switch("Activate automatically", draft.Automatic, "automatic", id + ".automatic"));
-                    rows.Add(UI.Text("Use this layout when the linked app is in front.", "options.automaticHint").Classes("mapper-muted"));
-                    var app = draft.Link.HasValue ? data.TargetName : draft.Unlink ? null : existing?.AppName;
-                    rows.Add(UI.Text("Linked app · " + (app ?? "None"), "options.linked"));
-                    if (data.TargetTicket.HasValue && !draft.Link.HasValue && (existing?.MatchesTarget != true || draft.Unlink))
-                        rows.Add(Option("Use for " + data.TargetName, "link"));
-                    if (app is not null) rows.Add(Option("Remove link", "unlink"));
+                    rows.Add(UI.Text(Usage(data, draft.Id), "options.usage").Classes("mapper-muted"));
                     if (draft.Id != Guid.Empty) rows.Add(Option("Delete profile", "delete").Classes("mapper-danger"));
                 }
-                if (!draft.IsDefault && !s.Stale)
+                if (!draft.IsDefault && draft.Id != data.DesktopId && !s.Stale)
                 {
                     var pending = draft.OptionsChanged(data);
                     var commit = UI.Row("options.commit",
@@ -460,23 +501,27 @@ public sealed partial class ControllerMapperWidget
                             "review.edit." + button, id + ".change." + button));
                     }
                 }
-                if (data.TargetTicket.HasValue && !draft.Link.HasValue && (draft.Unlink || existing?.AppName is null))
-                    rows.Add(Option("Use for " + data.TargetName, "link"));
-                rows.Add(UI.Text("Linked app · " + (draft.Link.HasValue ? data.TargetName : draft.Unlink ? "None" : existing?.AppName ?? "None") +
-                    (draft.Automatic ? "  ·  Automatic" : "  ·  Manual"), "review.app"));
+                rows.Add(UI.Text(Usage(data, draft.Id), "review.app"));
                 rows.Add(UI.Text("WidgetRail controls stay the same.", "review.host").Classes("mapper-muted"));
                 rows.Add(Option("Keep editing", "dismiss"));
                 break;
             case Panel.Replace:
-                first = "dismiss"; title = "Change automatic profile?";
-                var prior = data.Profiles.FirstOrDefault(p => p.Id == s.Replacement);
-                rows.Add(UI.Text($"{prior?.Name} will switch to manual activation for {data.TargetName}.", "replace.help"));
-                rows.Add(Option("Keep editing", "dismiss"));
-                rows.Add(Option("Replace", "replace"));
+                first = "dismiss"; title = "Replace app assignment?";
+                var prior = Assignment(s, data)!;
+                var replacement = s.Creating?.Name ?? Label(data, s.Candidate!.Value);
+                rows.Add(UI.Text($"Use {replacement} instead of {Label(data, prior.ProfileId)} for {prior.AppName}?", "replace.help"));
+                rows.Add(Option("Cancel", "dismiss"));
+                rows.Add(Option("Replace", "replace").Busy(s.Busy));
                 break;
             case Panel.Delete:
                 first = "dismiss"; title = "Delete " + draft.Name + "?";
                 rows.Add(Option("Cancel", "dismiss"));
+                var affected = data.Assignments.Where(row => row.ProfileId == draft.Id).ToArray();
+                if (affected.Length > 0)
+                {
+                    rows.Add(UI.Text("These apps will return to Default in Auto.", id + ".affected"));
+                    foreach (var row in affected) rows.Add(UI.Text(row.AppName, id + ".app." + row.Id.ToString("N")));
+                }
                 rows.Add(Option("Delete", "delete.confirm").Classes("mapper-danger"));
                 break;
             case Panel.Discard:
@@ -490,7 +535,9 @@ public sealed partial class ControllerMapperWidget
         return new(id, title, UI.Stack(id + ".body", rows.ToArray()).Classes("map-options"), id + "." + first,
             "dismiss") { HeaderActions = header, StyleClass = s.Panel switch
             {
-                Panel.Activate => "map-activation",
+                Panel.Mappings when data.Assignments.Count <= 2 => "map-few-assignments",
+                Panel.Assign or Panel.Mappings => "map-assignments",
+                Panel.Edit => "map-profile-options",
                 Panel.Choose => "map-picker",
                 Panel.Conflict => "map-conflict",
                 Panel.Delete or Panel.Discard or Panel.Replace => "map-confirm",

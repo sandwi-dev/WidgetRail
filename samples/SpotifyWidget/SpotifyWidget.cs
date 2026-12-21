@@ -206,11 +206,11 @@ public sealed partial class SpotifyWidget : Widget
                 presentation, _compactPinnedLayout, _upNextPinnedLayout);
             if (presentation.Navigation.Route != SpotifyRoute.Setup &&
                 presentation.ViewState != SpotifyWidgetViewState.Ready)
-                return view;
+                return ExportView(view);
             var root = _navigation.Scope(presentation.Navigation, view.Root);
             var requestedFocus = presentation.CollectionEntry?.GroupId ?? presentation.Navigation.InitialFocusId ??
                 view.InitialFocusId;
-            return view with
+            return ExportView(view with
             {
                 Root = root,
                 InitialFocusId = ResolveCurrentFocus(
@@ -218,7 +218,7 @@ public sealed partial class SpotifyWidget : Widget
                     requestedFocus, view.InitialFocusId),
                 ActiveInputScopeId = presentation.Navigation.InputScopeId,
                 FocusGroupEntryRequest = presentation.CollectionEntry ?? presentation.Navigation.FocusGroupEntryRequest,
-            };
+            });
         }
         catch (Exception exception)
         {
@@ -272,6 +272,7 @@ public sealed partial class SpotifyWidget : Widget
 
     protected override async ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
+        _musicExport?.Close();
         // The existing local player keeps running while hidden. Its event subscription
         // belongs to widget lifetime; only foreground polling and UI ticks stop here.
         Interlocked.Increment(ref _activeGeneration);
@@ -354,6 +355,7 @@ public sealed partial class SpotifyWidget : Widget
     {
         ArgumentNullException.ThrowIfNull(action);
         cancellationToken.ThrowIfCancellationRequested();
+        if (_musicExport?.Action(action) == true) return;
         if (action.ActionId == "spotify.setup.waveform")
         {
             if (action.Phase == ControllerEventPhase.Pressed && _navigation.Value.Route == SpotifyRoute.Setup)

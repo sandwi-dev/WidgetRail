@@ -6,12 +6,12 @@
 .map-warning { background: alpha(var(--warning), .08); border-color: alpha(var(--warning), .45); border-width: 1px; corner-radius: 12px; padding: 10px 14px; }
 .map-warning-icon { width: 24px; height: 24px; color: var(--warning); }
 .map-warning-copy { gap: 2px; }
-.map-profile { max-width: 208px; }
 .map-profile-status { padding: 10px 16px; background: var(--surface-raised); corner-radius: 12px; }
 .map-active-icon { width: 21px; height: 21px; color: var(--accent); }
 .map-profile-label { color: var(--text-muted); font-size: 15px; max-lines: 1; }
 .map-active-name { font-size: 20px; font-weight: 600; max-lines: 1; }
-.map-status-field { min-width: 148px; max-width: 240px; gap: 2px; }
+.map-status-field { min-width: 0; gap: 2px; }
+.map-modes { min-width: 260px; }
 .map-target { font-size: 18px; font-weight: 600; max-lines: 1; }
 .map-reason { color: var(--text-muted); font-size: 15px; max-lines: 2; text-align: end; }
 .map-review { scale: 1; transition-duration: 150ms; transition-easing: ease-in-out; }
@@ -28,9 +28,9 @@
 }
 .map-save-pulse { transform-origin: center; animation: map-save-attention infinite; }
 .map-editor { direction: row; align: stretch; gap: 8px; }
-.map-diagram { width: 494px; min-height: 0; }
+.map-diagram { width: 440px; min-height: 0; }
 .map-base { background: var(--surface-raised); corner-radius: 16px; }
-.map-controller { width: 440px; height: 264px; }
+.map-controller { width: 440px; min-height: 0; }
 @motion map-highlight-enter {
     duration: 120ms;
     easing: ease-out;
@@ -45,14 +45,16 @@
 .map-bumper { width: 44px; height: 28px; }
 .map-symbol { width: 28px; height: 28px; }
 .map-trailing { width: 17px; height: 17px; color: var(--text-muted); }
-.map-key-name { font-size: 17px; font-weight: 600; max-lines: 1; }
+.map-key-name { font-size: 17px; font-weight: 600; max-lines: 2; }
 .map-list { flex-grow: 1; min-height: 0; gap: 8px; }
 .map-scroll-inset { height: 12px; }
 .map-legend { padding: 0 12px; gap: 14px; align: center; }
 .map-row { min-height: 56px; padding: 10px 14px; gap: 12px; corner-radius: 10px; align: center; background: var(--surface-raised); }
 .profiles-dialog { width: 900px; height: 470px; padding: 22px; }
 .profile-actions { gap: 14px; }
-.map-activation { width: 580px; height: auto; padding: 22px; }
+.map-few-assignments { width: 620px; height: 300px; padding: 22px; }
+.map-profile-options { width: 630px; height: 334px; padding: 22px; }
+.map-assignments { width: 620px; height: 480px; padding: 22px; }
 .map-muted-detail { max-lines: 2; }
 .profiles-body { height: 340px; gap: 14px; }
 .profiles-list { min-height: 0; gap: 8px; }

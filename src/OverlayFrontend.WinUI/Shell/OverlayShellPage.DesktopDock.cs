@@ -389,7 +389,8 @@ internal sealed partial class OverlayShellPage
                 card?.MinimumHeight ?? 0, card?.PreferredHeight ?? 0, slot.Width);
         }
         var requests = Enumerable.Range(0, entries.Count).Select(Request).ToArray();
-        var layout = DesktopDockLayout.Fit(requests, available, availableHeight, dock.Gap, dock.Size, Appearance.TextScale);
+        var layout = DesktopDockLayout.Fit(requests, available, availableHeight, dock.Gap, dock.Size,
+            Appearance.TextScale, palette.HighContrast);
         var strip = new DesktopDockStrip(layout, palette, dock, Appearance.RailAtTop, open, PresentDesktopPanel);
         strip.AnimateActions = SystemAnimationsEnabled && Appearance.Motion != MotionPreference.Reduced;
         strip.UseAcrylic = Appearance.AcrylicEffects && Appearance.Transparency == TransparencyPreference.Full;

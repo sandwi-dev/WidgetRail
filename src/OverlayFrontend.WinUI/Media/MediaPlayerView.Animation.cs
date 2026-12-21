@@ -19,8 +19,6 @@ internal sealed partial class MediaPlayerView
         if (playbackMemory is { } saved && saved.Definition.Source == next.Source && saved.Definition.Revision == next.Revision &&
             saved.Definition.Options.IsAnimation && next.Options.IsAnimation)
         { animationWantsPlayback = saved.AnimationWantsPlayback; animationManualPlayback = saved.AnimationManualPlayback; }
-        IsTabStop = !PassiveAnimation;
-        IsHitTestVisible = !PassiveAnimation;
         ApplyFrameLayout(IsExpanded);
     }
 

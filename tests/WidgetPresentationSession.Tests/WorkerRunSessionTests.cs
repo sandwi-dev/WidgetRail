@@ -31,6 +31,49 @@ public sealed partial class SessionTransportTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PlaybackCheckpointSurvivesStatusButCannotFollowAnotherWorker(bool replaceDuringRead)
+    {
+        await using var server = new ScriptedBridgeServer();
+        var serving = server.RunAuthenticatedAsync(async channel =>
+        {
+            var list = await ReadAsync(channel);
+            await ReplyCatalogAsync(channel, list.RequestId, 1);
+            var initial = await ReadAsync(channel);
+            await ReplySnapshotAsync(channel, initial.RequestId, Descriptor(), 27, workerRun: new(1, 1));
+            var status = await ReadAsync(channel);
+            await ReplySnapshotAsync(channel, status.RequestId, Descriptor(), 28, workerRun: new(1, 1));
+            var read = await ReadAsync(channel);
+            Assert.AreEqual(BridgeMessageTypes.GetSnapshot, read.Type);
+            await ReplySnapshotAsync(channel, read.RequestId, Descriptor(), replaceDuringRead ? 1 : 29,
+                workerRun: new(1, replaceDuringRead ? 2 : 1));
+            await ExpectStopAsync(channel);
+        });
+        await using (var session = await WidgetPresentationSession.ConnectAsync(server.PipeName, Options()))
+        {
+            await session.ListWidgetsAsync();
+            var origin = await session.EstablishPresentationAsync(session.GetTarget("session-widget"), WidgetLifecycleState.Background);
+            await session.RefreshAsync(origin.Authority);
+            await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => session.RefreshAsync(origin.Authority));
+            await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => session.RefreshAfterPlaybackAsync(origin with { }, default));
+            await Assert.ThrowsAsync<OperationCanceledException>(() => session.RefreshAfterPlaybackAsync(origin, new CancellationToken(true)));
+            if (replaceDuringRead)
+            {
+                await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => session.RefreshAfterPlaybackAsync(origin, default));
+                await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => session.RefreshAfterPlaybackAsync(origin, default));
+            }
+            else
+            {
+                var result = await session.RefreshAfterPlaybackAsync(origin, default);
+                Assert.AreEqual(29L, result.Authority.SnapshotSequence);
+                Assert.AreEqual(origin.Authority.WorkerRun, result.Authority.WorkerRun);
+            }
+        }
+        await serving.WaitAsync(TestDeadline);
+    }
+
+    [TestMethod]
     public async Task OlderReplyFromSameWorkerKeepsNewerFrameWithoutFailure()
     {
         await using var server = new ScriptedBridgeServer();

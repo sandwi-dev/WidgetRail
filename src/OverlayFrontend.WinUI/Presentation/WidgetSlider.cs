@@ -35,6 +35,7 @@ internal sealed partial class WidgetSlider : Slider
         if (horizontalTemplate is { } horizontal)
             horizontal.VerticalAlignment = VerticalAlignment.Center;
         UpdateInset();
+        if (highContrast) UpdateContrastOutline(true);
         RefreshTrack();
     }
     private void UpdateInset()

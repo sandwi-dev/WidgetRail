@@ -353,7 +353,7 @@ internal sealed partial class BridgeClientRegistry
         lock (_gate)
         {
             owner = FindIndexedOwnerLocked(request.WidgetId, request.InstanceId, request.RuntimeGeneration, request.PresentationGeneration, request.Item.LeaseId)
-                ?? throw new BridgeProtocolException("Indexed artwork lease is unavailable.");
+                ?? throw new BridgeRetiredIndexedLeaseException();
             _ = DemandIndexedOwnerLocked(owner);
             configured = owner.Registration.Configured;
             var item = owner.Runtime.Lease.Range.Items.SingleOrDefault(item => item.Key == request.Item.ItemKey);
@@ -386,6 +386,14 @@ internal sealed partial class BridgeClientRegistry
         {
             if (cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException(cancellationToken);
+            // The range can retire while its image provider is running. Give the
+            // session the same signal as a late request for this exact lease so
+            // it stops pending sibling reads. A single image cancel stays local.
+            lock (_gate)
+            {
+                if (owner.Retiring)
+                    throw new BridgeRetiredIndexedLeaseException();
+            }
             if (exception is BridgeProtocolException)
                 throw;
             throw new BridgeProtocolException("Indexed artwork demand was cancelled or changed authority.");

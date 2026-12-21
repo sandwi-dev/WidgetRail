@@ -20,6 +20,11 @@ public sealed partial class SessionTransportTests
         var catalogApplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var descriptor = Descriptor() with
         {
+            DockPanels = [new("music.compact", "Playback", WidgetGlyph.Music)
+            {
+                Contextual = true, DefaultVisibility = DockPanelVisibility.DuringActivity,
+                PackageIcon = new("icon", WidgetPackageIconColorMode.OriginalColor)
+            }, new("music.upcoming", "Up next", WidgetGlyph.Music)],
             NotificationCategories = [new("songs", "Songs", EnabledByDefault: false)],
             IconAssets = [new("icon", new string('a', 64), new string('b', 64), 100, 100)],
             QuickActions = [new() { Id = "refresh", Label = "Refresh", ActionId = "refresh", SourceElementId = "root" }],
@@ -53,6 +58,46 @@ public sealed partial class SessionTransportTests
             Assert.AreEqual(2L, session.GetState("session-widget")!.LastGood!.Snapshot.Sequence);
             Assert.AreSame(initial.Descriptor, catalog.Widgets.Single());
             Assert.IsNull(session.GetState("session-widget")!.Failure);
+        }
+        await serverTask.WaitAsync(TestDeadline);
+    }
+
+    [TestMethod]
+    public async Task ChangedDockPanelsRetireOldTargetsEvenAtSameCatalogRevision()
+    {
+        await using var server = new ScriptedBridgeServer();
+        var player = new WidgetDockPanel("player", "Playback", WidgetGlyph.Music);
+        var queue = new WidgetDockPanel("queue", "Queue", WidgetGlyph.Music);
+        WidgetDockPanel[]?[] versions =
+        [
+            [player, queue],
+            [player with { DefaultVisibility = DockPanelVisibility.Always }, queue],
+            [player with { DefaultVisibility = DockPanelVisibility.Always, Contextual = true }, queue],
+            [queue, player with { DefaultVisibility = DockPanelVisibility.Always, Contextual = true }],
+            null,
+        ];
+        var serverTask = server.RunAuthenticatedAsync(async channel =>
+        {
+            foreach (var panels in versions)
+            {
+                var request = await ReadAsync(channel);
+                Assert.AreEqual(BridgeMessageTypes.ListWidgets, request.Type);
+                await ReplyCatalogAsync(channel, request.RequestId, 1, [Descriptor() with { DockPanels = panels }]);
+            }
+            await ExpectStopAsync(channel);
+        });
+        await using (var session = await WidgetPresentationSession.ConnectAsync(server.PipeName, Options()))
+        {
+            await session.ListWidgetsAsync();
+            foreach (var panels in versions.Skip(1))
+            {
+                var old = session.GetTarget("session-widget");
+                var updated = (await session.ListWidgetsAsync()).Widgets.Single();
+                Assert.IsTrue((panels ?? []).SequenceEqual(updated.DockPanels ?? []));
+                var stale = await Assert.ThrowsExactlyAsync<WidgetPresentationSessionException>(
+                    () => session.EstablishPresentationAsync(old, WidgetLifecycleState.Interactive));
+                Assert.AreEqual("catalog_stale", stale.Code);
+            }
         }
         await serverTask.WaitAsync(TestDeadline);
     }

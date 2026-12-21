@@ -6,6 +6,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/MusicTransfer.cs" Link="Shared/MusicTransfer.cs" />
+    <Compile Include="../Shared/MusicExportPanel.cs" Link="Shared/MusicExportPanel.cs" />
     <Compile Include="..\Shared\PlaybackVolumePreference.cs" Link="Shared\PlaybackVolumePreference.cs" />
   </ItemGroup>
   <ItemGroup>

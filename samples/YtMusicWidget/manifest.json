@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.ytmusic",
   "publisher": "widgetrail.samples",
   "name": "YouTube Music",
-  "version": "0.3.60",
+  "version": "0.3.62",
   "trayActions": [
     { "id": "play-pause", "label": "Play or pause", "dock": {"glyph": "play", "order": 1, "playingGlyph": "pause"} },
     { "id": "previous", "label": "Previous song", "dock": {"glyph": "previous", "order": 0} },
@@ -36,6 +36,17 @@
   "notificationCategories": [
     { "id": "song-changes", "name": "Song changes", "description": "Brief banners with artwork, artist and duration. These notices do not enter the notification list.", "enabledByDefault": true, "retention": "bannerOnly" }
   ],
+  "intents": {
+    "handles": [{ "id": "music.ytmusic.choose", "version": 1, "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } }],
+    "requests": [{ "id": "widgetrail.files.share", "version": 2, "payloadSchema": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "offerId": { "type": "string", "minLength": 32, "maxLength": 32 },
+          "sourcePackageId": { "type": "string", "minLength": 3, "maxLength": 128 },
+          "packageId": { "type": "string", "minLength": 3, "maxLength": 128 }
+        }, "required": ["offerId", "sourcePackageId", "packageId"]
+      }}]
+  },
   "permissions": [],
   "optionalPermissions": [],
   "residencyPolicy": {

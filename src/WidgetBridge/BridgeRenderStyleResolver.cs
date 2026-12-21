@@ -59,6 +59,15 @@ internal static class BridgeRenderStyleResolver
             var baseStyle = ResolveState(node, classes, baseStates);
             var focusedStyle = ResolveState(node, classes, focusedStates);
             var pressedStyle = ResolveState(node, classes, pressedStates);
+            // Time and player readiness stay local to the native player. Send
+            // a disabled cascade once, and only when it changes the appearance.
+            IReadOnlyDictionary<string, BridgeComputedStyleValue>? playbackDisabled = null;
+            if (theme != null && node.PlaybackBinding != null && node.IsDisabled != true &&
+                node.Kind is ViewNodeKind.Button or ViewNodeKind.Slider)
+            {
+                var unavailable = ResolveState(node, classes, new HashSet<WrssPseudoState>(baseStates) { WrssPseudoState.Disabled });
+                if (!baseStyle.SequenceEqual(unavailable)) playbackDisabled = unavailable;
+            }
             var headerStyle = node.Kind == ViewNodeKind.IndexedCollection && node.IndexedGroups is not null
                 ? ResolveState(new ViewNode { Id = node.Id + ".group-header", Kind = ViewNodeKind.Text },
                     new HashSet<string>(["wrail-section-header__title"], StringComparer.Ordinal), new HashSet<WrssPseudoState>()) : null;
@@ -75,7 +84,7 @@ internal static class BridgeRenderStyleResolver
             var ownsPreview = theme is not null && node.Kind == ViewNodeKind.FocusPresentationSurface && node.FocusPreview is not null;
             var previewFrame = ownsPreview ? ResolveState(node, classes, baseStates, "preview") : null;
             var previewFooter = ownsPreview ? ResolveState(node, classes, baseStates, "preview-footer") : null;
-            totalProperties += baseStyle.Count + focusedStyle.Count + pressedStyle.Count + (headerStyle?.Count ?? 0) +
+            totalProperties += baseStyle.Count + focusedStyle.Count + pressedStyle.Count + (playbackDisabled?.Count ?? 0) + (headerStyle?.Count ?? 0) +
                 (previewFrame?.Count ?? 0) + (previewFooter?.Count ?? 0);
             if (totalProperties > BridgeRenderStyleLimits.MaximumTotalProperties)
                 throw new BridgeProtocolException(
@@ -85,6 +94,7 @@ internal static class BridgeRenderStyleResolver
                 Base = baseStyle,
                 Focused = focusedStyle,
                 Pressed = pressedStyle,
+                PlaybackDisabled = playbackDisabled,
                 GroupHeader = headerStyle,
                 PreviewFrame = previewFrame,
                 MediaTransport = partMediaTransport,

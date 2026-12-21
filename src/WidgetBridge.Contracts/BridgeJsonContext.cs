@@ -77,6 +77,7 @@ namespace WidgetRail.WidgetBridge;
 [JsonSerializable(typeof(BridgeEmbeddedMediaResource))]
 [JsonSerializable(typeof(BridgeEmbeddedMediaBundle))]
 [JsonSerializable(typeof(BridgeEmbeddedMediaPlaybackEventRequest))]
+[JsonSerializable(typeof(BridgeNativePlayback))]
 [JsonSerializable(typeof(BridgeWidgetLifecycleRequest))]
 [JsonSerializable(typeof(BridgeBrowserRetention))]
 [JsonSerializable(typeof(BridgeBrowserRetentionResult))]

@@ -78,6 +78,14 @@ internal sealed partial class WidgetViewPresenter
         if(TryHeldCollectionSelection(button,phase))return true;
         if (TryEnterFocusPreview(button, phase)) return true;
         if (phase == ControllerEventPhase.Pressed && OpenContextMenu(button)) return true;
+        if (button == ControllerButton.X && phase == ControllerEventPhase.Pressed &&
+            PlaybackShortcut(ControllerFocusPath()) is { } playback)
+        {
+            playback.ExecuteControl(NativeMediaRole.PlayPause);
+            return true;
+        }
+        if (button == ControllerButton.X && phase == ControllerEventPhase.Pressed && WaitForPlaybackShortcut())
+            return true;
         if (button == ControllerButton.A)
         {
             if (phase == ControllerEventPhase.Pressed) ActivateFocused();
@@ -89,7 +97,10 @@ internal sealed partial class WidgetViewPresenter
             // replacement query. It must not cancel that query's pending row
             // entry while native focus is temporarily parked on the owner.
             if (phase == ControllerEventPhase.Pressed && !collection.IsFocusParked) CancelGroupEntry();
-            return await collection.InvokeFocusedInputAsync(button, phase);
+            var publication = button == ControllerButton.B && phase == ControllerEventPhase.Pressed &&
+                presentation is { Selection: null } originFrame
+                ? NativePlayback?.StatePublication(originFrame.Frame.Authority) : null;
+            return await collection.InvokeFocusedInputAsync(button, phase, publication);
         }
         if (previewOwner is not null) return true;
         if (Session is not { } session) return false;

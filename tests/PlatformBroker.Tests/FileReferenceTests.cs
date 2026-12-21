@@ -4,6 +4,82 @@ using WidgetRail.WidgetProtocol;
 
 internal static class FileReferenceTests
 {
+    internal static async Task Generated()
+    {
+        var clock = new TestClock();
+        using var registry = new FileReferenceRegistry(clock);
+        using var source = registry.CreateOwner(Identity("source"));
+        using var target = registry.CreateOwner(Identity("target"));
+        Reject(() => registry.Generate(source, new("../escape", "application/json", [1])));
+        Reject(() => registry.Generate(source, new("item", "application/json", new byte[65537])));
+        var bytes = new byte[65536];
+        bytes[^1] = 17;
+        var file = registry.Generate(source, new("item", "application/json", bytes));
+        bytes[^1] = 9;
+        Reject(() => registry.ResolvePlayback(source.Identity, file.Id));
+        Reject(() => registry.Get(target, file.Id));
+        var offer = registry.OfferFiles(source, new([file.Id]));
+        registry.Release(source, file.Id);
+        Reject(() => registry.AuthorizeShare(source.Identity, target.Identity, offer.Id));
+        using var delivery = registry.AuthorizeShare(source.Identity, target.Identity, offer.Id, generated: true);
+        var copy = registry.AcceptShare(target, offer.Id).Files.Single();
+        Check(delivery.Complete(true), "Generated delivery rejected");
+        source.Dispose();
+        var tail = await registry.ReadAsync(target, new(copy.Id,65535), default);
+        Check(tail.EndOfFile && tail.Bytes is [17], "Generated data changed or leaked outside requested range");
+        registry.Release(target, copy.Id);
+        Reject(() => registry.Get(target, copy.Id));
+    }
+
+    internal static Task NativePlayback()
+    {
+        var clock = new TestClock();
+        using var registry = new FileReferenceRegistry(clock);
+        using var owner = registry.CreateOwner(Identity("player"));
+        using var other = registry.CreateOwner(Identity("other"));
+        const string url = "https://cdn.example.test/music?ticket=test";
+        Reject(() => registry.RegisterStream(owner, "file:///private/music"));
+        Reject(() => registry.RegisterStream(owner, "http://cdn.example.test/music"));
+        Reject(() => registry.RegisterStream(owner, "https://user@cdn.example.test/music"));
+        var reference = registry.RegisterStream(owner, url);
+        Check(!JsonSerializer.Serialize(reference).Contains("ticket"), "URL leaked into the playback grant");
+        Reject(() => registry.TakeStream(other.Identity,reference.Id));
+        Check(registry.TakeStream(owner.Identity,reference.Id) == url, "Stream reference was changed");
+        Reject(() => registry.TakeStream(owner.Identity,reference.Id));
+        var expired = registry.RegisterStream(owner, url);
+        clock.Now = clock.Now.AddMinutes(3);
+        Reject(() => registry.TakeStream(owner.Identity,expired.Id));
+        var retired = registry.RegisterStream(other, url);
+        using var replacement = registry.CreateOwner(other.Identity);
+        Reject(() => registry.TakeStream(replacement.Identity,retired.Id));
+        Check(!(new WidgetFileChoiceRequest { Filter = (WidgetFileFilter)999 }).IsWellFormed(),"Unknown filter admitted");
+        if (!OperatingSystem.IsWindows()) return Task.CompletedTask;
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, [1, 2, 3]);
+            var picked = registry.RegisterSelected(owner,[path],default).Files.Single();
+            var media = MediaPlayerSource.PickedFile(picked);
+            Check(media.Location == picked.Id && !JsonSerializer.Serialize(media).Contains(path), "Selection exposed a path");
+            Reject(() => registry.ResolvePlayback(replacement.Identity,picked.Id));
+            var grant = registry.ResolvePlayback(owner.Identity,picked.Id);
+            using (var pinned = CapturePinnedFile.Open(grant.Path))
+            {
+                Check(Convert.ToHexString(CapturePinnedFile.VersionBytes(pinned.Identity)) == grant.Version, "Selected file identity mismatch");
+                clock.Now = clock.Now.AddMinutes(16);
+                Reject(() => registry.ResolvePlayback(owner.Identity,picked.Id));
+                pinned.Stream.Seek(2,SeekOrigin.Begin);
+                Check(pinned.Stream.ReadByte() == 3,"Picker expiry interrupted a previously admitted decoder");
+            }
+            File.Delete(path);
+            File.WriteAllBytes(path, [3, 2, 1]);
+            using var changed = CapturePinnedFile.Open(path);
+            Check(Convert.ToHexString(CapturePinnedFile.VersionBytes(changed.Identity)) != grant.Version, "Replacement admitted");
+        }
+        finally { File.Delete(path); }
+        return Task.CompletedTask;
+    }
+
     internal static Task ContentIdentity()
     {
         if (!OperatingSystem.IsWindows()) return Task.CompletedTask;

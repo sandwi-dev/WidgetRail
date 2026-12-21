@@ -48,15 +48,16 @@ internal sealed partial class OverlayShellPage
             PublishControllerGuide();
         }
     }
-    private Task<string[]> ChooseBrowserPathsAsync(XamlRoot root, PinnedSurface? pin, BrowserFileRequest browser, string? title, int maximum, CancellationToken token, string? commitLabel = null)
+    private Task<string[]> ChooseBrowserPathsAsync(XamlRoot root, PinnedSurface? pin, BrowserFileRequest browser, string? title, int maximum, CancellationToken token, string? commitLabel = null,
+        WidgetRail.WidgetProtocol.WidgetFileFilter filter = WidgetRail.WidgetProtocol.WidgetFileFilter.All)
     {
         var mode = browser.Save ? FileBrowserMode.Save : browser.Multiple ? FileBrowserMode.Multiple : FileBrowserMode.Open;
         var suffix = Path.GetExtension(browser.SuggestedName);
         var extension = browser.Save ? suffix is { Length: > 1 and <= 20 } && suffix.Skip(1).All(char.IsLetterOrDigit) ? suffix : ".bin" : null;
         var request = new FileBrowserRequest(mode, title ?? (browser.Save ? "Save download" : "Choose files to upload"),
-            browser.Save ? "Save" : commitLabel ?? "Choose", browser.Save ? DownloadLocation() : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            extension, browser.Save ? browser.SuggestedName : null, maximum);
-        return ChoosePathsAsync(root, pin, request, ct => BrowserFilePicker.PickAsync(root.ContentIslandEnvironment.AppWindowId, browser, ct, commitLabel), token);
+            browser.Save ? "Save" : commitLabel ?? "Choose", browser.Save || filter != WidgetRail.WidgetProtocol.WidgetFileFilter.All ? DownloadLocation() : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            extension, browser.Save ? browser.SuggestedName : null, maximum) { Filter = filter };
+        return ChoosePathsAsync(root, pin, request, ct => BrowserFilePicker.PickAsync(root.ContentIslandEnvironment.AppWindowId, browser, ct, commitLabel, request.Extensions), token);
     }
     private static string DownloadLocation()
     {

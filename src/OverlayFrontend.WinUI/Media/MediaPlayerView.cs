@@ -33,6 +33,8 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
     private readonly TextBlock time = new() { VerticalAlignment = VerticalAlignment.Center, MinWidth = 84, TextAlignment = TextAlignment.Right };
     private Control? rememberedControl;
     private readonly Button playbackOptions = new() { Content = new SymbolIcon(Symbol.More) };
+    private readonly Button skipBack = new() { Visibility = Visibility.Collapsed };
+    private readonly Button skipAhead = new() { Visibility = Visibility.Collapsed };
     private readonly SymbolIcon muteIcon = new(Symbol.Volume);
     private readonly Button mute = new();
     private readonly Button expand = new() { Content = new SymbolIcon(Symbol.FullScreen) };
@@ -159,7 +161,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         playContent.Children.Add(playIcon); playContent.Children.Add(playLabel); play.Content = playContent;
         timeline.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) }); timeline.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         timeline.Children.Add(position); Grid.SetColumn(time, 1); timeline.Children.Add(time); Grid.SetColumnSpan(timeline, 5); toolbar.Children.Add(timeline);
-        controls = [play, mute, volume, playbackOptions, expand];
+        controls = [play, mute, volume, playbackOptions, expand, skipBack, skipAhead];
         for (var i = 0; i < controls.Length; i++)
         {
             Grid.SetColumn(controls[i], i); Grid.SetRow(controls[i], 1); toolbar.Children.Add(controls[i]);
@@ -171,10 +173,17 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         position.IsTabStop = true; position.UseSystemFocusVisuals = true;
         position.GotFocus += (_, _) => seekAcceleration.Reset();
         position.PointerPressed += (_, _) => seekAcceleration.Reset();
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
         position.ThumbToolTipValueConverter = new PlaybackTimeConverter();
         AutomationProperties.SetName(position, "Playback position"); AutomationProperties.SetAutomationId(position, "MediaPlayer.Position");
         AutomationProperties.SetName(volume, "Volume"); AutomationProperties.SetAutomationId(volume, "MediaPlayer.Volume");
         Label(playbackOptions, "Playback options", "MediaPlayer.Options");
+        Label(skipBack, "Back 10 seconds", "MediaPlayer.Back10");
+        Label(skipAhead, "Forward 10 seconds", "MediaPlayer.Forward10");
+        skipBack.Content = SkipIcon(false);
+        skipAhead.Content = SkipIcon(true);
+        skipBack.Click += (_, _) => Seek(-10);
+        skipAhead.Click += (_, _) => Seek(10);
         Label(mute, "Mute", "MediaPlayer.Mute"); Label(expand, "Expand player", "MediaPlayer.Expand");
         playbackOptions.Click += (_, _) => OpenPlaybackOptions(); mute.Click += (_, _) => ToggleMute();
         expand.Click += async (_, _) => await ToggleExpandedAsync();
@@ -183,6 +192,17 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
             if (refreshing || !input || player?.PlaybackSession.CanSeek != true) return;
             player.PlaybackSession.Position = TimeSpan.FromSeconds(position.Value);
             ShowMediaFeedback("Seek " + FormatTime(position.Value));
+        };
+        volume.LostFocus += (_, _) => SetVolumeAdjustment(false);
+        volume.KeyDown += (_, args) =>
+        {
+            if (args.Handled || args.Key != Windows.System.VirtualKey.Escape ||
+                Input.GamepadKeyBoundary.Owns(this, args)) return;
+            // Consume the first Escape inside the slider before the enclosing
+            // fullscreen layer or widget can use the same key to navigate.
+            if (!adjustingVolume && !args.KeyStatus.WasKeyDown) return;
+            args.Handled = true;
+            SetVolumeAdjustment(false);
         };
         volume.ValueChanged += (_, _) =>
         {
@@ -220,16 +240,19 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
             InteractionChanged?.Invoke();
         };
         timer = DispatcherQueue.CreateTimer(); timer.Interval = TimeSpan.FromMilliseconds(250);
-        timer.Tick += (_, _) => Refresh();
+        timer.Tick += RefreshTimer;
         Loaded += (_, _) => { Track?.Place(); theme?.Dispose(); theme = NativePopupTheme.MediaPlayer(this); RefreshImageChrome(); RefreshLoadingActivity(); if (active && !retainedForPageExit) timer.Start(); };
         Unloaded += (_, _) => { ForgetInlineResume(); loading.IsActive = false; timer.Stop(); StopMediaChrome(); if (Track != null) Track.Place(); else if (!retainedForPageExit) player?.Pause(); theme?.Dispose(); theme = null; };
     }
+    private void RefreshTimer(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) => Refresh();
+
     internal void SetActive(bool value, bool acceptsInput)
     {
         var previouslyInteractive = input;
         requestedInput = acceptsInput;
         active = value; input = value && acceptsInput && !editorPreviewPaused && !PassiveAnimation;
         if (previouslyInteractive && !input) ResetMediaEntry();
+        if (!input) picturePress = null;
         if (active && PinViewport && previouslyInteractive != input) Track?.Place();
         RefreshLoadingActivity();
         if (!input || !previouslyInteractive) seekAcceleration.Reset();
@@ -310,6 +333,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         RefreshGalleryFullscreen();
         seekAcceleration.Reset(); feedbackUntil = 0;
         video.PosterSource = initialPoster;
+        SetCarouselVideoBacking(next.Source.Kind is not (MediaPlayerSourceKind.WebImage or MediaPlayerSourceKind.EmbeddedSession), initialPoster);
         // A decoded frame may bridge an in-place image replacement within the
         // same owner. It is presentation only: input and authority belong to the
         // new source, and failed resolution clears it. Never retain across owners.
@@ -318,7 +342,12 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         video.Visibility = video.PosterSource is not null ? Visibility.Visible : Visibility.Collapsed;
         toolbar.Visibility = videoControls.Visibility = Visibility.Collapsed;
         rememberedControl = null;
-        ShowLoading(!PassiveAnimation && !retainImage && video.PosterSource is null);
+        // Custom persistent views keep their own transport visible. A local
+        // decoder can open within a frame. Match the existing image feedback
+        // grace period without delaying resolution, playback or an error.
+        var customOpening = next.Presentation == MediaPlayerPresentation.Persistent &&
+            chrome.Layout == MediaControlLayout.None && video.PosterSource is null;
+        ShowLoading(!customOpening && !PassiveAnimation && !retainImage && video.PosterSource is null);
         SetActive(active, requestedInput);
         if (retainImage) _ = ShowImageLoadingAsync(next, keepGalleryImage, lifetime.Token);
         if (!IsInlineVideo && next.Source.Kind == MediaPlayerSourceKind.SavedCapture && resolveOwned is not null && releaseOwned is not null)
@@ -326,7 +355,11 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         if (next.Presentation == MediaPlayerPresentation.Persistent)
         {
             if (SessionOwner != null && SessionAuthority != null && current())
+            {
                 SessionOwner.Bind(this, SessionAuthority, next, PinViewport);
+                if (customOpening && Track is { Ready:false } opening)
+                    _ = ShowPersistentLoadingAsync(opening, lifetime.Token);
+            }
             else SessionUnavailable("Persistent playback is unavailable in this view.");
         }
         else if (next.Source.Kind == MediaPlayerSourceKind.EmbeddedSession) OpenEmbedded();
@@ -348,6 +381,14 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         try { IsTabStop=true; Focus(FocusState.Programmatic); }
         finally { IsTabStop=tabStop; parkingSourceFocus=false; }
     }
+    private async Task ShowPersistentLoadingAsync(NativePlaybackOwner.Track opening, CancellationToken token)
+    {
+        try { await Task.Delay(200, token); }
+        catch (OperationCanceledException) { return; }
+        if (!disposed && !token.IsCancellationRequested && Track == opening && !opening.Ready &&
+            status.Visibility != Visibility.Visible && video.PosterSource == null) ShowLoading();
+    }
+
     private async Task ShowImageLoadingAsync(MediaPlayerDefinition expected, bool keepGalleryImage, CancellationToken token)
     {
         try
@@ -410,7 +451,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
                 player.MediaFailed += (failedPlayer, _) => DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!disposed && !token.IsCancellationRequested && ReferenceEquals(player,failedPlayer))
-                        EndUnavailableSource(current());
+                        EndUnavailableSource(current(), publicMedia?.RangeError);
                 });
                 player.MediaOpened += (openedPlayer, _) => DispatcherQueue.TryEnqueue(() =>
                 {
@@ -487,6 +528,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
                 if (!current()) { EndUnavailableSource(showFailure:false); return; }
                 if (value.ExpiresAtUnixMilliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) throw new InvalidOperationException("Media expired.");
                 resolved = value;
+                SetCarouselVideoBacking(false, null);
                 video.Visibility = Visibility.Collapsed;
                 imageReplacementPending = false;
                 PresentGalleryImage(bitmap);
@@ -545,7 +587,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         try { await acquisition; }
         catch (Exception error) when (error is not OutOfMemoryException) { }
     }
-    private void EndUnavailableSource(bool showFailure)
+    private void EndUnavailableSource(bool showFailure, string? error = null)
     {
         ForgetInlineResume();
         showFailure &= active && !retainedForPageExit;
@@ -567,7 +609,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
             ClearThumbnails();
             Visibility = Visibility.Collapsed;
         }
-        else if(showFailure) ShowMediaStatus("This media could not be opened. The source may be unavailable or its format unsupported.");
+        else if(showFailure) ShowMediaStatus(error ?? "This media could not be opened. The source may be unavailable or its format unsupported.");
         else HideMediaStatus();
     }
     private void Refresh()
@@ -608,13 +650,15 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         }
         finally { refreshing = false; }
         position.IsEnabled = input && value.PlaybackSession.CanSeek;
+        if (skipBack.Visibility == Visibility.Visible)
+            skipBack.IsEnabled = skipAhead.IsEnabled = position.IsEnabled;
         mute.Background = value.IsMuted ? selectedBrush : normalButtonBrush;
         muteIcon.Symbol = value.IsMuted ? Symbol.Mute : Symbol.Volume;
         AutomationProperties.SetName(mute, value.IsMuted ? "Unmute" : "Mute");
         NativePopupTheme.SetToolTip(mute, value.IsMuted ? "Unmute" : "Mute");
         if (value.PlaybackSession.PlaybackState == MediaPlaybackState.Buffering) time.Text = "Buffering…";
         else if (Environment.TickCount64 >= feedbackUntil)
-            time.Text = FormatTime(seconds) + " / " + (duration > 0 ? FormatTime(duration) : "Live");
+            time.Text = FormatTime(seconds, duration) + " / " + (duration > 0 ? FormatTime(duration) : "Live");
     }
     private async Task RefreshAuthorityAsync(CancellationToken token)
     {
@@ -639,7 +683,23 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         }
         finally { checkingAuthority = false; }
     }
-    private static string FormatTime(double value) => TimeSpan.FromSeconds(value).ToString(value >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
+    private static string FormatTime(double value, double duration = 0)
+    {
+        // A clock next to the slider participates in layout. Keep its digit
+        // count stable so crossing 9:59 or 59:59 cannot move the track under
+        // a captured pointer and issue a second seek without mouse motion.
+        var seconds = (long)Math.Max(0, value);
+        var span = Math.Max(seconds, duration);
+        if (span < 600)
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{seconds / 60}:{seconds % 60:00}");
+        if (span < 3600)
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{seconds / 60:00}:{seconds % 60:00}");
+        if (span < 36000)
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}");
+        var digits = ((long)span / 3600).ToString(System.Globalization.CultureInfo.InvariantCulture).Length;
+        var hours = (seconds / 3600).ToString(System.Globalization.CultureInfo.InvariantCulture).PadLeft(digits, '0');
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{hours}:{seconds / 60 % 60:00}:{seconds % 60:00}");
+    }
     private static void Label(Button button, string name, string id, bool showToolTip = true)
     {
         AutomationProperties.SetName(button, name);
@@ -660,6 +720,13 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         else { if (player.PlaybackSession.CanSeek && Duration > 0 && player.PlaybackSession.Position.TotalSeconds >= Duration - .05) player.PlaybackSession.Position = TimeSpan.Zero; player.Play(); }
         Refresh();
     }
+    private void SetVolumeAdjustment(bool value)
+    {
+        if (adjustingVolume == value) return;
+        adjustingVolume = value;
+        if (!disposed) InteractionChanged?.Invoke();
+    }
+
     internal void ActivateFocusedControl()
     {
         if (!input || XamlRoot is null) return;
@@ -677,9 +744,11 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         if (IsImage) { ActivateImageControl(); return; }
         var focused = FocusManager.GetFocusedElement(XamlRoot);
         if (ReferenceEquals(focused, playbackOptions)) OpenPlaybackOptions();
+        else if (ReferenceEquals(focused, skipBack)) Seek(-10);
+        else if (ReferenceEquals(focused, skipAhead)) Seek(10);
         else if (ReferenceEquals(focused, mute)) ToggleMute();
         else if (ReferenceEquals(focused, expand)) _ = ToggleExpandedAsync();
-        else if (ReferenceEquals(focused, volume)) { adjustingVolume = !adjustingVolume; InteractionChanged?.Invoke(); }
+        else if (ReferenceEquals(focused, volume)) SetVolumeAdjustment(!adjustingVolume);
         else Toggle();
     }
     internal bool MoveFocus(FocusNavigationDirection direction, bool repeated = false)
@@ -704,8 +773,8 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
             return IsExpanded;
         }
         seekAcceleration.Reset();
-        if (direction == FocusNavigationDirection.Up && timeline.Visibility == Visibility.Visible && position.IsEnabled) { adjustingVolume = false; return position.Focus(FocusState.Keyboard); }
-        if (direction is not (FocusNavigationDirection.Left or FocusNavigationDirection.Right)) { adjustingVolume = false; return IsExpanded; }
+        if (direction == FocusNavigationDirection.Up && timeline.Visibility == Visibility.Visible && position.IsEnabled) { SetVolumeAdjustment(false); return position.Focus(FocusState.Keyboard); }
+        if (direction is not (FocusNavigationDirection.Left or FocusNavigationDirection.Right)) { SetVolumeAdjustment(false); return IsExpanded; }
         if (ReferenceEquals(focused, volume) && adjustingVolume)
         { volume.Value = Math.Clamp(volume.Value + (direction == FocusNavigationDirection.Left ? -5 : 5), 0, 100); return true; }
         var available = controls.Where(control => control.IsEnabled && control.Visibility == Visibility.Visible).ToArray();
@@ -765,7 +834,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         { if (phase == ControllerEventPhase.Pressed) expandedHost?.Close(); return true; }
         if (button == ControllerButton.B && adjustingVolume)
         {
-            if (phase == ControllerEventPhase.Pressed) { backOwned = true; if (adjustingVolume) adjustingVolume = false; else expandedHost?.Close(); }
+            if (phase == ControllerEventPhase.Pressed) { backOwned = true; SetVolumeAdjustment(false); }
             return true;
         }
         if (IsImage) return HandleImage(button, phase);
@@ -863,8 +932,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         galleryLabel.Foreground = foreground; galleryLabel.FontSize = fontSize; galleryLabel.FontWeight = weight;
         // System ink needs its paired surface even when the attachment stage
         // is transparent. Limit that surface to the transient feedback itself.
-        feedback.Background = highContrast ? background : null;
-        feedback.Padding = highContrast ? new(12, 8, 12, 8) : new(0);
+        ApplyFeedbackLayout(status.Visibility == Visibility.Visible);
         feedback.CornerRadius = new(radius);
         if (font is not null) galleryLabel.FontFamily = font; else galleryLabel.ClearValue(TextBlock.FontFamilyProperty);
         imageZoom.Foreground = muted; status.Foreground = foreground; loading.Foreground = foreground; time.Foreground = muted;
@@ -934,6 +1002,7 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         {
             try
             {
+                SetCarouselVideoBacking(false, null);
                 video.Visibility = Visibility.Collapsed;
                 video.SetMediaPlayer(null);
             }
@@ -976,5 +1045,28 @@ internal sealed partial class MediaPlayerView : ContentControl, IDisposable
         { Diagnostics.FrontendFailureLog.Current.Write("media-playback-release", error); }
     }
     public void Dispose()
-    { if (disposed) return; disposed = true; NativeControlsChanged = null; active = input = false; ClearThumbnails(); ForgetInlineResume(); loading.IsActive = false; animationVisibility?.Dispose(); animationVisibility = null; ClearPendingImageViewportRestore(); expandedHost?.Close(restoreFocus: false); lifetime.Cancel(); lifetime.Dispose(); timer.Stop(); StopMediaChrome(); theme?.Dispose(); ReleasePlayer(); image.Source = null; video.PosterSource = null; }
+    {
+        if (disposed) return;
+        disposed = true;
+        timer.Stop();
+        timer.Tick -= RefreshTimer;
+        DetachVideoInput();
+        NativeControlsChanged = null;
+        SetTransportOverlay(null);
+        active = input = false;
+        ClearThumbnails();
+        ForgetInlineResume();
+        loading.IsActive = false;
+        animationVisibility?.Dispose();
+        animationVisibility = null;
+        ClearPendingImageViewportRestore();
+        expandedHost?.Close(restoreFocus: false);
+        lifetime.Cancel();
+        lifetime.Dispose();
+        StopMediaChrome();
+        theme?.Dispose();
+        ReleasePlayer();
+        image.Source = null;
+        video.PosterSource = null;
+    }
 }

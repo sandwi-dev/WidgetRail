@@ -6,20 +6,44 @@ using WidgetRail.OverlayFrontend.WinUI.Collections;
 
 namespace WidgetRail.OverlayFrontend.WinUI.Presentation;
 
+public sealed partial class WidgetIndexedRowView
+{
+    internal bool HasCoverForValidation => presenter?.HasCoverForValidation == true;
+}
+
 internal sealed partial class WidgetIndexedCollectionView
 {
     internal bool ParkPagingFocusForValidation() => ParkCollectionFocus();
+    internal bool EnterRowForValidation(int index) => ParkCollectionFocus() && BeginEntry(index,null);
+    internal int? FocusIndexForValidation => FocusedIndex();
+    internal (int Index, string? Key, double Y, double Height)[] VisibleRowsForValidation() =>
+        NativeViewport is { } scroll ? VisibleOccurrences(scroll)
+            .Where(item => item.Slot.Value?.Lease.IsCurrent == true)
+            .Select(item => (item.Slot.Index, item.Slot.Key, item.Bounds.Y, item.Bounds.Height)).ToArray() : [];
     internal object PerformanceStatistics()=>new
     {
+        // Virtualization can retain an isolated first or focused item. A
+        // min/max pair would count the entire intervening gap as realized.
+        realized = containers.Where(c => c.Key.IsLoaded && c.Value.Slot.Index >= 0 &&
+            c.Value.Slot.Value?.Lease.IsCurrent == true &&
+            ReferenceEquals(view?.ContainerFromIndex(c.Value.Slot.Index),c.Key))
+            .Select(c => c.Value.Slot.Index).Order().ToArray(),
         source?.Items.ResidentSlots,source?.Items.PeakResidentSlots,source?.Items.CompletedLoads,
-        source?.Items.CancelledLoads,source?.Items.FailedLoads,source?.Items.PendingReleases,
+        source?.Items.CancelledLoads,source?.Items.FailedLoads,source?.Items.LastLoadFailure,source?.Items.PendingReleases,
+        source?.Items.FailedDemandCount, source?.Items.LastFailedRevision,
         containers=containers.Count,retiring=retiring.Count,
         cacheLength=view?.ItemsPanelRoot switch{ItemsWrapGrid grid=>grid.CacheLength,ItemsStackPanel stack=>stack.CacheLength,_=>(double?)null}
     };
     internal bool HasPendingNativeNavigation => pendingIndex is not null;
+    internal bool PendingPlaybackForValidation => pendingActivation?.Playback != null;
+    internal bool PendingToggleForValidation => pendingActivation?.SelectionEpoch != null;
+    internal bool HasFailedRowForValidation => source?.Items.FailedDemandCount > 0 || containers.Values.Any(row => row.Slot.Failed);
     internal bool HasPendingContinuityForValidation => pendingContinuity is not null || continuityPanel is not null;
     internal IReadOnlyList<string>? PresentedOccurrenceKeysForValidation => source?.Declaration.IndexedOccurrenceKeys;
     internal long? PresentedQueryForValidation => source?.Declaration.IndexedCollection?.QueryGeneration;
+    internal object? ItemsForValidation => source?.Items;
+    internal int VisibleCoversForValidation => containers.Count(pair => pair.Key.IsLoaded &&
+        pair.Value.LayoutOwner?.HasCoverForValidation == true);
     internal bool HasPendingWindowForValidation => pendingWindow is not null || windowPreparationRunning;
     internal bool HasCurrentPresentedRowsForValidation => containers.Any(pair => pair.Key.IsLoaded && pair.Value.Slot.Value?.Lease.IsCurrent == true);
     internal object ContinuityStateForValidation() => new
@@ -80,6 +104,14 @@ internal sealed partial class WidgetIndexedCollectionView
     partial void TraceNavigationRealization(int index,double previousExtent,double currentExtent)=>
         NavigationTrace?.Invoke($"realization-retarget index={index} previousExtent={previousExtent} currentExtent={currentExtent}");
     internal Action<WidgetRail.WidgetProtocol.IndexedCollectionBoundary>? BoundaryTraceForValidation { get; set; }
+    internal string PrimaryInputForValidation { get; set; } = "not-routed";
+    partial void TracePrimaryInput(WidgetRail.WidgetProtocol.ControllerButton button,
+        WidgetRail.WidgetProtocol.ControllerEventPhase phase, string stage, WidgetRail.WidgetSdk.WidgetOperationAdmission? admission)
+    {
+        if (button == WidgetRail.WidgetProtocol.ControllerButton.A && phase == WidgetRail.WidgetProtocol.ControllerEventPhase.Pressed)
+            PrimaryInputForValidation = admission?.ToString() ?? stage;
+    }
+
     internal string GuideRowStateForValidation()
     {
         var index=FocusedIndex();

@@ -88,6 +88,14 @@ public static class WidgetIntentContracts
           "offerId":{"type":"string","minLength":32,"maxLength":32}
         },"required":["offerId"]}
         """));
+    /// <summary>Explicit transfer of generated documents to a named package. Both endpoints are checked by the bridge.</summary>
+    public static WidgetIntentContract AddressedFiles { get; } = new(FileShare, 2, Schema("""
+          {"type":"object","additionalProperties":false,"properties":{
+            "offerId":{"type":"string","minLength":32,"maxLength":32},
+            "sourcePackageId":{"type":"string","minLength":3,"maxLength":128},
+            "packageId":{"type":"string","minLength":3,"maxLength":128}
+          },"required":["offerId","sourcePackageId","packageId"]}
+          """));
     public static WidgetIntentContract CaptureLibrary { get; } = new(OpenCaptureLibrary, 1, Schema("""
         {"type":"object","additionalProperties":false,"properties":{
           "originPackageId":{"type":"string","minLength":3,"maxLength":128},
@@ -204,7 +212,7 @@ public static class WidgetIntentContracts
                         OpenWidgetSettings => WidgetSettings, OpenWidgetPermissions => WidgetPermissions, OpenMarketplace => Marketplace, OpenAppUpdates => AppUpdates, OpenAppearance => Appearance,
                         OpenExclusiveControl => ExclusiveControl,
                         OpenCaptureLibrary => compiled.Version == 2 ? CaptureLibraryV2 : CaptureLibrary, OpenRelatedItem => RelatedItem,
-                        AssociateCaptures => CaptureAssociation, FileShare => Files, InvokeSummaryAction => compiled.Version == 2 ? SummaryActionV2 : SummaryAction,
+                        AssociateCaptures => CaptureAssociation, FileShare => compiled.Version == 2 ? AddressedFiles : Files, InvokeSummaryAction => compiled.Version == 2 ? SummaryActionV2 : SummaryAction,
                         OpenSummaryProvider => SummaryProvider, _ => null };
                     if (compiled.Id.StartsWith("widgetrail.", StringComparison.Ordinal) &&
                         (standard is null || compiled.Version != standard.Version ||

@@ -12,6 +12,7 @@ internal sealed class FileReferenceRegistry : IDisposable
     private readonly TimeProvider clock;
     private readonly Dictionary<BrokerWidgetIdentity,Owner> owners=[];
     private readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,(Owner Owner,string Url,DateTimeOffset Expires)> streams=new(StringComparer.Ordinal);
     private readonly Dictionary<string,Offer> offers=new(StringComparer.Ordinal);
     private readonly Dictionary<string,Delivery> deliveries=new(StringComparer.Ordinal);
     private ITimer? sweeper;
@@ -27,11 +28,12 @@ internal sealed class FileReferenceRegistry : IDisposable
         internal string? ContentIdentity(Resource resource) => resource.Version is { } version
             ? Convert.ToHexString(HMACSHA256.HashData(contentIdentityKey, version).AsSpan(0, 16)).ToLowerInvariant() : null;
     }
-    internal sealed class Resource(FileStream stream,string name,string type,Func<bool>? sourceCurrent)
+    internal sealed class Resource(FileStream? stream,string name,string type,Func<bool>? sourceCurrent, byte[]? document = null)
     {
-        internal readonly FileStream Stream=stream;
-        internal readonly WidgetFileMetadata Metadata=new(name,type,stream.Length);
-        internal readonly byte[]? Version = ReadFileVersion(stream);
+        internal readonly FileStream? Stream=stream;
+        internal readonly byte[]? Document = document;
+        internal readonly WidgetFileMetadata Metadata=new(name,type,stream?.Length ?? document!.Length);
+        internal readonly byte[]? Version = stream is null ? null : ReadFileVersion(stream);
         internal int References;
         internal readonly Func<bool>? SourceCurrent=sourceCurrent;
     }
@@ -53,15 +55,7 @@ internal sealed class FileReferenceRegistry : IDisposable
             // Registration denies writes. Physical identity distinguishes replacement
             // at the same path; timestamps/length distinguish versions without hashing
             // media. Unsupported filesystem identity means no cross-grant dedup hint.
-            var identity = CapturePinnedFile.ReadIdentity(stream);
-            var bytes = new byte[48];
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes, identity.VolumeSerialNumber);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(8), identity.FileIdLow);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(16), identity.FileIdHigh);
-            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(24), identity.ChangeTime);
-            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(32), identity.LastWriteTime);
-            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(40), identity.Length);
-            return bytes;
+            return CapturePinnedFile.VersionBytes(CapturePinnedFile.ReadIdentity(stream));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
@@ -126,7 +120,18 @@ internal sealed class FileReferenceRegistry : IDisposable
         }
         catch(IOException error){throw new BrokerException("file_unavailable","The selected file cannot be read.",error);}
         catch(UnauthorizedAccessException error){throw new BrokerException("file_unavailable","The selected file cannot be read.",error);}
-        finally{foreach(var resource in opened)resource.Stream.Dispose();}
+        finally{foreach(var resource in opened)resource.Stream?.Dispose();}
+    }
+    internal WidgetFileReference Generate(Owner owner, WidgetGeneratedFile document)
+    {
+        if (document?.IsWellFormed() != true) throw Error("invalid_payload");
+        lock (gate)
+        {
+            SweepLocked(); Demand(owner); Capacity(owner, 1);
+            var entry = Add(owner, new Resource(null, document.Name, document.ContentType, null, document.Bytes.ToArray()));
+            EnsureSweep();
+            return entry.Reference;
+        }
     }
     internal WidgetFileReference Get(Owner owner,string id)
     {lock(gate){SweepLocked();var entry=Find(owner,id);entry.Expires=clock.GetUtcNow()+ReferenceLifetime;return entry.Reference;}}
@@ -145,9 +150,14 @@ internal sealed class FileReferenceRegistry : IDisposable
             var length=entry.Resource.Metadata.ByteLength;
             var bytes=new byte[(int)Math.Min(request.Count,length-request.Offset)];
             var read=0;
+            if (entry.Resource.Document is { } data)
+            {
+                data.AsSpan((int)request.Offset,bytes.Length).CopyTo(bytes);
+                read = bytes.Length;
+            }
             while(read<bytes.Length)
             {
-                var count=await RandomAccess.ReadAsync(entry.Resource.Stream.SafeFileHandle,bytes.AsMemory(read),request.Offset+read,token).ConfigureAwait(false);
+                var count=await RandomAccess.ReadAsync(entry.Resource.Stream!.SafeFileHandle,bytes.AsMemory(read),request.Offset+read,token).ConfigureAwait(false);
                 if(count==0)throw Error("file_changed");
                 read+=count;
             }
@@ -155,7 +165,7 @@ internal sealed class FileReferenceRegistry : IDisposable
             {
                 token.ThrowIfCancellationRequested();SweepLocked();
                 if(!CurrentLocked(owner)||entries.GetValueOrDefault(request.Id)!=entry||!entry.Transferred&&!SourceCurrent(entry.Resource))throw Error("file_unavailable");
-                if(entry.Resource.Stream.Length!=length)throw Error("file_changed");
+                if(entry.Resource.Stream is { } stream && stream.Length!=length)throw Error("file_changed");
             }
             return new(request.Offset,bytes,request.Offset+bytes.Length==length);
         }
@@ -190,7 +200,7 @@ internal sealed class FileReferenceRegistry : IDisposable
         }
     }
     /// <summary>Trusted bridge only: invoke after its existing intent source/selected-target/worker-run checks.</summary>
-    internal Delivery AuthorizeShare(BrokerWidgetIdentity source,BrokerWidgetIdentity target,string offerId)
+    internal Delivery AuthorizeShare(BrokerWidgetIdentity source,BrokerWidgetIdentity target,string offerId,bool generated=false)
     {
         lock(gate)
         {
@@ -198,6 +208,8 @@ internal sealed class FileReferenceRegistry : IDisposable
             if(!WidgetFileContract.Token(offerId)||!owners.TryGetValue(source,out var sender)||!owners.TryGetValue(target,out var receiver)||
                 !CurrentLocked(sender)||!CurrentLocked(receiver)||!offers.TryGetValue(offerId,out var offer)||offer.Owner!=sender||deliveries.ContainsKey(offerId))throw Error("file_offer_unavailable");
             if(deliveries.Count>=MaximumDeliveries)throw Error("file_limit");Capacity(receiver,offer.Resources.Length);
+            // Generated bytes must never masquerade as a user's selected file.
+            if (offer.Resources.Any(r => (r.Document != null) != generated)) throw Error("file_offer_unavailable");
             var received=offer.Resources.Select(resource=>Add(receiver,resource,true)).ToArray();
             var delivery=new Delivery(this,offer,receiver,received);deliveries.Add(offerId,delivery);return delivery;
         }
@@ -230,10 +242,53 @@ internal sealed class FileReferenceRegistry : IDisposable
     {var entry=new Entry(owner,Token(),resource,clock.GetUtcNow()+ReferenceLifetime,transferred);++resource.References;entries.Add(entry.Id,entry);return entry;}
     private Entry Find(Owner owner,string id)
     {Demand(owner);return WidgetFileContract.Token(id)&&entries.TryGetValue(id,out var entry)&&entry.Owner==owner&&(entry.Transferred||SourceCurrent(entry.Resource))?entry:throw Error("file_unavailable");}
+    internal (string Path,string Version) ResolvePlayback(BrokerWidgetIdentity identity,string id)
+    {
+        lock(gate)
+        {
+            SweepLocked();
+            if(!owners.TryGetValue(identity,out var owner))throw Error("file_unavailable");
+            var entry=Find(owner,id);
+            // Capture leases and shared files have distinct revocation rules.
+            // A picked-media declaration may only consume an original chooser grant.
+            if(entry.Transferred || entry.Resource.SourceCurrent != null || entry.Resource.Stream is null || entry.Resource.Version is null ||
+                !MediaPlayerSource.IsLocalPath(entry.Resource.Stream.Name))throw Error("file_unavailable");
+            return (entry.Resource.Stream.Name,Convert.ToHexString(entry.Resource.Version));
+        }
+    }
+
+    internal WidgetFileIdReference RegisterStream(Owner owner,string url)
+    {
+        lock(gate)
+        {
+            SweepLocked(); Demand(owner);
+            if(!MediaPlayerSource.IsPublicMediaLocation(url))throw Error("invalid_payload");
+            // Short-lived handoff, consumed once by the exact worker's decoder.
+            if(streams.Count >= MaximumReferences || streams.Values.Count(s=>s.Owner==owner)>=MaximumOwnerReferences)
+                throw Error("file_limit");
+            var id=Token();
+            streams.Add(id,(owner,url,clock.GetUtcNow().AddMinutes(2)));
+            EnsureSweep();
+            return new(id);
+        }
+    }
+
+    internal string TakeStream(BrokerWidgetIdentity identity,string id)
+    {
+        lock(gate)
+        {
+            SweepLocked();
+            if(!streams.TryGetValue(id,out var stream) || stream.Owner.Identity!=identity || !CurrentLocked(stream.Owner))
+                throw Error("file_unavailable");
+            streams.Remove(id);
+            return stream.Url;
+        }
+    }
+
     private void Capacity(Owner owner,int count)
     {if(entries.Count+count>MaximumReferences||entries.Values.Count(entry=>entry.Owner==owner)+count>MaximumOwnerReferences)throw Error("file_limit");}
     private void Remove(Entry entry){if(entries.Remove(entry.Id))Drop(entry.Resource);}
-    private static void Drop(Resource resource){if(--resource.References==0)resource.Stream.Dispose();}
+    private static void Drop(Resource resource){if(--resource.References==0)resource.Stream?.Dispose();}
     private void RemoveOffer(Offer offer)
     {
         if(deliveries.TryGetValue(offer.Id,out var delivery)&&!delivery.closed){Complete(delivery,false);return;}
@@ -244,6 +299,7 @@ internal sealed class FileReferenceRegistry : IDisposable
     {
         if(owner.Retired)return;owner.Retired=true;
         if(owners.GetValueOrDefault(owner.Identity)==owner)owners.Remove(owner.Identity);
+        foreach(var id in streams.Where(pair=>pair.Value.Owner==owner).Select(pair=>pair.Key).ToArray())streams.Remove(id);
         foreach(var offer in offers.Values.Where(offer=>offer.Owner==owner).ToArray())RemoveOffer(offer);
         foreach(var delivery in deliveries.Values.Where(delivery=>delivery.target==owner).ToArray())
         {if(!delivery.closed)Complete(delivery,false);deliveries.Remove(delivery.offer.Id);}
@@ -252,6 +308,7 @@ internal sealed class FileReferenceRegistry : IDisposable
     private void SweepLocked()
     {
         ThrowIfDisposed();var now=clock.GetUtcNow();
+        foreach(var id in streams.Where(pair=>pair.Value.Expires<=now).Select(pair=>pair.Key).ToArray())streams.Remove(id);
         foreach(var offer in offers.Values.Where(offer=>offer.Expires<=now||!CurrentLocked(offer.Owner)||!offer.SourceChecks.All(check=>check())).ToArray())RemoveOffer(offer);
         foreach(var entry in entries.Values.Where(entry=>entry.Expires<=now||!entry.Transferred&&!SourceCurrent(entry.Resource)).ToArray())Remove(entry);
         foreach(var delivery in deliveries.Values.Where(delivery=>delivery.accepted&&delivery.received.All(entry=>!entries.ContainsKey(entry.Id))).ToArray())deliveries.Remove(delivery.offer.Id);

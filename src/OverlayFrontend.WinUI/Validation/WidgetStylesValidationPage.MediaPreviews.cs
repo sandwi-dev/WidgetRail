@@ -253,7 +253,15 @@ internal sealed partial class WidgetStylesValidationPage
                 await Wait(() => page.IsFocusPreviewOpen && media.IsPlaying);
                 await page.HandleControllerButtonAsync(ControllerButton.RightStick);
                 await page.HandleControllerButtonAsync(ControllerButton.RightStick, ControllerEventPhase.Released);
-                media.PreviewExpandControlForValidation.Focus(FocusState.Keyboard);
+                var expandButton = media.PreviewExpandControlForValidation;
+                Check(ReferenceEquals(Find<MediaPlayerView>("Widget.preview.player",root),media),
+                    "Re-entered preview owns the current media view");
+                // Re-entry is admitted before the GotFocus event reveals the
+                // toolbar and WinUI arranges its children.
+                await Wait(() => page.IsPreviewEnteredForValidation && media.PreviewChromeVisibleForValidation &&
+                    expandButton is { IsEnabled:true, IsLoaded:true, ActualWidth:>0 });
+                Check(expandButton.Focus(FocusState.Keyboard), "Expand accepts focus after preview re-entry");
+                await Wait(() => ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot),expandButton));
                 NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Enter);
                 await Wait(() => media.IsExpanded && !media.IsMovingPresentation && !fullscreen.IsTransitioning);
                 Check(page.IsPreviewEnteredForValidation && page.IsFocusPreviewOpen, "Native keyboard Enter expands the current preview through the shared fullscreen host");

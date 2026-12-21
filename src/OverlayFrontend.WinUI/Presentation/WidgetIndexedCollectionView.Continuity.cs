@@ -35,7 +35,7 @@ internal sealed partial class WidgetIndexedCollectionView
     private ItemsStackPanel? continuityPanel;
     private ItemsUpdatingScrollMode continuityScrollMode;
 
-    private Continuity? CaptureContinuity(WidgetPresentationBinding binding, ViewNode next, bool allowEndFollowing)
+    private Continuity? CaptureContinuity(WidgetPresentationBinding binding, ViewNode next, bool allowEndFollowing, IndexedOccurrenceMove? move)
     {
         if (source is null || !source.Presentation.SameSurface(binding) || source.ActiveScope != binding.Scope ||
             source.Declaration.Id != next.Id || source.Declaration.IndexedCollection is not { } previous ||
@@ -46,7 +46,7 @@ internal sealed partial class WidgetIndexedCollectionView
             (pendingContinuity?.FollowEnd == true || FindNativeScroll(view) is { } scroll && (axis == ScrollAxis.Horizontal
                 ? scroll.ViewportWidth > 0 && scroll.ScrollableWidth - scroll.HorizontalOffset <= 1
                 : scroll.ViewportHeight > 0 && scroll.ScrollableHeight - scroll.VerticalOffset <= 1));
-        if (!followEnd && next.IndexedCollection.CanLocateItems != true &&
+        if (move == null && !followEnd && next.IndexedCollection.CanLocateItems != true &&
             (source.Declaration.IndexedOccurrenceKeys is null || next.IndexedOccurrenceKeys is null)) return null;
         var oldViewport = pendingContinuity?.Viewport ?? CaptureViewport(new(binding.Scope, next.Id, ViewNodeKind.IndexedCollection, ""), preferFocused: true);
         var oldFocus = pendingContinuity?.Focus ?? CaptureFocusedItem();
@@ -63,6 +63,11 @@ internal sealed partial class WidgetIndexedCollectionView
             if (oldFocus is not null && followingFocusIndex < 0) followingFocusIndex = followingKeys.Count - 1;
             return new(null, followingFocusIndex < 0 ? null : oldFocus! with { QueryGeneration = query.QueryGeneration, Index = followingFocusIndex }) { FollowEnd = true };
         }
+        if (move != null)
+            return new(oldViewport == null ? null : oldViewport with
+                { Query = query.QueryGeneration, Index = move.Map(oldViewport.Index) },
+                oldFocus == null ? null : oldFocus with
+                { QueryGeneration = query.QueryGeneration, Index = move.Map(oldFocus.Index) });
         if (source.Declaration.IndexedOccurrenceKeys is not { } oldKeys || next.IndexedOccurrenceKeys is not { } keys)
             return new(oldViewport, oldFocus) { NeedsLookup = true,NearestOnMissing=RelatedRefresh(binding,next) };
         IndexedViewportMemento? viewport = null;
@@ -104,9 +109,14 @@ internal sealed partial class WidgetIndexedCollectionView
 
     internal IndexedCollectionFocusTarget? RebaseRememberedFocus(IndexedCollectionFocusTarget target, ViewNode next)
     {
-        if (source?.Declaration is not { IndexedCollection: { } prior, IndexedOccurrenceKeys: { } oldKeys } ||
-            next.IndexedCollection is not { } query || next.IndexedOccurrenceKeys is not { } keys ||
+        if (source?.Declaration.IndexedCollection is not { } prior || next.IndexedCollection is not { } query ||
             prior.SourceId != query.SourceId || prior.QueryGeneration != target.QueryGeneration || query.QueryGeneration <= prior.QueryGeneration)
+            return null;
+        if (query.Move is { } move && prior.QueryGeneration == query.QueryGeneration - 1 &&
+            prior.Count == query.Count && (uint)target.Index < query.Count &&
+            (target.Index == move.From) == (target.ItemKey == move.Key))
+            return target with { QueryGeneration = query.QueryGeneration, Index = move.Map(target.Index) };
+        if (source.Declaration.IndexedOccurrenceKeys is not { } oldKeys || next.IndexedOccurrenceKeys is not { } keys)
             return null;
         var index = IndexedCollectionContract.RebaseOccurrence(oldKeys, keys, target.ItemKey);
         return index < 0 ? null : target with { QueryGeneration = query.QueryGeneration, Index = index, ItemKey = keys[index] };

@@ -311,6 +311,18 @@ internal static partial class GalleryTests
             await fixture.Until(()=>fixture.Collection?.IndexedSelection?.Indices.SequenceEqual([0,2])==true);
         }
         Check(fixture.Node("capture-library.batch.favorite") is not null,"Host-selected rows expose the normal gallery batch commands");
+        // Watcher membership changes must move the selected captures, not the
+        // selection onto whatever now happens to occupy their old positions.
+        var beforeInsert = fixture.Collection!.IndexedSelection!.Epoch;
+        fixture.Items.Insert(0, fixture.Items[0] with { Id = 4.ToString("x32"), Title = "Added" });
+        fixture.Notify();
+        await fixture.Until(() => fixture.Collection?.IndexedCollection?.Count == 4);
+        Check(fixture.Collection!.IndexedSelection is { IsActive:true } moved && moved.Epoch > beforeInsert &&
+            moved.Indices.SequenceEqual([1,3]), "Insertion dropped or retargeted selected captures");
+        fixture.Items.RemoveAt(1);
+        fixture.Notify();
+        await fixture.Until(() => fixture.Collection?.IndexedCollection?.Count == 3);
+        Check(fixture.Collection!.IndexedSelection!.Indices.SequenceEqual([2]), "Removal dropped the surviving selection");
         await fixture.Action("capture-library.selection.toggle");
         host.PublishSnapshot();
         using var restored=await host.AcquireAsync("capture-library.entries",0,1);
@@ -348,6 +360,110 @@ internal static partial class GalleryTests
             "A canceled older batch reply cleared the newer confirmation");
         await fixture.Action("capture-library.batch.cancel");
         Check(fixture.Items.Count == 3 && fixture.Recycled == 0, "Late failed recycle and canceled new confirmation must not remove captures");
+    }
+
+    internal static async Task WarmReopen()
+    {
+        await using var fixture = new GalleryFixture();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        int coldReads = 0;
+        fixture.BeforeQuery = _ => { Interlocked.Increment(ref coldReads); return Task.CompletedTask; };
+        await fixture.Start();
+        var cold = watch.ElapsedMilliseconds;
+        var coldRows = fixture.Collection!.IndexedCollection!.Count;
+        await fixture.Action("capture-library.search", "Boss");
+        await fixture.Until(() => fixture.Collection?.IndexedCollection?.Count == 1);
+        await WidgetTestHost.SetLifecycleStateAsync(fixture.Widget, WidgetLifecycleState.Background);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        fixture.BeforeQuery = async token =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+        };
+        try
+        {
+            watch.Restart();
+            await WidgetTestHost.SetLifecycleStateAsync(fixture.Widget, WidgetLifecycleState.Interactive);
+            var warm = watch.ElapsedMilliseconds;
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(fixture.Collection?.IndexedCollection?.Count == 1 && fixture.LastQuery?.Search == "Boss",
+                "Revalidation cleared the filter or last visible result");
+            await fixture.Action("capture-library.selection.toggle");
+            Check(fixture.Node("capture-library.selection.toggle")?.AccessibilityLabel == "Done selecting",
+                "A delayed refresh ate the first selection command");
+            Check(!fixture.Busy, "Refreshing cached captures disabled Home");
+            Console.WriteLine($"Gallery fixture cold={cold}ms rows={coldRows} initial-and-filter-reads={coldReads} warm={warm}ms first-input={watch.ElapsedMilliseconds}ms delayed-read-count={calls}");
+        }
+        finally { release.TrySetResult(); }
+        await fixture.Until(() => !fixture.Busy);
+        Check(Volatile.Read(ref calls) == 1, "Warm reactivation issued redundant gallery reads");
+        await Task.Delay(350);
+        Check(Volatile.Read(ref calls) == 1, "Idle gallery kept querying without a signal");
+    }
+
+    internal static async Task GalleryRevalidation()
+    {
+        await using var fixture = new GalleryFixture();
+        await fixture.Start();
+        await fixture.Action("capture-library.selection.toggle");
+        var before = fixture.Collection!;
+        var groups = 0;
+        fixture.GroupsOverride = (request, _) =>
+        {
+            Interlocked.Increment(ref groups);
+            var count = fixture.Items.Count;
+            return ValueTask.FromResult(new CaptureLibraryGroups([new("unknown", count)], count, request.Revision!));
+        };
+        var reads = 0;
+        fixture.BeforeQuery = _ => { Interlocked.Increment(ref reads); return Task.CompletedTask; };
+        fixture.Signal();
+        await fixture.Until(() => Volatile.Read(ref reads) > 0);
+        // The SDK serializes reads on this lane. A second signal cannot enter
+        // until the first read has retired.
+        fixture.Signal();
+        await fixture.Until(() => Volatile.Read(ref reads) >= 2);
+        var still = fixture.Collection!;
+        Check(before.IndexedCollection!.QueryGeneration == still.IndexedCollection!.QueryGeneration &&
+            before.IndexedCollection.ContentRevision == still.IndexedCollection.ContentRevision &&
+            before.IndexedSelection!.Epoch == still.IndexedSelection!.Epoch && still.IndexedSelection.IsActive,
+            "Unchanged library invalidated the selection or gallery");
+        Check(groups == 0, "An unchanged view fetched group summaries again");
+        // Supersede a blocked query with a burst. The last membership update
+        // must still be observed, without closing the active selection.
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var membershipReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int burst = 0;
+        fixture.BeforeQuery = async token =>
+        {
+            if (Interlocked.Increment(ref burst) != 1)
+            {
+                await membershipReady.Task.WaitAsync(token);
+                return;
+            }
+            blocked.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            finally { if (token.IsCancellationRequested) cancelled.TrySetResult(); }
+        };
+        fixture.Signal();
+        await blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        for (int i=0;i<12;i++) fixture.Signal();
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Items.RemoveAt(0);
+        fixture.Notify();
+        membershipReady.TrySetResult();
+        await fixture.Until(() => fixture.Collection?.IndexedCollection?.Count == 2);
+        Check(groups == 1 && fixture.Collection!.IndexedSelection!.IsActive, "Changed membership lost selection mode");
+        fixture.BeforeQuery = _ => throw new WidgetCapabilityException("capability_revoked", "revoked");
+        fixture.Notify();
+        await fixture.Until(() => fixture.Node("capture-library.allow") != null);
+        Check(fixture.Collection == null, "Revoked access left the warm gallery mounted");
+        fixture.BeforeQuery = null;
+        await fixture.Action("capture-library.allow");
+        await fixture.Until(() => fixture.Collection?.IndexedCollection?.Count == 2 && fixture.Node("capture-library.allow") == null);
     }
 
     internal static async Task InitialSnapshotCannotBeatPostSubscriptionRefresh()
@@ -427,6 +543,9 @@ internal static partial class GalleryTests
         internal readonly System.Collections.Concurrent.ConcurrentQueue<WidgetNotification> Notifications = new();
         internal string? LastFeedback => Notifications.LastOrDefault()?.Body;
         internal int ReplayStarts,ReplayStops,ReplaySaves,ReplayReads,ReplayConfigurations,ReplaySubscriptions;
+        internal int LibrarySubscriptions;
+        internal bool EndInitialSubscriptions;
+        private static async IAsyncEnumerable<T> Empty<T>() { await Task.CompletedTask; yield break; }
         internal CaptureReplayOutcome ReplayStartOutcome=CaptureReplayOutcome.Accepted;
         internal WidgetPermissionOutcome PermissionOutcome=WidgetPermissionOutcome.Granted;
         internal string? DeniedPermission;
@@ -449,6 +568,7 @@ internal static partial class GalleryTests
         internal Func<CaptureAttachmentRequest,CancellationToken,ValueTask<WidgetCapabilityAcknowledgement>>? ReleaseOverride;
         internal Action<CaptureAttachmentRequest>? OnReleased;
         internal readonly List<CaptureLibrarySource> Sources = [];
+        internal Func<CancellationToken,Task>? BeforeQuery;
         internal CaptureLibraryQuery? LastQuery;
         internal CaptureLibraryChooseSourceRequest? LastSourceRequest;
         internal readonly WidgetTestPrivateState PrivateState;
@@ -465,7 +585,9 @@ internal static partial class GalleryTests
             var client=new WidgetTestHostServicesBuilder().WithPrivateState(PrivateState)
                 .WithHandler(WidgetNotificationCapabilities.Publish,(request,_)=>
                 {if(request.Notification is {} notification)Notifications.Enqueue(notification);return ValueTask.FromResult(new WidgetNotificationReceipt(true));})
-                .WithEventStream(WidgetCaptureReplayCapabilities.EncodingChanged,token=>{ReplaySubscriptions++;return replayChanges.Reader.ReadAllAsync(token);})
+                .WithEventStream(WidgetCaptureReplayCapabilities.EncodingChanged, token =>
+                    Interlocked.Increment(ref ReplaySubscriptions) == 1 && EndInitialSubscriptions
+                        ? Empty<CaptureReplayStatus>() : replayChanges.Reader.ReadAllAsync(token))
                 .WithHandler(WidgetCaptureReplayCapabilities.Interruption, (_, _) => ValueTask.FromResult(
                     new ReplayInterruptionSummary(new(DateTimeOffset.UtcNow, CaptureReplayIssue.KeyframesUnavailable, true))))
                 .WithHandler(WidgetCaptureReplayCapabilities.DetailedGet,(_,_)=>{ReplayReads++;Check(ReplaySubscriptions>0,"Replay read preceded subscription");return ValueTask.FromResult(Replay);})
@@ -477,7 +599,9 @@ internal static partial class GalleryTests
                 {Check(request.ExpectedRevision==Replay.SettingsRevision,"Stale settings reached service");ReplayConfigurations++;Replay=Replay with{Revision=Replay.Revision+1,SettingsRevision=Replay.SettingsRevision+1,Settings=request.Settings};return ValueTask.FromResult(new CaptureReplayControlResult(CaptureReplayOutcome.Accepted,Replay));})
                 .WithHandler(WidgetCaptureReplayCapabilities.Save,async(request,token)=>
                 {ReplaySaves++;if(ReplaySaveGate is {} gate)await gate.Task.WaitAsync(token);var saved=Items[0] with{Media=Items[0].Media with{ContentType="video/mp4",DurationSeconds=5,SourceApplication=new("Recorded game","Window title")}};return new(CaptureReplayOutcome.Accepted,request.RequestId,saved,5);})
-                .WithEventStream(WidgetCaptureLibraryCapabilities.Changed,token=>changes.Reader.ReadAllAsync(token))
+                .WithEventStream(WidgetCaptureLibraryCapabilities.Changed, token =>
+                    Interlocked.Increment(ref LibrarySubscriptions) == 1 && EndInitialSubscriptions
+                        ? Empty<CaptureLibraryChanged>() : changes.Reader.ReadAllAsync(token))
                 .WithHandler(WidgetPermissionCapabilities.Request,(request,_)=>
                 {PermissionRequests.Add(request.CapabilityIds.ToArray());return ValueTask.FromResult(new WidgetPermissionRequestState(
                     DeniedPermission is { } denied && request.CapabilityIds.Contains(denied) ? WidgetPermissionOutcome.Denied : PermissionOutcome));})
@@ -518,6 +642,7 @@ internal static partial class GalleryTests
                 .WithHandler(WidgetCaptureLibraryCapabilities.Groups,(request,token)=>{if(GroupsOverride is not null)return GroupsOverride(request,token);var count=Read(request.Query).Length;return ValueTask.FromResult(new CaptureLibraryGroups(count==0?[]:[new("unknown",count)],count,revision.ToString("x")));})
                 .WithHandler(WidgetCaptureLibraryCapabilities.Query,async(request,token)=>
                 {
+                    if (BeforeQuery != null) await BeforeQuery(token);
                     LastQuery = request.Query;
                     var value=Read(request.Query);
                     if(request.Query.Search=="slow"){SlowEntered.TrySetResult();await SlowRelease.Task;}
@@ -605,7 +730,8 @@ internal static partial class GalleryTests
         private CaptureLibraryItem[] Read(CaptureLibraryQuery query)=>(query.HiddenOnly?HiddenItems:Items).Where(item=>(!query.AvailableOnly || item.Available) && (!query.UnavailableOnly || !item.Available) && (!query.FavoritesOnly||item.IsFavorite)&&
             (query.SourceId is null || (item.SourceId ?? "") == query.SourceId) &&
             (string.IsNullOrWhiteSpace(query.Search)||item.Title!.Contains(query.Search,StringComparison.OrdinalIgnoreCase))).ToArray();
-        internal void Notify(){revision++;changes.Writer.TryWrite(new(revision));}
+        internal void Notify(){revision++;Signal();}
+        internal void Signal() => changes.Writer.TryWrite(new(revision));
         internal ViewSnapshot View()=>Host?.PublishSnapshot() ?? Widget.RenderSnapshot("gallery",1);
         internal ViewNode? Collection=>Node("capture-library.entries");
         internal ViewNode? Node(string id)=>Walk(View().Root).FirstOrDefault(node=>node.Id==id);

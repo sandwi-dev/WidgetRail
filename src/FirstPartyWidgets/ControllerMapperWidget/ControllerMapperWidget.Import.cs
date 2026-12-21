@@ -79,7 +79,7 @@ public sealed partial class ControllerMapperWidget
         else if (state.Panel == Panel.Import && id == "accept" && review.Slot.CanImport)
         {
             var data = state.Data!;
-            var name = data.Profiles.Any(p => string.Equals(p.Name, review.Name, StringComparison.OrdinalIgnoreCase))
+            var name = Reserved(review.Name) || data.Profiles.Any(p => string.Equals(p.Name, review.Name, StringComparison.OrdinalIgnoreCase))
                 ? NextName(data) : review.Name;
             model.Set(new(data, Draft.Copy(review.Slot.Layout(), name), Panel.Edit));
         }

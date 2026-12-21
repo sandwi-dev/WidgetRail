@@ -5,6 +5,14 @@ namespace WidgetRail.OverlayFrontend.WinUI
 {
     public sealed partial class MainWindow
     {
+        internal void HideOnDesktopPeerForValidation()
+        {
+            // The isolated pointer test must retain its own foreground peer.
+            // Ordinary close otherwise activates the user's previous app.
+            foregroundReturnTarget = null;
+            HideOverlayImmediately();
+        }
+
         private void EnablePinnedForegroundValidation(Shell.OverlayShellPage page, string path, nint peer, nint other, bool liveTarget)
         {
             var started = false;

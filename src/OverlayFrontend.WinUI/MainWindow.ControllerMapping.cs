@@ -1,6 +1,7 @@
 using WidgetRail.OverlayFrontend.WinUI.Shell;
 using WidgetRail.PlatformSettings;
 using WidgetRail.WidgetBridge;
+using WidgetRail.WidgetProtocol;
 using WidgetRail.WindowsWindowActivation;
 
 namespace WidgetRail.OverlayFrontend.WinUI;
@@ -12,7 +13,9 @@ public sealed partial class MainWindow
     private ControllerProfiles layouts = ControllerProfiles.Empty;
     private TaskWindowTarget? mappingWindow;
     private BridgeMappingTarget mappingContext = new(null, null, null, null, false);
-    private BridgeMappingSelection? manualLayout;
+    private long mappingExchange;
+    private bool acceptedMap;
+    private string? appliedAppKey;
     private BackgroundWindowEvent? mappingEvent;
     private nint mappingHook;
     private bool mappingQueued, mappingWarning, mappingOverlay, mappingActive;
@@ -33,7 +36,7 @@ public sealed partial class MainWindow
             mappingActive = true;
             if (!mappingOverlay && mappingHook != 0) ReconcileMapping(page);
             else ApplyLayout(null);
-            _ = RefreshProfilesAsync(page, false);
+            _ = RefreshProfilesAsync(page);
         };
         input.ExclusiveControlPaused += _ => SetMappingControl(false);
         input.MappingAvailabilityChanged += SetMappingControl;
@@ -45,7 +48,7 @@ public sealed partial class MainWindow
             {
                 // The foreground return path already validated and captured
                 // the window before activation. Never use WidgetRail itself.
-                ObserveMappingTarget(foregroundReturnTarget, page);
+                ObserveMappingTarget(foregroundReturnTarget, page, force: true);
                 _ = ExchangeMappingAsync(page);
             }
             else
@@ -53,13 +56,15 @@ public sealed partial class MainWindow
                 // The owner will reopen gameplay only after release. Clear
                 // the previous destination before Windows activates another.
                 ApplyLayout(null);
-                _ = RefreshProfilesAsync(page, true);
+                // Retire a displayed ticket even if Exclusive control is off.
+                _ = ExchangeMappingAsync(page);
+                _ = RefreshProfilesAsync(page);
             }
         };
         page.BridgeReady += () => { if (mappingOverlay) _ = ExchangeMappingAsync(page); };
         page.MappingSelectionChanged += () =>
         {
-            if (mappingActive && mappingOverlay && !cleanupStarted) _ = RefreshProfilesAsync(page, true);
+            if (mappingActive && !cleanupStarted) _ = RefreshProfilesAsync(page);
         };
         page.MappingRetryRequested = () =>
         {
@@ -74,33 +79,41 @@ public sealed partial class MainWindow
         mappingActive = enabled;
         if (enabled && RootFrame.Content is OverlayShellPage page)
         {
-            _ = RefreshProfilesAsync(page, false);
+            _ = RefreshProfilesAsync(page);
             return;
         }
         ++mappingRead;
-        manualLayout = null;
+        acceptedMap = false;
         appliedProfile = null;
-        if (RootFrame.Content is OverlayShellPage shell) shell.ShowControllerProfile(null, null);
+        if (RootFrame.Content is OverlayShellPage shell)
+        {
+            shell.ShowControllerProfile(null, null);
+            if (mappingOverlay) _ = ExchangeMappingAsync(shell);
+        }
         StopMappingObservation();
     }
 
     private async Task ExchangeMappingAsync(OverlayShellPage page)
     {
-        var context = mappingContext;
-        var selection = await page.ExchangeMappingAsync(context with { AppliedProfile = appliedProfile, PlayStation = Presentation.WidgetControllerPrompts.PlayStation });
-        if (cleanupStarted || context != mappingContext) return;
-        if (selection is null)
+        var sequence = ++mappingExchange;
+        var context = mappingOverlay ? mappingContext : new BridgeMappingTarget(null, null, null, null, false);
+        var confirmed = mappingOverlay && mappingActive && acceptedMap && input?.HasActiveExclusiveController == true &&
+            appliedRevision == layouts.Revision &&
+            (layouts.Mode != ControllerMappingMode.Auto || layouts.Assignments.IsEmpty || appliedAppKey == context.Key) &&
+            appliedProfile == layouts.Resolve(context.Key)?.Id;
+        var reply = await page.ExchangeMappingAsync(context with
         {
-            page.ShowControllerProfile(null, null);
-            return;
-        }
-        manualLayout = selection.DesktopSession.HasValue ||
-            selection.Ticket.HasValue && selection.Ticket == context.Ticket ? selection : null;
-        UpdateProfileTile(page);
+            Observation = sequence,
+            AppliedProfile = confirmed ? appliedProfile ?? Guid.Empty : null,
+            AppliedRevision = confirmed ? appliedRevision : null,
+            PlayStation = Presentation.WidgetControllerPrompts.PlayStation,
+        });
+        if (cleanupStarted || sequence != mappingExchange) return;
+        if (reply is null) page.ShowControllerProfile(null, null);
+        else UpdateProfileTile(page);
     }
 
-    // Gameplay output is neutral while the overlay owns input. Show the
-    // selected return layout, never the unsaved profile open for editing.
+    // The overlay tile previews the saved return layout, never a draft.
     private void UpdateProfileTile(OverlayShellPage page)
     {
         if (!mappingActive || !mappingOverlay || input?.HasActiveExclusiveController != true)
@@ -108,30 +121,30 @@ public sealed partial class MainWindow
             page.ShowControllerProfile(null, null);
             return;
         }
-        var selected = manualLayout?.Revision == layouts.Revision ? manualLayout : null;
-        var desktop = selected?.DesktopSession;
-        var manual = selected?.Ticket == mappingContext.Ticket ? selected?.ProfileId : null;
-        var profile = (desktop ?? manual) is { } id ? layouts.Items.FirstOrDefault(p => p.Id == id) :
-            layouts.AutomaticFor(mappingContext.Key);
-        page.ShowControllerProfile(profile?.Name, desktop.HasValue ? null : mappingContext.Name);
+        var profile = layouts.Resolve(mappingContext.Key);
+        page.ShowControllerProfile(layouts.DisplayName(profile), layouts.Mode == ControllerMappingMode.Auto ? mappingContext.Name : null);
     }
 
-    private async Task RefreshProfilesAsync(OverlayShellPage page, bool leaving)
+    private async Task RefreshProfilesAsync(OverlayShellPage page)
     {
         if (!mappingActive || mappingStore is not { } store) return;
         var generation = ++mappingRead;
         try
         {
-            if (leaving) await ExchangeMappingAsync(page);
-            if (generation != mappingRead || cleanupStarted) return;
             var loaded = await Task.Run(() => store.LoadAsync());
             if (cleanupStarted || generation != mappingRead) return;
             layouts = loaded;
             UpdateProfileTile(page);
-            if (layouts.Items.Length == 0)
+            if (layouts.Mode == ControllerMappingMode.Default ||
+                layouts.Mode == ControllerMappingMode.Auto && layouts.Assignments.IsEmpty)
             {
+                var announce = layouts.Mode == ControllerMappingMode.Auto && confirmedProfile.HasValue;
                 StopMappingObservation();
-                ApplyLayout(null);
+                if (ApplyLayout(null) && announce && !mappingOverlay && input?.HasActiveExclusiveController == true &&
+                    mappingWindow is { } last && mappingWindows.IsTargetForeground(last) && mappingContext.Name is { } app)
+                    page.NotifyAutomaticLayout(null, app, () => !cleanupStarted && !mappingOverlay && mappingActive &&
+                        mappingRead == generation && input?.HasActiveExclusiveController == true &&
+                        mappingWindows.IsTargetForeground(last));
                 return;
             }
             if (mappingHook == 0)
@@ -167,21 +180,21 @@ public sealed partial class MainWindow
     {
         if (cleanupStarted || mappingOverlay || !mappingActive || mappingHook == 0) return;
         var observation = ++mappingObservation;
-        if (mappingWindows.IsOverlayForeground || nativeBrowserDialog?.HasForeground == true) return;
-        var window = mappingWindows.CaptureForegroundTarget();
-        if (window is not null && page.OwnsBrowserUiProcess(window.ProcessId)) return;
-        // Only an explicit all-apps selection follows the user between windows.
-        // The same session scope applies to controller and desktop profiles.
-        if (manualLayout is { DesktopSession: { } desktop } selectedDesktop &&
-            selectedDesktop.Revision == layouts.Revision &&
-            layouts.Items.FirstOrDefault(p => p.Id == desktop) is { } global)
+        if (mappingWindows.IsOverlayForeground || nativeBrowserDialog?.HasForeground == true)
         {
-            if (ApplyLayout(global)) confirmedProfile = desktop;
+            ApplyLayout(null);
             return;
         }
-        if (window != mappingWindow) ApplyLayout(null);
+        var window = mappingWindows.CaptureForegroundTarget();
+        if (window is not null && page.OwnsBrowserUiProcess(window.ProcessId))
+        {
+            ApplyLayout(null);
+            return;
+        }
+        if (window != mappingWindow && layouts.Mode == ControllerMappingMode.Auto) ApplyLayout(null);
         ObserveMappingTarget(window, page);
-        if (mappingContext.Key is null || window is null || !mappingWindows.IsTargetForeground(window))
+        if (window is null || !mappingWindows.IsTargetForeground(window) ||
+            mappingContext.Key is null && layouts.Mode == ControllerMappingMode.Auto)
         {
             ApplyLayout(null);
             if (settled) MappingFailed(page);
@@ -189,20 +202,23 @@ public sealed partial class MainWindow
             return;
         }
         mappingWarning = false;
-        var manualId = manualLayout is { } manual && manual.Ticket == mappingContext.Ticket &&
-            manual.Revision == layouts.Revision ? manual.ProfileId : null;
-        var profile = manualId is { } id ? layouts.Items.FirstOrDefault(p => p.Id == id)
-            : layouts.AutomaticFor(mappingContext.Key);
-        if (!ApplyLayout(profile) || confirmedProfile == profile?.Id) return;
+        var profile = layouts.Resolve(mappingContext.Key);
+        if (!ApplyLayout(profile)) return;
+        appliedAppKey = mappingContext.Key;
+        if (confirmedProfile == profile?.Id) return;
         var selected = profile?.Id;
         confirmedProfile = selected;
-        // Keep the map and comparison baseline current during a disconnect.
-        // Never announce a waiting profile or replay it on reconnect. Recheck
-        // at delivery because notification preferences can load asynchronously.
-        if (manualId is null && mappingContext.Name is { } app && input?.HasActiveExclusiveController == true)
-            page.NotifyAutomaticLayout(profile?.Name, app, () =>
-                !cleanupStarted && mappingActive && confirmedProfile == selected && appliedProfile == selected &&
-                input?.HasActiveExclusiveController == true);
+        // While waiting, stage the selection without announcing it on reconnect.
+        // Late notification callbacks must still refer to this app and revision.
+        if (layouts.Mode == ControllerMappingMode.Auto && mappingContext.Name is { } app &&
+            input?.HasActiveExclusiveController == true)
+        {
+            var revision = layouts.Revision;
+            page.NotifyAutomaticLayout(layouts.DisplayName(profile), app, () =>
+                !cleanupStarted && mappingActive && !mappingOverlay && layouts.Revision == revision &&
+                confirmedProfile == selected && appliedProfile == selected && acceptedMap &&
+                input?.HasActiveExclusiveController == true && mappingWindows.IsTargetForeground(window));
+        }
     }
 
     private async Task RecheckUncertainTargetAsync(OverlayShellPage page, long observation)
@@ -217,9 +233,8 @@ public sealed partial class MainWindow
             mappingWindows.IsCurrent(window)) return;
         var app = window is null || page.OwnsBrowserUiProcess(window.ProcessId)
             ? null : mappingWindows.ResolveControllerApplication(window);
-        if (app is not null && window == mappingWindow && app.Key == mappingContext.Key) return;
+        if (!force && app is not null && window == mappingWindow && app.Key == mappingContext.Key) return;
         mappingWindow = window;
-        if (manualLayout?.DesktopSession is null) manualLayout = null;
         mappingContext = app is null ? new(null, null, null, null, true) :
             new(Guid.NewGuid(), app.Key, app.DisplayName, null, false);
     }
@@ -234,8 +249,10 @@ public sealed partial class MainWindow
 
     private bool ApplyLayout(ControllerProfile? profile)
     {
-        if (appliedProfile == profile?.Id && (profile is null || layouts.Revision == appliedRevision)) return true;
-        if (input?.ApplyGameplayMap(profile?.Layout) != true) return false;
+        if (acceptedMap && appliedProfile == profile?.Id && layouts.Revision == appliedRevision) return true;
+        acceptedMap = input?.ApplyGameplayMap(profile?.Layout) == true;
+        if (!acceptedMap) return false;
+        appliedAppKey = null;
         appliedProfile = profile?.Id;
         appliedRevision = layouts.Revision;
         return true;

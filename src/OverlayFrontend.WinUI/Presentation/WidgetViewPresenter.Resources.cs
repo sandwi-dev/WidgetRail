@@ -217,6 +217,9 @@ internal sealed partial class WidgetViewPresenter
             if (!retainOnReplacement && prior.Completed) publish(prior.Native?.LastDecode?.Image);
             prior.Native?.Refresh(fit, artworkStyle.NaturalSize); return;
         }
+        var indexedImage = indexedRootStyleOnContainer && node.ArtworkHandle != null && binding.Element is WidgetArtworkView;
+        var thumbnail = indexedImage && prior?.Native?.PreviousThumbnail is { } painted &&
+            ReferenceEquals(painted.Pixels.Image, ((WidgetArtworkView)binding.Element).Source) ? painted : null;
         if (imageDemands.Remove(binding, out prior)) { prior.Lifetime.Cancel(); prior.Lifetime.Dispose(); }
         if (binding.Element is WidgetArtworkView nextImage) nextImage.SetUnavailable(false);
         if (!retainOnReplacement) publish(null);
@@ -229,7 +232,13 @@ internal sealed partial class WidgetViewPresenter
         demand.Native = new(binding.Element, fit,
             () => !disposed && presentationActive && imageDemands.GetValueOrDefault(binding) == demand && (demand.SourceCurrent?.Invoke() ?? true),
             ResolveAsync, publish, value => demand.Completed = value, TrackRetirement, DecodeFailed, lifetime.Token, artworkStyle.NaturalSize,
-            () => !Motion.WidgetMotionOptions.From(appearance, systemAnimationsEnabled).Reduced);
+            () => !Motion.WidgetMotionOptions.From(appearance, systemAnimationsEnabled).Reduced)
+        {
+            IndexedThumbnail = indexedImage,
+            PreviousThumbnail = thumbnail
+        };
+        if (scopeHandoff.Remove(binding, out var pixels))
+            demand.Native.SeedStaticDecode(pixels);
 
         async Task<NativeArtworkPayload?> ResolveAsync(CancellationToken token)
         {

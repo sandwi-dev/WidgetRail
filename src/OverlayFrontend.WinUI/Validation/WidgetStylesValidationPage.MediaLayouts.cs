@@ -442,11 +442,14 @@ internal sealed partial class WidgetStylesValidationPage
                             $"{name} native thumb at {center.X}, painted to {played.Bounds.Right} at {seek.Value}/{seek.Maximum}");
                     }
                     seek.Value = original;
+                    var nativeRail = Descendants(seek).OfType<Microsoft.UI.Xaml.Shapes.Rectangle>()
+                        .Single(rect => rect.Name == "HorizontalTrackRect");
                     seek.TrackContrast(true);
-                    Check(handle.Opacity == 1 && played.Bounds.Width == 0 && remaining.Bounds.Width == 0,
+                    Check(nativeRail.Stroke is SolidColorBrush outline && outline.Color == Shell.ShellChromePalette.WindowColors().Foreground &&
+                        handle.Opacity == 1 && played.Bounds.Width == 0 && remaining.Bounds.Width == 0,
                         name + " restores native paint on contrast change");
                     seek.TrackContrast(false);
-                    Check(handle.Opacity == 0 && played.Bounds.Width > 0 && remaining.Bounds.Width > 0,
+                    Check(nativeRail.Stroke == null && handle.Opacity == 0 && played.Bounds.Width > 0 && remaining.Bounds.Width > 0,
                         name + " restores split at current value without rebinding");
                     var drawings = tracks.Select(n => Find<WidgetDrawing>("Widget." + n.Id)!).ToArray();
                     foreach (var wave in drawings) wave.Visibility = Visibility.Collapsed;

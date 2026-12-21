@@ -5,8 +5,9 @@ $nativePath = (Resolve-Path -LiteralPath $DllPath).Path
 $repository = Split-Path $PSScriptRoot
 # Derive requirements from managed callers and the declared capture ABI, so
 # adding an import or capture export rejects older payloads. Never execute the DLL.
-$sources = @('src/OverlayFrontend.WinUI/Previews/PreviewNative.cs') + @(Get-ChildItem -LiteralPath (Join-Path $repository 'src/OverlayFrontend.WinUI/Capture') -Filter 'NativeWindowCapture*.cs' | ForEach-Object { $_.FullName })
-$required = @(foreach ($source in $sources) {
+$sources = @('src/OverlayFrontend.WinUI/Previews/PreviewNative.cs', 'src/OverlayFrontend.WinUI/Media/NativeAudioPeaks.cs', 'src/OverlayFrontend.WinUI/Media/NativeAudioSignals.cs') + @(Get-ChildItem -LiteralPath (Join-Path $repository 'src/OverlayFrontend.WinUI/Capture') -Filter 'NativeWindowCapture*.cs' | ForEach-Object { $_.FullName })
+$required = @('DllGetActivationFactory'
+    foreach ($source in $sources) {
     $sourcePath = if ([IO.Path]::IsPathRooted($source)) { $source } else { Join-Path $repository $source }
     $text = [IO.File]::ReadAllText($sourcePath)
     foreach ($match in [regex]::Matches($text, 'EntryPoint\s*=\s*"(Wrail[^"]+)"')) { $match.Groups[1].Value }

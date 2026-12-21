@@ -8,8 +8,130 @@ namespace WidgetRail.RemoteMediaTransport.Tests;
 [TestClass]
 public sealed class DownloadTests
 {
+    [TestMethod]
+    public async Task OfflineCopyRequiresACompleteBoundedStorableResponse()
+    {
+        bool noStore=true;
+        await using var client=new PublicMediaClient(new Handler((_,_)=>{
+            var response=new HttpResponseMessage(HttpStatusCode.OK){ Content=new ByteArrayContent([1,2,3]) };
+            response.Headers.CacheControl=new CacheControlHeaderValue { NoStore=noStore };
+            return Task.FromResult(response);
+        }),new());
+        using var destination=new MemoryStream();
+        await Assert.ThrowsAsync<PublicMediaException>(()=>client.CopyForOfflineAsync(Source,Policy,destination,3));
+        noStore=false;
+        await Assert.ThrowsAsync<PublicMediaException>(()=>client.CopyForOfflineAsync(Source,Policy,destination,2));
+        Assert.AreEqual(0L,destination.Length);
+        long bytes=0;
+        await client.CopyForOfflineAsync(Source,Policy,destination,3,(done,_)=>bytes=done);
+        Assert.AreEqual(3L,bytes);
+        CollectionAssert.AreEqual(new byte[]{1,2,3},destination.ToArray());
+    }
+
+    [TestMethod]
+    public async Task ConditionalReadsRequireTheSameUriAndSizeAndRespectStorageWithdrawal()
+    {
+        int calls=0;
+        await using var client=new PublicMediaClient(new Handler((request,_)=>{
+            ++calls;
+            if (calls==3)
+            {
+                Assert.AreEqual("W/\"art-v1\"",request.Headers.IfNoneMatch.Single().ToString());
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified)
+                    { Headers={CacheControl=new(){NoStore=true}} });
+            }
+            Assert.AreEqual(0,request.Headers.IfNoneMatch.Count);
+            Assert.IsNull(request.Headers.IfModifiedSince);
+            var response=new HttpResponseMessage(HttpStatusCode.OK){ Content=new ByteArrayContent([1,2,3]) };
+            response.Headers.ETag=new EntityTagHeaderValue("\"art-v1\"",true);
+            response.Headers.CacheControl=new(){ MaxAge=TimeSpan.FromSeconds(40) };
+            response.Headers.Age=TimeSpan.FromSeconds(10);
+            return Task.FromResult(response);
+        }),new());
+        var first=await client.DownloadAsync(Source,Policy,3);
+        Assert.IsTrue(first.MayStore);
+        Assert.AreEqual(TimeSpan.FromSeconds(30),first.FreshFor);
+        await client.RevalidateAsync(new Uri(Source,"?variant=other"),Policy,3,first);
+        var withdrawn=await client.RevalidateAsync(Source,Policy,3,first);
+        Assert.IsTrue(withdrawn.Bytes.Equals(first.Bytes));
+        Assert.IsFalse(withdrawn.MayStore);
+        await client.RevalidateAsync(Source,Policy,3,withdrawn);
+        await Assert.ThrowsAsync<PublicMediaException>(()=>client.RevalidateAsync(Source,Policy,2,first));
+        Assert.AreEqual(5,calls);
+    }
+
+    [TestMethod]
+    public async Task DateValidatorCannotFollowRedirectOrAcceptUnsolicitedNotModified()
+    {
+        var date=DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        int calls=0;
+        await using var client=new PublicMediaClient(new Handler((request,_)=>{
+            if (++calls==1)
+            {
+                var content=new ByteArrayContent([5,6,7]);
+                content.Headers.LastModified=date;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=content});
+            }
+            if (calls==2)
+            {
+                Assert.AreEqual(date,request.Headers.IfModifiedSince);
+                return Task.FromResult(Redirect("https://media.example/other"));
+            }
+            Assert.IsNull(request.Headers.IfModifiedSince);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
+        }),new());
+        var original=await client.DownloadAsync(Source,Policy,3);
+        await Assert.ThrowsAsync<PublicMediaException>(()=>client.RevalidateAsync(Source,Policy,3,original));
+        await Assert.ThrowsAsync<PublicMediaException>(()=>client.DownloadAsync(Source,Policy,3));
+        Assert.AreEqual(4,calls);
+    }
+
     private static readonly Uri Source = new("https://cdn.example/media?signature=synthetic-secret");
     private static readonly PublicMediaPolicy Policy = new(["https://cdn.example", "https://media.example"]);
+
+    [TestMethod]
+    [DataRow(503)]
+    [DataRow(429)]
+    public async Task RetryIntervalIsSafeAndCallerControlled(int code)
+    {
+        int calls=0;
+        await using var client=new PublicMediaClient(new Handler((_,_)=>{
+            ++calls;
+            var reply=new HttpResponseMessage((HttpStatusCode)code);
+            reply.Headers.RetryAfter=new RetryConditionHeaderValue(TimeSpan.FromSeconds(7));
+            return Task.FromResult(reply);
+        }),new());
+        try { await client.DownloadAsync(Source,Policy,10); Assert.Fail("Unexpected success"); }
+        catch(PublicMediaException e)
+        {
+            Assert.AreEqual(TimeSpan.FromSeconds(7),e.RetryAfter);
+            Assert.AreEqual((HttpStatusCode)code,e.StatusCode);
+            Assert.IsFalse(e.ToString().Contains("synthetic-secret"));
+            Assert.AreEqual(1,calls);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(429)]
+    [DataRow(503)]
+    public async Task AbsoluteRetryDateIsReportedWithoutRetry(int code)
+    {
+        int calls = 0;
+        var deadline = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()+120);
+        await using var client = new PublicMediaClient(new Handler((_,_) =>
+        {
+            ++calls;
+            var response = new HttpResponseMessage((HttpStatusCode)code);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(deadline);
+            return Task.FromResult(response);
+        }), new());
+        var started = DateTimeOffset.UtcNow;
+        var failure = await Assert.ThrowsAsync<PublicMediaException>(() => client.DownloadAsync(Source,Policy,10));
+        Assert.AreEqual(1,calls);
+        Assert.AreEqual((HttpStatusCode)code,failure.StatusCode);
+        Assert.IsTrue(failure.RetryAfter is { } delay && delay >= deadline - DateTimeOffset.UtcNow && delay <= deadline - started);
+        Assert.IsFalse(failure.ToString().Contains("synthetic-secret"));
+    }
 
     [TestMethod]
     public async Task RedirectsAreRevalidatedAndCarryOnlyAnonymousGetHeaders()
@@ -39,6 +161,19 @@ public sealed class DownloadTests
         await using var client=new PublicMediaClient(new Handler((_,_)=>{++calls;return Task.FromResult(Redirect(destination));}),new());
         var error=await Assert.ThrowsAsync<PublicMediaException>(()=>client.DownloadAsync(Source,Policy,64));
         Assert.AreEqual(PublicMediaFailure.DestinationRejected,error.Failure); Assert.AreEqual(1,calls);
+    }
+
+    [TestMethod]
+    public async Task MissingAndDeniedLinksHaveAnActionablePrivateFailure()
+    {
+        foreach (var code in new[] { 401, 403, 404, 410 })
+        {
+            await using var client = new PublicMediaClient(new Handler((_, _) =>
+                Task.FromResult(new HttpResponseMessage((HttpStatusCode)code) { ReasonPhrase = "synthetic-secret" })), new());
+            var error = await Assert.ThrowsAsync<PublicMediaException>(() => client.DownloadAsync(Source, Policy, 64));
+            Assert.AreEqual(PublicMediaFailure.LinkUnavailable, error.Failure);
+            Assert.IsFalse(error.ToString().Contains("synthetic-secret"));
+        }
     }
 
     [TestMethod]

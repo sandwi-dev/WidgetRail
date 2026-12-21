@@ -31,6 +31,18 @@ internal sealed partial class WidgetViewPresenter
     private List<ViewNode> ControllerFocusPath(bool includeUnavailable = false)
     {
         var focused = FocusedBinding();
+        var path = BindingPath(focused, includeUnavailable);
+        if (focused?.Element is WidgetIndexedCollectionView indexed)
+        {
+            if (indexed.CaptureContextRow() is not { } row) return [];
+            path.Add(row.Row.Item.Root);
+            if(indexed.FocusedReadingAction is {} inline)path.Add(inline);
+        }
+        return path;
+    }
+
+    private List<ViewNode> BindingPath(Binding? focused, bool includeUnavailable = false)
+    {
         var path = new List<ViewNode>();
         var declaration = focused is not null && (includeUnavailable || Eligible(focused) || ReferenceEquals(adjustingSlider, focused)) ? declarations.GetValueOrDefault(focused.Identity.Id) :
             declarations.Values.FirstOrDefault(value => value.Identity.Scope == activeScope &&
@@ -39,12 +51,6 @@ internal sealed partial class WidgetViewPresenter
             declaration = declaration.ParentId is { } parent ? declarations.GetValueOrDefault(parent) : null)
             path.Add(declaration.Node);
         path.Reverse();
-        if (focused?.Element is WidgetIndexedCollectionView indexed)
-        {
-            if (indexed.CaptureContextRow() is not { } row) return [];
-            path.Add(row.Row.Item.Root);
-            if(indexed.FocusedReadingAction is {} inline)path.Add(inline);
-        }
         return path;
     }
 }

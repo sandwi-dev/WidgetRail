@@ -16,6 +16,7 @@ internal sealed partial class WidgetCatalogItemContent
     private bool artworkBackground;
     private double CoverSize => tallFragment && wideImage ? Math.Clamp(DesktopBody - 18, iconSize, 56) : iconSize;
     private WidgetViewPresenter? decoration;
+    internal Media.NativePlaybackOwner.Track? RailSignalTrack { get; set; }
     private Border? clip;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? clock;
     private Grid? replayRing;
@@ -131,6 +132,7 @@ internal sealed partial class WidgetCatalogItemContent
                 art.Children.Insert(coverFrame == null ? 0 : art.Children.IndexOf(coverFrame) + 1, clip);
             }
             decoration.AnimationBrowser = AnimationBrowser;
+            decoration.SetRailSignals(RailSignalTrack);
             decoration.SuspendElementMotion(false);
             var wide = IsWide && content.WideRoot != null;
             var tall = DesktopCard && wide && content.TallRoot != null && DesktopBody >= content.MinimumHeight + 16;

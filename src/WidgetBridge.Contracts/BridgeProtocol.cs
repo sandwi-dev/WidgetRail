@@ -19,7 +19,11 @@ public static class BridgeProtocol
     public const int AbsoluteMaximumMessageBytes = ProtocolConstants.MaximumEncodedArtworkFrameBytes;
 }
 
-public sealed record BridgeMappingTarget(Guid? Ticket, string? Key, string? Name, Guid? AppliedProfile, bool DetectionFailed, bool PlayStation = false);
+public sealed record BridgeMappingTarget(Guid? Ticket, string? Key, string? Name, Guid? AppliedProfile, bool DetectionFailed, bool PlayStation = false)
+{
+    public Guid? AppliedRevision { get; init; }
+    public long Observation { get; init; }
+}
 public sealed record BridgeMappingSelection(Guid? Ticket, Guid? ProfileId, Guid Revision, Guid? DesktopSession = null);
 
 internal static class BridgeMessageTypes
@@ -99,6 +103,7 @@ internal static class BridgeMessageTypes
     public const string ResolveEmbeddedMedia = "resolve-embedded-media";
     public const string EmbeddedMediaSession = "embedded-media";
     public const string EmbeddedMediaPlaybackEvent = "embedded-media-playback-event";
+    public const string NativePlayback = "native-playback";
     public const string RestartWidget = "restart-widget";
     public const string StopWidget = "stop-widget";
     public const string StartWidget = "start-widget";

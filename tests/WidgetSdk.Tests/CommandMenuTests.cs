@@ -19,6 +19,11 @@ internal static class CommandMenuTests
             "Factory must freeze input options and retain availability flags");
         var hiddenLabel = new WidgetView(element with { ShowLabel = false }).CreateSnapshot("command-menu", 1);
         Check(hiddenLabel.Root.Text == "More", "Settings-row label policy must not hide a command opener label");
+        var externalLabel = new WidgetView(UI.Select("Stick", [new SelectOption("mouse", "Mouse pointer", "set.mouse", true)],
+            "stick", "Left stick movement") with { ShowLabel = false }).CreateSnapshot("command-menu", 1);
+        Check(externalLabel.Root.Text == "Mouse pointer" && externalLabel.Root.AccessibilityValue == "Mouse pointer" &&
+            externalLabel.Root.AccessibilityLabel == "Left stick movement" && externalLabel.Root.SelectOptions.Single().IsSelected,
+            "An externally labelled Select must leave the dropdown indicator to the host");
         var payload = SnapshotJson.Serialize(menu);
         Check(SnapshotJson.Deserialize(payload).Root.IsCommandMenu == true && !Encoding.UTF8.GetString(payload).Contains("accessibilityValue"), "Command wire shape lost its mode or invented a value");
         Check(ViewSnapshotValidator.Validate(menu with { ProtocolVersion = 114 }).Any(error => error.Code == "feature_requires_version"), "Older hosts must reject command-menu semantics");

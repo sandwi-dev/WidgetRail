@@ -54,6 +54,51 @@ internal static partial class GalleryTests
             !fixture.LastFeedback!.Contains("capture_library_"), "Unsupported media must retain the preview and explain the format in user-facing language");
     }
 
+    internal static async Task EditorKeepsLeaseDuringReplayAndSourceUpdate()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var close = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = new GalleryFixture((builder, owner) =>
+            builder.WithHandler(WidgetCaptureLibraryCapabilities.EditCopy, async (_, token) =>
+            {
+                entered.TrySetResult();
+                await close.Task.WaitAsync(token);
+                return new CaptureLibraryEditResult(CaptureLibraryEditOutcome.Cancelled);
+            }));
+        await fixture.Start();
+        await fixture.Action("capture-library.replay.start");
+        await fixture.Until(() => fixture.Node("capture-library.replay.stop") != null && !fixture.Busy);
+        using var host = await OpenEditingSource(fixture);
+        var original = Preview(fixture)!;
+        var alerts = fixture.Notifications.Count;
+        try
+        {
+            await fixture.Action("capture-library.edit-copy");
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            fixture.NotifyReplay(fixture.Replay with { Revision = 10, BufferedDurationSeconds = 5 });
+            fixture.MetadataOverride = (request, _) =>
+            {
+                observed.TrySetResult();
+                return ValueTask.FromResult(fixture.Items.Single(i => i.Id == request.Id));
+            };
+            fixture.Items.Insert(0, EditedItem(fixture.Items[0]));
+            fixture.Notify();
+            await observed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(Preview(fixture)?.Id == original.Id && fixture.Opened == 1 && fixture.Released == 0,
+                "An unrelated arrival or replay update changed the editor's preview lease");
+        }
+        finally { close.TrySetResult(); }
+        await fixture.Until(() => !fixture.Busy);
+        Check(Preview(fixture)?.Id == original.Id && fixture.Notifications.Count == alerts,
+            "Closing the editor showed a stale preview or a false external-change warning");
+        await fixture.Action("capture-library.back");
+        await fixture.Until(() => !fixture.Busy && fixture.Collection?.IndexedCollection?.Count == 4 &&
+            fixture.Node("capture-library.replay.save") != null);
+        Check(fixture.Opened == 1 && fixture.Released == 1 && fixture.ReplayStops == 0 && fixture.ReplaySaves == 0,
+            "Editor cancellation or gallery return leaked the lease or issued a replay command");
+    }
+
     internal static async Task EditLateSaveCannotNavigate()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

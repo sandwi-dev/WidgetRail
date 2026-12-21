@@ -20,7 +20,8 @@ internal sealed class ProfileStateFile(string root, string name)
         return bytes;
     }
 
-    internal async Task ReplaceAsync(byte[] bytes, CancellationToken token)
+    internal async Task ReplaceAsync(byte[] bytes, CancellationToken token,
+        Action<Action>? publish = null, bool overwrite = true)
     {
         var temporary = Path.Combine(root, $".{name}.{Guid.NewGuid():N}.tmp");
         try
@@ -32,8 +33,14 @@ internal sealed class ProfileStateFile(string root, string name)
                 output.Flush(flushToDisk: true);
             }
             token.ThrowIfCancellationRequested();
-            FileSystemGuard.RejectReparsePoint(path);
-            File.Move(temporary, path, overwrite: true);
+            void Commit()
+            {
+                token.ThrowIfCancellationRequested();
+                FileSystemGuard.RejectReparsePoint(path);
+                File.Move(temporary, path, overwrite);
+            }
+            if (publish is null) Commit();
+            else publish(Commit);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

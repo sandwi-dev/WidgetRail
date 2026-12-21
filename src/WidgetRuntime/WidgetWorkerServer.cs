@@ -21,6 +21,7 @@ internal sealed class WidgetWorkerServer
         _dashboardGestureActivations = new();
     private LengthPrefixedJsonChannel? _channel;
     private WidgetWorkerNotificationLane? _notificationLane;
+    private Task nativePlaybackReply = Task.CompletedTask;
     private CancellationToken _runCancellation;
     private long _sequence;
     private long _dashboardGestureActivationId;
@@ -374,6 +375,7 @@ internal sealed class WidgetWorkerServer
                     new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 try
                 {
+                    await nativePlaybackReply.WaitAsync(shutdownTimeout.Token).ConfigureAwait(false);
                     await _widget.DestroyAsync(shutdownTimeout.Token).AsTask()
                         .WaitAsync(shutdownTimeout.Token).ConfigureAwait(false);
                 }
@@ -664,6 +666,15 @@ internal sealed class WidgetWorkerServer
                 .ConfigureAwait(false);
             break;
         }
+        case MessageTypes.NativePlayback:
+            var playback = RuntimeJson.FromElement<NativePlaybackEvent>(request.Payload);
+            if (!playback.IsWellFormed()) throw new WidgetProtocolViolationException("Invalid native playback event.");
+            // A queue handoff can involve a network request. Keep the normal
+            // worker loop available for Stop, Skip and presentation reads.
+            if (!nativePlaybackReply.IsCompleted)
+                throw new WidgetProtocolViolationException("Native playback observation already pending.");
+            nativePlaybackReply = ReplyToPlaybackAsync(request.RequestId, playback, cancellationToken);
+            break;
         case MessageTypes.EmbeddedMediaPlaybackEvent:
             var playbackEvent = RuntimeJson.FromElement<EmbeddedMediaPlaybackEvent>(request.Payload);
             await _widget.ApplyEmbeddedMediaPlaybackEventAsync(
@@ -695,6 +706,28 @@ internal sealed class WidgetWorkerServer
         // Worker requests are serialized: a render cannot slip between this
         // check and the SDK's synchronous routing/admission. Invoke only once.
         return await widget.OnControllerInputAsync(input, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ReplyToPlaybackAsync(long id, NativePlaybackEvent playback, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            await _widget.OnNativePlaybackAsync(playback, deadline.Token).ConfigureAwait(false);
+            if (!token.IsCancellationRequested)
+                await ReplyAsync(MessageTypes.Acknowledged, id, new EmptyReply(), token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (token.IsCancellationRequested) return;
+            try
+            {
+                await ReplyAsync(MessageTypes.Error, id, new ErrorPayload("native_playback_failed",
+                    "Playback could not continue."), token).ConfigureAwait(false);
+            }
+            catch (Exception disconnected) when (disconnected is OperationCanceledException or IOException or ObjectDisposedException) { }
+        }
     }
 
     private void OnInvalidated(object? sender, WidgetInvalidatedEventArgs args)

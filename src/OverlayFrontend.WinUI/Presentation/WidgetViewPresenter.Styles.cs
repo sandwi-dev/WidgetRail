@@ -81,6 +81,8 @@ internal sealed partial class WidgetViewPresenter
         adapter.SupportsBackgroundMaterial = node.Kind is ViewNodeKind.Stack or ViewNodeKind.Row or ViewNodeKind.Grid or
             ViewNodeKind.Scroll or ViewNodeKind.FocusPresentationSurface;
         adapter.ContextHintButton = WidgetContextIndicator.Resolve(node);
+        if (target is TextBlock)
+            adapter.SetPlaybackClock(node.PlaybackBinding?.Role is NativeMediaRole.Position or NativeMediaRole.Duration);
         adapter.FocusBadge = WidgetContextIndicator.FocusBadge(node);
         adapter.StretchComposedContent = node.Kind == ViewNodeKind.ActionSurface;
         adapter.SetFocusVisualTarget(FocusVisualTarget(node), node.FocusVisualTargetId is { } visualId
@@ -106,6 +108,12 @@ internal sealed partial class WidgetViewPresenter
             drawing.BindTrack(track != null && bindings.TryGetValue(track.SliderId, out var slider) &&
                 slider.Identity.Scope == binding.Identity.Scope ? slider.Element as WidgetSlider : null,
                 track?.Remaining == true);
+            if (node.PlaybackBinding is { Role: NativeMediaRole.AudioEnvelope } audio &&
+                bindings.GetValueOrDefault(audio.PlayerId) is { Element: Media.MediaPlayerView media } owner &&
+                owner.Identity.Scope == binding.Identity.Scope)
+                drawing.BindEnvelope(media.HasNativeTrack ? media.Track : null, MotionOptions.Reduced);
+            else drawing.BindEnvelope(null);
+            BindDrawingSignals(drawing, node);
             drawing.DeferUntilVisible = inList;
             drawing.SetActive(presentationActive);
             drawing.Apply(node.Drawing!, Shell.ShellChromePalette.Resolve(presentation?.RenderStyles, appearance));
@@ -277,6 +285,25 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
     private WidgetContextIndicator? shortcutIndicator;
     internal ControllerShortcut? FocusBadge { get; set; }
     internal ControllerButton? ContextHintButton { get; set; }
+    private FontNumeralAlignment? originalNumerals;
+
+    internal void SetPlaybackClock(bool clock)
+    {
+        if (originalNumerals.HasValue == clock) return;
+        // Proportional digits resize the adjacent seek slider during a drag.
+        // WinUI rejects ClearValue on this attached typography property at
+        // teardown, so restore its prior value through the typed setter.
+        if (clock)
+        {
+            originalNumerals = Typography.GetNumeralAlignment(element);
+            Typography.SetNumeralAlignment(element, FontNumeralAlignment.Tabular);
+        }
+        else
+        {
+            Typography.SetNumeralAlignment(element, originalNumerals!.Value);
+            originalNumerals = null;
+        }
+    }
     internal bool StretchComposedContent { get; set; }
     internal bool RequiresHitTestBackground { get; set; }
     internal bool SupportsBackgroundMaterial { get; set; }
@@ -284,6 +311,7 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
     private ForegroundChrome? foregroundChrome;
     internal Func<bool>? ContextHintAdmitted { get; set; }
     internal Panel? ContextHintHost { get; set; }
+    internal Button? ContextButton { get; set; }
     internal WidgetContextIndicator? ContextIndicator => contextIndicator;
     internal FrameworkElement Target => element;
     private readonly Dictionary<DependencyProperty, object> originals = [];
@@ -345,7 +373,10 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
     internal Func<DependencyObject?, bool>? PointerPressAllowed { get; set; }
     internal (bool Focused, bool Pressed) Interaction => lastInteraction ?? (false, false);
     internal IReadOnlyDictionary<string, BridgeComputedStyleValue>? InspectionStyle =>
-        Interaction.Pressed ? styles?.Pressed : Interaction.Focused ? styles?.Focused : styles?.Base;
+        CurrentStyle(Interaction.Focused, Interaction.Pressed);
+    private IReadOnlyDictionary<string, BridgeComputedStyleValue>? CurrentStyle(bool focused, bool pressed) =>
+        styles?.PlaybackDisabled is { } disabled && element is Control control && control.ReadLocalValue(Control.IsEnabledProperty) is false
+            ? disabled : pressed ? styles?.Pressed : focused ? styles?.Focused : styles?.Base;
     private bool pointerPressed;
     private bool keyboardPressed;
     private bool controllerPressed;
@@ -477,13 +508,14 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
         var pressed = presentFocus && enabled && (interactionOverride?.Pressed ?? (interactive && (controllerPressed || pointerPressed || keyboardPressed || element is ButtonBase { IsPressed: true })));
         if (lastInteraction != (focused, pressed))
         { lastInteraction = (focused, pressed); InteractionChanged?.Invoke(focused, pressed); }
-        var style = pressed ? styles?.Pressed : focused ? styles?.Focused : styles?.Base;
+        var style = CurrentStyle(focused, pressed);
         if (typographyOnly && RoundedContent is { } poster)
             poster.SetContentCornerRadius(ShapeRadius(style) is { } authoredRadius
                 ? new CornerRadius(authoredRadius) : new());
         var systemContrast = Volatile.Read(ref highContrastOverride) is var contrastOverride && (contrastOverride < 0 ? Volatile.Read(ref systemHighContrast) != 0 : contrastOverride != 0);
         var contrast = accessibility.HighContrast(systemContrast);
         if (element is WidgetSlider slider) slider.TrackContrast(contrast);
+        if (element is WidgetDrawing drawing) drawing.SignalContrast(contrast);
         if ((ActionContent ?? RoundedContent) is { } face)
         {
             var sheen = styles?.Focused.GetValueOrDefault("focus-sheen")?.Text;
@@ -763,6 +795,9 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
     internal void RefreshContextIndicator()
     {
         if (disposed || element is not Control control) return;
+        // A high contrast widget can have the opposite polarity from the
+        // application's native Button theme. Use the resolved row foreground.
+        if (ContextButton?.Content is IconElement icon) icon.Foreground = control.Foreground;
         var show = lastInteraction?.Focused == true && control.IsEnabled && ContextHintAdmitted?.Invoke() == true;
         var badge = show ? FocusBadge : null;
         if (badge is not null) shortcutIndicator ??= new(control, labeled: true);
@@ -1039,8 +1074,9 @@ internal sealed class NativeComputedStyleAdapter : IDisposable
         BindFocusRoot(null);
         scrollEdgeCues?.Dispose(); scrollEdgeCues = null;
         shortcutIndicator?.Dispose(); shortcutIndicator = null;
-        contextIndicator?.Dispose(); contextIndicator = null; ContextHintAdmitted = null; ContextHintHost = null;
+        contextIndicator?.Dispose(); contextIndicator = null; ContextHintAdmitted = null; ContextHintHost = null; ContextButton = null;
         textStyle?.Dispose(); textStyle = null; styledText = null;
+        SetPlaybackClock(false);
         scaleMotion?.Dispose(); scaleMotion = null;
         depth?.Dispose(); depth = null;
         buttonStates?.Restore(); buttonStates = null;

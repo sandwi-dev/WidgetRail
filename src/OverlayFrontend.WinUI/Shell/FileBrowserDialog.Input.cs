@@ -61,7 +61,7 @@ internal sealed partial class FileBrowserDialog
                         break;
                     editField = null;
                     var parent = field == folderName ? page?.Directory : null;
-                    var prompt = field.PlaceholderText;
+                    var prompt = field == search ? "Search this folder" : field.PlaceholderText;
                     while (!closed)
                     {
                         var value = await PromptAsync(field, prompt, origin);
@@ -173,6 +173,11 @@ internal sealed partial class FileBrowserDialog
         if (args.Key == VirtualKey.Escape && focused is TextBox)
         {
             args.Handled = true;
+            if (ReferenceEquals(focused, search) && search.Text.Length > 0)
+            {
+                search.Text = "";
+                return;
+            }
             if (ReferenceEquals(focused, location) && page is not null)
                 ShowLocation(page.Directory);
             FocusRow(rows.FirstOrDefault());
@@ -229,18 +234,19 @@ internal sealed partial class FileBrowserDialog
             keyboard.ReceiveKeyboardFrame(frame);
             return;
         }
-        if (typeFilter.IsDropDownOpen)
+        var menu = typeFilter.IsDropDownOpen ? typeFilter : sortBox.IsDropDownOpen ? sortBox : null;
+        if (menu is not null)
         {
             if (nav.Phase != NavigationPhase.None && direction is FocusNavigationDirection.Up or FocusNavigationDirection.Down)
             {
-                filterCursor = Math.Clamp(filterCursor + (direction == FocusNavigationDirection.Up ? -1 : 1), 0, typeFilter.Items.Count - 1);
-                (typeFilter.ContainerFromIndex(filterCursor) as ComboBoxItem)?.Focus(FocusState.Keyboard);
+                choiceCursor = Math.Clamp(choiceCursor + (direction == FocusNavigationDirection.Up ? -1 : 1), 0, menu.Items.Count - 1);
+                (menu.ContainerFromIndex(choiceCursor) as ComboBoxItem)?.Focus(FocusState.Keyboard);
             }
-            if ((frame.PressedButtons & 0x1000) != 0) typeFilter.SelectedIndex = filterCursor;
+            if ((frame.PressedButtons & 0x1000) != 0) menu.SelectedIndex = choiceCursor;
             if ((frame.PressedButtons & 0x3000) != 0)
             {
-                typeFilter.IsDropDownOpen = false;
-                typeFilter.Focus(FocusState.Keyboard);
+                menu.IsDropDownOpen = false;
+                menu.Focus(FocusState.Keyboard);
             }
             return;
         }
@@ -295,8 +301,8 @@ internal sealed partial class FileBrowserDialog
         }
         if ((frame.PressedButtons & 0x1000) != 0)
         {
-            if (ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), typeFilter))
-                typeFilter.IsDropDownOpen = true;
+            if (FocusManager.GetFocusedElement(XamlRoot) is ComboBox selector && (selector == typeFilter || selector == sortBox))
+                selector.IsDropDownOpen = true;
             else if (ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), editLocation))
             {
                 BeginLocationEdit();

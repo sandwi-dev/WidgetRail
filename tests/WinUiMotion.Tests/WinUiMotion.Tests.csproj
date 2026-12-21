@@ -8,5 +8,6 @@
     <ProjectReference Include="..\..\src\WidgetProtocol\WidgetProtocol.csproj" />
     <Compile Include="..\..\src\OverlayFrontend.WinUI\Motion\WidgetMotionPolicy.cs" Link="WidgetMotionPolicy.cs" />
     <Compile Include="..\..\src\OverlayFrontend.WinUI\Motion\WidgetMotionGroups.cs" Link="WidgetMotionGroups.cs" />
+    <Compile Include="..\..\src\OverlayFrontend.WinUI\Media\MediaCropMotion.cs" Link="MediaCropMotion.cs" />
   </ItemGroup>
 </Project>

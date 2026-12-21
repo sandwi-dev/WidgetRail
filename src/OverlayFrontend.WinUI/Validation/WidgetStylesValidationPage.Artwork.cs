@@ -18,6 +18,7 @@ internal sealed partial class WidgetStylesValidationPage
         var checkStart = checks.Count;
         await NativeArtworkFitAsync();
         await ArtworkFailureIsolationAsync();
+        await IndexedThumbnailAsync();
         var bytes = await ArtworkPngAsync(2048, 1536);
         var before = NativeArtworkCounters.Snapshot();
         var image = new Image { Width = 160, Height = 96, Stretch = Stretch.UniformToFill };
@@ -154,7 +155,8 @@ internal sealed partial class WidgetStylesValidationPage
                 NativeArtworkDecoder.SizeFor(new(400, 200), new(100, 100), ImageFit.Contain) == new ArtworkPixelSize(100, 50),
                 "cover and contain retain source proportions at the required target resolution");
             await NativeArtworkStreamingAsync();
-            var diagnostics = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WidgetRail", "WinUI", "diagnostics");
+            var diagnostics = FrontendArguments.Value(Environment.GetCommandLineArgs(), "--artwork-report-directory")
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WidgetRail", "WinUI", "diagnostics");
             Directory.CreateDirectory(diagnostics);
             using var output = File.Create(Path.Combine(diagnostics, "artwork-decode-result.json"));
             using var writer = new System.Text.Json.Utf8JsonWriter(output);
@@ -221,7 +223,53 @@ internal sealed partial class WidgetStylesValidationPage
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private static async Task<byte[]> ArtworkPngAsync(int width, int height)
+    private async Task IndexedThumbnailAsync()
+    {
+        var image = new WidgetArtworkView { Width = 40, Height = 40 };
+        host.Children.Add(image);
+        try
+        {
+            await Wait(() => image.IsLoaded && image.ActualWidth > 0);
+            var small = await ArtworkPngAsync(160,160);
+            var changed = await ArtworkPngAsync(160,160, alternate: true);
+            Check(small.Length <= 65536 && changed.Length <= 65536, "Small indexed artwork fixture");
+            NativeArtworkDemand.Thumbnail? prior = null;
+            int resolutions = 0;
+            async Task<ImageSource?> Load(byte[]? data, ImageFit fit = ImageFit.Contain)
+            {
+                bool done = false;
+                var tasks = new List<Task>();
+                Exception? failure = null;
+                using var demand = new NativeArtworkDemand(image, fit, () => true,
+                    _ => { resolutions++; return Task.FromResult<NativeArtworkPayload?>(data == null ? null : new(data)); },
+                    value => image.Source = value, complete => done = complete, tasks.Add, error => failure = error, CancellationToken.None)
+                    { IndexedThumbnail = true, PreviousThumbnail = prior };
+                await Wait(() => done || failure != null);
+                await Task.WhenAll(tasks);
+                if (failure != null) throw failure;
+                prior = demand.PreviousThumbnail;
+                return image.Source;
+            }
+            var first = await Load(small);
+            var decodes = NativeArtworkCounters.Snapshot().Decodes;
+            Check(first != null && ReferenceEquals(first, await Load(small.ToArray())) && resolutions == 2 &&
+                NativeArtworkCounters.Snapshot().Decodes == decodes, "Row lease resolves again but identical bytes keep static pixels");
+            var second = await Load(changed);
+            Check(second != null && !ReferenceEquals(first, second), "Same handle with changed bytes replaces thumbnail");
+            var fitted = await Load(changed, ImageFit.Fill);
+            Check(!ReferenceEquals(second, fitted), "Changed fit requires a new thumbnail");
+            image.Width = image.Height = 144;
+            await Wait(() => image.ActualWidth > 140);
+            var enlarged = await Load(changed, ImageFit.Fill);
+            Check(!ReferenceEquals(fitted, enlarged), "Larger indexed artwork decodes at the new size");
+            Check(await Load(null) == null && prior == null, "Missing artwork clears previous pixels");
+            Check(await Load(TwoFrameGif()) is BitmapImage { IsAnimatedBitmap:true } && prior == null,
+                "Animated artwork does not retain a thumbnail for reuse");
+        }
+        finally { host.Children.Remove(image); }
+    }
+
+    private static async Task<byte[]> ArtworkPngAsync(int width, int height, bool alternate = false)
     {
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
@@ -230,7 +278,7 @@ internal sealed partial class WidgetStylesValidationPage
             for (var x = 0; x < width; ++x)
             {
                 var offset = (y * width + x) * 4;
-                pixels[offset] = (byte)(x % 256); pixels[offset + 1] = (byte)(y % 256);
+                pixels[offset] = (byte)((x + (alternate ? 1 : 0)) % 256); pixels[offset + 1] = (byte)(y % 256);
                 pixels[offset + 2] = (byte)(((x / 16 + y / 16) % 2) * 255); pixels[offset + 3] = 255;
             }
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)width, (uint)height, 96, 96, pixels);

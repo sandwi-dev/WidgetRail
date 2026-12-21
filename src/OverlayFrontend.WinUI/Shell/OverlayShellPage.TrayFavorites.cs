@@ -224,6 +224,16 @@ internal sealed partial class OverlayShellPage
             }
             if (owner is null)
                 return;
+            if (hiddenShortcut && captured?.Frame is { } shown &&
+                closingPanels.TryGetValue(shown.Authority.WidgetId, out var release))
+            {
+                var visibility = visibleSince;
+                var generation = selectionVersion;
+                await release;
+                if (!ContextCurrent() || owner == null || visibility != visibleSince || generation != selectionVersion ||
+                    runningFavorites.ContainsKey(direction) || desktopPanel?.Item.Id == shown.Authority.WidgetId ||
+                    closingPanels.TryGetValue(shown.Authority.WidgetId, out var later) && later != release) return;
+            }
             var latest = ResolveFavorite(direction);
             if (captured?.Command is null || latest?.Command != captured.Command || latest.Action != captured.Action ||
                 latest.FallbackFor != captured.FallbackFor || latest.Prepare != captured.Prepare || latest.ExpectedCommand != captured.ExpectedCommand ||
@@ -289,8 +299,10 @@ internal sealed partial class OverlayShellPage
                 captureSequence = sequence;
                 pendingTrayCaptures[sequence] = new(frame.Descriptor.Id, visibleSince, selectionVersion, keyboard, hiddenShortcut, targetAtPress);
             }
+            var followQueue = frame == null ? null : nativePlayback?.PrepareQueueCommand(frame);
             var result = frame is null || action is null ? default :
                 await owner.Session.RunTrayActionAsync(frame, action, sequence, origin, lifetime.Token, fallbackFor, interactiveShortcut);
+            if (result.Handled && followQueue != null) await followQueue();
             if (!result.Handled && !retired && preferences.TrayActions.Get(direction) == slot)
                 await ShowFavoriteNoticeAsync(result.Reason ?? "The action changed. Try again with the current target.");
         }

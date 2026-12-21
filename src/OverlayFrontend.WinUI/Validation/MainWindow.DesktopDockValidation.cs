@@ -15,6 +15,14 @@ using static WidgetRail.OverlayFrontend.WinUI.Shell.DesktopDockEdge;
 
 namespace WidgetRail.OverlayFrontend.WinUI
 {
+    // The panel fixture uses installed packages. The standalone switch
+    // fixture below still supplies its own short route names.
+    file static class DockPanelIds
+    {
+        internal const string Mixer = "widgetrail.firstparty.audio-mixer";
+        internal const string Network = "widgetrail.firstparty.network-controls";
+    }
+
     public sealed partial class MainWindow
     {
         internal DesktopDockPreview? DesktopPeerForValidation => desktopDock;
@@ -133,7 +141,12 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         bench.PrepareContent();
                         var actionIcon = (WidgetPackageIconView)offers.ActionForTest("sample")!.Content;
                         await Until(() => actionIcon.CapturePreparation.Ready && entry.Icon is ImageIcon, "SVG command and menu");
+                        offers.Update([sample with { Invoke = null }]);
+                        var disabled = offers.ActionForTest("sample")!;
+                        Check(!disabled.IsEnabled && (page.TestDockPalette.HighContrast ? disabled.Opacity == 1 :
+                            disabled.Opacity is > 0 and < 1), "Unavailable SVG action uses disabled appearance");
                         offers.Update([sample with { Name = "Changed" }]);
+                        Check(disabled.IsEnabled && disabled.Opacity == 1, "SVG action restores enabled appearance");
                         Check(resolves == 1 && ReferenceEquals(actionIcon, offers.ActionForTest("sample")!.Content) &&
                             actionIcon.CapturePreparation is { Ready: true, Label: "Changed" },
                             "Action and menu share the package resolver and label refresh preserves paint");
@@ -313,6 +326,9 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     readings["display"] = new { screen.Width, screen.Height, dpi, top };
                     await Until(() => input?.IsForeground == true, "foreground test shell");
                     var panelRun = Environment.GetCommandLineArgs().Contains("--desktop-dock-panels");
+                    // Settings can render while package discovery is still running.
+                    // Panel tests require the installed Audio Mixer descriptor.
+                    if (panelRun) await page.WaitForNativeStartupAsync().WaitAsync(TimeSpan.FromSeconds(40));
                     bool displayRun = Environment.GetCommandLineArgs().Contains("--desktop-dock-displays");
                     bool layoutRun = Environment.GetCommandLineArgs().Contains("--desktop-dock-layout");
                     bool discordRun = Environment.GetCommandLineArgs().Contains("--desktop-dock-discord");
@@ -480,7 +496,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                     {
                                         await NativeContextProbeInput.ClickWindowElementAsync(dock.Handle, target);
                                         await Task.Delay(300);
-                                        Check(!dock.Strip.HasPopup && page.TestPanelReleased, "Second press closes and releases the same shortcut");
+                                        await Until(() => !dock.Strip.HasPopup && page.TestPanelReleased, "Second press closes and releases the same shortcut");
                                         Check(target.IsHitTestVisible && target.IsEnabled, "Released shortcut is available again");
                                         if (!dock.Ready)
                                         {
@@ -673,7 +689,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                         {
                             if (Environment.GetCommandLineArgs().Contains("--desktop-dock-compact"))
                             {
-                                var split = dock.Strip.Layout.Slots.Single(s => s.Id == "audio-mixer");
+                                var split = dock.Strip.Layout.Slots.Single(s => s.Id == DockPanelIds.Mixer);
                                 var arrow = dock.Strip.ShortcutsForTest.Single();
                                 Check(split.Split && split.Panels == 2 && arrow.ActualWidth >= 36,
                                     "Short dock keeps the mixer body and one separate arrow");
@@ -692,14 +708,14 @@ namespace WidgetRail.OverlayFrontend.WinUI
                             var grouped = Environment.GetCommandLineArgs().Contains("--desktop-dock-group");
                             if (grouped)
                             {
-                                var groupIndex = Array.FindIndex(dock.Strip.Layout.Slots, s => s.Id is "audio-mixer" or "network-controls" or "controller-mapper");
-                                Check(groupIndex >= 0 && dock.Strip.Layout.Slots[groupIndex+1].Id == "member:audio-mixer",
+                                var groupIndex = Array.FindIndex(dock.Strip.Layout.Slots, s => s.Id is DockPanelIds.Mixer or DockPanelIds.Network or "controller-mapper");
+                                Check(groupIndex >= 0 && dock.Strip.Layout.Slots[groupIndex+1].Id == "member:" + DockPanelIds.Mixer,
                                     "One branded Mixer card sits beside its group");
                                 Check(page.TestMappingPreview(), "A return profile never creates a desktop companion or stale width during handoff");
                                 Check(page.TestDesktopCompanions(), "A live sibling joins and leaves without changing the group or duplicating Mixer");
                             }
                             var button = grouped ? dock.Strip.Buttons[Array.FindIndex(dock.Strip.Layout.Slots,
-                                s => s.Id is "audio-mixer" or "network-controls" or "controller-mapper")] :
+                                s => s.Id is DockPanelIds.Mixer or DockPanelIds.Network or "controller-mapper")] :
                                 dock.Strip.PanelForTest("mixer.levels") ?? throw new InvalidOperationException("Missing mixer controls");
                             await NativeContextProbeInput.LeftClickAsync(button, new(button.ActualWidth / 2, button.ActualHeight / 2));
                             if (grouped)
@@ -715,10 +731,10 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 await Until(() => !dock.Strip.HasPopup, "dismiss picker");
                                 await Task.Delay(180);
                                 await NativeContextProbeInput.RightClickAsync(button);
-                                await Until(() => dock.Strip.MemberBranchForTest("network-controls")?.IsLoaded == true, "tiered desktop commands");
+                                await Until(() => dock.Strip.MemberBranchForTest(DockPanelIds.Network)?.IsLoaded == true, "tiered desktop commands");
                                 await Task.Delay(220);
-                                var network = dock.Strip.MemberBranchForTest("network-controls")!;
-                                var mixerBranch = dock.Strip.MemberBranchForTest("audio-mixer")!;
+                                var network = dock.Strip.MemberBranchForTest(DockPanelIds.Network)!;
+                                var mixerBranch = dock.Strip.MemberBranchForTest(DockPanelIds.Mixer)!;
                                 Point Center(FrameworkElement entry)
                                 {
                                     var point = entry.TransformToVisual(null).TransformPoint(new(entry.ActualWidth / 2, entry.ActualHeight / 2));
@@ -732,7 +748,7 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                     NativeContextProbeInput.MoveOnDockBench(Center(network));
                                     await Until(() => network.Items[0].IsLoaded, "hover Network branch");
                                     Check(network.IsLoaded && network.Items.OfType<MenuFlyoutItem>().All(i => !Equals(i.Tag, "mixer.levels")) &&
-                                        Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(network.Items[0]) == "DesktopDock.Open.network-controls",
+                                        Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(network.Items[0]) == "DesktopDock.Open." + DockPanelIds.Network,
                                         "Network options target only Network with parent still open");
                                     NativeContextProbeInput.MoveOnDockBench(Center(mixerBranch));
                                     row = mixerBranch.Items.OfType<MenuFlyoutItem>().Single(i => Equals(i.Tag, "mixer.levels"));
@@ -1516,8 +1532,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             .Any(node => node.Text == "Level 60 writes 2") == true;
         internal bool FixtureVolumeApplied => owner?.Session.GetState("replay-approval")?.LastGood?.Snapshot.Root.Children
             .Any(node => node.Text == "Level 55 writes 1") == true;
-        internal bool FixturePanelReleased => desktopPanel == null && owner?.Session.GetState("replay-approval")?.LastGood
-            is { } frame && owner.Session.GetPinnedSelection(frame, "fixture.level") == null;
+        internal bool FixturePanelReleased => PanelReleasedForTest("replay-approval", "fixture.level");
 
         internal void SetFixtureActivity(bool active)
         {
@@ -1558,19 +1573,34 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             finally { ForegroundApplication = original; }
         }
 
-        internal Task TestPinMixerAsync(bool pin) => pin ? PinAsync("audio-mixer", "mixer.levels") :
-            UnpinAsync(false, pins.Single(p => p.WidgetId == "audio-mixer" && p.LayoutId == "mixer.levels"));
+        internal Task TestPinMixerAsync(bool pin) => pin ? PinAsync(DockPanelIds.Mixer, "mixer.levels") :
+            UnpinAsync(false, pins.Single(p => p.WidgetId == DockPanelIds.Mixer && p.LayoutId == "mixer.levels"));
         internal ShellChromePalette TestDockPalette => ShellChromePalette.Resolve(ShellPalette, Appearance);
         internal Action<string>? TrackPanelStage;
         partial void ObservePanelStage(string stage) => TrackPanelStage?.Invoke(stage);
         internal bool TestUtilityFocused => utilityPanel != null || UtilityIconFocused;
         internal WidgetViewPresenter? TestMixerPresenter => desktopPanel?.Presenter;
         internal bool TestPanelReady => desktopPanel is { Presenter: not null, Selection.IsCurrent: true };
-        internal BridgeWorkerRun? MixerWorkerForTest => owner?.Session.GetState("audio-mixer")?.LastGood?.Authority.WorkerRun;
+        internal BridgeWorkerRun? MixerWorkerForTest => owner?.Session.GetState(DockPanelIds.Mixer)?.LastGood?.Authority.WorkerRun;
         internal string? OpenMixerLayout => desktopPanel?.Selection is { Independent: true } selection ? selection.LayoutId : null;
-        internal bool TestPanelReleased => desktopPanel == null && (owner!.Session.GetState("audio-mixer")?.LastGood
-            is not { } frame || owner.Session.GetPinnedSelection(frame, "mixer.levels") == null &&
-            owner.Session.GetPinnedSelection(frame, "mixer.output") == null);
+        internal bool TestPanelReleased => PanelReleasedForTest(DockPanelIds.Mixer, "mixer.levels", "mixer.output");
+
+        private bool PanelReleasedForTest(string widget, string layout, string? other = null)
+        {
+            if (desktopPanel != null || closingPanels.ContainsKey(widget)) return false;
+            // A plain context menu need never start Mixer. A level change can
+            // also publish a newer frame between the two selection lookups.
+            if (owner?.Session.GetState(widget)?.LastGood is not { } frame) return widget == DockPanelIds.Mixer;
+            try
+            {
+                return owner.Session.GetPinnedSelection(frame, layout) == null &&
+                    (other == null || owner.Session.GetPinnedSelection(frame, other) == null);
+            }
+            catch (WidgetPresentationSessionException error) when (error.Code == "pinned_input_stale")
+            {
+                return false; // Recheck the current frame on the next poll.
+            }
+        }
         internal string? LastDockClick { get; private set; }
         internal FrameworkElement ActiveDesktopTestTile => statusTiles.First(tile =>
             tile.IsLoaded && tile.Descriptor?.Id == activeWidget && tile.ActualWidth > 0);
@@ -1601,7 +1631,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
         {
             var saved = dock;
             var before = SharedRailIds.ToArray();
-            const string id = "network-controls";
+            const string id = DockPanelIds.Network;
             var prior = hostDockDetails.GetValueOrDefault(id);
             try
             {
@@ -1613,9 +1643,9 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
                 hostDockDetails.Remove(id);
                 using var narrow = CreateDesktopStrip(260, _ => { });
                 return live.Layout.Slots.Count(s => s.Id == "member:" + id) == 1 &&
-                    live.Layout.Slots.Count(s => s.Id == "member:audio-mixer") == 1 &&
+                    live.Layout.Slots.Count(s => s.Id == "member:" + DockPanelIds.Mixer) == 1 &&
                     live.RequiresLayout?.Invoke() == true &&
-                    narrow.Layout.Slots.Single(s => s.Id == "member:audio-mixer").Split &&
+                    narrow.Layout.Slots.Single(s => s.Id == "member:" + DockPanelIds.Mixer).Split &&
                     narrow.ShortcutsForTest.Length == 1 && ReferenceEquals(dock, saved) && before.SequenceEqual(SharedRailIds);
             }
             finally { if (prior.Title != null) hostDockDetails[id] = prior; else hostDockDetails.Remove(id); }
@@ -1633,7 +1663,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
                 Environment.GetCommandLineArgs().Contains("--desktop-dock-transfer")) &&
                 !Environment.GetCommandLineArgs().Contains("--desktop-dock-group"))
             {
-                var mixer = catalogItems.Single(item => item.Id == "audio-mixer");
+                var mixer = catalogItems.Single(item => item.Id == DockPanelIds.Mixer);
                 // Leave Mixer levels at the author default. Opt in to just the
                 // second panel, so the two-shortcut checks exercise both paths.
                 if (ConfiguredPanels().Where(p => p.Item == mixer).Single().Panel.LayoutId != "mixer.levels")
@@ -1643,8 +1673,8 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             }
             if (Environment.GetCommandLineArgs().Contains("--desktop-dock-group"))
             {
-                var mixer = catalogItems.Single(item => item.Id == "audio-mixer");
-                next = next.Assign("audio-mixer", "Controls").Assign("network-controls", "Controls")
+                var mixer = catalogItems.Single(item => item.Id == DockPanelIds.Mixer);
+                next = next.Assign(DockPanelIds.Mixer, "Controls").Assign(DockPanelIds.Network, "Controls")
                     .Assign("controller-mapper", "Controls") with
                 {
                     DesktopPanels = mixer.DockPanels!.Select(panel => PanelKey(mixer, panel)).ToArray()

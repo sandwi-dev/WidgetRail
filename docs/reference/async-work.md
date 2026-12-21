@@ -85,6 +85,15 @@ session, or page-plus-pin demand graph. Those policies retain their domain owner
 - `RunLatest` replaces obsolete requests, useful for changing search queries.
 - `RunSerial` preserves ordering for operations that must run one after another.
 
+By default a busy-state change requests a new view. This is useful for
+controls that render `Operations.IsBusy(key)`, and for results that rely
+on the final invalidation. For `RunLatest` work with no visible busy state,
+such as saving playback position, you can pass an explicit lifetime and
+`invalidateOnBusy: false`. Use that policy consistently for the key.
+Busy events, completion, supersession and cancellation still work. Publish
+any visible changes yourself, including save failures and their recovery.
+A request for an unrelated redraw can still occur while work is running.
+
 Use the operation's cancellation token and current-generation checks. An old
 request completing late must not publish over the result of a newer request.
 

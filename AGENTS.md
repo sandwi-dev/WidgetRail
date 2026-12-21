@@ -1,5 +1,62 @@
 # Repository agent guidance
 
+## Keep goals aligned with the full request
+
+For multi-step goals, read the current plan in the working checkout and
+reconcile it with the user's instructions at the start, after a handoff or
+context reset, and before declaring completion. Include later additions,
+corrections, constraints, and agreed user journeys. A short goal description,
+an older commit, or a progress summary can omit requirements. Follow the
+latest user decisions and preserve everything else still in scope.
+
+Keep one authoritative checklist in the plan. Give each outcome, investigation,
+and acceptance check a stable ID. When scope changes, update the checklist and
+the active objective where supported. If the objective cannot be edited, record
+the amendment in the plan and carry it forward. Separate requested outcomes
+from proposals and explicitly optional work. Respect pauses and keep planning,
+implementation, deployment, signing, and publication within their authorization.
+
+- Record what would demonstrate success from the user's starting point.
+  For example, test importing a collection into an empty library before
+  treating playback of preloaded files as evidence for the library workflow.
+- Update each affected row as work proceeds. Use Open, Partial, Verified,
+  Blocked, Rejected approach, or Deferred by user. Check off only verified
+  requirements. Split compound rows when evidence covers only part of them.
+- Record the relevant build, test or interaction, expected and observed result,
+  and remaining gap. Distinguish source review, fixtures, live services and
+  native interaction. Track built, installed, and verified on the target
+  profile separately. Reopen affected checks after regressions or changes.
+- Investigations need findings, evidence, limitations and a decision.
+  Rejecting an approach leaves the requested outcome open. Try viable
+  alternatives. For a blocker, record attempts and the precise missing input
+  or dependency, then continue independent work. Only the user can defer or
+  remove a requested outcome.
+
+Before marking a goal complete or telling the user it is done, reconcile every
+in-scope row against the evidence, including requirements in tables and later
+messages. Exercise the combined user journey on the intended build. Passing
+suites, a working prototype, or a successful deployment cannot override missing
+acceptance checks. If required work remains, keep the goal open, report the
+specific gaps and continue authorized work unless paused or genuinely blocked.
+Never use a summary to override the checklist.
+
+## Explain each reported issue in the final response
+
+Treat the final response as the user's first look at the work. For every issue
+the user reported, explain in plain language what caused the visible symptom,
+which component was responsible, what changed and why that resolves it. Include
+these explanations even if they appeared in progress updates or the plan.
+
+Tie verification to the original symptom. Say what was exercised, what was
+observed and what remains unverified. Distinguish a fix in source from one
+tested or installed on the user's profile. If the cause is uncertain or the
+issue remains open, say so and give the evidence and specific remaining gap.
+
+For multiple issues, use a short section or table row per symptom. Group shared
+causes only when the connection to each symptom is clear. Keep the detail
+proportional to the problem. A list of changes, test totals or a deployment
+summary alone is insufficient.
+
 ## Design widgets and extend presentation capabilities
 
 Design for WidgetRail's controller-first experience, including keyboard and

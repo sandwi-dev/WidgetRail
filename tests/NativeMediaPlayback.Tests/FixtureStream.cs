@@ -13,7 +13,7 @@ internal sealed class FixtureStream : IAsyncDisposable
     internal Uri Address { get; }
     internal int Requests => Volatile.Read(ref requests);
 
-    internal FixtureStream(byte[] audio)
+    internal FixtureStream(byte[] audio, string extension = "m4a", string contentType = "audio/mp4")
     {
         for (int i = 0; ; i++)
         {
@@ -22,13 +22,13 @@ internal sealed class FixtureStream : IAsyncDisposable
             listener.Prefixes.Add(origin);
             try { listener.Start(); }
             catch (HttpListenerException) when (i < 7) { listener.Close(); continue; }
-            Address = new Uri(origin + "test.m4a");
+            Address = new Uri(origin + "test." + extension);
             break;
         }
-        serving = ServeAsync(audio);
+        serving = ServeAsync(audio, contentType);
     }
 
-    private async Task ServeAsync(byte[] audio)
+    private async Task ServeAsync(byte[] audio, string contentType)
     {
         while (!stopping)
         {
@@ -43,7 +43,7 @@ internal sealed class FixtureStream : IAsyncDisposable
                 response.StatusCode = 404;
                 continue;
             }
-            response.ContentType = "audio/mp4";
+            response.ContentType = contentType;
             response.Headers["Accept-Ranges"] = "bytes";
             response.Headers["Cache-Control"] = "no-store";
             long start = 0, end = audio.Length - 1;

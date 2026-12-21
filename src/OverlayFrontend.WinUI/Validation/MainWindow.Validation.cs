@@ -412,6 +412,10 @@ public sealed partial class MainWindow
             page.EnableNativeFilePickerValidation(pickerResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-native-player") is { } nativeResult)
             page.EnableNativePlayerValidation(nativeResult, arguments.Contains("--native-player-soak"));
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-native-queue") is { } queueResult)
+            page.EnableNativeQueueValidation(queueResult);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-native-comparison") is { } comparison)
+            page.EnableNativeComparison(comparison);
         hiddenStartupResult = Shell.FrontendArguments.Value(arguments, "--validate-hidden-startup");
         validationPlatformActivation = arguments.Contains("--validation-platform-activation");
         if ((arguments.Contains("--shell-no-controller") || arguments.Contains("--validate-production-controller")) &&

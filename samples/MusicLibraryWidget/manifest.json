@@ -1,0 +1,47 @@
+{
+  "manifestVersion": 1,
+  "id": "widgetrail.samples.music-library",
+  "publisher": "widgetrail.samples",
+  "name": "Music Library",
+  "version": "0.1.94",
+  "intents": {
+    "requests": [
+      { "id": "music.spotify.choose", "version": 1, "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } },
+      { "id": "music.ytmusic.choose", "version": 1, "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } }
+    ],
+    "handles": [{ "id": "widgetrail.files.share", "version": 2, "payloadSchema": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "offerId": { "type": "string", "minLength": 32, "maxLength": 32 },
+          "sourcePackageId": { "type": "string", "minLength": 3, "maxLength": 128 },
+          "packageId": { "type": "string", "minLength": 3, "maxLength": 128 }
+        }, "required": ["offerId", "sourcePackageId", "packageId"]
+      }}]
+  },
+  "trayActions": [
+    { "id": "previous", "label": "Previous song", "dock": { "glyph": "previous", "order": 0 } },
+    { "id": "next", "label": "Next song", "dock": { "glyph": "next", "order": 2 } }
+  ],
+  "notificationCategories": [
+    { "id": "playback-errors", "name": "Skipped songs", "description": "Brief alerts when a song in the queue cannot play.", "enabledByDefault": true, "retention": "bannerOnly" }
+  ],
+  "pinningSupported": true,
+  "hostApi": { "minimum": "1.0", "maximumMajor": 1, "minimumProtocolVersion": 164 },
+  "entrypoint": { "runtime": "full-trust-application-v1", "executable": "payload/MusicLibraryWidget.exe" },
+  "iconAssets": { "library.mark": { "path": "assets/icons/music-library.svg" } },
+  "presentation": {
+    "icon": "music",
+    "packageIcon": { "assetId": "library.mark", "colorMode": "originalColor" },
+    "dockPanels": [
+      { "layoutId": "music.compact", "name": "Playback", "icon": "music", "contextual": true, "defaultVisibility": "duringActivity",
+        "packageIcon": { "assetId": "library.mark", "colorMode": "originalColor" } },
+      { "layoutId": "music.upcoming", "name": "Up next", "icon": "music",
+        "packageIcon": { "assetId": "library.mark", "colorMode": "originalColor" } }
+    ]
+  },
+  "permissions": [],
+  "optionalPermissions": [],
+  "residencyPolicy": { "schemaVersion": 1, "mode": "keep-alive" },
+  "resourceRequest": { "updateHz": 4 },
+  "architectures": ["x64"]
+}

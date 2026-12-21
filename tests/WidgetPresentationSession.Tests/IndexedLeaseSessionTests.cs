@@ -357,6 +357,39 @@ public sealed partial class IndexedRangeSessionTests
     }
 
     [TestMethod]
+    public async Task ArtworkRetirementStopsOnlyTheLostRangeBeforeTheNextSnapshot()
+    {
+        await RunAsync(async channel =>
+        {
+            await LeaseReplyAsync(channel, await ReadAsync(channel), artwork:true);
+            await LeaseReplyAsync(channel, await ReadAsync(channel), artwork:true);
+            var demand = await ReadAsync(channel);
+            Assert.AreEqual(BridgeMessageTypes.ResolveIndexedArtwork, demand.Type);
+            await ReplyAsync(channel, demand.RequestId, BridgeMessageTypes.Error, new { code="indexed_retired", message="Retired" });
+            await ReleaseReplyAsync(channel, await ReadAsync(channel));
+            var ordinary = await ReadAsync(channel);
+            Assert.AreEqual(BridgeMessageTypes.ResolveIndexedArtwork, ordinary.Type);
+            await ReplyAsync(channel, ordinary.RequestId, BridgeMessageTypes.Error, new { code="request_failed", message="Unavailable" });
+            await ArtworkReplyAsync(channel, await ReadAsync(channel));
+            await ReleaseReplyAsync(channel, await ReadAsync(channel));
+        }, async (session, frame) =>
+        {
+            await using var lost = await session.AcquireIndexedRangeAsync(frame.Authority, "list", Source, 0, 2);
+            await using var current = await session.AcquireIndexedRangeAsync(frame.Authority, "list", Source, 2, 1);
+            var failure = await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => lost.ResolveArtworkAsync("key-0","cover"));
+            Assert.AreEqual("indexed_retired", failure.Code);
+            Assert.IsFalse(lost.IsCurrent);
+            var sibling = await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => lost.ResolveArtworkAsync("key-1","cover"));
+            Assert.AreEqual("indexed_retired", sibling.Code);
+            await lost.DisposeAsync().AsTask().WaitAsync(Limit);
+            var missing = await Assert.ThrowsAsync<WidgetPresentationSessionException>(() => current.ResolveArtworkAsync("key-2","cover"));
+            Assert.AreEqual("request_failed", missing.Code);
+            Assert.IsTrue(current.IsCurrent);
+            Assert.IsNull(await current.ResolveArtworkAsync("key-2","cover"));
+        });
+    }
+
+    [TestMethod]
     public async Task ArtworkCancellationRetainsCorrelationWithoutBlockingRowInput()
     {
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

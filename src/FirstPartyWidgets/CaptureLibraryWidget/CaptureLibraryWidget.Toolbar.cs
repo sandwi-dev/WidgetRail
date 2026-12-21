@@ -7,12 +7,12 @@ public sealed partial class CaptureLibraryWidget
 {
     private static WidgetIcon CaptureIcon(string name, WidgetGlyph fallback) =>
         WidgetIcon.PackageSvg("captures."+name, WidgetPackageIconColorMode.ThemeTint, fallback);
-    private WidgetElement DetailHeader(State state)
+    private WidgetElement DetailHeader(State state, bool canNavigate)
     {
         var header=new List<WidgetElement>();
         header.Add(HintedAction("Back to library","capture-library.back",ControllerButton.B,state.Busy));
         header.Add(UI.Text("/  " + DetailName(state),"capture-library.title").Classes("capture-breadcrumb","capture-detail-header-title"));
-        if(state.SelectedId is not null)
+        if(canNavigate)
             header.Add(UI.Row("capture-library.viewer.navigation",
                 UI.Button("Previous","capture-library.viewer.previous","capture-library.viewer.previous").Busy(state.Busy),
                 UI.Button("Next","capture-library.viewer.next","capture-library.viewer.next").Busy(state.Busy))

@@ -82,24 +82,28 @@ async Task OptionsFlow()
     var ticket = Guid.NewGuid();
     var current = new ControllerMappingItem(id, "Work", ControllerLayout.Desktop.Bindings, false, null, false, ControllerLayout.Desktop.Controls);
     var active = new ControllerMappingItem(other, "Gaming", ControllerLayout.Default.Bindings, true, "Example", true);
-    var data = new ControllerMappingSnapshot(Guid.NewGuid(), [current, active], true, ticket, "Example", other);
+    var desktop = DesktopItem();
+    var assignment = new ControllerMappingAssignment(Guid.NewGuid(), "Example", other, true);
+    var data = new ControllerMappingSnapshot(Guid.NewGuid(), [desktop, current, active], true, ticket, "Example", other)
+        { DesktopId = desktop.Id, AppliedProfile = other, Assignments = [assignment] };
     var calls = new List<ControllerMappingCommand>();
     var api = new WidgetTestHostServicesBuilder();
-    foreach (var op in new[] { "read", "save" })
+    foreach (var op in new[] { "read", "save", "mode", "assign" })
         api.WithHandler(new WidgetCapabilityOperation<ControllerMappingCommand, ControllerMappingSnapshot>(
             "controllers.profiles.v1", "profiles." + op), (command, _) =>
             {
+                if (op == "read") return ValueTask.FromResult(data);
+                calls.Add(command);
+                Check(command.Revision == data.Revision, "Edit sent the wrong generation");
                 if (op == "save")
                 {
-                    calls.Add(command);
                     if (command.Name == "Duplicate") throw new WidgetCapabilityException("controller_name_conflict", "Taken");
-                    current = current with { Name = command.Name!, Automatic = command.Automatic, Bindings = command.Bindings!,
-                        Controls = command.Controls, AppName = command.TargetTicket == ticket ? "Example" : null,
-                        MatchesTarget = command.TargetTicket == ticket };
-                    if (command.ReplaceAutomatic == other) active = active with { Automatic = false };
-                    data = data with { Profiles = [current, active], Revision = Guid.NewGuid(),
-                        SelectedProfile = current.Automatic && current.MatchesTarget ? id : active.Automatic ? other : null };
+                    current = current with { Name = command.Name!, Bindings = command.Bindings!, Controls = command.Controls };
+                    data = data with { Profiles = [desktop, current, active], SavedProfileId = current.Id };
                 }
+                if (op == "mode") data = data with { Mode = command.Mode!.Value };
+                if (op == "assign") data = data with { Assignments = [assignment with { ProfileId = command.ProfileId }] };
+                data = data with { Revision = Guid.NewGuid(), AppliedProfile = null };
                 return ValueTask.FromResult(data);
             });
     var mapper = WidgetTestHost.Attach(new ControllerMapperWidget(), api.Build());
@@ -114,7 +118,7 @@ async Task OptionsFlow()
     await Act("refresh");
     await Act("profiles");
     await Act("load." + id.ToString("N"));
-    Check(View().Any(n => n.Id == "mapper.active.reason" && n.Text == "Activated automatically for this app") &&
+    Check(View().Any(n => n.Id == "mapper.active.reason" && n.Text == "Auto uses Gaming for this app.") &&
         View().Any(n => n.Id == "mapper.target" && n.Text == "Example"), "Automatic match must describe the active layout");
     Check(View().Any(n => n.Id == "mapper.active.name" && n.Text == "Gaming") &&
         View().Any(n => n.Id == "profiles" && n.Text!.Contains("Work")), "Editing masked the actual active profile");
@@ -128,10 +132,7 @@ async Task OptionsFlow()
     }
     await Act("options");
     CheckCommit(false);
-    await Act("automatic");
-    CheckCommit(true);
-    await Act("automatic");
-    CheckCommit(false);
+    Check(View().All(n => n.ActionId is not ("automatic" or "link" or "unlink")), "Obsolete app options survived");
     await Act("done");
     Check(calls.Count == 0, "No-op Done invalidated a session");
     await Act("options");
@@ -139,7 +140,7 @@ async Task OptionsFlow()
     CheckCommit(true);
     await Act("rename", "Work");
     CheckCommit(false);
-    await Act("link");
+    await Act("rename", "Cancelled again");
     CheckCommit(true);
     await Act("dismiss");
     Check(View().All(n => n.Id != "mapper.review") && calls.Count == 0, "Cancelled option leaked into draft");
@@ -158,72 +159,197 @@ async Task OptionsFlow()
     var revision = data.Revision;
     await Act("options");
     CheckCommit(false);
-    await Act("automatic");
-    await Act("link");
-    await Act("done");
-    Check(calls.Count == 2 && View().Any(n => n.Id == "dialog.replace.replace"), "Automatic conflict bypassed");
-    await Act("dismiss");
-    Check(View().Any(n => n.Id == "dialog.edit.done"), "Replacement Back did not return to options");
+    await Act("rename", "Desk work");
     CheckCommit(true);
     await Act("done");
+    Check(calls.Count == 3 && calls[^1].Revision == revision && calls[^1].TargetTicket is null &&
+        current.Controls?.Left == StickAction.Pointer && current.Controls.Buttons.ContainsKey(Button.A),
+        "Options persisted a pending layout or changed an app mapping");
+    Check(View().Any(n => n.Id == "mapper.active.name" && n.Text == "Pending") &&
+        View().Any(n => n.Id == "mapper.review") && View().Any(n => n.Id == "undo"), "Save lost draft or invented output");
+    await Act("mode.Default");
+    await Act("assign");
+    await Act("bind." + id.ToString("N"));
+    Check(calls.Count == 4 && View().Any(n => n.Id == "dialog.replace.replace"), "Reassignment skipped review");
+    await Act("dismiss");
+    Check(View().Any(n => n.Id == "dialog.assign.new.app"), "Replacement Back did not return to assignments");
+    await Act("bind." + id.ToString("N"));
     await Act("replace");
-    Check(calls.Count == 3 && calls[^1].Revision == revision && calls[^1].ReplaceAutomatic == other &&
-        calls[^1].TargetTicket == ticket && current.Controls?.Left == StickAction.Pointer &&
-        current.Controls.Buttons.ContainsKey(Button.A), "Options wrote pending layout or lost confirmation");
-    Check(View().Any(n => n.Id == "mapper.active.name" && n.Text == "Office") &&
-        View().Any(n => n.Id == "mapper.review") && View().Any(n => n.Id == "undo"), "Save lost draft or active identity");
-    await Act("options");
-    CheckCommit(false);
-    await Act("unlink");
-    CheckCommit(true);
-    await Act("dismiss");
+    Check(calls.Count == 5 && calls[^1].TargetTicket == ticket && calls[^1].ProfileId == id &&
+        data.Mode == ControllerMappingMode.Default && View().Any(n => n.Id == "undo"), "Assignment changed mode or lost undo");
     await Act("undo");
     await Act("review");
     Check(View().Any(n => n.Id == "dialog.review.change.A"), "Pending button disappeared");
     var newRevision = data.Revision;
     await Act("save");
-    Check(calls.Count == 4 && calls[^1].Revision == newRevision && current.Controls?.Left == StickAction.Pointer &&
+    Check(calls.Count == 6 && calls[^1].Revision == newRevision && current.Controls?.Left == StickAction.Pointer &&
         !current.Controls.Buttons.ContainsKey(Button.A), "Review failed to save rebased draft");
     await WidgetTestHost.DestroyAsync(mapper);
+}
+
+static ControllerMappingItem DesktopItem()
+{
+    var profile = ControllerProfiles.Empty.Desktop;
+    return new(profile.Id, profile.Name, profile.Layout.Bindings, false, null, false, profile.Layout.Controls);
+}
+
+await AssignmentFlow();
+async Task AssignmentFlow()
+{
+    var desktop = DesktopItem();
+    var ticket = Guid.NewGuid();
+    var data = new ControllerMappingSnapshot(Guid.Empty, [desktop], true, ticket, "Game", Guid.Empty)
+        { DesktopId = desktop.Id, AppliedProfile = Guid.Empty };
+    var calls = new List<ControllerMappingCommand>();
+    var api = new WidgetTestHostServicesBuilder();
+    var rejectSave = false;
+    foreach (var op in new[] { "read", "save", "mode", "assign", "delete" })
+        api.WithHandler(new WidgetCapabilityOperation<ControllerMappingCommand, ControllerMappingSnapshot>(
+            "controllers.profiles.v1", "profiles." + op), (command, _) =>
+            {
+                if (op == "read")
+                {
+                    const int count = ControllerMappingSnapshot.AssignmentsPerPage;
+                    if (command.Page > 0) Check(command.Revision == data.Revision, "Continuation omitted the revision");
+                    return ValueTask.FromResult(data with
+                    {
+                        Profiles = command.Page == 0 ? data.Profiles : [],
+                        Assignments = data.Assignments.Skip(command.Page * count).Take(count).ToArray(),
+                        HasMorePages = (command.Page + 1) * count < data.Assignments.Count,
+                    });
+                }
+                if (rejectSave && command.Action == "save")
+                    throw new WidgetCapabilityException("controller_profile_changed", "Changed");
+                calls.Add(command);
+                Check(command.Revision == data.Revision, "Assignment sent an obsolete revision");
+                if (op == "save")
+                {
+                    var id = Guid.NewGuid();
+                    var item = new ControllerMappingItem(id, command.Name!, command.Bindings!, false, null, false, command.Controls);
+                    data = data with { Profiles = [.. data.Profiles, item], SavedProfileId = id };
+                    if (command.TargetTicket.HasValue)
+                        data = data with { Assignments = [new(Guid.NewGuid(), data.TargetName!, id, true)] };
+                }
+                if (op == "mode") data = data with { Mode = command.Mode!.Value };
+                if (op == "assign")
+                {
+                    var old = data.Assignments.Single(a => a.Id == command.AssignmentId);
+                    data = data with { Assignments = data.Assignments.Where(a => a.Id != old.Id)
+                        .Append(old with { ProfileId = command.ProfileId }).ToArray() };
+                }
+                data = data with { Revision = Guid.NewGuid(), AppliedProfile = null };
+                return ValueTask.FromResult(data);
+            });
+    var mapper = WidgetTestHost.Attach(new ControllerMapperWidget(), api.Build());
+    ViewNode[] View() => Nodes(mapper.Render().CreateSnapshot("mapper.test", 1).Root).ToArray();
+    async Task Act(string action, string? name = null)
+    {
+        await mapper.OnActionAsync(new(action, "mapper.test") { CommittedText = name });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        while (View().Any(n => n.Text is "Working…" or "Loading profiles…")) await Task.Delay(10, deadline.Token);
+    }
+    try
+    {
+        await WidgetTestHost.SetLifecycleStateAsync(mapper, WidgetLifecycleState.Interactive);
+        await Act("refresh");
+        Check(!View().Any(n => n.ActionId == "test" || n.Shortcuts.Any(t => t.Button == Button.Y)), "Test layout or shortcut survived");
+        await Act("mode.Desktop");
+        await Act("assign");
+        await Act("new.app");
+        Check(View().Single(n => n.Id == "dialog.create.name").TextEntryValue == "Game", "App name not suggested");
+        await Act("dismiss");
+        await Act("dismiss");
+        Check(calls.Count == 1 && data.Assignments.Count == 0 && data.Profiles.Count == 1, "Cancel left a profile or assignment");
+        await Act("assign");
+        await Act("new.app");
+        await Act("start.desktop");
+        await Act("create.save");
+        Check(calls.Count == 2 && calls[^1].Action == "save" && calls[^1].TargetTicket == ticket &&
+            calls[^1].Controls?.Left == StickAction.Pointer && data.Mode == ControllerMappingMode.Desktop,
+            "Create and assign must be one command and leave mode unchanged");
+        var game = data.Profiles.Last();
+        await Act("profiles");
+        await Act("new");
+        foreach (var invalid in new[] { "Desktop", "default", "  ", "Game" })
+        {
+            await Act("create.name", invalid);
+            await Act("create.save");
+            Check(calls.Count == 2 && View().Any(n => n.Id == "dialog.create.message"),
+                "Rejected name caused a profile to be silently created with the earlier suggestion");
+        }
+        await Act("create.name", "Only me");
+        await Act("create.save");
+        Check(calls[^1].TargetTicket is null && calls[^1].Controls is null && calls[^1].Name == "Only me" &&
+            data.Assignments.Single().ProfileId == game.Id, "General creation attached an app");
+        var other = new ControllerMappingAssignment(Guid.NewGuid(), "Second game", game.Id, false);
+        data = data with { Assignments = [.. data.Assignments, other] };
+        await Act("refresh");
+        await Act("profiles");
+        await Act("load." + game.Id.ToString("N"));
+        await Act("options");
+        await Act("delete");
+        Check(View().Any(n => n.Text == "Second game") && View().Any(n => n.Text == "Game") &&
+            mapper.Render().InitialFocusId == "dialog.delete.dismiss", "Deletion failed to disclose all apps or focus Cancel");
+        await Act("dismiss");
+        await Act("dismiss");
+        await Act("mappings");
+        await Act("mapping." + other.Id.ToString("N"));
+        Check(View().All(n => n.ActionId != "new.app"), "A saved app handle must not stand in for a live ticket");
+        await Act("bind." + desktop.Id.ToString("N"));
+        await Act("replace");
+        Check(calls[^1].AssignmentId == other.Id && calls[^1].TargetTicket == null &&
+            data.Assignments.Single(a => a.MatchesTarget).ProfileId == game.Id, "Wrong app reassigned");
+        var many = Enumerable.Range(0, ControllerProfiles.AssignmentLimit).Select(n =>
+            new ControllerMappingAssignment(Guid.NewGuid(), new string('界', 157) + n.ToString("D3"), game.Id, false)).ToArray();
+        data = data with { Assignments = many };
+        await Act("refresh");
+        await Act("mappings");
+        Check(View().Count(n => n.ActionId?.StartsWith("mapping.") == true) == many.Length, "Maximum bounded assignments not rendered");
+        await Act("dismiss");
+        await Act("reset.A");
+        await Act("review");
+        rejectSave = true;
+        data = data with { Revision = Guid.NewGuid() };
+        await Act("save");
+        Check(View().Any(n => n.Id == "mapper.refresh") && View().Any(n => n.Id == "undo"),
+            "A write race left a dirty draft without Refresh or Undo");
+        await Act("refresh");
+        Check(View().Any(n => n.Id == "mapper.copy"), "Stale unsaved layout should be recoverable as a copy");
+        await Act("copy");
+        Check(View().Any(n => n.Id == "dialog.edit.name"), "Could not save a copy after stale refresh");
+    }
+    finally { await WidgetTestHost.DestroyAsync(mapper); }
 }
 
 foreach (var sony in new[] {false, true})
 {
     var target = Guid.NewGuid();
     var profile = Guid.NewGuid();
-    var data = new ControllerMappingSnapshot(Guid.NewGuid(), [], true, target, "Avowed", null, PlayStation: sony);
+    var desktop = DesktopItem();
+    var data = new ControllerMappingSnapshot(Guid.NewGuid(), [desktop], true, target, "Avowed", Guid.Empty, PlayStation: sony)
+        { DesktopId = desktop.Id, AppliedProfile = Guid.Empty };
     var services = new WidgetTestHostServicesBuilder();
-    foreach (var action in new[]{"read","save","delete","apply"})
+    foreach (var action in new[]{"read","save","delete","mode"})
         services.WithHandler(new WidgetCapabilityOperation<ControllerMappingCommand,ControllerMappingSnapshot>(
             "controllers.profiles.v1", "profiles." + action), (command, _) =>
         {
-            if (command.Action == "apply" && command.DesktopSession)
-            {
-                Check(command.TargetTicket == null, "Desktop activation unexpectedly bound to a window");
-                data = data with { DesktopSession = command.ProfileId == Guid.Empty ? null : command.ProfileId,
-                    SelectedProfile = command.ProfileId == Guid.Empty ? null : command.ProfileId, ManualForTarget = false };
-            }
-            else if (command.Action == "apply")
-            {
-                Check(command.TargetTicket == data.TargetTicket && data.TargetTicket != null, "Lost target ticket");
-                data = data with { DesktopSession = null, SelectedProfile = command.ProfileId, ManualForTarget = true };
-            }
+            if (command.Action == "mode")
+                data = data with { Mode = command.Mode!.Value, Revision = Guid.NewGuid(), AppliedProfile = null };
             if (command.Action == "save" && command.Controls is { } controls)
             {
-                Check(command.TargetTicket == null && !command.Automatic && controls.Left == StickAction.Pointer &&
+                Check(command.TargetTicket == null && command.ProfileId == desktop.Id && controls.Left == StickAction.Pointer &&
                     controls.Right == StickAction.Scroll && controls.Buttons[Button.A].Label == "Left click", "Wrong desktop defaults");
-                data = data with { Profiles = [new(profile, command.Name!, command.Bindings!, false, null, false, controls)],
-                    Revision = Guid.NewGuid() };
+                data = data with { Profiles = [desktop], SavedProfileId = desktop.Id, Revision = Guid.NewGuid() };
             }
             else if (command.Action == "save")
             {
-                Check(command.Revision == data.Revision && command.TargetTicket == target, "save lost app or revision");
+                Check(command.Revision == data.Revision && command.TargetTicket is null, "save lost revision or changed assignment");
                 Check(command.Bindings![Button.B] == Button.RightStick && command.Bindings[Button.RightStick] == Button.B,
                     "wrong swap");
-                data = data with { Profiles = [new(profile, command.Name!, command.Bindings, command.Automatic, "Avowed", true)],
-                    Revision = Guid.NewGuid(), SelectedProfile = command.Automatic ? profile : null };
+                data = data with { Profiles = [desktop, new(profile, command.Name!, command.Bindings, false, null, false)],
+                    Revision = Guid.NewGuid(), SavedProfileId = profile };
             }
-            if (command.Action == "delete") data = data with { Profiles = [], Revision = Guid.NewGuid(), SelectedProfile = null };
+            if (command.Action == "delete") data = data with { Profiles = [desktop], Revision = Guid.NewGuid(), SelectedProfile = Guid.Empty };
             return ValueTask.FromResult(data);
         });
     Button? press = null, output = null;
@@ -283,8 +409,7 @@ foreach (var sony in new[] {false, true})
         "The remap action should use the same normal button styling as Options.");
     Check(!Nodes(View("active").Root).Any(n => n.Id == "mapper.setup"), "Active controller offered setup");
     await Act("profiles");
-    await Act("desktop");
-    await Act("dismiss");
+    await Act("load." + desktop.Id.ToString("N"));
     Check(Nodes(View("desktop").Root).Any(n => n.Text == "Left click"), "Missing click output");
     var inlineSticks = Nodes(View("inline sticks").Root).ToArray();
     Check(inlineSticks.Any(n => n.Id == "mapper.stick.left" && n.SelectOptions?.Count == 3) &&
@@ -292,61 +417,20 @@ foreach (var sony in new[] {false, true})
         inlineSticks.All(n => n.Id != "mapper.foot"), "Stick controls must share the anchored mapping list");
     await Act("mapper.stick.left.Scroll");
     await Act("undo");
-    await Act("review");
-    await Act("save");
+    await Act("mapper.stick.left.Scroll");
+    await Act("options");
+    Check(Nodes(View("built-in").Root).Any(n => n.ActionId == "reset.desktop") &&
+        Nodes(View("built-in").Root).All(n => n.ActionId != "delete"), "Desktop reset missing or deletion offered");
+    await Act("reset.desktop");
+    Check(Nodes(View("desktop reset").Root).All(n => n.Id != "mapper.review"), "Reset left Desktop modified");
+    await Act("mode.Desktop");
     await WaitReady();
-    Check(data.SelectedProfile is null && Nodes(View("manual").Root).Any(n => n.Id == "mapper.activate"), "Desktop not manual");
-    await Act("apply.all");
-    Check(data.SelectedProfile == null, "Undisplayed activation succeeded");
-    await Act("activate");
-    Check(Nodes(View("scope").Root).Any(n => n.Id == "dialog.activate.apply") &&
-        Nodes(View("scope").Root).Any(n => n.Id == "dialog.activate.apply.all"), "Activation scopes missing");
-    await Act("apply.all");
-    await WaitReady();
-    Check(data.SelectedProfile == profile && Nodes(View("desktop active").Root).Any(n => n.Id == "mapper.resume"), "Desktop not active");
-    Check(Nodes(View("all apps").Root).Single(n => n.Id == "mapper.active.reason").Text == "Manually activated for all apps",
-        "Global override appears tied to one app");
-    await Act("automatic.resume");
-    await WaitReady();
-    Check(data.SelectedProfile is null, "Desktop stayed active");
-    var savedDesktop = data.Profiles.Single();
-    data = data with { TargetName = "ChatGPT", Profiles = [savedDesktop with { AppName = "ChatGPT", MatchesTarget = true }] };
-    await Act("refresh");
-    var fallback = Nodes(View("manual link with Default").Root).ToArray();
-    Check(fallback.Single(n => n.Id == "mapper.active.name").Text == "Default" &&
-          fallback.Single(n => n.Id == "mapper.target").Text == "ChatGPT" &&
-          fallback.Single(n => n.Id == "mapper.target.label").Text == "Current app" &&
-          fallback.Single(n => n.Id == "mapper.active.reason").Text == savedDesktop.Name + " is linked but requires manual activation" &&
-          fallback.All(n => n.Id != "mapper.resume"), "Manual link was presented as an automatic activation");
-    data = data with { ManualForTarget = true, SelectedProfile = Guid.Empty };
-    await Act("refresh");
-    Check(Nodes(View("manual default").Root).Single(n => n.Id == "mapper.active.reason").Text == "Manually activated for this app",
-        "An intentional Default override must differ from fallback");
-    data = data with { ManualForTarget = false, SelectedProfile = null };
-    await Act("refresh");
+    Check(data.Mode == ControllerMappingMode.Desktop && Nodes(View("pending").Root).Single(n => n.Id == "mapper.active.name").Text == "Pending",
+        "Desktop mode falsely reported an applied profile");
+    await Act("mode.Auto");
     await WaitReady();
     await Act("profiles");
-    await Act("load." + profile.ToString("N"));
-    Check(Nodes(View("linked").Root).Any(n => n.Id == "mapper.activate"), "Linked desktop has no activation action");
-    data = data with { TargetName = "Avowed", Profiles = [savedDesktop with { AppName = "ChatGPT", MatchesTarget = false }] };
-    await Act("refresh");
-    Check(Nodes(View("other link").Root).Single(n => n.Id == "mapper.active.reason").Text == "No automatic profile for this app",
-        "Another app's link was shown as relevant");
-    await WaitReady();
-    Check(data.SelectedProfile == null, "An unlinked foreground was activated implicitly");
-    await Act("profiles");
-    var choose = "activate." + profile.ToString("N");
-    Check(Nodes(View("saved").Root).Any(n => n.ActionId == choose), "Saved profile has no Activate button");
-    await Act(choose);
-    await Act("dismiss");
-    Check(Nodes(View("back").Root).Any(n => n.ActionId == choose), "Back did not return to Profiles");
-    await Act(choose);
-    await Act("apply");
-    await WaitReady();
-    Check(data.ManualForTarget && data.SelectedProfile == profile && data.Profiles.Single().AppName == "ChatGPT",
-        "Explicit app override lost its linked profile");
-    await Act("automatic.resume");
-    await WaitReady();
+    await Act("load." + Guid.Empty.ToString("N"));
     data = data with { TargetTicket = null, TargetName = null, DetectionFailed = true };
     await Act("refresh");
     await WaitReady();
@@ -356,19 +440,23 @@ foreach (var sony in new[] {false, true})
           "Task switcher should lead directly into the first mapping in both directions");
     Check(recovery.Single(n => n.Id == "mapper.scroll").InitialChildFocusId != null &&
           recovery.Single(n => n.Id == "mapper.list").InitialChildFocusId == null &&
-          recovery.Single(n => n.Id == "mapper.activate").Focus?.Right == "mapper.scroll",
+          recovery.Single(n => n.Id == "mapper.refresh").Focus?.Right == "mapper.scroll",
           "Toolbar entry should remember only mapping rows");
-    await Act("activate");
-    Check(Nodes(View("no target").Root).All(n => n.Id != "dialog.activate.apply") &&
-        Nodes(View("no target").Root).Any(n => n.Id == "dialog.activate.apply.all"), "Unknown foreground offered a local override");
-    await Act("apply");
-    Check(!data.ManualForTarget, "Application override accepted without a ticket");
+    Check(recovery.All(n => n.Id != "mapper.assign") && recovery.Any(n => n.Id == "mapper.mappings" &&
+        n.GridCell?.VerticalAlignment == GridCellAlignment.End),
+        "Unknown foreground offered an assignment or hid App mappings");
+    Check(Nodes((await Act("mappings")).Root).Any(n => n.Id == "dialog.mappings.hint" &&
+        n.Text!.Contains("Task switcher") && !n.Text.Contains("Assign profile")),
+        "Missing target should direct the user to Task switcher rather than a hidden assignment button");
     await Act("dismiss");
     data = data with { TargetTicket = target, TargetName = "Avowed", DetectionFailed = false };
-    data = data with { Exclusive = false, Profiles = [] };
+    data = data with { Exclusive = false, Profiles = [desktop] };
     await Act("refresh");
     await WaitReady();
     var off = Nodes(View("off").Root).ToArray();
+    Check(off.Single(n => n.Id == "mapper.assign").GridCell?.VerticalAlignment == GridCellAlignment.End &&
+        off.Single(n => n.Id == "mapper.mappings").GridCell?.VerticalAlignment == GridCellAlignment.End,
+        "Profile actions should align with the bottom of the editing field");
     var setup = off.Single(n => n.Id == "mapper.setup.open");
     Check(setup.Intent is { ContractId: WidgetIntentContracts.OpenExclusiveControl, Presentation: WidgetIntentPresentation.OpenWidget } &&
         !setup.Intent.Payload.EnumerateObject().Any(), "Setup must navigate without sending settings changes");
@@ -381,7 +469,13 @@ foreach (var sony in new[] {false, true})
     Check(waiting.All(n => n.Id != "mapper.setup") && waiting.Any(n => n.Text?.Contains("Waiting for controller") == true) &&
         waiting.Any(n => n.Id == "mapper.waiting.help" && n.Text!.Contains("overlay shortcut")),
         "Do not prompt a waiting controller to enable Exclusive control");
-    data = data with { Waiting = false, Exclusive = true };
+    data = data with { Waiting = false, OutputUnavailable = true, PausedForXboxMode = true };
+    await Act("refresh");
+    await WaitReady();
+    var paused = Nodes(View("paused").Root).ToArray();
+    Check(paused.All(n => n.Id != "mapper.setup") && paused.Any(n => n.Id == "mapper.unavailable" && n.Text!.Contains("Xbox mode")),
+        "Xbox mode suspension incorrectly offered setup");
+    data = data with { Exclusive = true, OutputUnavailable = false, PausedForXboxMode = false };
     await Act("refresh");
     await WaitReady();
     await Act("identify");
@@ -411,6 +505,15 @@ foreach (var sony in new[] {false, true})
     var figure = Nodes(editor.Root).Single(n=>n.Id == "row.B").FocusPresentation!;
     Check(Nodes(editor.Root).Single(n => n.Id == "mapper.art").PackageIcon?.AssetId == (sony ? "sony-body" : "xbox-body"),
         "wrong stable controller body");
+    foreach (var selector in Nodes(editor.Root).Where(n => n.Kind == ViewNodeKind.Select))
+        Check(selector.Text == selector.SelectOptions.Single(option => option.IsSelected).Label &&
+            selector.AccessibilityValue == selector.Text, "Stick movement duplicated the native dropdown indicator");
+    var background = Nodes(editor.Root).Single(n => n.Id == "mapper.body");
+    var tracks = background.GridLayout!.Rows;
+    Check(tracks.SequenceEqual(figure.GridLayout!.Rows) &&
+        tracks is [{ Minimum: > 0 }, { Sizing: GridTrackSizing.Star }, { Minimum: > 0 }] &&
+        background.Children.Single().GridCell == Nodes(figure).Single(n => n.Drawing != null).GridCell,
+        "The controller and highlight must scale together while reserving space for both captions");
     Check(Nodes(figure).Any(n => n.Id == "row.B.figure.marker") && !Nodes(figure).Any(n => n.PackageIcon != null),
         "focused highlight should not load an SVG");
     await Act("profiles");
@@ -442,24 +545,17 @@ foreach (var sony in new[] {false, true})
     await Act("swap");
     await Act("options");
     await Act("rename","My layout");
-    await Act("link");
     await Act("dismiss");
     await Act("review");
     await Act("save");
     await WaitReady();
-    Check(data.Profiles.Single().Automatic && data.Profiles.Single().Name == "My layout", "default activation lost");
-    await Act("test");
-    await Act("identify");
-    await WaitReady();
-    Check(Nodes(View("physical test").Root).Any(n => n.Id == "mapper.status" && n.Text == (sony ? "Last test · Circle → R3" : "Last test · B → Right stick click")),
-        "Test mode did not translate B");
-    await Act("edit.B");
-    await Act("test");
+    Check(data.Profiles.Last().Name == "My layout" && data.Assignments.Count == 0, "Editing Default should create an unassigned layout");
+    Check(!Nodes(View("no test").Root).Any(n => n.ActionId == "test"), "Obsolete draft simulation offered");
     await Act("options");
     await Act("delete");
     await Act("delete.confirm");
     await WaitReady();
-    Check(data.Profiles.Count == 0, "Delete did not complete");
+    Check(data.Profiles.Single() == desktop, "Delete did not complete or removed Desktop");
     await Act("profiles");
     await Act("import");
     await releaseStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -495,7 +591,7 @@ foreach (var sony in new[] {false, true})
     Check(Nodes(View("reopened").Root).Any(n => n.Id == "import.accept"), "Matches lost after slot change");
     await Act("accept");
     await Act("dismiss");
-    Check(Nodes(View("new draft").Root).Any(n => n.Id == "mapper.review") && data.Profiles.Count == 0,
+    Check(Nodes(View("new draft").Root).Any(n => n.Id == "mapper.review") && data.Profiles.Single() == desktop,
         "Import should be a draft only");
     await Act("review");
     Check(Nodes(View("preview").Root).Any(n => n.Id == "dialog.review.change.B"),
@@ -512,7 +608,7 @@ foreach (var sony in new[] {false, true})
     data = data with
     {
         Revision = Guid.NewGuid(),
-        Profiles = [new(profile, "EXAMPLE", ControllerLayout.Default.Bindings, true, "Avowed", true)]
+        Profiles = [desktop, new(profile, "EXAMPLE", ControllerLayout.Default.Bindings, true, "Avowed", true)]
     };
     await Act("refresh");
     await WaitReady();
@@ -524,8 +620,8 @@ foreach (var sony in new[] {false, true})
     await Act("physical.B");
     var copy = await Act("accept");
     Check(Nodes(copy.Root).Any(n => n.Id == "dialog.edit.name" && n.TextEntryValue == "Layout 1") &&
-        Nodes(copy.Root).Any(n => n.Id == "options.linked" && n.Text!.EndsWith("None")) &&
-        data.Profiles.Single().Name == "EXAMPLE", "Duplicate name replaced a profile or inherited its app");
+        Nodes(copy.Root).Any(n => n.Id == "options.usage" && n.Text == "No assigned apps") &&
+        data.Profiles.Last().Name == "EXAMPLE", "Duplicate name replaced a profile or inherited its app");
     await Act("dismiss");
     bytes[0] = 0;
     await Act("profiles");
@@ -548,12 +644,12 @@ foreach (var sony in new[] {false, true})
     await Act(numbered.Id!);
     await Act("physical.X");
     var imported = await Act("accept");
-    Check(Nodes(imported.Root).Any(n => n.Id == "options.linked" && n.Text!.EndsWith("None")), "Auto-linked an imported layout");
+    Check(Nodes(imported.Root).Any(n => n.Id == "options.usage" && n.Text == "No assigned apps"), "Auto-linked an imported layout");
     await Act("dismiss");
     var desktopReview = await Act("review");
     Check(Nodes(desktopReview.Root).Any(n => n.Id == "dialog.review.change.RightTrigger" && n.Text!.Contains("Left click")) &&
         Nodes(desktopReview.Root).Any(n => n.Id == "dialog.review.change.X" && n.Text!.Contains("Ctrl + C")) &&
-        Nodes(desktopReview.Root).Any(n => n.Id == "review.app" && n.Text!.EndsWith("Manual")), "Imported draft lost a mapping or activation");
+        Nodes(desktopReview.Root).Any(n => n.Id == "review.app" && n.Text == "No assigned apps"), "Imported draft lost a mapping or activation");
     await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
 }
 

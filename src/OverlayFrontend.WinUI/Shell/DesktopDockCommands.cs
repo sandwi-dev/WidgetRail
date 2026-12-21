@@ -30,6 +30,7 @@ internal sealed class DesktopDockCommands
         buttons.Clear();
     }
 
+    internal const string NativeTransport = "$native-playback";
     private DesktopDockCommand[] shown = [];
     private DesktopDockCommand? pressed;
     private DesktopDockCommand[]? deferred;
@@ -67,13 +68,19 @@ internal sealed class DesktopDockCommands
             button.Resources["ButtonForeground" + state] = ShellChromePalette.Brush(state == "Disabled" ? palette.Muted : palette.Text);
         }
     }
+    // Packaged icons can supply their own colors and themes may use the
+    // same brush for normal and disabled text. Dim the command as a unit.
+    // Keep system high-contrast states and the in-progress indicator intact.
+    private void ApplyAvailability(Button button) =>
+        button.Opacity = button.IsEnabled || palette.HighContrast ? 1 : .48;
+
     private void EndProgress()
     {
         if (progress == null) return;
         if (progress is ProgressRing ring) ring.IsActive = false;
         grid.Children.Remove(progress);
         progress = null;
-        foreach (var b in buttons.Values) b.Opacity = 1;
+        foreach (var b in buttons.Values) ApplyAvailability(b);
     }
     internal Grid Host { get; } = new() { VerticalAlignment = VerticalAlignment.Bottom, Height = 35 };
 
@@ -108,6 +115,13 @@ internal sealed class DesktopDockCommands
     {
         if (pressed != null) { deferred = all; return; }
         var next = all.Where(a => a.Presentation != null).OrderBy(a => a.Presentation!.Order).Take(3).ToArray();
+        // Decoder handoff can withdraw the host transport between two authored
+        // queue actions. Keep the existing column and hit targets for this bar
+        // only. Never retain an action, a player reference or an enabled state.
+        if (shown is [var left, { Id: NativeTransport } center, var right] &&
+            next is [var first, var last] && first.Id == left.Id && last.Id == right.Id)
+            next = [first, center with { Invoke = null, Name = "Playback unavailable" }, last];
+
         // A busy provider may withdraw all offers until the service confirms
         // the change. Retain only the paint, never the previous invocation.
         for (int i = 0; i < next.Length; i++)
@@ -149,6 +163,7 @@ internal sealed class DesktopDockCommands
         {
             var button = buttons[command.Id];
             button.IsEnabled = command.Invoke != null;
+            if (progress == null) ApplyAvailability(button);
             if (button.Content != null && shown.Any(x => x.Id == command.Id && x.Name == command.Name &&
                 x.Glyph == command.Glyph && x.PackageIcon == command.PackageIcon && x.Presentation == command.Presentation)) continue;
             // A bar belongs to exactly one installed descriptor. Reuse each view

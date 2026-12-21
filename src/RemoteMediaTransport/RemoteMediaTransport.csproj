@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="RemoteMediaTransport.Tests" />
+    <InternalsVisibleTo Include="MusicLibrary.Tests" />
     <InternalsVisibleTo Include="OverlayFrontend.WinUI" />
   </ItemGroup>
 </Project>

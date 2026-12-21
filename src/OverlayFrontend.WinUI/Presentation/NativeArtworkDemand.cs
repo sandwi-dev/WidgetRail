@@ -34,6 +34,12 @@ internal sealed class NativeArtworkDemand : IDisposable
     private NativeAnimatedArtwork? animation;
     internal NativeArtworkDecode? LastDecode { get; private set; }
 
+    // An indexed row can receive a fresh lease for a badge or title change.
+    // Revalidate the payload every time. A handle alone never identifies bytes.
+    internal sealed record Thumbnail(NativeArtworkDecode Pixels, ImageFit? Fit, byte[] Digest);
+    internal bool IndexedThumbnail { get; init; }
+    internal Thumbnail? PreviousThumbnail { get; set; }
+
     internal NativeArtworkDemand(FrameworkElement target, ImageFit? fit, Func<bool> admitted,
         Func<CancellationToken, Task<NativeArtworkPayload?>> resolve, Action<ImageSource?> publish,
         Action<bool> completed, Action<Task> observe, Action<Exception> failed, CancellationToken lifetime, bool naturalSize = false,
@@ -65,6 +71,19 @@ internal sealed class NativeArtworkDemand : IDisposable
         if (!target.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         { queued = false; if (!disposed) ApplySize(); })) queued = false;
     }
+    internal void SeedStaticDecode(NativeArtworkDecode pixels)
+    {
+        // Seed only the size check. The new demand owns every future resolve,
+        // resize and cancellation, including upgrades after a DPI change.
+        if (disposed || request != null || pixels.Image.IsAnimatedBitmap) return;
+        sourceSize = pixels.Source;
+        decodedSize = pixels.Decoded;
+        decodedFit = fit;
+        LastDecode = pixels;
+        completed(true);
+        publish(pixels.Image);
+    }
+
     internal void RefreshSize() => Refresh(fit, naturalSize);
     internal void SetPlaybackSuspended(bool value) { playbackSuspended = value; RefreshPlayback(); }
     internal void RefreshPlayback() => animation?.Refresh();
@@ -155,13 +174,23 @@ internal sealed class NativeArtworkDemand : IDisposable
             PresentationPipelineTrace.Log.End(timing.Id, phase, phaseStarted, payload is null ? 0 : 1, PipelineOutcome.Completed);
             phase = PipelineStage.ArtworkDecode;
             phaseStarted = PresentationPipelineTrace.Timestamp(timing.Id);
-            var decoded = await NativeArtworkDecoder.DecodeAsync(payload, pixels, imageFit, token, preserveNaturalSize, autoPlay: false);
+            // Bound hashing on the dispatcher. Retain no encoded bytes, file
+            // references, remote requests, animation state or obsolete leases.
+            var digest = IndexedThumbnail && payload is { File: null, RemoteUri: null, Bytes.Length: > 0 and <= 65536 }
+                ? System.Security.Cryptography.SHA256.HashData(payload.Bytes.Span) : null;
+            var decoded = digest != null && PreviousThumbnail is { } old && old.Fit == imageFit &&
+                old.Digest.AsSpan().SequenceEqual(digest) &&
+                NativeArtworkDecoder.SizeFor(old.Pixels.Source, pixels, imageFit, preserveNaturalSize) == old.Pixels.Decoded
+                ? old.Pixels
+                : await NativeArtworkDecoder.DecodeAsync(payload, pixels, imageFit, token, preserveNaturalSize, autoPlay: false);
             PresentationPipelineTrace.Log.End(timing.Id, phase, phaseStarted, decoded is null ? 0 : 1, PipelineOutcome.Completed);
             phase = PipelineStage.ArtworkPublish;
             phaseStarted = PresentationPipelineTrace.Timestamp(timing.Id);
             if (disposed || token.IsCancellationRequested || !ReferenceEquals(request, owner) || !admitted()) return;
             animation?.Dispose(); animation = null;
             sourceSize = decoded?.Source; decodedSize = decoded?.Decoded; decodedFit = imageFit; LastDecode = decoded;
+            PreviousThumbnail = digest != null && decoded is { Image.IsAnimatedBitmap: false }
+                ? new(decoded, imageFit, digest) : null;
             if (decoded?.Image.IsAnimatedBitmap == true)
                 animation = new(target, decoded.Image, () => !disposed && !playbackSuspended && admitted() && animationAllowed());
             completed(true);
@@ -203,5 +232,6 @@ internal sealed class NativeArtworkDemand : IDisposable
         request?.Cancel(); request?.Dispose(); request = null;
         cancellation.Unregister();
         LastDecode = null;
+        PreviousThumbnail = null;
     }
 }

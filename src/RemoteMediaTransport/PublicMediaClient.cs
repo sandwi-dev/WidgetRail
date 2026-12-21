@@ -25,8 +25,29 @@ public sealed class PublicMediaBytes
     public ReadOnlyMemory<byte> Bytes { get; }
     public string? MediaType { get; }
     internal Uri EffectiveUri { get; }
-    internal PublicMediaBytes(byte[] bytes, string? mediaType, Uri effectiveUri)
-    { Bytes = bytes; MediaType = mediaType; EffectiveUri = effectiveUri; }
+    // Validators belong to the exact resource and are never forwarded on redirect.
+    internal EntityTagHeaderValue? Tag { get; }
+    internal DateTimeOffset? Modified { get; }
+    public bool MayStore { get; }
+    public TimeSpan? FreshFor { get; }
+    internal PublicMediaBytes(ReadOnlyMemory<byte> bytes, Uri effectiveUri, HttpResponseMessage response,
+        PublicMediaBytes? prior = null)
+    {
+        Bytes = bytes;
+        EffectiveUri = effectiveUri;
+        MediaType = response.Content.Headers.ContentType?.MediaType ?? prior?.MediaType;
+        var policy = response.Headers.CacheControl;
+        MayStore = policy is not ({ NoStore: true } or { NoCache: true } or { MustRevalidate: true }) &&
+            !response.Headers.Vary.Contains("*") && !response.Headers.Pragma.Any(p =>
+                string.Equals(p.Name,"no-cache",StringComparison.OrdinalIgnoreCase));
+        if (!MayStore) return;
+        var age = response.Headers.Age ?? TimeSpan.Zero;
+        FreshFor = policy?.MaxAge is { } seconds ? seconds - age :
+            response.Content.Headers.Expires is { } expiry ? expiry - DateTimeOffset.UtcNow : prior?.FreshFor;
+        if (response.Headers.ETag is { Tag.Length: <= 256 } tag && tag.Tag != "*") Tag = tag;
+        else if (response.Headers.ETag == null) Tag = prior?.Tag;
+        Modified = response.Content.Headers.LastModified ?? prior?.Modified;
+    }
 }
 
 /// <summary>
@@ -76,16 +97,49 @@ public sealed partial class PublicMediaClient : IAsyncDisposable
     public Task<PublicMediaBytes> DownloadAsync(Uri source, PublicMediaPolicy policy, int maximumBytes,
         CancellationToken cancellationToken = default)
     {
+        return RevalidateAsync(source,policy,maximumBytes,null,cancellationToken);
+    }
+
+    /// <summary>Conditionally refresh one previously downloaded response. The caller
+    /// owns the cache. This method never shares state between requests.</summary>
+    public Task<PublicMediaBytes> RevalidateAsync(Uri source, PublicMediaPolicy policy, int maximumBytes,
+        PublicMediaBytes? previous, CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(source); ArgumentNullException.ThrowIfNull(policy);
         if (maximumBytes is < 1 or > 512 * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
         policy.Demand(source);
+        var prior = previous is { MayStore:true } && previous.Bytes.Length<=maximumBytes &&
+            previous.EffectiveUri.AbsoluteUri==source.AbsoluteUri && (previous.Tag!=null || previous.Modified!=null)
+            ? previous : null;
         return ExecuteAsync(async token =>
         {
-            var download = await SendAsync(source, policy, token).ConfigureAwait(false);
+            var download = await SendAsync(source,policy,token,prior:prior).ConfigureAwait(false);
             using var response = download.Response;
+            if (response.StatusCode==HttpStatusCode.NotModified && prior!=null)
+                return new PublicMediaBytes(prior.Bytes,download.EffectiveUri,response,prior);
             var bytes = await ReadBodyAsync(response, maximumBytes, token).ConfigureAwait(false);
-            return new PublicMediaBytes(bytes, response.Content.Headers.ContentType?.MediaType, download.EffectiveUri);
+            return new PublicMediaBytes(bytes,download.EffectiveUri,response);
         }, cancellationToken);
+    }
+
+    /// <summary>Spool one bounded response to an unpublished file. The caller owns
+    /// cleanup of incomplete writes. A server can disallow offline reuse.</summary>
+    public Task CopyForOfflineAsync(Uri source, PublicMediaPolicy policy, Stream output, int maximumBytes,
+        Action<long,long?>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source); ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(output);
+        if (!output.CanWrite || maximumBytes is < 1 or > 512 * 1024 * 1024) throw new ArgumentException();
+        policy.Demand(source);
+        return ExecuteAsync(async token =>
+        {
+            var download = await SendAsync(source,policy,token).ConfigureAwait(false);
+            using var response = download.Response;
+            if (response.StatusCode!=HttpStatusCode.OK || response.Headers.CacheControl is { NoStore:true } or { NoCache:true })
+                throw new PublicMediaException(PublicMediaFailure.ResponseRejected);
+            await CopyBodyAsync(response,output,maximumBytes,progress,token).ConfigureAwait(false);
+            return true;
+        },cancellationToken);
     }
 
     private async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
@@ -120,29 +174,38 @@ public sealed partial class PublicMediaClient : IAsyncDisposable
 
     private static async Task<byte[]> ReadBodyAsync(HttpResponseMessage response, int maximumBytes, CancellationToken token)
     {
+        using var output = new MemoryStream((int)Math.Min(maximumBytes, response.Content.Headers.ContentLength ?? 64 * 1024));
+        await CopyBodyAsync(response,output,maximumBytes,null,token).ConfigureAwait(false);
+        return output.ToArray();
+    }
+
+    private static async Task CopyBodyAsync(HttpResponseMessage response, Stream output, int maximumBytes,
+        Action<long,long?>? progress, CancellationToken token)
+    {
         if (response.Content.Headers.ContentLength is { } length && length > maximumBytes)
             throw new PublicMediaException(PublicMediaFailure.TooLarge);
         if (response.Content.Headers.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)))
             throw new PublicMediaException(PublicMediaFailure.ResponseRejected);
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        using var output = new MemoryStream((int)Math.Min(maximumBytes, response.Content.Headers.ContentLength ?? 64 * 1024));
+        long written = 0;
         var buffer = new byte[Math.Min(maximumBytes + 1, 64 * 1024)];
         while (true)
         {
-            var count = (int)Math.Min(buffer.Length, maximumBytes - output.Length + 1);
+            var count = (int)Math.Min(buffer.Length, maximumBytes - written + 1);
             var read = await input.ReadAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
             if (read == 0) break;
-            if (output.Length + read > maximumBytes) throw new PublicMediaException(PublicMediaFailure.TooLarge);
-            output.Write(buffer, 0, read);
+            if (written + read > maximumBytes) throw new PublicMediaException(PublicMediaFailure.TooLarge);
+            await output.WriteAsync(buffer.AsMemory(0,read),token).ConfigureAwait(false);
+            written += read;
+            progress?.Invoke(written,response.Content.Headers.ContentLength);
         }
         token.ThrowIfCancellationRequested();
-        if (output.Length == 0 || response.Content.Headers.ContentLength is { } expected && output.Length != expected)
+        if (written == 0 || response.Content.Headers.ContentLength is { } expected && written != expected)
             throw new PublicMediaException(PublicMediaFailure.ResponseRejected);
-        return output.ToArray();
     }
 
     private async Task<(HttpResponseMessage Response, Uri EffectiveUri)> SendAsync(Uri source, PublicMediaPolicy policy, CancellationToken token,
-        RangeHeaderValue? range = null, string? version = null)
+        RangeHeaderValue? range = null, string? version = null, PublicMediaBytes? prior = null)
     {
         var current = source;
         var visited = new HashSet<Uri>();
@@ -154,18 +217,40 @@ public sealed partial class PublicMediaClient : IAsyncDisposable
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact };
             request.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("identity"));
             request.Headers.Range = range;
+            if (redirects==0 && prior!=null)
+            {
+                if (prior.Tag!=null) request.Headers.IfNoneMatch.Add(prior.Tag);
+                else request.Headers.IfModifiedSince=prior.Modified;
+            }
             if (version is not null) request.Headers.IfRange = new RangeConditionHeaderValue(new EntityTagHeaderValue(version));
             var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (redirects==0 && prior!=null && response.StatusCode==HttpStatusCode.NotModified)
+                return (response,current);
             if (response.StatusCode == HttpStatusCode.OK || range is not null && response.StatusCode == HttpStatusCode.PartialContent)
                 return (response, current);
             using (response)
             {
+                if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+                {
+                    var retry = response.Headers.RetryAfter;
+                    var delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow);
+                    if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                        delay ??= TimeSpan.FromSeconds(60);
+                    if (delay.HasValue)
+                        throw new PublicMediaException(PublicMediaFailure.ResponseRejected)
+                        {
+                            StatusCode = response.StatusCode,
+                            RetryAfter = delay.Value < TimeSpan.Zero ? TimeSpan.Zero : delay.Value
+                        };
+                }
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                    throw new PublicMediaException(PublicMediaFailure.LinkUnavailable) { StatusCode = response.StatusCode };
                 // A strong ETag belongs to the resource that supplied the first
                 // block. A redirect from that resource requires a fresh open.
                 if (version is not null || response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther or
                     HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect) ||
                     redirects >= limits.MaximumRedirects || response.Headers.Location is not { } location)
-                    throw new PublicMediaException(PublicMediaFailure.ResponseRejected);
+                    throw new PublicMediaException(PublicMediaFailure.ResponseRejected) { StatusCode = response.StatusCode };
                 if (!Uri.TryCreate(current, location, out var next)) throw new PublicMediaException(PublicMediaFailure.DestinationRejected);
                 current = next;
             }

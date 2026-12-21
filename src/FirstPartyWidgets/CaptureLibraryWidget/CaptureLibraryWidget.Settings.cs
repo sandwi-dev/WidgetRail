@@ -201,7 +201,7 @@ public sealed partial class CaptureLibraryWidget
                         Option("previews.off", "Off", !galleryPreferences.ClipPreviews) }, "capture-library.settings.previews").Disabled(state.Busy||pendingManual),
                     "Preview screenshots and play muted clips after focus or hover settles.")]));
         if(state.Page is { } library) items.Add(Section(SettingsSection.Storage, $"Storage · {library.TotalCount:N0} captures", () => [
-            UI.Text($"{library.TotalCount} saved captures · {library.StoredBytes / 1048576d:0.0} MiB","capture-library.settings.storage.usage").Classes("capture-help"),
+            UI.Text($"{library.TotalCount} saved captures · {StorageSize(library.StoredBytes)}","capture-library.settings.storage.usage").Classes("capture-help"),
             UI.Text("Pictures → WidgetRail → Captures. Saved captures have no fixed item or storage quota.","capture-library.settings.storage.location").Classes("capture-help"),
             UI.Button("Open folder","capture-library.folder","capture-library.settings.folder").Busy(state.Busy)]));
         if (state.Capabilities is { } capabilities && state.Preferences is { } preferences)

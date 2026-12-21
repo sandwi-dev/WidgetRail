@@ -52,7 +52,7 @@ public sealed partial class CaptureLibraryWidget
                 UI.Text(video ? "VIDEO CLIP" : "SCREENSHOT", "capture-library.media-kind")
                     .Classes("capture-media-kind", video ? "capture-card-video" : "capture-card-image"),
                 UI.Text((video ? $"{media.DurationSeconds:0.#} seconds · " : "") +
-                    $"{media.Width} × {media.Height} · {media.ByteLength / 1048576d:0.0} MiB", "capture-library.metadata").Classes("capture-detail-metadata"),
+                    $"{media.Width} × {media.Height} · {StorageSize(media.ByteLength)}", "capture-library.metadata").Classes("capture-detail-metadata"),
             };
             if (video && media.Properties is { } actual)
                 metadata.Add(UI.Text($"{actual.RequestedFramesPerSecond} fps · " +

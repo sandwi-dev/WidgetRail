@@ -124,7 +124,7 @@ internal sealed partial class PlayniteBridgeClient
             if (file.Length is <= 0 or > PlayniteBridgeHttpTransport.MaximumArtworkBytes) return null;
             var bytes = new byte[(int)file.Length];
             await file.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
-            var type = ClassifyArtworkContentType(bytes);
+            var type = WidgetEncodedArtwork.IdentifyContentType(bytes);
             return type is null ? null : new(new(type.Value, bytes), "resolved-local", ArtworkSizeClass(bytes.Length));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)

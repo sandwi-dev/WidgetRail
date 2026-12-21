@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>../../src/OverlayFrontend.WinUI/app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/WindowsAudioProvider/CoreAudioInterop.cs" Link="CoreAudioInterop.cs" />
+    <Compile Include="../../src/OverlayFrontend.WinUI/Media/NativeAudioSignals.cs" Link="NativeAudioSignals.cs" />
+    <None Include="$(WindowPreviewNativePath)" Condition="Exists('$(WindowPreviewNativePath)')"
+          Link="WinUiWindowPreviewNative.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
