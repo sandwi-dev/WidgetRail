@@ -1,8 +1,8 @@
 # Product demonstrations and screenshots
 
 The [widget gallery](../users/widget-gallery.md) contains native 16:9 screenshots
-captured on 21 October 2026 over Hollow Knight: Silksong. The README uses the
-Audio Mixer and pinned-video examples from that set. The [capture manifest and
+captured on 21 October 2026 over Hollow Knight: Silksong. The README includes
+Capture Library and Spotify examples from that set. The [capture manifest and
 credits](../images/widgets/README.md) identify the actual candidate, installed
 widget versions, display configuration, input method and content sources.
 
@@ -29,6 +29,8 @@ app's catalogue distribution path. Check URL availability before release.
 
 | Images | Verification context |
 | --- | --- |
+| [Playnite Library Home](../images/playnite-library-home.png) | User-supplied screenshot of the game carousel, playtime and recent activity. The README uses the original PNG. Exact build and display scaling are unconfirmed. |
+| [Desktop dock](../images/desktop-dock.png) | User-supplied screenshot of Mixer levels and YouTube Music controls with the overlay closed. The README uses the original PNG. Exact build and display scaling are unconfirmed. |
 | `docs/images/widgets/` | Reviewed 21 October 2026 local-candidate captures; provenance and image hashes are beside the files. These are not release-acceptance evidence. |
 | `docs/images/overview-rail.png`, `pinned-video.png` | Earlier illustrations retained for historical references. Exact tested build/configuration was not recorded; the README now uses the new gallery images. |
 | `docs/images/overview-games-apps-radial.png`, `themes.png`, `sdk-gallery.png` | Existing supporting illustrations; likewise not evidence of the current build. |

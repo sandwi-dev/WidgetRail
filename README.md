@@ -2,16 +2,17 @@
 
 # WidgetRail
 
-WidgetRail is a free, open-source **overlay framework for Windows**. Its dock
-opens over games and desktop apps. Use a mouse, keyboard or controller to
-adjust audio, switch windows, control music or save a replay.
+WidgetRail is a free, open-source **overlay framework for Windows**. Open it
+over a game or desktop app to adjust audio, switch windows, control music or
+save a replay with a mouse, keyboard or controller. The optional
+[desktop dock](#desktop-dock) gives you quick controls while the overlay is closed.
 
 WidgetRail includes a set of native widgets. Install more from the Catalogue
 or [write a widget in C#](#build-a-widget).
 
 **[Download for Windows](https://github.com/sandwi-dev/WidgetRail/releases/latest)** · [Quick start](#quick-start) · [Widget gallery](docs/users/widget-gallery.md) · [Documentation](docs/README.md)
 
-![Capture Library previews a screenshot while recording Hollow Knight: Silksong. The dock shows the running game, replay buffer and Spotify track.](docs/images/widgets/capture-library-replay.png)
+![Capture Library previews a screenshot while recording Hollow Knight: Silksong. The overlay rail shows the running game, replay buffer and Spotify track.](docs/images/widgets/capture-library-replay.png)
 
 *While you browse screenshots, Capture Library keeps recording. Here, the last 30 seconds of Silksong are ready to save.*
 
@@ -25,7 +26,7 @@ nine starter widgets. **Bare** starts with Settings and Catalogue.
 
 | Input | Open the overlay | Navigate |
 | --- | --- | --- |
-| Mouse | Click the WidgetRail icon in the Windows notification area. | Click a dock icon to open a widget. Scroll lists and poster shelves with the wheel. |
+| Mouse | Click the WidgetRail icon in the Windows notification area. | Click an icon on the rail to open a widget. Scroll lists and poster shelves with the wheel. |
 | Keyboard | Press **Shift + F1** on a new profile. Change or disable it in **Settings → Controllers → Overlay keyboard shortcut**. | Use the arrow keys, **Enter** and **Esc**. Press your shortcut again to hide the overlay. |
 | Controller | Press **View + Menu** together. You can also choose **Guide / PS** in Settings. | Navigate with the D-pad or left stick. Follow the button hints for the current selection. |
 
@@ -34,28 +35,51 @@ the same level. On Bare, install Audio Mixer from Catalogue first.
 
 [Installation and startup](docs/users/getting-started.md) · [Controls and shortcuts](docs/users/controls.md) · [See Audio Mixer](docs/images/widgets/audio-mixer.png)
 
-## Live dock icons
+## Desktop dock
 
-The dock can show the current track, the length of the replay buffer and the
-active controller profile. Live icons have three width options. **Compact**
-keeps a square icon, **Wide** shows live details when available, and
-**Automatic** expands the icon when there’s room.
+Pause a song or change an app’s volume without opening the overlay.
 
-![Spotify’s Queue tab over Silksong, with playback and volume controls beside the upcoming tracks and a live music tile in the dock.](docs/images/widgets/spotify-queue.png)
+1. Open **Settings → Appearance** and find **Rail and dock**.
+2. Select **Configure…** next to **Desktop dock (preview)** and turn it on.
+3. Close the overlay and pause the pointer at the bottom edge of the screen,
+   or the top edge if you chose **Top** for **Rail and dock position**.
 
-*Spotify’s dock icon shows the track and album art even when another widget is open.*
+![WidgetRail’s desktop dock with YouTube Music playback controls and the Mixer levels flyout open above Audio Mixer.](docs/images/desktop-dock.png)
 
-[Dock layout, groups and dividers](docs/users/customization.md#arrange-your-tray)
+*Select **Mixer levels** to adjust individual apps. Click the Audio Mixer icon to open the full widget.*
 
-## Playnite in-game activity
+Right-click a widget for more actions. The dock shares the overlay rail’s
+widget order and groups. Use **Widget appearance** in Desktop dock settings
+to [customize cards and controls](docs/users/customization.md#arrange-your-tray)
+without changing the rail.
 
-[Playnite Library](samples/PlayniteLibraryWidget/README.md) groups captures,
-playtime and achievements by game. Open the overlay during a session to see
-your latest screenshot alongside recent unlocks and upcoming achievements.
+## Live icons on the overlay rail
+
+The rail can show the current track, the length of the replay buffer and the
+active controller profile. Under **Commands → Rail and dock → Rail icon width**,
+choose **Compact** for a square icon, **Wide** for live details when available,
+or **Automatic** to expand the icon when there’s room.
+
+![Spotify’s Queue tab over Silksong, with playback and volume controls beside the upcoming tracks and a live music tile on the rail.](docs/images/widgets/spotify-queue.png)
+
+*Spotify’s rail icon shows the track and album art even when another widget is open.*
+
+[Rail layout, groups and dividers](docs/users/customization.md#arrange-your-tray)
+
+## Playnite Library
+
+Browse installed games on **Home** in [Playnite Library](samples/PlayniteLibraryWidget/README.md).
+Highlight a cover to see when you last played and how much time you’ve spent
+in the game. Press **Y** on an Xbox controller to launch it.
+
+![Playnite Library Home with Space Marine 2 selected in the carousel, its artwork in the background and 16 hours 56 minutes of playtime shown above the covers.](docs/images/playnite-library-home.png)
+
+During a game, open the overlay to see your latest screenshot alongside
+recent unlocks and upcoming achievements.
 
 ![Playnite Library over the Silksong title screen, showing the latest screenshot, a recent achievement and the next activity.](docs/images/widgets/playnite-playing-now.png)
 
-[About these screenshots](docs/images/widgets/README.md#widgetrail-in-use)
+[About the in-game screenshot](docs/images/widgets/README.md#widgetrail-in-use)
 
 ## Widgets and tools
 
