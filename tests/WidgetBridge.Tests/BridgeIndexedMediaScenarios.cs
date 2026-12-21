@@ -113,7 +113,7 @@ internal static partial class BridgeIndexedLeaseRegistryScenarios
         var retirement = fixture.Registry.ReleaseIndexedLeaseAsync(fixture.Release(lease));
         finish.TrySetResult();
         await retirement;
-        await Reject(() => latePoster);
+        await ExpectRetiredArtwork(latePoster);
         RejectMedia(request);
         void RejectMedia(BridgeMediaPlayerRequest invalid)
         {
