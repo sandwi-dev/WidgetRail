@@ -128,6 +128,7 @@ $expectedDefaultStepIds = @(
     'playnite-library-package',
     'playnite-library-community-application-tests',
     'full-application-widget-tests',
+    'music-library-widget-tests',
     'media-player-widget-tests',
     'media-sessions-tests',
     'display-profiles-build',
@@ -152,6 +153,8 @@ $expectedDefaultStepIds = @(
     'web-capture-quality-policy',
     'web-capture-audio-policy',
     'winui-native-verification',
+    'native-peaks-tests',
+    'native-signals-tests',
     'widget-bridge-tests',
     'input-probe-build',
     'input-probe-smoke'
@@ -185,6 +188,8 @@ if ([string]::Join("`n", @($nativeDefaults | ForEach-Object id)) -cne
         'web-capture-quality-policy',
         'web-capture-audio-policy',
         'winui-native-verification',
+        'native-peaks-tests',
+        'native-signals-tests',
         'widget-bridge-tests',
         'input-probe-build',
         'input-probe-smoke'))) {

@@ -2,6 +2,7 @@
 param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
     [string]$OutputDirectory,
+    [string]$AudioTestDirectory,
     [switch]$NoRestore
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,10 @@ $preview = Join-Path $output 'preview'
 $webCapture = Join-Path $output 'web-capture'
 & (Join-Path $PSScriptRoot 'Build-OverlayPlatform.ps1') -Configuration $Configuration -OutputDirectory $platform -NoRestore -TestPolicy -TestForeground -TestProcessLifecycle
 & (Join-Path $PSScriptRoot 'Build-WinUiWindowPreview.ps1') -Configuration $Configuration -OutputDirectory $preview -TestPolicy
+if ($AudioTestDirectory) {
+    $null = New-Item -ItemType Directory -Force -Path $AudioTestDirectory
+    Copy-Item -LiteralPath "$preview/WinUiWindowPreviewNative.dll" -Destination $AudioTestDirectory -Force
+}
 & (Join-Path $PSScriptRoot 'Build-WebCapture.ps1') -OutputDirectory $webCapture -NoRestore
 $Project = 'src/OverlayFrontend.WinUI/OverlayFrontend.WinUI.csproj'
 # Always qualify the shipped trimmed Release frontend, even when native policy checks use Debug.

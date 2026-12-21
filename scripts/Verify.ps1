@@ -143,7 +143,7 @@ try {
     $dotnetVersion = Invoke-ProvenanceCommand -Id dotnet-version -File dotnet `
         -Arguments @('--version') -MaximumOutputBytes 4096 `
         -WorkingDirectory $repositoryRoot -OutputDirectory $runDirectory `
-        -TimeoutSeconds (Get-RemainingVerificationTimeout 10 $runStopwatch.Elapsed.TotalSeconds $OverallTimeoutSeconds)
+        -TimeoutSeconds (Get-RemainingVerificationTimeout 30 $runStopwatch.Elapsed.TotalSeconds $OverallTimeoutSeconds)
     $dirtyText = $gitStatus.text
     $dirtyBytes = [Text.Encoding]::UTF8.GetBytes($dirtyText)
     $nativeToolchainResult = Invoke-ProvenanceCommand -Id native-toolchain -File pwsh `

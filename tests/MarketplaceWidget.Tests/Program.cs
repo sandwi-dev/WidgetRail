@@ -272,9 +272,11 @@ static async Task BundledInventory()
     var items = JsonSerializer.Deserialize<MarketplaceItem[]>(await File.ReadAllTextAsync(path),
         new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     fixture.Snapshot = new(0, items);
+    foreach (var item in items)
+        Check(MarketplaceValidation.SnapshotError(new(0, [item])) is null, $"Invalid bundled listing {item.Id}");
+    Check(MarketplaceValidation.SnapshotError(fixture.Snapshot) is null, "Invalid Catalogue inventory");
     var mapper = items.Single(item => item.Id == "widgetrail.firstparty.controller-mapper");
-    Check(MarketplaceValidation.SnapshotError(fixture.Snapshot) is null &&
-        mapper.Screenshots.Distinct().Count() >= 2 && mapper.Details?.Any(detail => detail.Label == "Desktop preset") == true &&
+    Check(mapper.Screenshots.Distinct().Count() >= 2 && mapper.Details?.Any(detail => detail.Label == "Desktop preset") == true &&
         mapper.SetupRequirements?.Any(line => line.Contains("Exclusive control")) == true, "Controller Mapper listing incomplete");
     await fixture.Start();
     await Until(() => Node(fixture, "marketplace.shelf.featured") is not null);

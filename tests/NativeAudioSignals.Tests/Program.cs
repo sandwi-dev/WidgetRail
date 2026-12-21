@@ -292,6 +292,24 @@ static async Task MeasureStream(bool trace = false, bool sustained = false)
 }
 
 Check(Unsafe.SizeOf<AudioLevels>()==72, "Audio signal ABI");
+if (args is ["--ci"])
+{
+    // A hosted runner may have no audio device. Still require a working
+    // native effect and session, without masking errors on machines with audio.
+    var devices = await DeviceInformation.FindAllAsync(DeviceClass.AudioRender);
+    if (!devices.Any(d => d.IsEnabled))
+    {
+        using var player = SilentPlayer();
+        using var session = NativeAudioSignals.Attach(player)
+            ?? throw new InvalidOperationException("Native audio effect not available");
+        session.SetActive(true);
+        Check(!session.TryRead(TimeSpan.Zero, out _), "Unexpected samples before playback");
+        session.SetActive(false);
+        Console.WriteLine("PASS effect attachment and idle session. No render device for muted playback.");
+        return;
+    }
+    args = [];
+}
 if (args is ["--output"])
 {
     // Opt-in. Limit the actual generated PCM to below -54 dBFS even before
