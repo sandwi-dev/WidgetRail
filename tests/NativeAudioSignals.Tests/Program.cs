@@ -101,6 +101,7 @@ static async Task Verify(string format)
                 (bass ? strongest!=6 : strongest!=11)) wrong++;
         }
         bool paused=false, resumed=false, hidden=false, released=false;
+        long requestedAt = -1, freshAfter = -1;
         TimeSpan stopped=default;
         while (timer.ElapsedMilliseconds<9000 && failures==0)
         {
@@ -121,16 +122,27 @@ static async Task Verify(string format)
                 b.SetActive(false); hidden=true;
                 Check(!b.TryRead(now,out _),"Hidden player retained visible analysis");
             }
-            if (hidden && !released && now.TotalSeconds>4.9)
+            if (hidden && requestedAt < 0 && now.TotalSeconds>3.7)
+            {
+                requestedAt = timer.ElapsedMilliseconds;
+                b.SetActive(true);
+            }
+            if (requestedAt >= 0 && freshAfter < 0 && b.TryRead(now, out var fresh))
+            {
+                freshAfter = timer.ElapsedMilliseconds - requestedAt;
+                if (now.TotalSeconds is >4.15 and <4.35)
+                    Check(fresh.Rms < .008f, "Replayed a stale tone during silence");
+            }
+            if (freshAfter >= 0 && !released && now.TotalSeconds>4.9)
             {
                 b.Dispose(); released=true;
             }
-            if (now.TotalSeconds>5.25) break;
+            if (released && now.TotalSeconds>5.25) break;
             VerifyFrame(first,a,true);
             if (!hidden) VerifyFrame(second,b,false);
         }
-        Console.WriteLine($"{format} left={left} right={right} tones={tones} quiet={silent} misses={misses} wrong={wrong} playbackErrors={failures}");
-        Check(failures==0 && released && second.PlaybackSession.Position.TotalSeconds>5.2,"Playback stalled after release");
+        Console.WriteLine($"{format} left={left} right={right} tones={tones} quiet={silent} misses={misses} wrong={wrong} playbackErrors={failures} resumedAfter={freshAfter}ms");
+        Check(failures==0 && freshAfter>=0 && released && second.PlaybackSession.Position.TotalSeconds>5.2,"Playback stalled after release");
         Check(left>80 && right>50 && silent>=8 && tones>=125 && wrong==0 && misses<30, "Missing or mistimed signal");
         first.Source=null;
         second.Source=null;

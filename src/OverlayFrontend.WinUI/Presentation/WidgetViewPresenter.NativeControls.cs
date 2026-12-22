@@ -61,12 +61,20 @@ internal sealed partial class WidgetViewPresenter
                                 animation.Refresh(MotionOptions, presentationActive && !motionSuspended &&
                                     !IsModalBackdrop(target.Identity.Id), playing);
                             break;
+                        case Button cue when part.Role is NativeMediaRole.PreviousCue or NativeMediaRole.NextCue:
+                            cue.IsEnabled = ready && node.IsDisabled != true && source.CuePosition(part) != null;
+                            break;
                         case Button skip when part.Role is NativeMediaRole.Back10 or NativeMediaRole.Forward10:
                             skip.IsEnabled = ready && source.NativeSeekable && node.IsDisabled != true;
                             break;
                         case Button button:
                             var pause = part.Role == NativeMediaRole.PlayPause;
-                            button.IsEnabled = ready && (!pause || !opening) && node.IsDisabled != true;
+                            var enabled = ready && (!pause || !opening) && node.IsDisabled != true;
+                            // Disabling the focused transport while a new decoder opens
+                            // otherwise moves A to a different action, often Next.
+                            button.AllowFocusWhenDisabled = pause && !enabled && node.IsDisabled != true &&
+                                (opening || applying || !source.CurrentPlaybackView) && button.FocusState != FocusState.Unfocused;
+                            button.IsEnabled = enabled;
                             var alternate = pause ? showPause : muted;
                             if ((pause ? wasPlaying : wasMuted) == alternate && (!pause || wasOpening == opening)) break;
                             var label = pause ? opening ? "Loading" : alternate ? "Pause" : "Play" : alternate ? "Unmute" : "Mute";
@@ -156,6 +164,24 @@ internal sealed partial class WidgetViewPresenter
         return media;
     }
 
-    private void InvokeNativeControl(WidgetElementIdentity identity, NativeMediaBinding control, double? value = null) =>
-        NativeControlOwner(identity, control)?.ExecuteControl(control.Role, value);
+    internal static bool SameNativeCommand(NativeMediaBinding original, NativeMediaBinding? current)
+    {
+        // A seek acknowledgement can republish while the next press is being
+        // admitted. JSON creates a fresh cue array even for the same lyrics.
+        // Compare every cue and every other binding field. The caller must
+        // independently verify the original view, track and selection.
+        return original == current ||
+            (original.Role is NativeMediaRole.PreviousCue or NativeMediaRole.NextCue &&
+             original.Cues is { } cues && current?.Cues is { } next &&
+             original == (current with { Cues = cues }) && cues.SequenceEqual(next));
+    }
+
+    private void InvokeNativeControl(WidgetElementIdentity identity, NativeMediaBinding control, double? value = null)
+    {
+        var player = NativeControlOwner(identity, control);
+        if (player == null) return;
+        if (control.Role is NativeMediaRole.NextCue or NativeMediaRole.PreviousCue)
+            player.SeekCue(control);
+        else player.ExecuteControl(control.Role, value);
+    }
 }

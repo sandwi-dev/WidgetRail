@@ -208,6 +208,9 @@ internal sealed class ProtocolVersionRequirements
             if (node.MediaPlayer?.Options.ReportAudioDetails == true)
                 Add("native-audio-details", ProtocolConstants.NativeAudioDetailsVersion, path,
                     "Native audio details require protocol version 161 or later.");
+            if (node.PlaybackBinding?.Role is NativeMediaRole.PreviousCue or NativeMediaRole.NextCue)
+                Add("native-cue-navigation", ProtocolConstants.MediaCueNavigationVersion, path,
+                    "Native cue navigation requires protocol version 165 or later.");
             if (node.PlaybackBinding?.Role == NativeMediaRole.TimedText)
                 Add("timed-text", ProtocolConstants.TimedTextVersion, path,
                     "Native timed text requires protocol version 160 or later.");

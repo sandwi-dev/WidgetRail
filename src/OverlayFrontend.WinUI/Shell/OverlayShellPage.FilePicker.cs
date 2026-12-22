@@ -63,7 +63,7 @@ internal sealed partial class OverlayShellPage
             monitor = MonitorAsync();
             if (request.IsButtonChoice)
             {
-                if (sourcePin is not null || request.WidgetId != "controller-mapper") return;
+                if (sourcePin is not null || request.WidgetId != ControllerMapperId) return;
                 var result = await PickControllerBindingAsync(request.ButtonPrompt ?? new(), CurrentOwner, token);
                 if (await Current() && foreground && !token.IsCancellationRequested) assignment = result;
                 return;

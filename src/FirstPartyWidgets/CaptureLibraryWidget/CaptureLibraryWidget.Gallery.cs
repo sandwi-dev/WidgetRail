@@ -130,8 +130,13 @@ public sealed partial class CaptureLibraryWidget
         if (Volatile.Read(ref pendingBatch) is not { Started: true }) StartGalleryRefresh();
     }
 
-    private WidgetOperationHandle StartGalleryRefresh() => Operations.RunLatest("capture-library.query", async context =>
+    private const string GalleryRefresh = "capture-library.query";
+    // RunLatest serializes these reads. Only a publication can finish a manual refresh successfully.
+    private volatile bool galleryReadPublished;
+
+    private WidgetOperationHandle StartGalleryRefresh() => Operations.RunLatest(GalleryRefresh, async context =>
     {
+        galleryReadPublished = false;
         try { await ReadGallerySnapshotAsync(context.CancellationToken); }
         catch (WidgetCapabilityException error)
         {
@@ -261,6 +266,7 @@ public sealed partial class CaptureLibraryWidget
                     model.Update(s => s with { Page = new(page.TotalCount, page.StoredBytes), LibraryAccessRequired = false,
                         Message = ownsPreview ? notice ?? s.Message : s.Message,
                         PermissionRequired = ownsPreview && notice is not null ? false : s.PermissionRequired });
+                    galleryReadPublished = true;
                     if (ownsPreview)
                     {
                         // Re-subscribing checks the same stale preview on every activation.
@@ -651,7 +657,11 @@ public sealed partial class CaptureLibraryWidget
             .RememberChildFocus("capture-library.search").Classes("capture-header-tools");
         yield return UI.Grid("capture-library.header",[],[GridTrack.Auto(),GridTrack.Star()],
             UI.Stack("capture-library.heading-row",UI.Text("Capture Library","capture-library.title").Classes("capture-title"),
-                UI.Text(GalleryCount(state),"capture-library.count").Classes("capture-gallery-count")).Classes("capture-library-heading").InGrid(),
+                Operations.IsBusy(ManualRefresh)
+                    ? UI.Row("capture-library.progress",
+                        UI.LoadingIndicator("capture-library.refresh.spinner", "Refreshing library", LoadingIndicatorSize.Compact),
+                        UI.Text("Refreshing…", "capture-library.count").Classes("capture-gallery-count")).Classes("capture-refresh")
+                    : UI.Text(GalleryCount(state),"capture-library.count").Classes("capture-gallery-count")).Classes("capture-library-heading").InGrid(),
             controls.InGrid(column:1)).Spacing(0,16).Classes("capture-library-header");
         foreach (var feedback in CaptureActionFeedback(state)) yield return feedback;
         if (state.Replay is {} replay && (replay.Settings.Enabled || ReplaySettingsLocked(replay) || replay.Phase==CaptureReplayPhase.Error))

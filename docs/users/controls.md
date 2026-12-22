@@ -1,7 +1,7 @@
 # Controls and everyday use
 
-The controller guide at the bottom of the overlay shows actions for your
-current focus. A widget can provide its own shortcuts.
+The controller guide between the rail and the widget shows actions for the
+current selection. A widget can provide its own shortcuts.
 
 | Input | Usual action |
 |---|---|
@@ -9,7 +9,7 @@ current focus. A widget can provide its own shortcuts.
 | View + Menu | Show or hide the overlay; configurable to Guide in Settings |
 | D-pad / left stick | Move focus |
 | A | Activate the focused control |
-| B | Go back; at a widget's top level, return to the tray |
+| B | Go back within a widget or open the radial chooser at its top level |
 | Right stick | Scroll a scrollable area |
 | Menu on the tray | Open widget/pinning options |
 | Y on the tray | Tap to reorder. Hold for pending notifications or Task Switcher |
@@ -166,12 +166,14 @@ conflict for one app, assign the app again. A profile you previously named
 Desktop appears as **Desktop (custom)** and keeps its own mappings.
 
 When WidgetRail automatically switches layouts, a brief Controller Mapper
-banner shows the layout and application names. Switching to an app without a
-matching layout shows **Default controls restored** if a custom layout was
-in use. While Exclusive control waits for a controller, WidgetRail keeps
-the layout ready without announcing changes. Reconnecting does not replay
-those changes. Reopening the overlay for the same app stays quiet. These banners
-follow Controller Mapper’s notification preferences and leave no unread entry.
+banner shows the layout and application names. Switching between two apps
+assigned to the same profile stays quiet. Switching from a custom layout to
+an unassigned app shows **Default controls restored**.
+
+While Exclusive control waits for a controller, WidgetRail keeps the layout
+ready without announcing changes. Reconnecting does not replay those changes.
+Reopening the overlay for the same app stays quiet. These banners follow
+Controller Mapper’s notification preferences and leave no unread entry.
 
 Applying a layout requires Exclusive control. If the mapper shows
 **Exclusive control is off**, choose **Set up Exclusive control** to go
@@ -179,6 +181,10 @@ directly to its switch in Settings. Review the driver status and turn it on
 there. If it says **Waiting for controller**, reconnect it or use the overlay
 shortcut on the replacement controller. The mapper can stay closed while
 WidgetRail runs.
+
+In preview.51, **View GitHub releases** beside each driver opens its release
+page. Install the driver yourself, then choose **Check again** in Settings
+to refresh its status.
 
 Overlay controls and opening shortcuts stay unchanged. LT and RT (L2 and R2)
 normally send analog values to the game. Assign a mouse click or key to

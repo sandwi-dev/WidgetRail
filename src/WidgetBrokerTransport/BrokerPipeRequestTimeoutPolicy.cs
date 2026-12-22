@@ -47,7 +47,7 @@ internal static class BrokerPipeRequestTimeoutPolicy
             var deadline = TimeSpan.FromSeconds(BrokerTransportLimits.CaptureCopyTimeoutSeconds + 5);
             return options.RequestTimeout > deadline ? options.RequestTimeout : deadline;
         }
-        if (request.CapabilityId == BrokerTransportOperations.CaptureLibraryManageV1 && request.Operation is "capture-library.choose-source" or "capture-library.change-destination")
+        if (request.CapabilityId == BrokerTransportOperations.CaptureLibraryManageV1 && request.Operation is "capture-library.review-source" or "capture-library.choose-source" or "capture-library.change-destination")
             return options.RequestTimeout > TimeSpan.FromSeconds(125) ? options.RequestTimeout : TimeSpan.FromSeconds(125);
         // Opening Explorer uses the host's release-aware handoff, not the ordinary short read deadline.
         if (request.CapabilityId == BrokerTransportOperations.CaptureLibraryManageV1 && request.Operation is "capture-library.open-folder" or "capture-library.reveal")

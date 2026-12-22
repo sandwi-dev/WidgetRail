@@ -124,6 +124,9 @@ internal static class Program
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "WidgetRail", "Captures"),
                 WindowsCaptureImageCodec.CreateContextAsync, WindowsCaptureImageCodec.CreateThumbnailAsync, WindowsCaptureImageCodec.InspectAsync, WindowsFileOperations.RecycleAsync)
             {
+                CaptureManagers = () => catalogMonitor.Current.IntentWidgets
+                    .Where(w => w.DeclaredCapabilities.Contains(PlatformCapabilities.CaptureLibraryManageV1))
+                    .Select(w => (new BrokerWidgetIdentity(w.PackageId, w.PublisherId, w.InstanceId), w.Name)).ToArray(),
                 LinkedOriginalRecycler = WindowsFileOperations.RecycleLinkedAsync,
                 StartupPhase = mediaDiagnostics.RecordBridgeStartupPhase
             };

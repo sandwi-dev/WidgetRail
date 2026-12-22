@@ -1,7 +1,7 @@
 # Current platform status
 
-The source tree targets WidgetRail `0.1.0-preview.50`, SDK and CLI `0.5.0-dev`
-and presentation protocol 164. Check [versioning](versioning.md) for the
+The source tree targets WidgetRail `0.1.0-preview.51`, SDK and CLI `0.5.1-dev`
+and presentation protocol 165. Check [versioning](versioning.md) for the
 authoritative files and [GitHub releases](https://github.com/sandwi-dev/WidgetRail/releases)
 for available downloads. Widget packages version independently.
 These guides describe the checkout, including changes since the release.
@@ -13,7 +13,9 @@ An installed build with the same preview label can have different behavior.
 layout, virtualization, focus and accessibility; Microsoft.UI.Composition owns
 presentation motion. Native Windows, controller and GPU capture work remains in
 `OverlayPlatformInterop` and `WinUiWindowPreviewNative`. The original renderer and
-Rust/Taffy build graph are retired. Browser and media surfaces use host-owned WebView2.
+Rust/Taffy build graph are retired. Hosted browsers and embedded web players use
+WebView2. [Native media](../reference/widget-media-player.md) uses Windows playback
+and can keep a single player alive across the overlay, a pin and the dock.
 
 Distribution uses unsigned, per-user Inno installers with an unpackaged,
 self-contained WinUI frontend and private service runtimes. No application MSIX,
@@ -42,11 +44,12 @@ are preserved. Only Settings and Catalogue remain sealed built-in widgets; their
 host-managed permission defaults preserve explicit user denials. Other packages
 use the same review, consent, update and uninstall flow regardless of publisher.
 
-Signing-capable builds use a public `WidgetRailReleaseKey` fingerprint at
-build time and a fresh `signed-widgets` catalogue. Development builds without
-a configured release key continue to use `widgets`. No unsigned installation,
-secret or authority is imported. See the [signing plan](widget-signing-plan.md)
-and [author commands](../developers/widget-signing.md) before staging packages.
+Official builds since preview.50 embed a publisher root fingerprint through
+`WidgetRailReleaseKey` and require signed packages in `signed-widgets`.
+Development builds without that key default to `widgets`. The host starts
+a separate catalogue without importing unsigned grants. Full-access applications
+may retain their own account sessions. See [Security and trust](security-and-trust.md)
+and [author commands](../developers/widget-signing.md).
 
 ## Implemented behavior and contracts
 
@@ -87,6 +90,19 @@ and [author commands](../developers/widget-signing.md) before staging packages.
 - [Capture Library](../reference/capture-library.md) stores screenshots, clips
   and saved replays. The host owns the active replay buffer and recording
   permissions even when the widget is unloaded.
+
+## Changes in preview.50
+
+- [Signed widget distribution](security-and-trust.md) covers both editions.
+  [Release notes](../releases/0.1.0-preview.51.md) explain the separate
+  catalogue and optional cleanup.
+- The [desktop dock](../users/customization.md) exposes controls while the
+  overlay is closed. The overlay rail supports top and bottom placement.
+- [Media Player](../../samples/MediaPlayerWidget/README.md) and
+  [Music Library](../../samples/MusicLibraryWidget/README.md) are installable
+  full-access widgets. Both use native playback.
+- The SDK supports [native workers](../reference/widget-packaging.md#worker-runtimes)
+  and host-rendered drawing data. See the [reference index](../reference/README.md).
 
 ## Changes in preview.48
 

@@ -12,6 +12,7 @@ param(
     [switch]$HeapSnapshot,
     [switch]$NavigationChecks,
     [switch]$NavigationOnly,
+    [switch]$MenuChecks,
     [switch]$WheelNavigation,
     [switch]$ScrollDirectionChecks,
     [ValidateSet('stick','wheel-input')][string]$WheelComparison,
@@ -43,7 +44,7 @@ if($Prepare){
     $stage=Join-Path $workspaceRoot 'stage'
     New-Item -ItemType Directory -Path $stage|Out-Null
     dotnet publish (Join-Path $repository 'tests/PlayniteLibraryApplicationFixture/PlayniteLibraryApplicationFixture.csproj') `
-        -c Release -r win-x64 --no-self-contained -o "$stage/payload" "-bl:$workspaceRoot/fixture-{}.binlog" -v:q
+        -c Release -r win-x64 --no-self-contained --artifacts-path "$workspaceRoot/fixture-graph" -o "$stage/payload" "-bl:$workspaceRoot/fixture-{}.binlog" -v:q
     if($LASTEXITCODE -ne 0){throw 'Fixture build failed.'}
     Copy-Item (Join-Path $repository 'samples/PlayniteLibraryWidget/styles') "$stage/styles" -Recurse
     Copy-Item (Join-Path $repository 'samples/PlayniteLibraryWidget/assets') "$stage/assets" -Recurse
@@ -52,7 +53,7 @@ if($Prepare){
     $manifest|ConvertTo-Json -Depth 40|Set-Content "$stage/manifest.json" -Encoding utf8
     dotnet $cli pack $stage --output "$workspaceRoot/playnite-fixture.wrwidget"
     if($LASTEXITCODE -ne 0){throw 'Fixture pack failed.'}
-    dotnet $cli install "$workspaceRoot/playnite-fixture.wrwidget" --catalog $catalog --accept-full-trust
+    dotnet $cli install "$workspaceRoot/playnite-fixture.wrwidget" --catalog $catalog --settings-root "$workspaceRoot/profile" --accept-full-trust
     if($LASTEXITCODE -ne 0){throw 'Fixture install failed.'}
     dotnet $cli enable $manifest.id --catalog $catalog --accept-full-trust
     if($LASTEXITCODE -ne 0){throw 'Fixture enable failed.'}
@@ -100,6 +101,7 @@ try {
     if($HeapSnapshot){$frontendArguments+='--playnite-performance-heap-pause'}
     if($NavigationChecks){$frontendArguments+='--playnite-performance-navigation'}
     if($NavigationOnly){$frontendArguments+='--playnite-navigation-only'}
+    if($MenuChecks){$frontendArguments+='--playnite-menu-checks'}
     if($WheelNavigation){$frontendArguments+='--playnite-wheel-navigation'}
     if($ScrollDirectionChecks){$frontendArguments+='--playnite-scroll-direction'}
     if($WheelComparison){$frontendArguments+="--playnite-wheel-comparison=$WheelComparison"}

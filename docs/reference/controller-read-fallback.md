@@ -64,3 +64,47 @@ connected, neutral input until fresh activity is eligible. This keeps controller
 modes active between asynchronous samples without replaying buttons, triggers,
 or stick movement. Actual reader disconnects and expired samples still report
 disconnected input.
+
+## Exclusive control after a delay
+
+Preview.51 checks input age separately from connection status. The
+[exclusive routing session](../../src/OverlayPlatformInterop/ControllerIsolationRoutingSession.cpp)
+checks the completed batch before publishing it. The default maximum age is
+100 ms. If the batch expired, the session samples the selected controller and
+checks the device, clock and output. A valid sample can replace the expired
+history without disconnecting the virtual controller. A late Guide callback
+from that history cannot trigger another overlay toggle.
+
+During gameplay, an unchanged hold stays held. If the sampled state changed,
+WidgetRail clears the virtual and mapped outputs. The
+[routing core](../../src/OverlayPlatformInterop/ControllerIsolationCore.cpp)
+requires fresh neutral evidence at the start and end of the release interval.
+A cached report can still establish a connection while being too old to confirm
+a release. In that case the interval starts over. Recovery works with the
+overlay closed. An unverifiable controller, a clock fault or an output failure
+can still interrupt Exclusive control.
+
+### Reading a delay report
+
+The [controller owner](../../src/OverlayPlatformInterop/ControllerIsolationHostSession.cpp)
+reports the first eight recoveries for a selected controller. Each report
+describes the expired batch even if a fresh press arrived in the meantime.
+`depth` counts queued readings and `ageMs` measures the oldest one.
+On a clock fault, `futureMs` gives the clock lead instead.
+
+Compare `tickMs` with the session peak `longestTickMs`. A long interval
+can include the **previous** input pump and Guide check (`prevPumpMs`,
+`guidePollMs`), the desktop check and any overlay transition
+(`desktopProbeMs`, `transitionMs`). `pumpMs` measures the current pump
+separately. A recovery also reports the time spent checking the controller
+in `sampleMs`. The durations can overlap. A high session peak alone cannot
+identify which call delayed a particular report.
+
+`tickAtMs` and the recovery start `atMs` are Windows uptime in milliseconds.
+Use them to order events on the same boot. To compare with Display Profiles,
+convert `tickUtcMs` from Unix milliseconds to UTC. This estimates when the
+pump started, before any delay in checking the controller or delivering the
+log. Compare it with `Utc` for `preview-apply-begin`, `decision-keep` and
+`completed-kept` in the [display restore log](../../src/WindowsDisplayProvider/DisplayRestoreGuard.cs).
+A system clock adjustment can skew that comparison. Routing uses only the
+monotonic clock. The report omits button values and device identifiers.

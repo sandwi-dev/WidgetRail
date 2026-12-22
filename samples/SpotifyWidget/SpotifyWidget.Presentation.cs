@@ -6,9 +6,11 @@ namespace WidgetRail.Samples.SpotifyWidget;
 
 internal static class SpotifyPresentation
 {
-    // Three rows fit beside the transport at the preferred height. The
-    // queue scrolls independently at minimum height or larger text sizes.
-    private const int PinnedUpNextMaximumItems = 3;
+    internal const int PinnedUpNextMaximumItems = 10;
+    // Stable row identity preserves focus while the action is bound to the
+    // specific panel lifetime and complete queue from which it was offered.
+    internal static string UpNextAction((long Lifetime, long Query) target, WidgetCollectionItemKey key) =>
+        $"spotify.queue.play.{target.Lifetime:x}.{target.Query:x}.{key.Value}";
     internal const string InputScope = "spotify.window";
     private static readonly WidgetIcon SpotifyFullLogo = WidgetIcon.PackageSvg(
         "spotify.brand.full-green", WidgetPackageIconColorMode.OriginalColor,
@@ -37,13 +39,14 @@ internal static class SpotifyPresentation
         MinimumWidth = 320,
         MinimumHeight = 300,
     };
+    private const int UpNextWidth = 680, UpNextMinimumWidth = 640;
     internal static readonly WidgetSurfaceHints UpNextPinnedSurface = new()
     {
         Mode = WidgetSurfaceMode.Wide,
         Appearance = WidgetSurfaceAppearance.DesktopAcrylic,
-        PreferredWidth = 680,
+        PreferredWidth = UpNextWidth,
         PreferredHeight = 404,
-        MinimumWidth = 640,
+        MinimumWidth = UpNextMinimumWidth,
         MinimumHeight = 340,
     };
 
@@ -118,25 +121,36 @@ internal static class SpotifyPresentation
             presentation.Playback, presentation.PendingOperation, mode,
             pinned: true, showWaveform: presentation.WaveformInPins, account: presentation.PlaybackAccount,
             adjacentFocusId: nextItemId, savedSong: presentation.SavedSong);
-        var content = includeUpNext
-            ? UI.Grid($"spotify.{mode}.shell", [GridTrack.Star()], [GridTrack.Star(), GridTrack.Star()],
-                    player.InGrid(column: 0),
-                    PinnedUpNext(presentation.Queue, mode, playerFocusId).InGrid(column: 1))
-                .Spacing(0, 10).Classes("spotify-pinned-shell")
-            : player;
-        var root = UI.Stack($"spotify.{mode}.root", content)
-            .InputScope(inputScope)
-            .Classes("spotify-pinned-root",
-                includeUpNext ? "spotify-pinned-up-next" : "spotify-pinned-now-playing");
-        root = ApplyPlaybackShortcuts(root, presentation.Playback)
-            .Shortcut(ControllerButton.Y, "spotify.refresh", label: "Refresh");
-        return layout.Present(root, playerFocusId);
+        // A pin gets a finite height from its window. The desktop flyout
+        // measures its content vertically, so bound only its queue.
+        WidgetElement Body(bool dock)
+        {
+            var content = includeUpNext
+                ? UI.Grid($"spotify.{mode}.shell", [GridTrack.Star()], [GridTrack.Star(), GridTrack.Star()],
+                        player.InGrid(column: 0),
+                        PinnedUpNext(presentation.Queue, presentation.UpNextTarget, mode, playerFocusId, dock).InGrid(column: 1))
+                    .Spacing(0, 10).Classes("spotify-pinned-shell")
+                : player;
+            var root = UI.Stack($"spotify.{mode}.root", content)
+                .InputScope(inputScope)
+                .Classes("spotify-pinned-root",
+                    includeUpNext ? "spotify-pinned-up-next" : "spotify-pinned-now-playing");
+            root = ApplyPlaybackShortcuts(root, presentation.Playback)
+                .Shortcut(ControllerButton.Y, "spotify.refresh", label: "Refresh");
+            return root;
+        }
+        return includeUpNext
+            ? layout.PresentWithDock(() => Body(false), () => Body(true),
+                new(UpNextWidth, UpNextMinimumWidth), playerFocusId)
+            : layout.Present(Body(false), playerFocusId);
     }
 
     private static WidgetElement PinnedUpNext(
         WidgetCursorResourceSnapshot<SpotifyMediaCollectionItem> queue,
+        (long Lifetime, long Query) target,
         string mode,
-        string playerFocusId)
+        string playerFocusId,
+        bool dock)
     {
         WidgetElement content;
         if (queue.Items.Count != 0)
@@ -147,7 +161,7 @@ internal static class SpotifyPresentation
                 var itemId = SpotifyCollectionIdentity.FocusId(
                     "spotify.queue.item", mode, item.Key);
                 var row = MediaRow(item.Value,
-                        $"spotify.queue.play.{item.Key.Value}", itemId,
+                        UpNextAction(target, item.Key), itemId,
                         SpotifyCollectionIdentity.FocusId(
                             "spotify.queue.persist", "shared", item.Key),
                         index == 0 ? "Next track" : "Play from here")
@@ -160,11 +174,12 @@ internal static class SpotifyPresentation
                         "spotify.queue.item", mode, items[index + 1].Key));
                 // IDs, persistence IDs and action IDs already encode the exact
                 // occurrence. CollectionItem would imply a legacy cursor here.
-                return row.Classes("spotify-pinned-next-row");
+                return row.AddClasses("spotify-pinned-next-row");
             }).ToArray();
             // A finite preview needs no virtual window or cursor anchor.
             content = UI.VerticalScroll($"spotify.{mode}.scroll", rows)
                 .Classes("spotify-pinned-queue-scroll");
+            if (dock) content = content.AddClasses("spotify-dock-queue-scroll");
         }
         else if (queue.Status is WidgetPagedResourceStatus.Loading or
                  WidgetPagedResourceStatus.NotLoaded)
@@ -187,7 +202,7 @@ internal static class SpotifyPresentation
         }
 
         return UI.Stack($"spotify.{mode}.queue",
-                UI.SectionHeader("Queue", $"spotify.{mode}.header"),
+                UI.SectionHeader("Up next", $"spotify.{mode}.header"),
                 content)
             .Classes("spotify-pinned-queue");
     }
@@ -739,6 +754,8 @@ internal static class SpotifyPresentation
         var artworkFrame = UI.Stack(frameId, artwork).Classes("spotify-artwork-frame",
             compact ? "spotify-compact-artwork-frame" : "spotify-wide-artwork-frame");
         if (docked) artworkFrame = artworkFrame.AddClasses("spotify-dock-artwork-frame");
+        if (mode == "pinned-up-next")
+            artworkFrame = UI.Stack(frameId, artwork.AddClasses("spotify-queue-art")).Classes("spotify-artwork-frame","spotify-queue-art");
         WidgetElement[] volume = playback is { DeviceId: { Length: > 0 } device, VolumePercent: int percent }
             ? [UI.Row(prefix + ".volume.row",
                 UI.Icon(percent == 0 ? WidgetGlyph.Muted : WidgetGlyph.Volume, prefix + ".volume.icon", "Volume").Classes("spotify-volume-icon"),

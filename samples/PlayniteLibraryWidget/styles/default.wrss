@@ -181,7 +181,6 @@
 .playnite-library-tabs { width: 100%; min-width: 0px; max-width: 640px; min-height: 44px; gap: 8px; padding: 0px; background: transparent; border-width: 0px; surface-shading: 0; }
 .playnite-library-tab { width: 168px; min-width: 104px; flex-grow: 1; text-align: center; }
 .playnite-library-tab-key { font-size: var(--controller-glyph-size, 24px); color: var(--text); }
-.playnite-library-nav-hint { color: var(--text); }
 
 .playnite-library-details-toolbar { align: center; gap: 12px; min-width: 0; }
 

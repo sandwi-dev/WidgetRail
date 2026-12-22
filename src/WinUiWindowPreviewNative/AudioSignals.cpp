@@ -92,7 +92,7 @@ struct SignalEffect : implements<SignalEffect, IBasicAudioEffect, IMediaExtensio
     {
         std::vector<AudioEncodingProperties> formats;
         for (unsigned hz : {48000u, 44100u, 32000u, 24000u, 22050u, 16000u, 12000u, 11025u, 8000u})
-            for (unsigned n : {2u, 1u})
+            for (unsigned n : {2u, 1u, 6u, 8u, 4u, 3u, 5u, 7u})
             {
                 auto format = AudioEncodingProperties::CreatePcm(hz, n, 32);
                 format.Subtype(MediaEncodingSubtypes::Float());

@@ -10,30 +10,43 @@ save a replay with a mouse, keyboard or controller. The optional
 WidgetRail includes a set of native widgets. Install more from the Catalogue
 or [write a widget in C#](#build-a-widget).
 
-**[Download for Windows](https://github.com/sandwi-dev/WidgetRail/releases/latest)** · [Quick start](#quick-start) · [Widget gallery](docs/users/widget-gallery.md) · [Documentation](docs/README.md)
+**[Download WidgetRail for Windows x64](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-0.1.0-preview.50-win-x64-setup.exe)** · [All releases](https://github.com/sandwi-dev/WidgetRail/releases) · [Quick start](#quick-start) · [Widget gallery](docs/users/widget-gallery.md) · [Documentation](docs/README.md)
+
+The standard download includes nine starter widgets. The Windows installer is
+unsigned, so SmartScreen may display a warning. [Verify the download](docs/users/getting-started.md#verify-your-download) before running setup.
+WidgetRail checks [widget signatures and permissions](docs/maintainers/security-and-trust.md) separately.
 
 ![Capture Library previews a screenshot while recording Hollow Knight: Silksong. The overlay rail shows the running game, replay buffer and Spotify track.](docs/images/widgets/capture-library-replay.png)
 
 *While you browse screenshots, Capture Library keeps recording. Here, the last 30 seconds of Silksong are ready to save.*
 
+## WidgetRail and Xbox Game Bar
+
+Both let you adjust sound and capture gameplay. Try WidgetRail if you want to
+navigate with a controller, check achievements with the optional Playnite Library
+add-on, pin a performance monitor over your game or control music from the desktop
+dock. You can keep [Xbox Game Bar](https://support.microsoft.com/en-us/accessibility/windows/use-a-screen-reader-to-record-your-screen-with-xbox-game-bar)
+on **Win + G** and open WidgetRail with **Shift + F1**. If both respond to Guide,
+[choose separate controller shortcuts](docs/users/getting-started.md#recommended-windows-settings).
+
 ## Quick start
 
 WidgetRail is in preview for **Windows 10 (build 19041 or later) and Windows 11, x64**.
 
-[Download the installer](https://github.com/sandwi-dev/WidgetRail/releases/latest),
-run it and open **WidgetRail** from Start. **Production** includes
-nine starter widgets. **Bare** starts with Settings and Catalogue.
+Choose the [standard installer](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-0.1.0-preview.50-win-x64-setup.exe) for everyday use
+or [Bare](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-Bare-0.1.0-preview.50-win-x64-setup.exe) to start with just Settings and Catalogue.
+Run setup and open **WidgetRail** from Start. Add optional widgets in **Catalogue**.
 
 | Input | Open the overlay | Navigate |
 | --- | --- | --- |
 | Mouse | Click the WidgetRail icon in the Windows notification area. | Click an icon on the rail to open a widget. Scroll lists and poster shelves with the wheel. |
 | Keyboard | Press **Shift + F1** on a new profile. Change or disable it in **Settings → Controllers → Overlay keyboard shortcut**. | Use the arrow keys, **Enter** and **Esc**. Press your shortcut again to hide the overlay. |
-| Controller | Press **View + Menu** together. You can also choose **Guide / PS** in Settings. | Navigate with the D-pad or left stick. Follow the button hints for the current selection. |
+| Controller | Press **View + Menu** together. Choose **Guide** in Settings to use Xbox Guide or PlayStation PS. | Navigate with the D-pad or left stick. Follow the button hints for the current selection. |
 
 Use **Audio Mixer** to lower the game volume while keeping voice chat at
 the same level. On Bare, install Audio Mixer from Catalogue first.
 
-[Installation and startup](docs/users/getting-started.md) · [Controls and shortcuts](docs/users/controls.md) · [See Audio Mixer](docs/images/widgets/audio-mixer.png)
+[Installation and startup](docs/users/getting-started.md) · [Controls and shortcuts](docs/users/controls.md) · [See Audio Mixer](docs/users/widget-gallery.md#audio-mixer)
 
 ## Desktop dock
 
@@ -42,7 +55,7 @@ Pause a song or change an app’s volume without opening the overlay.
 1. Open **Settings → Appearance** and find **Rail and dock**.
 2. Select **Configure…** next to **Desktop dock (preview)** and turn it on.
 3. Close the overlay and pause the pointer at the bottom edge of the screen,
-   or the top edge if you chose **Top** for **Rail and dock position**.
+   or the top edge if you chose **Top** for that display. See [layout settings](docs/users/customization.md#arrange-your-tray).
 
 ![WidgetRail’s desktop dock with YouTube Music playback controls and the Mixer levels flyout open above Audio Mixer.](docs/images/desktop-dock.png)
 
@@ -100,7 +113,7 @@ recent unlocks and upcoming achievements.
 
 - **Pins** keep a video, performance graph or compact player visible when
   you close the overlay. To use the pin directly with your mouse and keyboard, open **Adjust
-  pin**, turn **Click-through** off and save. [Pinning guide](docs/users/pinning.md) · [See a pinned video](docs/images/widgets/youtube-pinned.png)
+  pin**, turn **Click-through** off and save. [Pinning guide](docs/users/pinning.md) · [See a pinned video](docs/users/widget-gallery.md#youtube-video)
 - **Global shortcuts** can skip a track or save a replay while the overlay
   is closed. If an action needs permission or a choice, WidgetRail asks you
   to open the overlay. [Configure quick actions](docs/users/controls.md#run-a-quick-action-without-opening-the-overlay)

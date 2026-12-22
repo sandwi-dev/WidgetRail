@@ -9,6 +9,7 @@ public sealed partial class MainWindow
     private Validation.ControllerReplayScenario? replay;
     private bool validationPlatformActivation;
     private string? hiddenStartupResult;
+    private string? hiddenStartupShortcut;
     private Input.PlatformInputPump? exclusiveControlValidationInput;
 
     partial void ConfigureValidation(IReadOnlyList<string> arguments, ref bool handled)
@@ -348,6 +349,10 @@ public sealed partial class MainWindow
             page.EnableSettingsNavigationValidation(navigationResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-webapp-shell") is { } webappResult)
             page.EnableWebAppValidation(webappResult, Shell.FrontendArguments.Value(arguments, "--webapp-sharing-source"));
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-ytm-wave") is { } wave)
+            page.EnableWaveformValidation(wave);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-service-dock") is { } serviceDock)
+            page.EnableServiceDockValidation(serviceDock);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-game-help") is { } helpResult)
             page.EnableGameHelpValidation(helpResult, ShowOverlay, () => !AppWindow.IsVisible && taskHandoff is null);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-browser") is { } browserResult)
@@ -358,12 +363,16 @@ public sealed partial class MainWindow
             page.EnableIntentValidation(intentResult, () => ValidateWebIntentHandoffAsync(page));
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-introduction") is { } introductionResult)
             page.EnableIntroductionValidation(introductionResult);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-capture-folders") is { } foldersResult)
+            page.EnableCaptureFoldersValidation(foldersResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-capture-copy") is { } captureCopyResult)
             page.EnableCaptureCopyValidation(captureCopyResult, arguments.Contains("--capture-picker-source"));
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-capture-confirmations") is { } captureConfirmationsResult)
             page.EnableCaptureConfirmationValidation(captureConfirmationsResult);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-acrylic-bases") is { } acrylicBasesResult)
             page.EnableAcrylicBasesValidation(acrylicBasesResult);
+        if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-gallery-image") is { } galleryImage)
+            page.EnableGalleryImageValidation(galleryImage);
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-appearance-settings") is { } appearanceResult)
             page.EnableAppearanceSettingsValidation(appearanceResult);
         if (arguments.Contains("--shell-no-controller")) ConfigureValidationActivation(arguments);
@@ -417,6 +426,8 @@ public sealed partial class MainWindow
         if (arguments.Contains("--shell-no-controller") && Shell.FrontendArguments.Value(arguments, "--validate-native-comparison") is { } comparison)
             page.EnableNativeComparison(comparison);
         hiddenStartupResult = Shell.FrontendArguments.Value(arguments, "--validate-hidden-startup");
+        if (arguments.Contains("--shell-no-controller"))
+            hiddenStartupShortcut = Shell.FrontendArguments.Value(arguments, "--verify-opening-shortcut");
         validationPlatformActivation = arguments.Contains("--validation-platform-activation");
         if ((arguments.Contains("--shell-no-controller") || arguments.Contains("--validate-production-controller")) &&
             Shell.FrontendArguments.Value(arguments, "--validate-embedded-sample") is { } embeddedResult)

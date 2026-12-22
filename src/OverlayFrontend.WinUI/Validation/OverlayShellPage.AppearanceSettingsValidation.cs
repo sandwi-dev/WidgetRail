@@ -36,6 +36,16 @@ internal sealed partial class OverlayShellPage
                 original = await store.LoadAsync();
                 if (startup is not null) await startup;
                 await SelectAsync("settings", true);
+                if (Environment.GetCommandLineArgs().Contains("--verify-startup-settings"))
+                {
+                    await VerifyStartupSettingsAsync();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--verify-layout-grid"))
+                {
+                    await VerifyLayoutGridAsync(Environment.GetCommandLineArgs().Contains("--layout-restarted"));
+                    return;
+                }
                 await Invoke("category.appearance");
                 if (Environment.GetCommandLineArgs().Contains("--verify-settings-rows"))
                 {
@@ -44,6 +54,21 @@ internal sealed partial class OverlayShellPage
                     return;
                 }
                 await Wait(() => Ready("interface.stepper.increment") && activeDisplayId.Length > 0);
+                if (Environment.GetCommandLineArgs().Contains("--gallery-image"))
+                {
+                    await Wait(() => Ready("overlay.position") && Ready("appearance.rail-position"));
+                    var anchor = (Control)Find("overlay.position")!;
+                    if (!anchor.Focus(FocusState.Keyboard)) throw new InvalidOperationException("Cannot focus Layout");
+                    anchor.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = .16 });
+                    await SaveGalleryImageAsync(path);
+                    Check(true, "Captured the live Appearance page");
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--verify-monitor-layouts"))
+                {
+                    await VerifyMonitorLayoutsAsync();
+                    return;
+                }
                 Check(WidgetSurface.HasDesktopAcrylic, "Settings uses desktop acrylic as its base");
                 await Change("appearance.acrylic-effects", value => !value.AcrylicEffects,
                     () => !Appearance.AcrylicEffects && !WidgetSurface.HasDesktopAcrylic &&
@@ -106,20 +131,20 @@ internal sealed partial class OverlayShellPage
                 await Change("overlay.animation-speed.increment", value => value.WidgetAnimationSpeed > speed, () => Appearance.WidgetAnimationSpeed > speed,
                     "animation speed stepper reaches the live motion policy");
 
-                await Back("category.overlay");
-                await Invoke("category.overlay");
-                await Wait(() => Ready("overlay.position"));
-                // The shell advertises registration in all configurations. Only
-                // a worker under the registered installation root can change it.
-                Check(Node(surface?.CurrentBinding?.View.Root, "overlay.startup") is { IsDisabled: true } &&
-                    Find("overlay.startup") is Control { IsEnabled: false },
-                    "Isolated Settings exposes startup status but cannot change Windows startup registration");
                 foreach (var option in new[] { ("left", OverlayPosition.BottomLeft), ("right", OverlayPosition.BottomRight), ("center", OverlayPosition.Center) })
                 {
                     await Choose("overlay.position", option.Item1, value => value.OverlayPosition == option.Item2, () => Appearance.OverlayPosition == option.Item2);
                     await Wait(() => WidgetSurface.HorizontalAlignment == (Appearance.OverlayPosition switch
                     { OverlayPosition.BottomLeft => HorizontalAlignment.Left, OverlayPosition.BottomRight => HorizontalAlignment.Right, _ => HorizontalAlignment.Center }));
                 }
+                await Back("category.overlay");
+                await Invoke("category.overlay");
+                await Wait(() => Ready("overlay.home-widget"));
+                // The shell advertises registration in all configurations. Only
+                // a worker under the registered installation root can change it.
+                Check(Node(surface?.CurrentBinding?.View.Root, "overlay.startup") is { IsDisabled: true } &&
+                    Find("overlay.startup") is Control { IsEnabled: false },
+                    "Isolated Settings exposes startup status but cannot change Windows startup registration");
                 await Back("category.accessibility");
                 await Invoke("category.accessibility");
                 await Wait(() => Ready("text.stepper.increment"));
@@ -169,11 +194,276 @@ internal sealed partial class OverlayShellPage
 
             void Check(bool condition, string message)
             { if (!condition) throw new InvalidOperationException(message); checks.Add(message); }
+            async Task VerifyStartupSettingsAsync()
+            {
+                const string id = "overlay.startup";
+                if (!File.Exists(Path.Combine(options.InstallationRoot, "runtime", "Bridge", "settings-navigation-fixture.marker")) ||
+                    !catalogItems.Any(widget => widget.Id == "settings" && widget.InstanceId == "settings-navigation.fixture"))
+                    throw new InvalidOperationException("Startup validation requires the in-memory registration fixture.");
+
+                async Task Expect(bool registered, string status)
+                {
+                    phase = "startup status " + status;
+                    await Wait(() => Ready(id) && Walk(surface!).OfType<TextBlock>()
+                        .Any(text => text.Text.StartsWith("Status — " + status, StringComparison.Ordinal)));
+                    // UI.Switch exposes an invokable button with a stateful accessible name.
+                    var state = registered ? "On" : "Off";
+                    var name = AutomationProperties.GetName(Find(id)!);
+                    var node = Node(surface?.CurrentBinding?.View.Root, id);
+                    Check(node is not null && (node.IsSelected == true) == registered &&
+                        name.Contains($"Start WidgetRail when I sign in, {state}", StringComparison.Ordinal),
+                        $"General shows {status} with switch {state} (observed {name})");
+                }
+
+                await Invoke("category.overlay");
+                await Expect(false, "Off");
+                await Invoke(id);
+                await Expect(true, "On");
+                await Back("category.overlay");
+                File.WriteAllText(Path.Combine(profile, "fixture-startup-disabled"), "");
+                await Invoke("category.overlay");
+                await Expect(true, "Disabled in Windows");
+                await Invoke(id);
+                await Expect(false, "Off");
+            }
+
+            async Task VerifyLayoutGridAsync(bool restarted)
+            {
+                PinnedWidgetWindow? initialPin = null;
+                PinnedBounds initialBounds = default;
+                if (Environment.GetCommandLineArgs().Contains("--layout-pin-transfer"))
+                {
+                    phase = "pin Browser before changing alignment";
+                    await SelectAsync("widgetrail.samples.browser", true);
+                    await Wait(() => MainFocusEnabled && surface is not null &&
+                        FindIntroductionTarget(surface, "browser.page") is Browser.BrowserSlot { Surface.IsReady:true });
+                    await CreateForegroundValidationPinAsync();
+                    await Wait(() => pinned is { IsCurrent:true, Window.IsVisible:true });
+                    await SelectAsync("settings", true);
+                    await Wait(() => MainFocusEnabled && Ready("category.overlay"));
+                    initialPin = pinned!.Window;
+                    initialBounds = initialPin.Bounds;
+                    await EnableDesktopForTestAsync();
+                    if (Environment.GetCommandLineArgs().Contains("--multi-dock-transfer"))
+                    {
+                        await VerifyDockMonitorTransferAsync(initialPin, original!.Appearance, Check);
+                        return;
+                    }
+                }
+                phase = "General initial focus";
+                await Invoke("category.overlay");
+                await Wait(() => Ready("overlay.home-widget") &&
+                    ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), Find("overlay.home-widget")));
+                Check(Find("overlay.position") == null, "General starts at Home widget without duplicating alignment");
+                await Back("category.overlay");
+                await Invoke("category.appearance");
+                await Wait(() => Ready("overlay.position") && Ready("appearance.rail-position") && activeDisplayId.Length > 0);
+                var key = activeDisplayId;
+                foreach (string control in new[] { "overlay.position", "appearance.rail-position" })
+                {
+                    var name = AutomationProperties.GetName(Find(control)!);
+                    Check(!string.IsNullOrWhiteSpace(name), $"{control} exposes the accessible name {name}");
+                }
+                if (restarted)
+                {
+                    await Verify(OverlayPosition.BottomRight, true);
+                    Check(original!.Appearance.DisplayLayouts.TryGetValue(key, out var entry) &&
+                        entry.Alignment == OverlayPosition.BottomRight && entry.RailAtTop, "Cold launch restored the saved layout");
+                    return;
+                }
+                foreach (var top in new[] { false, true })
+                {
+                    if (Appearance.RailAtTop != top)
+                        await Choose("appearance.rail-position", top ? "top" : "bottom",
+                            settings => settings.DisplayLayouts.TryGetValue(key, out var saved) && saved.RailAtTop == top,
+                            () => Appearance.RailAtTop == top);
+                    foreach (var (option, alignment) in new[] { ("left", OverlayPosition.BottomLeft),
+                        ("center", OverlayPosition.Center), ("right", OverlayPosition.BottomRight) })
+                    {
+                        if (Appearance.OverlayPosition != alignment)
+                            await Choose("overlay.position", option,
+                                settings => settings.DisplayLayouts.TryGetValue(key, out var saved) && saved.Alignment == alignment,
+                                () => Appearance.OverlayPosition == alignment);
+                        await Verify(alignment, top);
+                    }
+                }
+                File.Copy(store.Paths.SettingsFile, path + ".layouts.json", overwrite:true);
+                var originalWidth = WidgetSurface.ActualWidth;
+                var originalHeight = WidgetSurface.ActualHeight;
+                var alignmentButton = (Control)Find("overlay.position")!;
+                phase = "keyboard focus alignment";
+                alignmentButton.Focus(FocusState.Keyboard);
+                alignmentButton.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                await Wait(() => ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), alignmentButton));
+                Validation.NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Down);
+                phase = "keyboard to edge";
+                await Wait(() => ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), Find("appearance.rail-position")));
+                Check(true, "Keyboard Down moves from alignment to edge");
+                phase = "keyboard return to alignment";
+                Validation.NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Up);
+                await Wait(() => ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), alignmentButton));
+                // Wait until the native scroll has revealed this control. Focus
+                // can arrive before the control is under the pointer.
+                phase = "alignment pointer target";
+                var point = new Windows.Foundation.Point(alignmentButton.ActualWidth / 2, alignmentButton.ActualHeight / 2);
+                bool TargetVisible() => VisualTreeHelper.FindElementsInHostCoordinates(
+                    alignmentButton.TransformToVisual(null).TransformPoint(point), surface).Contains(alignmentButton);
+                await Wait(TargetVisible);
+                await Validation.NativeContextProbeInput.LeftClickAsync(alignmentButton, point);
+                phase = "mouse opens alignment";
+                await Wait(() => Popup("Widget.overlay.position.Option.left") is { IsLoaded:true });
+                Validation.NativeContextProbeInput.Escape();
+                await Wait(() => !surface!.HasTransientControl && ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), alignmentButton));
+                Check(Appearance.OverlayPosition == OverlayPosition.BottomRight,
+                    "Pointer opens alignment and Escape returns without editing");
+                if (initialPin != null)
+                {
+                    void VerifyPin(string leg) => Check(pinned is { IsCurrent:true, Window.IsVisible:true } &&
+                        pinned.Window == initialPin && initialPin.Bounds == initialBounds,
+                        $"Same pin and desktop bounds {initialBounds} {leg}");
+                    VerifyPin("after all six layouts");
+                    phase = "desktop dock handoff";
+                    var app = (MainWindow)App.Window!;
+                    var display = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(app.AppWindow.Id,
+                        Microsoft.UI.Windowing.DisplayAreaFallback.Nearest);
+                    var bounds = display.OuterBounds;
+                    if (DesktopDockEdge.GetCursorPos(out var prior) == 0 || DesktopDockEdge.MouseDown)
+                        throw new InvalidOperationException("Pointer unavailable for transfer");
+                    using var bench = CreateDesktopPeer();
+                    try
+                    {
+                        var x = bounds.X + bounds.Width / 3;
+                        var y = bounds.Y + 200;
+                        bench.Place(new(x, y, 220, 100));
+                        Validation.NativeContextProbeInput.MoveOnDockBench(new(x, y));
+                        bench.Activate();
+                        await Wait(() => PinnedNativeForeground() == bench.Handle);
+                        app.HideOnDesktopPeerForValidation();
+                        await Wait(() => !visible && app.DesktopPeerForValidation is { Listening:true });
+                        var peer = app.DesktopPeerForValidation!;
+                        VerifyPin("with overlay closed");
+                        await Task.Delay(120);
+                        phase = "top edge dwell";
+                        Validation.NativeContextProbeInput.MoveOnDockBench(new(x, bounds.Y + peer.TestDwellInset(x)));
+                        await Wait(() => peer.Ready);
+                        Check(peer.Bounds.Y >= bounds.Y && peer.Bounds.Y < bounds.Y + bounds.Height / 2 &&
+                            peer.Bounds.X <= x && peer.Bounds.X + peer.Bounds.Width >= x, "Dock follows the pointer along the top edge");
+                        VerifyPin("during dock reveal");
+                        phase = "return via desktop dock";
+                        var index = Array.FindIndex(peer.Strip.Layout.Slots, slot => slot.Id == "settings");
+                        if (index < 0) throw new InvalidOperationException("No Settings tile");
+                        await Validation.NativeContextProbeInput.ClickWindowElementAsync(peer.Handle, peer.Strip.Buttons[index], right:false);
+                        await Wait(() => visible && app.DesktopPeerForValidation == null && MainFocusEnabled &&
+                            activeWidget == "settings" && !switching);
+                        await Verify(OverlayPosition.BottomRight, true);
+                        VerifyPin("after dock to overlay");
+                    }
+                    finally
+                    {
+                        Validation.NativeContextProbeInput.RestoreDockPointer(prior);
+                        await DisableDesktopDockAsync();
+                    }
+                    return;
+                }
+                await SelectAsync("widgetrail.samples.playnite-library", true);
+                await Wait(() => activeWidget == "widgetrail.samples.playnite-library" && MainFocusEnabled);
+                await Verify(OverlayPosition.BottomRight, true);
+                await SelectAsync("settings", true);
+                phase = "Settings resumes its size after Playnite";
+                await Wait(() => activeWidget == "settings" && MainFocusEnabled &&
+                    surface?.WidgetResizeCompletion?.IsCompleted != false &&
+                    Math.Abs(WidgetSurface.ActualWidth - originalWidth) <= 1 &&
+                    Math.Abs(WidgetSurface.ActualHeight - originalHeight) <= 1);
+                await Verify(OverlayPosition.BottomRight, true);
+                ImmediateHideRequested?.Invoke();
+                await Wait(() => !visible && !App.Window!.AppWindow.IsVisible);
+                ((MainWindow)App.Window!).ShowOverlay();
+                await Wait(() => visible && MainFocusEnabled && activeWidget == "settings");
+                await Verify(OverlayPosition.BottomRight, true);
+
+                async Task Verify(OverlayPosition position, bool top)
+                {
+                    phase = $"verify {activeWidget} {position} top={top}";
+                    var alignment = position switch { OverlayPosition.BottomLeft => HorizontalAlignment.Left,
+                        OverlayPosition.BottomRight => HorizontalAlignment.Right, _ => HorizontalAlignment.Center };
+                    await Wait(() => !switching && activeDisplayId == key && Appearance.RailAtTop == top &&
+                        Appearance.OverlayPosition == position && Grid.GetRow(RailRegion) == (top ? 0 : 4) &&
+                        new FrameworkElement[] { WidgetSurface, RailRegion, GuideRegion }.All(element =>
+                            element.HorizontalAlignment == alignment && element.ActualWidth > 0 && element.ActualHeight > 0));
+                    ProductionRoot.UpdateLayout();
+                    Windows.Foundation.Rect Bounds(FrameworkElement element) => element.TransformToVisual(ProductionRoot)
+                        .TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
+                    var widget = Bounds(WidgetSurface);
+                    var rail = Bounds(RailRegion);
+                    var guide = Bounds(GuideRegion);
+                    double Edge(Windows.Foundation.Rect bounds) => alignment switch
+                    {
+                        HorizontalAlignment.Left => bounds.Left,
+                        HorizontalAlignment.Right => bounds.Right,
+                        _ => (bounds.Left + bounds.Right) / 2
+                    };
+                    Check(Math.Abs(Edge(widget) - Edge(rail)) <= 1 && Math.Abs(Edge(widget) - Edge(guide)) <= 1 &&
+                        (top ? rail.Bottom <= guide.Top + 1 && guide.Bottom <= widget.Top + 1 :
+                            widget.Bottom <= guide.Top + 1 && guide.Bottom <= rail.Top + 1) &&
+                        DockEdgeForDisplay(key) == top,
+                        $"{phase} widget={widget} guide={guide} rail={rail}");
+                }
+            }
+
+            async Task VerifyMonitorLayoutsAsync()
+            {
+                var displays = Microsoft.UI.Windowing.DisplayArea.FindAll();
+                if (displays.Count < 2) throw new InvalidOperationException("Two active displays required");
+                var window = App.Window.AppWindow;
+                var start = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.Id,
+                    Microsoft.UI.Windowing.DisplayAreaFallback.Nearest);
+                var keys = new HashSet<string>();
+                try
+                {
+                    for (var pass = 0; pass < 2; pass++)
+                        for (var i = 0; i < displays.Count; i++)
+                        {
+                            var display = displays[i];
+                            phase = $"display {i}, pass {pass}";
+                            var context = await Task.Run(() => WindowsDisplayProvider.WindowDisplayContext.ReadMonitor(
+                                Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(display.DisplayId)));
+                            var key = await Task.Run(() => WindowsDisplayProvider.DisplayScaleIdentity.Resolve(context.DevicePaths));
+                            if (string.IsNullOrEmpty(key)) throw new InvalidOperationException("No display identity");
+                            if (pass == 0) Check(keys.Add(key), $"Distinct display {i}");
+                            window.MoveAndResize(display.WorkArea);
+                            await Wait(() => activeDisplayId == key && Ready("overlay.position") &&
+                                Node(surface?.CurrentBinding?.View.Root, "overlay.position")!.SelectOptions.All(
+                                    choice => choice.ActionId.EndsWith(key, StringComparison.Ordinal)));
+                            var app = (MainWindow)App.Window;
+                            var focus = OverlayDisplayArea.Resolve(app.AppWindow.Id, app.AppWindow.Id);
+                            Check(focus?.DisplayId.Value == display.DisplayId.Value, $"Window resolves display {i}");
+                            var top = i % 2 != 0;
+                            var horizontal = i % 3 == 0 ? OverlayPosition.Center :
+                                i % 3 == 1 ? OverlayPosition.BottomRight : OverlayPosition.BottomLeft;
+                            if (pass == 0)
+                            {
+                                await Choose("appearance.rail-position", top ? "top" : "bottom",
+                                    saved => saved.DisplayLayouts.TryGetValue(key, out var entry) && entry.RailAtTop == top,
+                                    () => Appearance.RailAtTop == top);
+                                await Choose("overlay.position", i % 3 == 0 ? "center" : i % 3 == 1 ? "right" : "left",
+                                    saved => saved.DisplayLayouts[key].Alignment == horizontal, () => Appearance.OverlayPosition == horizontal);
+                            }
+                            await Wait(() => Appearance.OverlayPosition == horizontal && Appearance.RailAtTop == top &&
+                                Grid.GetRow(RailRegion) == (top ? 0 : 4));
+                            await Wait(() => Node(surface?.CurrentBinding?.View.Root, "appearance.layout.display")?.Text ==
+                                $"Layout saved for {context.Name}.");
+                            Check(DockEdgeForDisplay(key) == top, $"Display {i} uses {horizontal}, top={top}, pass {pass}");
+                        }
+                    File.Copy(store.Paths.SettingsFile, path + ".layouts.json", overwrite: true);
+                }
+                finally { window.MoveAndResize(start.WorkArea); }
+            }
+
             async Task VerifySettingsRows()
             {
                 await Wait(() => Ready("appearance.acrylic-effects") && Ready("appearance.rail-position"));
                 var viewport = (ScrollViewer)Find("appearance.page")!;
-                var sequence = new[] { "appearance.acrylic-effects", "appearance.rail-position", "appearance.dock", "appearance.desktop-dock",
+                var sequence = new[] { "appearance.acrylic-effects", "overlay.position", "appearance.rail-position", "appearance.dock", "appearance.desktop-dock",
                     "appearance.animate-overlay-visibility", "appearance.animate-widget-switching",
                     "overlay.focus-animation", "overlay.section-animation" };
                 Check(((Control)Find(sequence[0])!).Focus(FocusState.Keyboard), "Start on the acrylic control");

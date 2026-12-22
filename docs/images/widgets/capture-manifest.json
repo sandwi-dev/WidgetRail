@@ -72,6 +72,389 @@
           "sha256": "b96e986ebc24e070724a3b657408eecbff4743a3935ec89a3055014c0a3a4a77"
         }
       ]
+    },
+    {
+      "captured": "2026-12-20",
+      "captureType": "User-supplied desktop dock and Playnite Home screenshots approved for the README. Original PNGs. Exact build, widget versions and display scaling unverified.",
+      "images": [
+        {
+          "file": "../desktop-dock.png",
+          "id": "widgetrail.firstparty.audio-mixer",
+          "width": 1637,
+          "height": 1055,
+          "bytes": 119687,
+          "sha256": "f9a8c2c26b45a2f240aae56b1e422e1e299bab2b3fd92cf16162b7c8de6279e4"
+        },
+        {
+          "file": "../playnite-library-home.png",
+          "id": "widgetrail.samples.playnite-library",
+          "width": 2557,
+          "height": 1437,
+          "bytes": 3214625,
+          "sha256": "e287181d60b85a45270b9f3bb9442d9c7c6d28f09376f98eb00b3ff24dcbb233"
+        }
+      ]
+    },
+    {
+      "captured": "2026-12-21",
+      "captureType": "WinUI presenter captures with a solid theme background in isolated validation profiles. The PoE1 tree uses WebView2 CapturePreviewAsync for the map viewport. All other images use RenderTargetBitmap. Original PNGs.",
+      "environment": "WidgetRail preview.51 development working tree based on a83dd12a5543c47869ef41b11074c4230e97ab0d with local changes. Versions identify development manifests except for the released Audio Mixer, Games & Apps, Now Playing and two Path of Building widgets.",
+      "input": "Automated navigation. These examples show individual widget and utility views with simulated input.",
+      "images": [
+        {
+          "file": "preview-51/controller-mapper.png",
+          "id": "widgetrail.firstparty.controller-mapper",
+          "version": "0.1.7",
+          "caption": "Auto mode with the Default profile open for editing while Exclusive control is unavailable.",
+          "width": 1475,
+          "height": 863,
+          "bytes": 136847,
+          "sha256": "fe2c5c387937c2164107fae9387b89463e0fc2ed1cbb61d0b3bf9e5a8b23b56f"
+        },
+        {
+          "file": "preview-51/performance-monitor.png",
+          "id": "widgetrail.firstparty.performance-monitor",
+          "version": "0.1.11",
+          "caption": "Application selection before opting into Windows frame rate collection.",
+          "width": 900,
+          "height": 825,
+          "bytes": 50056,
+          "sha256": "9ab831f95c294c01c0d6e4a6189abc84a5f3205d5b2c92ed48e45cfbd059c066"
+        },
+        {
+          "file": "preview-51/power.png",
+          "id": "widgetrail.firstparty.power",
+          "version": "0.1.6",
+          "caption": "Sleep, Restart and Shut down with Sleep focused. No action was performed.",
+          "width": 850,
+          "height": 475,
+          "bytes": 24475,
+          "sha256": "ffa70d9bcb0aca34339a924525117a55332096d4d4489179b67adfa6e6057157"
+        },
+        {
+          "file": "preview-51/catalogue.png",
+          "id": "widgetrail.firstparty.marketplace",
+          "version": "0.2.4",
+          "caption": "Featured widgets and setup requirements during the availability check.",
+          "width": 1250,
+          "height": 800,
+          "bytes": 85954,
+          "sha256": "15fc23cb523d4471c2d510ccb3acb11a7b4e28067baaa610c99e7c6d88ed4cb5"
+        },
+        {
+          "file": "preview-51/music-library.png",
+          "id": "widgetrail.samples.music-library",
+          "version": "0.1.94",
+          "caption": "Now playing with a twelve-track queue of synthetic local WAV files, sample lyrics and a measured waveform.",
+          "width": 1153,
+          "height": 873,
+          "bytes": 239071,
+          "sha256": "33be16cbf6a46c5aa4f92d7f82b7cf737e063caac9c71ff8fe537e1f9f22c2f8"
+        },
+        {
+          "file": "preview-51/settings-appearance.png",
+          "id": "widgetrail.firstparty.settings",
+          "version": "0.1.15",
+          "caption": "Per-display overlay alignment, rail and dock edge, and dock configuration under Appearance.",
+          "width": 1100,
+          "height": 650,
+          "bytes": 68178,
+          "sha256": "b9d1266f47389771dbb6d5a3aff8a2af69d7532af1a0283134907d4912284c33"
+        },
+        {
+          "file": "preview-51/media-player.png",
+          "id": "widgetrail.samples.media-player",
+          "version": "0.1.16",
+          "caption": "Morning light bundled audio sample playing muted, with a waveform and skip controls.",
+          "width": 930,
+          "height": 525,
+          "bytes": 114186,
+          "sha256": "581302b6f63a8ca38df09491c629b65fbdda96167f04e7149d0fd7fc8ec66f54"
+        },
+        {
+          "file": "preview-51/game-help.png",
+          "id": "widgetrail.samples.game-help",
+          "version": "0.1.15",
+          "caption": "Starter topics and composer in the real widget with provider setup simulated. No question or game context was sent.",
+          "width": 1300,
+          "height": 1000,
+          "bytes": 76751,
+          "sha256": "18cc40a357c96160a4176ec0e0770fcbd8c8eac2eb5258bd5d73164762f0e076"
+        },
+        {
+          "file": "preview-51/display-controls.png",
+          "id": "widgetrail.samples.display-profiles",
+          "version": "0.1.6",
+          "caption": "The current three-monitor arrangement matches a setup saved only in the isolated profile. No display change was applied.",
+          "width": 975,
+          "height": 618,
+          "bytes": 64490,
+          "sha256": "8ddb77eaf4b868b95865f62087386a89b2d3b3b6d0102fcf6137d11f76ac8c63"
+        },
+        {
+          "file": "preview-51/playnite-library.png",
+          "id": "widgetrail.samples.playnite-library",
+          "version": "0.4.122",
+          "caption": "Library grid with Hollow Knight selected among 13 sample games.",
+          "width": 2500,
+          "height": 1204,
+          "bytes": 2916227,
+          "sha256": "b32310285b7fb9355b8f7157d113652fa65b75715d180afd588bfaea9ff8a05e"
+        },
+        {
+          "file": "preview-51/playnite-details.png",
+          "id": "widgetrail.samples.playnite-library",
+          "version": "0.4.122",
+          "caption": "Hollow Knight activity timeline with sample unlocks, play sessions and a seven-day playtime chart.",
+          "width": 1475,
+          "height": 1164,
+          "bytes": 524421,
+          "sha256": "59187417fcc11a4a5bb5bd39e9cbda081e07c491a12df0c05e723dc1de3fe606"
+        },
+        {
+          "file": "preview-51/playnite-achievements.png",
+          "id": "widgetrail.samples.playnite-library",
+          "version": "0.4.122",
+          "caption": "Nine example unlocks in a sample Hollow Knight profile. The activity dates and progress are simulated.",
+          "width": 1475,
+          "height": 1164,
+          "bytes": 554828,
+          "sha256": "f5acc51bdead6c75dd5dd44bee92f2011432d23aa8f24686aff484166b31e472"
+        },
+        {
+          "file": "preview-51/games-apps.png",
+          "id": "widgetrail.firstparty.games-apps",
+          "version": "0.1.10",
+          "caption": "Games & Apps with 21 example titles and local Steam icons in a simulated catalogue.",
+          "width": 1025,
+          "height": 750,
+          "bytes": 249334,
+          "sha256": "0447a9934853918b37cdec747ebdfbbaf4945c88dfe70deabd94ebb72f2b7ca5"
+        },
+        {
+          "file": "preview-51/spotify-compact.png",
+          "id": "widgetrail.samples.spotify",
+          "version": "0.3.105",
+          "caption": "Spotify compact pin with a simulated paused track.",
+          "width": 430,
+          "height": 505,
+          "bytes": 38503,
+          "sha256": "1103b1088d88efeac1349c600f1b845beb01201abd69d3b4b32d9acfc8ef000c"
+        },
+        {
+          "file": "preview-51/spotify-queue.png",
+          "id": "widgetrail.samples.spotify",
+          "version": "0.3.105",
+          "caption": "Spotify Up next pin with a simulated queue beside the player.",
+          "width": 818,
+          "height": 505,
+          "bytes": 59758,
+          "sha256": "aed57e8ba78c348b315c97ac7fa51f1f17a99331921f774c2848a68f0155e357"
+        },
+        {
+          "file": "preview-51/youtube-search.png",
+          "id": "widgetrail.samples.youtube-video",
+          "version": "0.3.53",
+          "caption": "Discover results for WidgetRail from a simulated search. The channel and tutorial titles are fictional. Thumbnails use local screenshots.",
+          "width": 1025,
+          "height": 800,
+          "bytes": 100059,
+          "sha256": "e77b818d189ed4a93c4678835809f588f3659017f4236a27ee7362fb748f0975"
+        },
+        {
+          "file": "preview-51/ytmusic-search.png",
+          "id": "widgetrail.samples.ytmusic",
+          "version": "0.3.62",
+          "caption": "Searching for the sample album Tidal Lines while a muted local clip plays. The album and artist are fictional.",
+          "width": 1050,
+          "height": 725,
+          "bytes": 125952,
+          "sha256": "fc8a0d4555f6013f7011e9a05596127f1690208a79f861ed492e72d5785e9541"
+        },
+        {
+          "file": "preview-51/ytmusic-dock.png",
+          "id": "widgetrail.samples.ytmusic",
+          "version": "0.3.62",
+          "caption": "YouTube Music desktop flyout with a simulated upcoming queue.",
+          "width": 475,
+          "height": 634,
+          "bytes": 51056,
+          "sha256": "bad7ee318e3da06f6cbee5d53a642d5a90955621b9eaf44d186e91415ace3e4f"
+        },
+        {
+          "file": "preview-51/ytmusic-pin.png",
+          "id": "widgetrail.samples.ytmusic",
+          "version": "0.3.62",
+          "caption": "YouTube Music compact player pin with the same simulated track.",
+          "width": 450,
+          "height": 550,
+          "bytes": 34627,
+          "sha256": "36accf01aed86bdb04459d20d629a461d35fedacedc8ff4a22088c507e668054"
+        },
+        {
+          "file": "preview-51/now-playing.png",
+          "id": "widgetrail.firstparty.media-sessions",
+          "version": "0.1.11",
+          "caption": "Now Playing controlling a local sample in Google Chrome through Windows media controls.",
+          "width": 725,
+          "height": 325,
+          "bytes": 29720,
+          "sha256": "22546aec272327a1a9670f14623f984dc456dc375135350b5333a6702fa5166c"
+        },
+        {
+          "file": "preview-51/audio-mixer.png",
+          "id": "widgetrail.firstparty.audio-mixer",
+          "version": "0.1.13",
+          "caption": "Audio Mixer installed from the signed preview.50 archive in an isolated Bare profile. Device names and game and music levels are simulated.",
+          "width": 650,
+          "height": 725,
+          "bytes": 65420,
+          "sha256": "87526de0fe59ebdd10ce4105b1b849386517220f6c9eb688f4a2c59fb81736ef"
+        },
+        {
+          "file": "preview-51/network-controls.png",
+          "id": "widgetrail.firstparty.network-controls",
+          "version": "0.1.19",
+          "caption": "Wired connection status and Wi-Fi before scanning. No connection details or network names are shown.",
+          "width": 700,
+          "height": 875,
+          "bytes": 72488,
+          "sha256": "6dc2b49c2ca949b42740acb962be4fb56b0153886fac460fad31131341f9f294"
+        },
+        {
+          "file": "preview-51/poe2-calculations.png",
+          "id": "widgetrail.samples.poe2-companion",
+          "version": "0.1.8",
+          "caption": "Calcs for Ghost Activity’s Martial Artist guide, Starting Maps loadout, in the published 0.1.8 widget on a development host.",
+          "width": 1650,
+          "height": 1204,
+          "bytes": 174568,
+          "sha256": "a91a3b8155cd3b16c17d8433e3443fc46c53c28426f790baee9b5b6fa770d851"
+        },
+        {
+          "file": "preview-51/poe2-items.png",
+          "id": "widgetrail.samples.poe2-companion",
+          "version": "0.1.8",
+          "caption": "Items and modifiers of the equipped Bladed Quarterstaff in the same Starting Maps setup.",
+          "width": 1650,
+          "height": 1204,
+          "bytes": 222534,
+          "sha256": "4a3a8c31ea3275cb8e5ff5627ea3f4cd1c0e648e6f74929f9526e6104af29bfc"
+        },
+        {
+          "file": "preview-51/poe1-skills.png",
+          "id": "widgetrail.samples.poe1-companion",
+          "version": "0.1.8",
+          "caption": "The Skills tab for a public level 85 Chieftain example in the released 0.1.8 widget on a development host.",
+          "width": 1650,
+          "height": 1204,
+          "bytes": 146998,
+          "sha256": "428c39df2836f7224c359b5a56a547b2c63a2cd2fabc214adeb635f31422f984"
+        },
+        {
+          "file": "preview-51/poe1-tree.png",
+          "id": "widgetrail.samples.poe1-companion",
+          "version": "0.1.8",
+          "caption": "The packaged passive tree for the same Chieftain. Captured directly from the WebView2 viewport with an allocated node under the pointer.",
+          "width": 1157,
+          "height": 764,
+          "bytes": 403774,
+          "sha256": "d559cb2c0ccb6298078bd77b4b92297d92b0fed1311c83b68dad7c267fed7cbd"
+        },
+        {
+          "file": "preview-51/task-switcher.png",
+          "id": "task-switcher",
+          "version": "preview.51 development",
+          "caption": "WinUI host utility populated with three sample windows and no live task data.",
+          "width": 550,
+          "height": 460,
+          "bytes": 138727,
+          "sha256": "30995fa61247cb2ebf50c1f0f6b19acebb649084c99f5d8bec823d50e13dce70"
+        }
+      ]
+    },
+    {
+      "captured": "2026-12-21",
+      "captureType": "WinApp CLI captures of individual WinUI elements, including their WebView2 content. Unedited PNGs.",
+      "environment": "WidgetRail preview.51 development build on a83dd12a with local changes. Isolated catalogues and fresh browser profiles. Signed out.",
+      "windowsBuild": "10.0.26300",
+      "webView2": "159.0.4402.72",
+      "hostInformationalVersion": "0.1.0-preview.50+a83dd12a5543c47869ef41b11074c4230e97ab0d",
+      "frontendDllSha256": "11eed242d39d45bc309daa416994b2e818a5b416b673c09911b7c0c6e9e82192",
+      "display": { "width": 5120, "height": 1440, "windowsScalePercent": 125, "interfaceScalePercent": 100, "theme": "Mono Ink" },
+      "input": "Automated Windows interaction with public websites.",
+      "images": [
+        {
+          "file": "preview-51/browser.png",
+          "id": "widgetrail.samples.browser",
+          "version": "0.1.12",
+          "caption": "Team Cherry's official Hollow Knight: Silksong website open in Browser.",
+          "width": 1242,
+          "height": 892,
+          "bytes": 1016954,
+          "sha256": "8a88a15f8bff1addbf7d747bf68009e53c3a5495a64c43bac82e78146f1e47f8"
+        },
+        {
+          "file": "preview-51/browser-pin.png",
+          "id": "widgetrail.samples.browser",
+          "version": "0.1.12",
+          "caption": "The same live site after pinning the full widget and narrowing it in Adjust pin. The address now sits above the toolbar.",
+          "width": 690,
+          "height": 660,
+          "bytes": 512149,
+          "sha256": "38f00d1cad83d1bb59d9b929322d0ea2127577559419e755c76760d7c18cece6"
+        },
+        {
+          "file": "preview-51/mapgenie.png",
+          "id": "widgetrail.samples.mapgenie",
+          "version": "0.1.3",
+          "caption": "Pharloom in MapGenie with bench markers selected and both side panels collapsed.",
+          "width": 1367,
+          "height": 939,
+          "bytes": 1048908,
+          "sha256": "a374149233ae22b7445c35ac402de3fea2852e71ff122f71d785c77e8a41c087"
+        },
+        {
+          "file": "preview-51/mapgenie-pin.png",
+          "id": "widgetrail.samples.mapgenie",
+          "version": "0.1.3",
+          "caption": "The same live map, zoomed in and pinned with the Bench filter still applied.",
+          "width": 815,
+          "height": 710,
+          "bytes": 234403,
+          "sha256": "a6e913f5b7bb3127d80b4050bf9e594cc8ae0066367433e5ecdbae87f0e14777"
+        },
+        {
+          "file": "preview-51/twitch.png",
+          "id": "widgetrail.samples.twitch",
+          "version": "0.1.5",
+          "caption": "Public live channels for Hollow Knight: Silksong in the signed-out Twitch widget.",
+          "width": 1367,
+          "height": 939,
+          "bytes": 1101893,
+          "sha256": "dcb8773c4db526f2bf394bf1a125eb4dee4c8687f402bc1c5a4b6f500103147e"
+        },
+        {
+          "file": "preview-51/youtube-player.png",
+          "id": "widgetrail.samples.youtube-video",
+          "version": "0.3.53",
+          "caption": "Public Silksong trailer playing after returning from the pin. The test used a link with search and preference storage inactive.",
+          "width": 950,
+          "height": 850,
+          "bytes": 661719,
+          "sha256": "87ffc269fed6ac65aaaa7d8d4ce35c23b63942a96723e9c4d7e2f993287fa56d"
+        },
+        {
+          "file": "preview-51/youtube-pin.png",
+          "id": "widgetrail.samples.youtube-video",
+          "version": "0.3.53",
+          "caption": "The trailer continuing in a compact video pin with the overlay open.",
+          "width": 600,
+          "height": 338,
+          "bytes": 290754,
+          "sha256": "3c285be87c683ca928e1e650e944e90698faa099797561baaa727b686742a35f"
+        }
+      ]
     }
   ],
   "widgets": [

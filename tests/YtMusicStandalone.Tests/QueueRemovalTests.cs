@@ -4,7 +4,7 @@ using WidgetRail.WidgetSdk;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.Samples.YtMusicWidget.Standalone;
 
-internal static class QueueRemovalTests
+internal static partial class QueueRemovalTests
 {
     internal static async Task Run()
     {
@@ -133,16 +133,30 @@ internal static class QueueRemovalTests
     {
         public bool IsPlayer;
         public int Loads, Stops;
+        public CancellationToken StopToken;
         public List<string> Prefetches { get; } = [];
         public TaskCompletionSource<JsonElement>? PendingStop;
         private long generation;
         private string track = "";
+        private bool playing;
+        private double position;
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Calls = new();
         public event Action<JsonElement>? Event;
-        public void EmitState(bool playing) => Event?.Invoke(JsonSerializer.SerializeToElement(new
-        { @event = "state", generation, state = new PlayerState(track, playing, Duration: 200) }));
+        public void EmitState(bool active, double seconds = 0, bool muted = false)
+        {
+            playing = active;
+            position = seconds;
+            Event?.Invoke(JsonSerializer.SerializeToElement(new
+                { @event = "state", generation, state = new PlayerState(track, active, Position: seconds, Duration: 200, Muted: muted) }));
+        }
+        public void End() => Event?.Invoke(JsonSerializer.SerializeToElement(new { @event = "ended", generation }));
         public Task<JsonElement> CallAsync(string method, JsonObject? parameters, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            Calls.Enqueue(method);
+            if (IsPlayer && method == "seek") EmitState(playing, parameters!["value"]!.GetValue<double>());
+            if (IsPlayer && method is "toggle" or "pause" or "play")
+                EmitState(method == "play" || (method == "toggle" && !playing), position);
             if (method == "prefetch") Prefetches.Add(JsonSerializer.SerializeToElement(parameters).GetProperty("videoId").GetString()!);
             if (IsPlayer && method == "load")
             {
@@ -152,6 +166,7 @@ internal static class QueueRemovalTests
             }
             if (method == "stop")
             {
+                StopToken = token;
                 Stops++;
                 // Real player publishes a stopped state before acknowledging stop.
                 if (parameters is not null)
@@ -164,6 +179,7 @@ internal static class QueueRemovalTests
             return Task.FromResult(JsonSerializer.SerializeToElement(method switch
             {
                 "status" => (object)new { connected = true },
+                "song_like" => new { liked = false },
                 "browse" => new MusicPage("Home", [new("first", "song", "First")]),
                 "resolve" => new { url = "http://127.0.0.1/fixture" },
                 _ => new { }

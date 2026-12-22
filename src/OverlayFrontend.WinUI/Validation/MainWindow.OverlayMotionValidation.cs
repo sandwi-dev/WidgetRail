@@ -6,6 +6,59 @@ namespace WidgetRail.OverlayFrontend.WinUI
 {
     public sealed partial class MainWindow
     {
+        private async Task VerifyDisplayReopenAsync(Shell.OverlayShellPage page, AppearanceSettings original,
+            Func<Func<bool>, Task> until, Action<bool, string> check)
+        {
+            var displays = Microsoft.UI.Windowing.DisplayArea.FindAll();
+            check(displays.Count >= 2, "Multiple displays connected");
+            using var source = new Shell.PinnedWidgetWindow("Reopen target");
+            source.SetContent(new Microsoft.UI.Xaml.Controls.Grid());
+            var backdrop = desktopBackdrop ?? throw new InvalidOperationException("No overlay backdrop");
+            foreach (var motion in new[] { MotionPreference.Full, MotionPreference.Reduced })
+            {
+                page.ApplyOverlayMotionValidationAppearance(original with
+                {
+                    Motion = motion, AnimateOverlayVisibility = true, BackdropOpacity = .64
+                });
+                HideOverlay();
+                await until(() => !AppWindow.IsVisible && !backdrop.IsVisible);
+                // Visit the original display again to exercise both DPI directions.
+                for (var index = 0; index <= displays.Count; index++)
+                {
+                    var display = displays[index % displays.Count];
+                    var area = display.OuterBounds;
+                    var work = display.WorkArea;
+                    source.Place(new(work.X + 96, work.Y + 96, 96, 96));
+                    source.Show();
+                    var frames = 0;
+                    string? failure = null;
+                    void Observe(object? sender, object args)
+                    {
+                        if (AppWindow.IsVisible && !Shell.OverlayDisplayArea.Matches(AppWindow, work))
+                            failure ??= $"owner {AppWindow.Position.X},{AppWindow.Position.Y} {AppWindow.Size.Width}x{AppWindow.Size.Height}";
+                        if (backdrop.IsVisible && !backdrop.Matches(area)) failure ??= "backdrop on wrong display";
+                        if (backdrop.IsVisible && AppWindow.IsVisible) ++frames;
+                    }
+                    Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Observe;
+                    try
+                    {
+                        OpenOverlayCore(null, source.Handle);
+                        source.Hide();
+                        Observe(null, EventArgs.Empty);
+                        await until(() => !overlayOpenPending && overlayMotion?.Playback is { IsCompleted: true } &&
+                            AppWindow.IsVisible && backdrop.IsVisible && frames >= 3);
+                        HideOverlay();
+                        await until(() => !AppWindow.IsVisible && !backdrop.IsVisible);
+                        check(failure is null, $"{motion} reopen at {area.X},{area.Y}, {frames} observations, " +
+                            (failure ?? "owner and backdrop confined through dismissal"));
+                    }
+                    finally { Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Observe; }
+                }
+                ShowOverlay();
+                await until(() => !overlayOpenPending && overlayMotion?.Playback is { IsCompleted: true });
+            }
+        }
+
         private void EnableOverlayMotionValidation(Shell.OverlayShellPage page, string path)
         {
             var started = false;
@@ -20,6 +73,12 @@ namespace WidgetRail.OverlayFrontend.WinUI
                     await page.WaitForNativeStartupAsync().WaitAsync(TimeSpan.FromSeconds(45));
                     await Until(() => page.NativeStartupHasContent && overlayMotion?.Playback is { IsCompleted: true });
                     originalAppearance = page.Appearance;
+                    if (Environment.GetCommandLineArgs().Contains("--verify-display-reopen"))
+                    {
+                        await VerifyDisplayReopenAsync(page, originalAppearance, Until, Check);
+                        Write(true, null);
+                        return;
+                    }
                     if (Shell.FrontendArguments.Value(Environment.GetCommandLineArgs(), "--validate-foreground-background") is { } expected)
                     {
                         Check(backgroundProcess is not null && ForegroundBackgroundAllowed && !BeforeFirstBackgroundFrame,

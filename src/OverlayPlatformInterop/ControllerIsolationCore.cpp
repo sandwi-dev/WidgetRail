@@ -141,20 +141,62 @@ ReadingAdmission ControllerIsolationCore::EnqueueReading(
     return ReadingAdmission::Accepted;
 }
 
+CommandResult ControllerIsolationCore::RecoverExpiredBatch(
+    const DeviceReading& sample, const std::uint64_t nowMilliseconds) noexcept {
+    if (mode_ == RoutingMode::Disabled || mode_ == RoutingMode::Fault ||
+        readingCount_ == 0 || !ExactCurrent(sample))
+        return CommandResult::RejectedState;
+    if (!Fresh(sample, nowMilliseconds))
+        return CommandResult::RejectedState;
+    if (QueuedTiming(nowMilliseconds) != BatchTiming::Expired)
+        return CommandResult::RejectedState;
+
+    // An unchanged held input must neither release nor fire twice. For any
+    // other gameplay state, clear gamepad and mapped output and require the
+    // usual physical release barrier before gameplay can resume.
+    if (mode_ == RoutingMode::Playing && (!current_ || sample.state != current_->state)) {
+        if (EnterOverlay(authority_, nowMilliseconds) != CommandResult::Applied)
+            return CommandResult::Faulted;
+        ClearReadings();
+        return CloseOverlay(authority_, sample, 0, nowMilliseconds);
+    }
+    ClearReadings();
+    current_ = lastAdmittedReading_ = sample;
+    lastObservedOrdinal_ = lastQueuedOrdinal_ = sample.ordinal;
+    if (mode_ == RoutingMode::AwaitingNeutral) {
+        // The interrupted interval cannot count as continuous neutral dwell.
+        neutralSinceMilliseconds_.reset();
+        return ApplyAwaitingNeutral(sample, nowMilliseconds);
+    }
+    return CommandResult::Applied;
+}
+
+ControllerIsolationCore::BatchTiming ControllerIsolationCore::QueuedTiming(
+    const std::uint64_t nowMilliseconds) const noexcept {
+    auto timing = BatchTiming::Current;
+    for (std::size_t i = 0; i < readingCount_; ++i) {
+        const auto& entry = readings_[(readingHead_ + i) % MaximumReadingCapacity];
+        if (entry.observedAtMilliseconds > nowMilliseconds) return BatchTiming::Future;
+        if (nowMilliseconds - entry.observedAtMilliseconds > budgets_.maximumQueuedReadingAgeMilliseconds)
+            timing = BatchTiming::Expired;
+    }
+    return timing;
+}
+
 CommandResult ControllerIsolationCore::Drain(
     const std::uint64_t nowMilliseconds) noexcept {
     if (mode_ == RoutingMode::Disabled) return CommandResult::RejectedState;
     if (mode_ == RoutingMode::Fault) return CommandResult::Faulted;
+    // A later clock violation invalidates the entire barrier. Validate it
+    // before submitting any button or mapped output that cannot be undone.
+    if (QueuedTiming(nowMilliseconds) != BatchTiming::Current) {
+        ClearReadings();
+        EnterFault(RoutingFault::StaleQueuedReading);
+        return CommandResult::Faulted;
+    }
     std::optional<DeviceReading> finalAwaitingNeutralReading;
     while (readingCount_ != 0) {
         DeviceReading reading = PopReading();
-        if (reading.observedAtMilliseconds > nowMilliseconds ||
-            nowMilliseconds - reading.observedAtMilliseconds >
-                budgets_.maximumQueuedReadingAgeMilliseconds) {
-            ClearReadings();
-            EnterFault(RoutingFault::StaleQueuedReading);
-            return CommandResult::Faulted;
-        }
         if (mode_ == RoutingMode::Playing &&
             reading.ordinal <= resumeAfterOrdinal_) {
             continue;
@@ -172,6 +214,10 @@ CommandResult ControllerIsolationCore::Drain(
             // by a newer held reading.  Only the newest admitted reading may
             // advance the release dwell; otherwise the prefix could resume
             // output and forward the held suffix to the game.
+            // Conversely, a release at the end of a batch does not erase
+            // an earlier press during the dwell. Only the last state may
+            // start or complete the dwell, but every state can break it.
+            if (OutsideNeutralExit(reading.state)) neutralSinceMilliseconds_.reset();
             finalAwaitingNeutralReading = reading;
         }
         // OverlayInteraction deliberately observes current state without
@@ -221,7 +267,7 @@ CommandResult ControllerIsolationCore::CloseOverlay(
         doubledP99,
         budgets_.minimumNeutralDwellMilliseconds,
         budgets_.maximumNeutralDwellMilliseconds);
-    neutralSinceMilliseconds_ = ControllerIsolationNeutralEntry(current.state)
+    neutralSinceMilliseconds_ = Fresh(current, nowMilliseconds) && ControllerIsolationNeutralEntry(current.state)
         ? std::optional<std::uint64_t>{nowMilliseconds}
         : std::nullopt;
     return CommandResult::Waiting;
@@ -304,6 +350,12 @@ bool ControllerIsolationCore::Matches(
         deviceEnrollmentToken == device_.enrollmentToken;
 }
 
+bool ControllerIsolationCore::Fresh(
+    const DeviceReading& current, const std::uint64_t nowMilliseconds) const noexcept {
+    return current.observedAtMilliseconds <= nowMilliseconds &&
+        nowMilliseconds - current.observedAtMilliseconds <= budgets_.maximumQueuedReadingAgeMilliseconds;
+}
+
 bool ControllerIsolationCore::ExactCurrent(
     const DeviceReading& current) const noexcept {
     if (!current.connected || current.ordinal == 0 ||
@@ -352,7 +404,9 @@ DeviceReading ControllerIsolationCore::PopReading() noexcept {
 CommandResult ControllerIsolationCore::ApplyAwaitingNeutral(
     const DeviceReading& current,
     const std::uint64_t nowMilliseconds) noexcept {
-    if (OutsideNeutralExit(current.state)) {
+    // A HID reader can remain connected while its last report ages out.
+    // Keep the game contained until a fresh release starts a new dwell.
+    if (!Fresh(current, nowMilliseconds) || OutsideNeutralExit(current.state)) {
         neutralSinceMilliseconds_.reset();
         return CommandResult::Waiting;
     }

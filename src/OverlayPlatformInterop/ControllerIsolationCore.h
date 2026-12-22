@@ -161,6 +161,10 @@ public:
     [[nodiscard]] ReadingAdmission EnqueueReading(
         const DeviceReading& reading) noexcept;
     [[nodiscard]] CommandResult Drain(std::uint64_t nowMilliseconds) noexcept;
+    // Discard the entire expired barrier only when the same attached reader can
+    // establish a fresh fence. Never turn its current controls into new presses.
+    [[nodiscard]] CommandResult RecoverExpiredBatch(
+        const DeviceReading& sample, std::uint64_t nowMilliseconds) noexcept;
     [[nodiscard]] CommandResult EnterOverlay(
         const RoutingAuthority& authority,
         std::uint64_t nowMilliseconds) noexcept;
@@ -196,9 +200,12 @@ private:
         const RoutingAuthority& authority,
         std::uint64_t deviceEnrollmentToken) const noexcept;
     [[nodiscard]] bool ExactCurrent(const DeviceReading& current) const noexcept;
+    [[nodiscard]] bool Fresh(const DeviceReading& current, std::uint64_t nowMilliseconds) const noexcept;
     [[nodiscard]] bool EquivalentReport(
         const DeviceReading& left,
         const DeviceReading& right) const noexcept;
+    enum class BatchTiming { Current, Expired, Future };
+    [[nodiscard]] BatchTiming QueuedTiming(std::uint64_t nowMilliseconds) const noexcept;
     void ClearReadings() noexcept;
     void PushReading(const DeviceReading& reading) noexcept;
     [[nodiscard]] DeviceReading PopReading() noexcept;

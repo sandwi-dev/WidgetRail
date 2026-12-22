@@ -413,7 +413,8 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
     {
         var root=UI.Stack("root", UI.Text(Volatile.Read(ref status), "status"),
         UI.Text($"Calls: {Interlocked.Read(ref calls)}", "calls"), UI.Text(endFollowingMode ? $"{Volatile.Read(ref viewportRecoveries)}:{Volatile.Read(ref viewportRecoveryCommits)}:{Volatile.Read(ref viewportRecoveryFinished)}" : Interlocked.Read(ref previewReads).ToString(),"preview.reads"), UI.Text(Volatile.Read(ref backgroundState), "background-state"),
-        UI.Row("toolbar", UI.Button("Parent", "parent", "parent").FocusDown("items"), UI.Button("Refresh content", "content", "content"), UI.Button("Toggle grid", "grid", "grid"), UI.Button("Toggle groups", "groups", "groups"), UI.Button("Surfaces", "surfaces", "surfaces"), UI.Button("Loaded source", "loaded", "loaded")),
+        UI.Row("toolbar", UI.Button("Parent", "parent", "parent").FocusDown("items"), UI.Button("Refresh content", "content", "content"), UI.Button("Toggle grid", "grid", "grid"), UI.Button("Toggle groups", "groups", "groups"), UI.Button("Surfaces", "surfaces", "surfaces"), UI.Button("Loaded source", "loaded", "loaded"))
+            .ContextMenu(ControllerButton.Menu, new WidgetContextAction("more", "More")),
         Collection())
         .Shortcut(ControllerButton.LeftBumper, actionId: "focus-exact")
         .Shortcut(ControllerButton.RightBumper, actionId: "focus-default")

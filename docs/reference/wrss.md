@@ -388,10 +388,15 @@ session key and 0 selects the first of four channels. The host sends a WebView
 message containing `widgetRailMotion` with a lease token on first visible demand
 and null when the final subscriber leaves. Stop producing values on null.
 Send `{widgetRailMotion: token, values: [a, b, c, d]}` with the token first and
-four finite values from 0 to 1. A value of 0.5 samples the midpoint. Null values
-restore the authored loop. Keep frames under 256 characters and at or below
-30 per second. They are disposable visual updates, independent of the reliable
-worker message queue. Do not send audio samples or private metadata.
+four finite values from 0 to 1. A value of 0.5 samples the midpoint. Send
+`values: null` once when measurements stop so the host can resume the
+authored loop. The host accepts this reset even immediately after a sample.
+Keep the lease until the host withdraws it. A new song can resume sending
+values under the same lease without the user reopening the panel.
+
+Keep frames under 256 characters and at or below 30 per second. They are
+disposable visual updates, independent of the reliable worker message queue.
+Do not send audio samples or private metadata.
 
 ### Smooth and repeating line graphs
 

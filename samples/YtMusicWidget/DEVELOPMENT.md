@@ -180,6 +180,28 @@ playlist fetching and caching.
 The native `--validate-web-sessions` fixture runs the actual packaged audio page
 with a synthetic loopback WAV stream, without account access. It also checks
 shared browser identity, private storage isolation and automatic Low memory mode.
+Add `--music-motion-only --web-session-result=<absolute-result-path>` to
+check just the muted music adapter. It holds the same visual subscription
+through a failed analyzer, a track change and mute/unmute. Run
+`node tests/YtMusicStandalone.Tests/PlayerMotion.mjs` from the repository
+root for deterministic delayed-track and retry-limit checks.
+
+To compare the seek bar with the overlay rail, use a validation-enabled
+WinUI build and the Release output directory of WidgetBridge.Tests.
+From the repository root, run the following with a fresh output directory.
+
+```powershell
+./scripts/Test-WinUiServiceDock.ps1 -ValidationExecutable $frontend -FixtureDirectory $bridgeTests -Service ytm-wave -OutputDirectory $results
+```
+
+The fixture opens the packaged player through a test worker, supplies a
+muted loopback WAV and reads the WinUI composition scales for bass and
+overall level. Neither surface receives a subscription from the test.
+Each edge has a `result.json` with playback times, scale measurements,
+transfer counts, a paused seek and a playback-only fallback check.
+The worker uses a synthetic queue. Sign-in, provider resolution and live
+account tests are separate.
+
 The legacy standalone-helper `test_player.py` is retired with that executable.
 
 The managed test executable accepts `--package-root <installed-package-directory>`

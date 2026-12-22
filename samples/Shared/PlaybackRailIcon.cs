@@ -5,17 +5,18 @@ namespace WidgetRail.Samples.Shared;
 
 internal static class PlaybackRailIcon
 {
+    internal static string Line(string? value, string fallback, int limit = 96)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        var clean = string.Concat(value.Where(c => !char.IsControl(c))).Trim();
+        if (clean.Length == 0) return fallback;
+        if (clean.Length <= limit) return clean;
+        return clean[..(char.IsHighSurrogate(clean[limit - 2]) ? limit - 2 : limit - 1)] + "…";
+    }
+
     internal static ValueTask<WidgetActivityReceipt> PublishAsync(WidgetRailService rail, string url, string? title,
         string? artist, CancellationToken token, bool buffering = false)
     {
-        static string Line(string? value, string fallback, int limit = 96)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return fallback;
-            var clean = string.Concat(value.Where(c => !char.IsControl(c))).Trim();
-            if (clean.Length == 0) return fallback;
-            if (clean.Length <= limit) return clean;
-            return clean[..(char.IsHighSurrogate(clean[limit - 2]) ? limit - 2 : limit - 1)] + "…";
-        }
         // Keep the spoken and hover copy independent of the short visual
         // lines. Leave room for the separator and optional buffering state.
         var name = Line(title, "Unknown track", 246);

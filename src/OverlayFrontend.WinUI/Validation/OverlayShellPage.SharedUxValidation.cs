@@ -19,10 +19,46 @@ internal sealed partial class OverlayShellPage
         Loaded += async (_, _) =>
         {
             var checks = new List<string>();
+            var playniteGallery = Environment.GetCommandLineArgs().Contains("--playnite-gallery");
             try
             {
                 if (startup is not null) await startup;
                 await SelectAsync("widgetrail.samples.playnite-library", true);
+                if (playniteGallery)
+                {
+                    _ = ControllerTestProfile(path);
+                    var root = Environment.GetEnvironmentVariable("WRAIL_PLAYNITE_PROCESS_FIXTURE_ROOT");
+                    if (root is null || !File.Exists(Path.Combine(root, "fixture-owned")) ||
+                        !File.Exists(Path.Combine(root, "activity-library.json")))
+                        throw new InvalidOperationException("An isolated Playnite activity library is required.");
+                    var displays = Microsoft.UI.Windowing.DisplayArea.FindAll();
+                    Microsoft.UI.Windowing.DisplayArea? display = null;
+                    for (int i = 0; i < displays.Count; i++)
+                    {
+                        var bounds = displays[i].OuterBounds;
+                        if (bounds.Width * 9 == bounds.Height * 16 && bounds.Width < (display?.OuterBounds.Width ?? int.MaxValue))
+                            display = displays[i];
+                    }
+                    if (display is not null)
+                    {
+                        App.Window!.AppWindow.MoveAndResize(display.WorkArea);
+                        await Task.Delay(750);
+                    }
+                    await CheckPosterGuide("playnite-library.library.grid");
+                    Activate("playnite-library.browse.open");
+                    await CheckPosterGuide("playnite-library.library.scroll");
+                    await SaveGalleryImageAsync(path + ".library");
+                    await CheckPlayniteDetails();
+                    var games = (WidgetIndexedCollectionView)Element("playnite-library.library.scroll")!;
+                    var all = games.NativeView.Items.Count;
+                    Activate("playnite-library.filter.favorites");
+                    await Until(() => Element("playnite-library.library.scroll") is WidgetIndexedCollectionView filtered &&
+                        filtered.NativeView.Items.Count > 0 && filtered.NativeView.Items.Count < all);
+                    await CheckPosterGuide("playnite-library.library.scroll");
+                    Check(!File.Exists(Path.Combine(root, "launches.txt")), "No game was launched");
+                    Write(true, null);
+                    return;
+                }
                 await Until(() => Background()?.ArtworkSource is not null);
                 var background = Background()!;
                 var unloaded = 0; var blank = false; var samples = 0;
@@ -104,6 +140,37 @@ internal sealed partial class OverlayShellPage
             }
             catch (Exception error) { Write(false, error.ToString()); }
 
+            async Task CheckPosterGuide(string id)
+            {
+                await Until(() => Element(id) is WidgetIndexedCollectionView { IsLoaded: true } items &&
+                    items.NativeView.ContainerFromIndex(0) is Control { IsEnabled:true, IsLoaded:true });
+                var list = (WidgetIndexedCollectionView)Element(id)!;
+                var first = (Control)list.NativeView.ContainerFromIndex(0);
+                await Until(() => first.Focus(FocusState.Keyboard) && list.FocusedRow()?.Lease.IsCurrent == true);
+                var key = list.FocusedRow()!.Item.Key;
+                var focus = FocusId();
+                foreach (var (button, label) in new[] { (ControllerButton.Menu, "More"), (ControllerButton.X, "Options") })
+                {
+                    await Until(() => !trayGuide.HasPendingHints && trayGuide.DisplayedHints.Any(h => h.Button == button && h.Label == label));
+                    var hint = trayGuide.DisplayedHints.Single(h => h.Button == button);
+                    var chip = trayGuide.VisibleButtonForValidation(hint)!;
+                    var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(chip);
+                    ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
+                        Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                    const string settings = "Widget.playnite-library.library.menu.Option.settings";
+                    await Until(() => surface!.HasTransientControl && (FocusId() == settings ||
+                        FocusId().Contains(".Context.", StringComparison.Ordinal)));
+                    var popup = FocusId();
+                    Check(button == ControllerButton.Menu ? popup == settings :
+                        popup.EndsWith(".Context.playnite-library.launch", StringComparison.Ordinal),
+                        $"{id} guide {button} opens {popup}");
+                    await RouteButtonAsync(ControllerButton.B, ControllerEventPhase.Pressed, ControllerInputOrigin.AccessibilityAutomation);
+                    await RouteButtonAsync(ControllerButton.B, ControllerEventPhase.Released, ControllerInputOrigin.AccessibilityAutomation);
+                    await Until(() => !surface!.HasTransientControl && FocusId() == focus);
+                    Check(list.FocusedRow()?.Item.Key == key, $"{id} restores the same poster after {label}");
+                }
+            }
+
             async Task CheckPlayniteDetails()
             {
                 var focus = FocusId();
@@ -111,18 +178,30 @@ internal sealed partial class OverlayShellPage
                     "Details workflow starts on the remembered library item, never a Play control");
                 await RouteButtonAsync(ControllerButton.A, ControllerEventPhase.Pressed, ControllerInputOrigin.AccessibilityAutomation);
                 await RouteButtonAsync(ControllerButton.A, ControllerEventPhase.Released, ControllerInputOrigin.AccessibilityAutomation);
-                await Until(() => Element("playnite-library.details.content") is { IsLoaded: true });
+                // The active dialog is painted in a root portal outside the widget presenter.
+                WidgetModalPanel? Dialog() => Descendants(XamlRoot.Content).OfType<WidgetModalPanel>()
+                    .FirstOrDefault(panel => panel.IsLoaded && panel.ActualHeight > 0 &&
+                        FindIntroductionTarget(panel, "playnite-library.details.play") is not null);
+                async Task CaptureDialog(string name)
+                {
+                    await Task.Delay(700);
+                    await CaptureSettingsListAsync(Dialog()!, path + "." + name + ".png");
+                }
+                await Until(() => Dialog() is not null);
                 await Until(() => FocusId().StartsWith("Widget.playnite-library.details.", StringComparison.Ordinal));
                 Check(!surface!.CanLeaveRootScope, "Actual Playnite details owns a modal input scope");
-                foreach (var tab in new[] { "Achievements", "Activity", "Overview" })
+                if (playniteGallery) await CaptureDialog("home");
+                foreach (var tab in new[] { "Information", "Achievements", "Captures", "Activity", "Links", "Description" })
                 {
                     await RouteButtonAsync(ControllerButton.RightBumper, ControllerEventPhase.Pressed, ControllerInputOrigin.AccessibilityAutomation);
                     await RouteButtonAsync(ControllerButton.RightBumper, ControllerEventPhase.Released, ControllerInputOrigin.AccessibilityAutomation);
                     await Until(() => Nodes(surface.CurrentBinding!.View.Root).Any(node =>
                         node.Id == "playnite-library.details.tab.content" &&
                         string.Equals(node.Transition?.Key, tab, StringComparison.OrdinalIgnoreCase)));
-                    Check(Element("playnite-library.details.content") is { IsLoaded: true },
+                    Check(Dialog() is not null && !surface.CanLeaveRootScope,
                         "Actual Playnite " + tab + " tab stays inside its loaded dialog");
+                    if (playniteGallery && tab is "Information" or "Achievements" or "Activity")
+                        await CaptureDialog(tab);
                 }
                 await RouteButtonAsync(ControllerButton.B, ControllerEventPhase.Pressed, ControllerInputOrigin.AccessibilityAutomation);
                 await RouteButtonAsync(ControllerButton.B, ControllerEventPhase.Released, ControllerInputOrigin.AccessibilityAutomation);

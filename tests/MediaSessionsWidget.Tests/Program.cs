@@ -875,6 +875,7 @@ static async Task RetryDoesNotRestartWhileLoading()
     Assert.True(retry.IsDisabled is true);
     Assert.True(retry.IsBusy is true);
     Assert.Equal("Loading…", retry.Text);
+    Assert.Equal(retry.Text, retry.AccessibilityLabel);
 
     // Even a stale action already queued by the host must not cancel and
     // replace the native request currently making progress.
@@ -1053,8 +1054,10 @@ static async Task FailureStates()
         await WaitUntil(() => widget.ViewState == state);
         Assert.True(widget.Status.Contains(
             $"snapshot-read/{error}", StringComparison.Ordinal));
-        Assert.True(Nodes(widget.RenderSnapshot("media.failure", 1).Root)
-            .Any(node => node.ActionId == "media.retry"));
+        var retry = Nodes(widget.RenderSnapshot("media.failure", 1).Root)
+            .Single(node => node.ActionId == "media.retry");
+        Assert.Equal(state == MediaSessionsViewState.PermissionDenied ? "Allow access" : "Try again", retry.Text);
+        Assert.Equal(retry.Text, retry.AccessibilityLabel);
         await Background(widget);
     }
 }

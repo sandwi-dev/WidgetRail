@@ -57,7 +57,9 @@ internal sealed partial class OverlayShellPage
                     if (favoriteIds.Length < 2 || favoriteIds.Any(id => !CaptureLimits.ValidToken(id)) || favoriteIds.Distinct().Count() != favoriteIds.Length)
                         throw new InvalidOperationException("Favorite fixture needs at least two exact copied captures.");
                 }
-                var widgetId = favoriteOnly && catalogItems.Any(item => item.Id == "capture-replay-fixture")
+                var spacing = Environment.GetCommandLineArgs().Contains("--capture-month-spacing");
+                if (spacing) ControllerTestProfile(path);
+                var widgetId = (favoriteOnly || spacing) && catalogItems.Any(item => item.Id == "capture-replay-fixture")
                     ? "capture-replay-fixture"
                     : catalogItems.Any(item => item.Id == "capture-library") ? "capture-library" : "widgetrail.firstparty.capture-library";
                 if (owner is null || !catalogItems.Any(item => item.Id == widgetId))
@@ -69,7 +71,64 @@ internal sealed partial class OverlayShellPage
                 await Until(() => App.Window is MainWindow { ValidationOwnsForeground: true });
                 Check(activeWidget == widgetId, "The real first-party Capture Library is active with its actual broker data");
                 Check(Node("capture-library.active.type") is null, "Smoke starts with the existing All captures media filter");
-                if (Environment.GetCommandLineArgs().Contains("--capture-selection-churn"))
+                if (spacing)
+                {
+                    if (widgetId != "capture-replay-fixture") throw new InvalidOperationException("Use the synthetic replay gallery");
+                    await CheckMonthSpacing();
+                }
+                else if (Environment.GetCommandLineArgs().Contains("--capture-manual-refresh"))
+                {
+                    step = "refresh gallery";
+                    ControllerTestProfile(path);
+                    const string grid = "capture-library.entries";
+                    var current = Node(grid)!.IndexedCollection!;
+                    var panel = surface!;
+                    if (Environment.GetCommandLineArgs().Contains("--gallery-image")) await SaveGalleryImageAsync(path);
+                    await Until(() => Walk(panel).OfType<WidgetGroupHeader>().Any(h => h.IsFirst && h.IsLoaded));
+                    var header = Walk(panel).OfType<WidgetGroupHeader>().First(h => h.IsFirst && h.IsLoaded);
+                    Check(header.Margin.Top == 0, "First logical month omits the inter-group gap.");
+                    Check(Walk(panel).OfType<WidgetGroupHeader>().Where(h => !h.IsFirst).All(h => h.Margin.Top == 16),
+                        "Subsequent month separators keep their margin.");
+                    var pointer = Environment.GetCommandLineArgs().Contains("--capture-refresh-pointer");
+                    var more = Walk(panel).OfType<Control>().Single(control =>
+                        AutomationProperties.GetAutomationId(control) == "Widget.capture-library.more");
+                    double HeaderY() => Walk(panel).OfType<WidgetGroupHeader>().First(h => h.IsFirst && h.IsLoaded)
+                        .TransformToVisual(panel).TransformPoint(new(0, 0)).Y;
+                    var before = HeaderY();
+                    const string refreshId = "Widget.capture-library.more.Option.refresh";
+                    if (pointer)
+                    {
+                        await Validation.NativeContextProbeInput.ClickWindowElementAsync((nint)hostWindow, more);
+                        await Until(() => FocusId() == refreshId &&
+                            FocusManager.GetFocusedElement(XamlRoot) is FrameworkElement { IsLoaded: true, ActualWidth: > 0 });
+                        var menuItem = (FrameworkElement)FocusManager.GetFocusedElement(XamlRoot);
+                        await Validation.NativeContextProbeInput.ClickWindowElementAsync((nint)hostWindow, menuItem);
+                    }
+                    else
+                    {
+                        Check(panel.FocusHostTarget("capture-library.more"), "Refresh command source can take focus");
+                        await Button(ControllerButton.A);
+                        await Until(() => FocusId() == refreshId);
+                        await Button(ControllerButton.A);
+                    }
+                    await Until(() => Node("capture-library.refresh.done") != null ||
+                        Node("capture-library.refresh.spinner") != null);
+                    panel.UpdateLayout();
+                    var busy = Node("capture-library.refresh.spinner") != null;
+                    Check(Math.Abs(HeaderY() - before) < 1, $"First {(busy ? "progress" : "completion")} frame retains heading position");
+                    await Until(() => Node("capture-library.refresh.done") != null);
+                    panel.UpdateLayout();
+                    Check(Math.Abs(HeaderY() - before) < 1, "Toast does not shift the gallery");
+                    Check(Node("capture-library.refresh.spinner") is null &&
+                        Node(grid)?.IndexedCollection is { } after && after.Count == current.Count &&
+                        after.QueryGeneration == current.QueryGeneration, "Completion toast retains the same gallery query.");
+                    await Until(() => Node("capture-library.refresh.done") == null);
+                    if (pointer)
+                        Check(!panel.HasTransientControl && more.IsEnabled, "Pointer refresh closes the menu and leaves its source usable.");
+                    else
+                        Check(FocusId() == "Widget.capture-library.more", "Returning from Refresh keeps menu focus.");
+                }
+                else if (Environment.GetCommandLineArgs().Contains("--capture-selection-churn"))
                     await SelectionChurnAsync();
                 else if(Environment.GetCommandLineArgs().Contains("--capture-selection-navigation"))
                     await SelectionNavigationAsync();
@@ -281,6 +340,145 @@ internal sealed partial class OverlayShellPage
                 ? Walk(chrome).OfType<FrameworkElement>().FirstOrDefault(element => AutomationProperties.GetAutomationId(element) == "Widget." + id) : null;
             async Task Button(ControllerButton button)
             { await Until(() => MainFocusEnabled); await RouteButtonAsync(button, ControllerEventPhase.Pressed); await RouteButtonAsync(button, ControllerEventPhase.Released); }
+            async Task CheckMonthSpacing()
+            {
+                const string id = "capture-library.entries";
+                var view = surface!;
+                WidgetIndexedCollectionView Gallery() => Walk(view).OfType<WidgetIndexedCollectionView>().Single(
+                    item => AutomationProperties.GetAutomationId(item) == "Widget." + id);
+                WidgetGroupHeader[] Headers() => Walk(Gallery()).OfType<WidgetGroupHeader>()
+                    .Where(h => h.IsLoaded && h.ActualHeight > 0).ToArray();
+                async Task Settled()
+                {
+                    await Until(() => Node(id)?.IndexedCollection is { Count: > 30 } &&
+                        Walk(view).OfType<WidgetIndexedCollectionView>().Any(g => g.HasCurrentPresentedRowsForValidation));
+                    await NativeFrame();
+                    await NativeFrame();
+                    view.UpdateLayout();
+                }
+                async Task Audit(string variant, bool scroll = false)
+                {
+                    step = variant;
+                    await Settled();
+                    var labels = Node(id)!.IndexedGroups!.Select(g => g.Header).ToArray();
+                    if (labels.Length < 8) throw new InvalidOperationException($"Expected several synthetic months, got {labels.Length}");
+                    var gallery = Gallery();
+                    var viewport = Walk(gallery).OfType<ScrollViewer>().MaxBy(v => v.ScrollableHeight)!;
+                    var seen = new HashSet<string>();
+                    var visibleHeaders = new HashSet<string>();
+                    void Inspect()
+                    {
+                        foreach (var h in Headers())
+                        {
+                            var index = Array.IndexOf(labels, h.Text);
+                            if (index < 0 || h.IsFirst != (index == 0) || h.Margin.Top != (index == 0 ? 0 : 16) ||
+                                h.IsTabStop || h.Margin.Bottom != 8)
+                                throw new InvalidOperationException($"Wrong margin at {index}: {h.Margin.Top}, first={h.IsFirst}");
+                            seen.Add(h.Text);
+                            if (Bounds(h).Bottom > Bounds(viewport).Top && Bounds(h).Top < Bounds(viewport).Bottom)
+                                visibleHeaders.Add(h.Text);
+                        }
+                    }
+                    async Task<double> Top()
+                    {
+                        viewport.ChangeView(null, 0, null, true);
+                        await Until(() => viewport.VerticalOffset < 1 && Headers().Any(h => h.Text == labels[0]));
+                        await NativeFrame();
+                        Inspect();
+                        var first = Headers().First(h => h.Text == labels[0]);
+                        // Measure in widget DIPs, before the display's interface scale.
+                        var scale = Bounds(view).Width / view.ActualWidth;
+                        var inset = (Bounds(first).Top - Bounds(gallery).Top) / scale;
+                        var preceding = new[] { "capture-library.header", "capture-library.replay.panel", "capture-library.active.type" }
+                            .Select(k => view.PlayerElementForValidation(k)).OfType<FrameworkElement>().Select(Bounds).Max(r => r.Bottom);
+                        var gap = (Bounds(first).Top - preceding) / scale;
+                        // The 4 DIP gallery padding also leaves room for the focus ring.
+                        // Reject another 16 DIP group separator at the outer edge.
+                        if (inset < -1 || inset > 10 || gap < 8 || gap > 25)
+                            throw new InvalidOperationException($"Unexpected group inset={inset} and gap={gap}");
+                        return gap;
+                    }
+                    var start = await Top();
+                    await Until(() => Walk(gallery).OfType<WidgetArtworkView>().Any(image => image.Source != null));
+                    await CaptureSettingsListAsync(view, path + "." + variant + ".png");
+                    if (scroll)
+                    {
+                        // Range realization can revise the extent. Judge actual
+                        // visible labels instead of a fraction of a moving estimate.
+                        var firstOffscreen = false;
+                        for (int visit = 0; visit < 32 && (!firstOffscreen || visibleHeaders.Count < 5); visit++)
+                        {
+                            var before = viewport.VerticalOffset;
+                            step = $"{variant} scroll {visit} from {before:F1}/{viewport.ScrollableHeight:F1}";
+                            viewport.ChangeView(null, before + viewport.ViewportHeight * .8, null, true);
+                            await Until(() => viewport.VerticalOffset > before + 1);
+                            await Settled();
+                            Inspect();
+                            firstOffscreen |= viewport.VerticalOffset > viewport.ViewportHeight &&
+                                Headers().Where(h => h.IsFirst).All(h => Bounds(h).Bottom <= Bounds(viewport).Top);
+                            if (viewport.VerticalOffset >= viewport.ScrollableHeight - 1) break;
+                        }
+                        step = variant + " return to top";
+                        checks.Add($"{variant} visited {visibleHeaders.Count} headings and realized {seen.Count}, first scrolled away={firstOffscreen}");
+                        Check(Math.Abs(await Top() - start) < 1 && firstOffscreen && visibleHeaders.Count >= 5,
+                            variant + " later groups retain separation and scrolling back restores the first");
+                    }
+                    checks.Add($"{variant} first gap={start:F1} headers checked={seen.Count}, preview={Node("capture-library.gallery.preview") != null}");
+                }
+                async Task Open(string target)
+                {
+                    step = target;
+                    Check(view.FocusHostTarget(target), target + " receives focus");
+                    await Button(ControllerButton.A);
+                    await Until(() => view.IsPreviewEnteredForValidation);
+                }
+                async Task Choose(string selector, string option)
+                {
+                    await Open("capture-library.filters.toggle");
+                    step = option;
+                    await Until(() => PreviewControl(selector) is Button { IsLoaded: true, ActualWidth: > 0 });
+                    var select = (Button)PreviewControl(selector)!;
+                    select.Focus(FocusState.Keyboard);
+                    ((IExpandCollapseProvider)FrameworkElementAutomationPeer.CreatePeerForElement(select).GetPattern(PatternInterface.ExpandCollapse)).Expand();
+                    var key = "Widget." + selector + ".Option." + option;
+                    await Until(() => view.PreviewMenuItemsForValidation.Any(item => item.IsLoaded && AutomationProperties.GetAutomationId(item) == key));
+                    var item = view.PreviewMenuItemsForValidation.Single(item => AutomationProperties.GetAutomationId(item) == key);
+                    ((IToggleProvider)FrameworkElementAutomationPeer.CreatePeerForElement(item).GetPattern(PatternInterface.Toggle)).Toggle();
+                    await Until(() => !view.HasTransientControl || !view.PreviewMenuItemsForValidation.Any(item => item.IsLoaded));
+                    if (view.IsPreviewEnteredForValidation) await Button(ControllerButton.B);
+                }
+                checks.Add(Node("capture-library.replay.status")?.Text ?? "Replay off");
+                await Audit("grid", true);
+                foreach (var control in new[] { "capture-library.photo.hint", "capture-library.video.hint" })
+                {
+                    var peer = view.PlayerElementForValidation(control) ?? throw new InvalidOperationException("Missing " + control);
+                    var icon = peer as FontIcon ?? Walk(peer).OfType<FontIcon>().Single();
+                    checks.Add($"{control} size={icon.FontSize:F1} in {icon.ActualWidth:F1} x {icon.ActualHeight:F1}");
+                    Check(icon.FontSize <= Math.Min(icon.ActualHeight, icon.ActualWidth) + 1,
+                        control + " fits the authored prompt box");
+                }
+                await Open("capture-library.view.toggle");
+                await Until(() => PreviewControl("capture-library.view.details") is Button { IsLoaded: true });
+                Check(PreviewControl("capture-library.view.details")!.Focus(FocusState.Keyboard), "Details option accepts focus");
+                await Button(ControllerButton.A);
+                await Until(() => Node(id)?.CollectionLayout?.Kind == CollectionLayoutKind.List);
+                if (view.IsPreviewEnteredForValidation) await Button(ControllerButton.B);
+                await Audit("details", true);
+                Check(view.FocusHostTarget("capture-library.selection.toggle"), "Selection accepts focus");
+                await Button(ControllerButton.A);
+                await Until(() => Node(id)?.IndexedSelection?.IsActive == true);
+                await Audit("selection");
+                Check(view.FocusHostTarget("capture-library.selection.toggle"), "Selection can be dismissed");
+                await Button(ControllerButton.A);
+                await Until(() => Node(id)?.IndexedSelection?.IsActive == false);
+                await Choose("capture-library.filter", "screenshots");
+                await Until(() => Node("capture-library.active.type") != null);
+                await Audit("filtered");
+                await Choose("capture-library.sort", "Title");
+                await Until(() => Node(id)?.IndexedGroups is { Count: 0 } || Node(id) is { IndexedGroups:null });
+                await Settled();
+                Check(Headers().Length == 0, "Ungrouped sort removes the old month headers");
+            }
             async Task SelectionChurnAsync()
             {
                 ControllerTestProfile(path);
@@ -498,9 +696,9 @@ internal sealed partial class OverlayShellPage
                         await Until(()=>FocusId()=="Widget.capture-library.more.Option.refresh");
                         Trace("refresh-request");
                         await Button(ControllerButton.A);
-                        await Until(()=>Node("capture-library.more")?.IsBusy==true);
-                        Trace("refresh-busy");
-                        await Until(() => Settled() && Node("capture-library.more") is { IsBusy: not true });
+                        await Until(()=>Node("capture-library.refresh.spinner") != null || Node("capture-library.refresh.done") != null);
+                        Trace("refresh-acknowledged");
+                        await Until(() => Settled() && Node("capture-library.refresh.done") != null);
                         Trace("refresh-ready");
                         await Task.Delay(400);
                         Trace("refresh-complete");

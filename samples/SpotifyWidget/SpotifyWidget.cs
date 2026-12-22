@@ -56,6 +56,7 @@ public sealed partial class SpotifyWidget : Widget
     private readonly ISpotifyRuntimeDiagnostics _runtimeDiagnostics;
     private readonly PinnedLayoutHandle _compactPinnedLayout;
     private readonly PinnedLayoutHandle _upNextPinnedLayout;
+    private long _upNextLifetime;
     private readonly WidgetNavigator<SpotifyRoute> _navigation;
     private SpotifyWidgetViewState _viewState = SpotifyWidgetViewState.Initial;
     private SpotifyAuthorizationState _authorizationState =
@@ -345,7 +346,13 @@ public sealed partial class SpotifyWidget : Widget
     private void ReleaseUpNextPinnedLayoutDemand()
     {
         bool reset;
-        lock (_gate) reset = _navigation.Value.RootRoute != SpotifyRoute.Queue;
+        lock (_gate)
+        {
+            // Even when the main Queue keeps its resource, an admitted pin
+            // action must not become current again after reopening.
+            ++_upNextLifetime;
+            reset = _navigation.Value.RootRoute != SpotifyRoute.Queue;
+        }
         if (reset) _queue.Reset(invalidate: false);
     }
 
@@ -477,7 +484,7 @@ public sealed partial class SpotifyWidget : Widget
                 break;
             case SpotifyActionKind.QueuePlay:
                 await RunCommandOperationAsync(
-                    token => PlayQueueItemAsync(intent.ItemKey!.Value, token), cancellationToken)
+                    token => PlayUpNextItemAsync(action.ActionId, token), cancellationToken)
                     .ConfigureAwait(false);
                 break;
             case SpotifyActionKind.PlaylistTrack:
@@ -1158,7 +1165,8 @@ public sealed partial class SpotifyWidget : Widget
             if (navigation.Route == SpotifyRoute.LikedSongs)
                 result = result with { LikedSongs = new(UI.CollectionList(LikedScrollId, _likedSongs, 82,
                     "Liked Songs").Classes("spotify-page-scroll")) };
-            return result with { WaveformInPins = _playerPreferences.WaveformInPins, PlaybackAccount = _savedAccountPartition,
+            return result with { UpNextTarget = (_upNextLifetime, _indexedQueue.Descriptor.QueryGeneration),
+                WaveformInPins = _playerPreferences.WaveformInPins, PlaybackAccount = _savedAccountPartition,
                 RecheckTrayToggle = recheckToggle, SavedSong = _playback?.Item is { Uri: not null } current
                 ? new(_savedLibrary.Get(current.Uri), _savedBusy.Contains(current.Uri)) : null };
         }
@@ -1580,13 +1588,25 @@ public sealed partial class SpotifyWidget : Widget
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task PlayQueueItemAsync(
-        WidgetCollectionItemKey key,
-        CancellationToken cancellationToken)
+    private async Task PlayUpNextItemAsync(string actionId, CancellationToken cancellationToken)
     {
-        var items = _queue.Snapshot.Items;
-        var index = items.ToList().FindIndex(candidate => candidate.Key == key);
-        if (index < 0 || !items[index].Value.IsPlayable) return;
+        IReadOnlyList<SpotifyMediaCollectionItem> items;
+        int index = 0;
+        lock (_gate)
+        {
+            if (!IsUpNextPinnedLayoutDemanded() || _viewState != SpotifyWidgetViewState.Ready ||
+                _playback is not { IsAvailable: true, Item: not null }) return;
+            // A refresh may have completed since the last render. Check current
+            // membership as well as the SDK's ordered occurrence generation.
+            // A metadata-only refresh keeps this generation and remains valid.
+            items = _queue.Snapshot.Items;
+            if (_queueQuery is not { } query || query.Generation != _activeGeneration ||
+                !query.Items.Select(item => item.Key).SequenceEqual(items.Select(item => item.Key))) return;
+            var target = (_upNextLifetime, _indexedQueue.Descriptor.QueryGeneration);
+            var limit = Math.Min(items.Count, SpotifyPresentation.PinnedUpNextMaximumItems);
+            while (index < limit && actionId != SpotifyPresentation.UpNextAction(target, items[index].Key)) ++index;
+            if (index == limit || !items[index].Value.IsPlayable) return;
+        }
         await PlayQueueOccurrenceAsync(items, index, cancellationToken).ConfigureAwait(false);
     }
 

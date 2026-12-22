@@ -21,17 +21,6 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
     }
     private GuideLayer front = new(), back = new();
     private string? dockTitle;
-    internal string? DockTitle
-    {
-        set
-        {
-            if (dockTitle == value) return;
-            dockTitle = value;
-            stage.Caption.Text = value ?? "";
-            stage.InvalidateMeasure();
-            ApplyPalette();
-        }
-    }
     private GuidePanel stage => front.Panel;
     private List<(Button Button, FontIcon Icon, TextBlock Text, SolidColorBrush Fill, SolidColorBrush Ink, SolidColorBrush Edge)> cells => front.Cells;
     private readonly Grid layers = new();
@@ -56,6 +45,8 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
     internal IReadOnlyList<ControllerGuideHint> DisplayedHints => stage.Selected.Where(i => i < current.Count).Select(i => current[i]).ToArray();
 #if ENABLE_WIDGET_VALIDATION
     internal IReadOnlyList<ControllerGuideHint> PublishedHintsForValidation => current.ToArray();
+    internal Button? VisibleButtonForValidation(ControllerGuideHint hint) => stage.Selected
+        .Where(i => i < current.Count && current[i] == hint).Select(i => cells[i].Button).FirstOrDefault();
 #endif
 
     internal ShellControllerGuide()
@@ -131,8 +122,9 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
     }
 
     internal void Present(object context, bool contextualReady, IReadOnlyList<ControllerGuideHint> contextual,
-        IReadOnlyList<ControllerGuideHint> host, bool hide = false)
+        IReadOnlyList<ControllerGuideHint> host, bool hide = false, string? dockTitle = null)
     {
+        this.dockTitle = dockTitle;
         guideContext = context; ready = contextualReady; contextualHints = contextual; hostHints = host;
         var visibilityChanged = hidden != hide;
         hidden = hide;
@@ -151,7 +143,7 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
     private void ApplyPalette()
     {
         if (palette is not { } colors) return;
-        var grouped = !string.IsNullOrEmpty(dockTitle) && !colors.HighContrast;
+        var grouped = !string.IsNullOrEmpty(stability.DisplayedTitle) && !colors.HighContrast;
         stage.Caption.Foreground = ShellChromePalette.Brush(colors.Text);
         stage.Backing.Background = ShellChromePalette.Brush(colors.Surface with
             { A = motionAppearance.Transparency == TransparencyPreference.Reduced ? (byte)255 : (byte)234 });
@@ -175,7 +167,7 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
     {
         if (disposed) return;
         if (!DispatcherQueue.HasThreadAccess) { DispatcherQueue.TryEnqueue(Update); return; }
-        if (stability.Update(guideContext, ready, contextualHints, hostHints, Environment.TickCount64)) Paint();
+        if (stability.Update(guideContext, ready, contextualHints, hostHints, Environment.TickCount64, dockTitle)) Paint();
         ScheduleSettle();
     }
 
@@ -210,7 +202,9 @@ internal sealed partial class ShellControllerGuide : ContentControl, IDisposable
             WidgetGlyphs.Apply(cell.Icon, new() { Id = "shell.guide", Kind = ViewNodeKind.ControllerGlyph, ControllerPrompt = hint.Prompt }, WidgetControllerPrompts.PlayStation);
             AutomationProperties.SetName(cell.Button, WidgetGlyphs.AccessibleName(hint.Prompt, WidgetControllerPrompts.PlayStation) + ": " + hint.Label);
         }
-        stage.Caption.Text = dockTitle ?? "";
+        // PrepareFade has detached the outgoing panel. It keeps its own caption,
+        // backing and chip fills until its original commands have faded out.
+        stage.Caption.Text = stability.DisplayedTitle ?? "";
         stage.Hints = current;
         ApplyPalette();
         stage.InvalidateMeasure();

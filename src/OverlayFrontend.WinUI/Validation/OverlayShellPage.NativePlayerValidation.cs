@@ -44,9 +44,14 @@ internal sealed partial class OverlayShellPage
     }
 
     private static async Task<GlobalSystemMediaTransportControlsSession?> PublishedPlayerAsync(
-        GlobalSystemMediaTransportControlsSessionManager? manager, string stage, string? title, bool playing = true)
+        GlobalSystemMediaTransportControlsSessionManager? manager, string stage, string? title, bool playing = true,
+        bool expectUnknownDuration = false)
     {
         if (manager == null) return null;
+        var observed = "no matching session";
+        var matchingSamples = 0;
+        var metadataFailures = 0;
+        int? lastMetadataError = null;
         for (var attempt = 0; attempt < 40; attempt++)
         {
             var found = new List<GlobalSystemMediaTransportControlsSession>();
@@ -59,17 +64,28 @@ internal sealed partial class OverlayShellPage
                     var properties = await entry.TryGetMediaPropertiesAsync();
                     if (properties?.Title?.EndsWith(NativePlaybackOwner.Track.ValidationSuffix, StringComparison.Ordinal) == true) found.Add(entry);
                 }
-                catch (System.Runtime.InteropServices.COMException) { }
+                catch (System.Runtime.InteropServices.COMException error)
+                {
+                    metadataFailures++;
+                    lastMetadataError = error.HResult;
+                }
             }
             if (found.Count > 1) throw new InvalidOperationException("Duplicate native test publication");
             if (title == null && found.Count == 0) return null;
-            if (found.Count == 1 && (await found[0].TryGetMediaPropertiesAsync()).Title == title + NativePlaybackOwner.Track.ValidationSuffix &&
-                found[0].GetTimelineProperties().EndTime > TimeSpan.Zero &&
-                found[0].GetPlaybackInfo().PlaybackStatus == (playing ? GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing :
+            if (found.Count == 1)
+            {
+                matchingSamples++;
+                var matched = (await found[0].TryGetMediaPropertiesAsync()).Title == title + NativePlaybackOwner.Track.ValidationSuffix;
+                var end = found[0].GetTimelineProperties().EndTime;
+                var state = found[0].GetPlaybackInfo().PlaybackStatus;
+                if (matched && (expectUnknownDuration ? end == TimeSpan.Zero : end > TimeSpan.Zero) && state == (playing ? GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing :
                     GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)) return found[0];
+                observed = $"last match={matched} state={state} duration={end.TotalSeconds}";
+            }
             await Task.Delay(100);
         }
-        throw new InvalidOperationException("Expected Windows session missing or stale in " + stage);
+        throw new InvalidOperationException($"Expected Windows session missing or stale in {stage} ({observed}, " +
+            $"matching samples={matchingSamples}/40, metadata failures={metadataFailures}, HRESULT={lastMetadataError:X8})");
     }
 
     internal void EnableNativePlayerValidation(string path, bool soak)
@@ -684,6 +700,20 @@ internal sealed partial class OverlayShellPage
                 }
                 await CheckEmpty("empty home");
                 await Capture("home");
+                if (Environment.GetCommandLineArgs().Contains("--gallery-image"))
+                {
+                    _ = ControllerTestProfile(path);
+                    await Source("audio", fromHome: true);
+                    await Until("sample", () => MainFocusEnabled && Main()?.Track is { Ready:true, Mounted:not null });
+                    var decoder = Main()!.Track!.Player!;
+                    decoder.IsMuted = true;
+                    decoder.Play();
+                    await Until("playing", () => decoder.PlaybackSession.Position.TotalSeconds >= 1);
+                    await SaveGalleryImageAsync(path);
+                    decoder.Pause();
+                    Log("PASS");
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--native-audio-error"))
                 {
                     async Task VerifyError(FrameworkElement presenter, string name)

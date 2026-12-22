@@ -15,6 +15,12 @@ public sealed partial class WidgetGroupHeader : ContentControl
     private NativeComputedStyleAdapter? style;
     public static readonly DependencyProperty TextProperty = DependencyProperty.Register(nameof(Text), typeof(string), typeof(WidgetGroupHeader),
         new PropertyMetadata("", (owner, _) => ((WidgetGroupHeader)owner).Refresh()));
+    public static readonly DependencyProperty IsFirstProperty = DependencyProperty.Register(nameof(IsFirst), typeof(bool), typeof(WidgetGroupHeader),
+        new PropertyMetadata(false, (owner, _) => ((WidgetGroupHeader)owner).UpdateSpacing()));
+    public bool IsFirst { get => (bool)GetValue(IsFirstProperty); set => SetValue(IsFirstProperty, value); }
+
+    // The collection already has an outer inset. Only separate consecutive groups.
+    private void UpdateSpacing() => Margin = new(ShowRule ? 0 : 6, IsFirst ? 0 : 16, ShowRule ? 8 : 6, 8);
     public static readonly DependencyProperty ShowRuleProperty = DependencyProperty.Register(nameof(ShowRule), typeof(bool), typeof(WidgetGroupHeader),
         new PropertyMetadata(false, (owner, _) => ((WidgetGroupHeader)owner).UpdateLayoutContent()));
     public bool ShowRule { get => (bool)GetValue(ShowRuleProperty); set => SetValue(ShowRuleProperty, value); }
@@ -28,7 +34,7 @@ public sealed partial class WidgetGroupHeader : ContentControl
     {
         row.Children.Add(label);
         Content = row; IsTabStop = false; HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        Margin = new(6, 16, 6, 8);
+        UpdateSpacing();
         Loaded += (_, _) => Refresh();
         Unloaded += (_, _) => { style?.Dispose(); style = null; };
     }
@@ -36,12 +42,8 @@ public sealed partial class WidgetGroupHeader : ContentControl
     {
         row.ColumnDefinitions.Clear();
         if (row.Children.Count > 1) row.Children.RemoveAt(1);
-        if (!ShowRule)
-        {
-            Margin = new(6, 16, 6, 8);
-            return;
-        }
-        Margin = new(0, 16, 8, 8);
+        UpdateSpacing();
+        if (!ShowRule) return;
         row.ColumnSpacing = 12;
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });

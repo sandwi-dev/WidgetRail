@@ -64,6 +64,10 @@ package identity. The frontend rechecks catalog identity/declarations before
 completion. Grants are persisted and reconciled with the live broker before the
 SDK reports Granted; the actual subsequent operation still checks current consent.
 
+[Power](power-widget.md) offers **Allow access** when it cannot read power
+options. Keep permission requests on deliberate actions and use the ordinary
+controls once access is granted.
+
 Capture Library uses this flow for capture/save/manage actions and explicit access
 recovery. Game Help requests capture or saved-library access from its context
 actions. Neither widget requests access from ordinary background reads. SDK Gallery

@@ -854,14 +854,14 @@ static async Task AcrylicPreference()
     Assert.True(appearance.Any(node => node.Id == "appearance.acrylic-effects"), "Appearance must expose the acrylic switch.");
     Assert.Equal("Desktop dock (preview)", appearance.Single(node => node.Id == "appearance.desktop-dock.row.label").Text);
     Assert.Equal("Rail and dock", appearance.Single(node => node.Id == "appearance.rail-dock.heading").Text);
-    Assert.Equal("Rail and dock position", appearance.Single(node => node.Id == "appearance.rail-position.row.label").Text);
+    Assert.Equal("Rail and dock edge", appearance.Single(node => node.Id == "appearance.rail-position.row.label").Text);
     Assert.Equal("Appearance", appearance.Single(node => node.Id == "appearance.dock.row.label").Text);
     Assert.Equal("Configure desktop dock", appearance.Single(node => node.Id == "appearance.desktop-dock").AccessibilityLabel);
-    var section = appearance.SkipWhile(node => node.Id != "appearance.rail-dock.heading").Skip(1)
+    var section = appearance.SkipWhile(node => node.Id != "appearance.layout.heading").Skip(1)
         .TakeWhile(node => !node.StyleClasses.Contains("section-heading"));
     Assert.True(section.Where(node => node.IsFocusable).Select(node => node.Id).SequenceEqual(
-        ["appearance.rail-position", "appearance.dock", "appearance.desktop-dock"]),
-        "Shared position and appearance must precede desktop-only controls in one section.");
+        ["overlay.position", "appearance.rail-position"]),
+        "Layout groups the alignment and screen edge controls.");
     Assert.Equal("Customize rail and dock appearance", appearance.Single(node => node.Id == "appearance.dock").AccessibilityLabel);
     await Action(widget, "acrylic-effects.toggle");
     var saved = (await Store(temp.Path).LoadAsync()).Appearance;
@@ -1032,12 +1032,17 @@ static async Task DisplaySizingContext()
     await Activate(widget);
     await Action(widget, "open.appearance");
     Assert.Contains("Test monitor", Text(Snapshot(widget).Root, "settings.display").Text!);
+    Assert.Equal("Changes apply only to Test monitor.", Text(Snapshot(widget).Root, "appearance.layout.display").Text);
+    await Action(widget, "rail.position.top.on.test-monitor");
+    Assert.Equal("Layout saved for Test monitor.", Text(Snapshot(widget).Root, "appearance.layout.display").Text);
     await Action(widget, "interface.increase");
     service.Display = new("second-monitor", "Second monitor");
     await Action(widget, "interface.increase"); // Snapshot still described the first monitor.
     var saved = await Store(temp.Path).LoadAsync();
     Assert.True(!saved.Appearance.DisplayScales.ContainsKey("second-monitor"), "Stale action changed a different display.");
     Assert.Contains("Second monitor", Text(Snapshot(widget).Root, "settings.display").Text!);
+    Assert.Equal("Using the last saved layout. Changes apply only to Second monitor.",
+        Text(Snapshot(widget).Root, "appearance.layout.display").Text);
     await Action(widget, "interface.increase@test-monitor"); // Still stale after the model has adopted monitor B.
     Assert.True(!(await Store(temp.Path).LoadAsync()).Appearance.DisplayScales.ContainsKey("second-monitor"),
         "Old snapshot action changed the new display after context adoption.");

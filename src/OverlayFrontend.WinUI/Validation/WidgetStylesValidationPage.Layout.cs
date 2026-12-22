@@ -162,6 +162,13 @@ internal sealed partial class WidgetStylesValidationPage
                 $"{(gridHeader ? "grid" : "list")} group header has one shared inset and no independent focus target");
             Check(!Descendants(container).OfType<Microsoft.UI.Xaml.Shapes.Rectangle>().Any(),
                 "native group chrome adds no unthemed separator around the themed section title");
+            label.IsFirst = true;
+            Check(label.Margin == new Thickness(6, 0, 6, 8), "first group has no leading separator");
+            label.ShowRule = true;
+            label.IsFirst = false;
+            Check(label.Margin == new Thickness(0, 16, 8, 8), "reused ruled header restores the separator");
+            label.IsFirst = true;
+            Check(label.Margin == new Thickness(0, 0, 8, 8), "reused first header retains rule alignment");
             host.Children.Remove(container);
         }
         static IEnumerable<DependencyObject> Descendants(DependencyObject owner)

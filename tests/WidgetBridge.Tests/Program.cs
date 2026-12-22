@@ -33,6 +33,13 @@ if (args is ["--native-player-exchange", var nativePlayerFixture])
 if (args is ["--media-dock", var mediaCatalog])
 { await MediaDockScenarios.RunAsync(mediaCatalog); return 0; }
 
+if (args is ["--capture-repair-installed", var capturePackage, var playnitePackage, var screenFixture])
+{
+    using var trusted = TemporaryCatalog.Create();
+    await SourceRecipientTests.InstalledAsync(trusted.Path, capturePackage, playnitePackage, screenFixture);
+    return 0;
+}
+
 if (args is ["--export-gallery-scroll", var galleryDirectory, var galleryStylePath])
 { await GalleryScrollFixture.ExportAsync(galleryDirectory, galleryStylePath); return 0; }
 
@@ -74,6 +81,17 @@ if (args.Contains("--host-pipe", StringComparer.Ordinal) && File.Exists(Path.Com
 if (args.Contains("--host-pipe", StringComparer.Ordinal) && File.Exists(Path.Combine(AppContext.BaseDirectory, "webapp-fixture.marker")))
 {
     await BridgeWebAppFixture.ServeAsync(RequiredValue(args, "--host-pipe"), RequiredValue(args, "--settings-root"));
+    return 0;
+}
+if (args.Contains("--host-pipe", StringComparer.Ordinal) && File.Exists(Path.Combine(AppContext.BaseDirectory, "spotify-dock.marker")))
+{
+    await SpotifyDockFixture.ServeAsync(RequiredValue(args, "--host-pipe"), RequiredValue(args, "--settings-root"));
+    return 0;
+}
+if (args.Contains("--host-pipe", StringComparer.Ordinal) && File.Exists(Path.Combine(AppContext.BaseDirectory, "ytm-dock.marker")))
+{
+    var mode = File.Exists(Path.Combine(AppContext.BaseDirectory, "ytm-wave.marker")) ? "wave" : "dock";
+    await YtmNavigationFixture.ServeAsync(RequiredValue(args, "--host-pipe"), mode, RequiredValue(args, "--settings-root"));
     return 0;
 }
 if (args.Contains("--host-pipe", StringComparer.Ordinal) && File.Exists(Path.Combine(AppContext.BaseDirectory, "game-help-fixture.marker")))
@@ -190,6 +208,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Media preview resolves only its exact indexed lease and declaration", BridgeIndexedLeaseRegistryScenarios.PreviewMediaUsesExactLease),
     ("Media animation resolves only its exact passive indexed declaration", BridgeIndexedLeaseRegistryScenarios.AnimationUsesExactLease),
     ("Media inline video preserves exact row input authority", BridgeIndexedLeaseRegistryScenarios.InlineVideoUsesExactLease),
+    ("Capture folder repair and rejection cross both pipes", SourceRecipientTests.ReviewPipe),
+    ("Capture folder repair lists signed recipients independently of permission state", SourceRecipientTests.Eligibility),
     ("Capture startup preferences cannot discard the acknowledged refresh", CaptureLibraryStartupScenarios.StartupPreferencesCannotDiscardAcknowledgedRefresh),
     ("Capture startup cancelled and failed preferences retry on reactivation", CaptureLibraryStartupScenarios.StartupPreferencesRetryAfterCancellationAndFailure),
     ("Media preview retains originals and retires playback custody", HostMediaPlaybackScenarios.RetainedOriginalAndRetirement),
@@ -571,6 +591,12 @@ static async Task<int> RunWorkerAsync(string[] arguments)
         return await WidgetWorkerBootstrap.RunAsync(arguments, () => new WidgetRail.FirstPartyWidgets.CaptureLibrary.CaptureLibraryWidget());
     if (instance == "replay-approval.instance")
         return await WidgetWorkerBootstrap.RunAsync(arguments, () => new ReplayUiFixture.ApprovalProbe());
+    if (instance == "spotify-dock.fixture")
+        return await WidgetWorkerBootstrap.RunAsync(arguments, SpotifyDockFixture.CreateWidget);
+    if (instance == "ytm-navigation-wave")
+        return await WidgetApplicationBootstrap.RunAsync(arguments, services =>
+            new WidgetRail.Samples.YtMusicWidget.Standalone.StandaloneMusicWidget(
+                new YtmNavigationFixture.Service("wave", services.WebSessions)));
     if (instance.StartsWith("ytm-navigation-", StringComparison.Ordinal))
         return await WidgetWorkerBootstrap.RunAsync(arguments, () => new WidgetRail.Samples.YtMusicWidget.Standalone.StandaloneMusicWidget(
             new YtmNavigationFixture.Service(instance["ytm-navigation-".Length..])));

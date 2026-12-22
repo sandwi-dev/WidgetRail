@@ -106,8 +106,9 @@ internal static class SpotifyRouteActionPolicy
                 RequestedPositionMs: Math.Max(0, (long)Math.Round(requested)));
         if (TryParseIndex(action.ActionId, "spotify.device.select.", out var index))
             return new(SpotifyActionKind.DeviceSelect, ItemIndex: index);
-        if (TryParseKey(action.ActionId, "spotify.queue.play.", out var queueKey))
-            return new(SpotifyActionKind.QueuePlay, ItemKey: queueKey);
+        if (action.InputScopeId == SpotifyPresentation.UpNextPinnedScope &&
+            action.ActionId.StartsWith("spotify.queue.play.", StringComparison.Ordinal))
+            return new(SpotifyActionKind.QueuePlay);
         if (TryParseKey(action.ActionId, "spotify.playlist.open.", out var playlistKey))
             return new(SpotifyActionKind.PlaylistOpen, ItemKey: playlistKey);
         if (TryParseKey(action.ActionId, "spotify.playlist.track.", out var trackKey))

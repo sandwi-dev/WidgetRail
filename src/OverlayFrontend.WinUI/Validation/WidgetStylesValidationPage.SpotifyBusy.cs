@@ -19,7 +19,7 @@ internal sealed partial class WidgetStylesValidationPage
         var volumePath = Path.Combine(directory, "Spotify-Volume.renderer.json");
         if (File.Exists(volumePath))
         {
-            var fixture = Read(volumePath);
+            var fixture = ReadPlayerFixture(volumePath);
             var snapshot = fixture.Snapshot with { Sequence = ++sequence };
             var transport = Parent(snapshot.Root, "spotify.volume.row") ?? throw new InvalidOperationException("Missing volume row.");
             var descriptor = new BridgeWidgetDescriptor { Id = "spotify-volume", Name = "Spotify volume", InstanceId = snapshot.WidgetInstanceId,
@@ -56,7 +56,7 @@ internal sealed partial class WidgetStylesValidationPage
             var label = Path.GetFileName(prefix);
             var device = label.StartsWith("Spotify-DeviceBusy-", StringComparison.Ordinal);
             var stages = new[] { "ready", "pending", "acknowledged", "settled" }.ToDictionary(stage => stage,
-                stage => Read(prefix + (device && stage == "acknowledged" ? "pending" : stage) + ".renderer.json"));
+                stage => ReadPlayerFixture(prefix + (device && stage == "acknowledged" ? "pending" : stage) + ".renderer.json"));
             Apply(stages["ready"]);
             var id = Toggle(stages["ready"].Snapshot.Root).Id;
             await Wait(() => Find<Button>("Widget." + id) is { IsLoaded: true, IsEnabled: true });
@@ -139,16 +139,5 @@ internal sealed partial class WidgetStylesValidationPage
             node.Children.Select(FindToggle).FirstOrDefault(value => value is not null);
         static ViewNode? Parent(ViewNode node, string id) => node.Children.Any(child => child.Id == id) ? node :
             node.Children.Select(child => Parent(child, id)).FirstOrDefault(value => value is not null);
-        static (ViewSnapshot Snapshot, Dictionary<string, BridgeNodeRenderStyles> Styles) Read(string path)
-        {
-            if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("Renderer fixture exceeds its bound.");
-            using var document = JsonDocument.Parse(File.ReadAllBytes(path));
-            var snapshot = SnapshotJson.Deserialize(System.Text.Encoding.UTF8.GetBytes(document.RootElement.GetProperty("snapshot").GetRawText()));
-            var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-            var styles = document.RootElement.GetProperty("renderStyles").Deserialize<Dictionary<string, BridgeNodeRenderStyles>>(options)
-                ?? throw new InvalidDataException("Renderer fixture has no styles.");
-            return (snapshot, styles);
-        }
     }
 }

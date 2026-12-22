@@ -1,23 +1,21 @@
 # Private widget state
 
-Status: implemented public SDK, authenticated broker, Windows persistence, and
-production Bridge wiring, 2026-08-07.
-
 `HostServices.PrivateState` is the supported way for a widget to retain small,
 readable preferences and UI state across worker restarts. Typical values are a
 selected tab, stable library IDs, sort mode, filter choices, or the last
 controller focus key. Authentication material belongs in
 `HostServices.PrivateSecrets`, never in readable state.
 
-## Full-application local data
+## Application files and the sandbox
 
-`HostServices.PrivateState` remains intentionally small: it is the right home
-for bounded preferences, selection, and controller presentation state. A full
-application that needs databases, indexes, or caches may use ordinary files in
-its package-specific AppContainer local-data profile. That storage does not
-grant a host path, desktop-user filesystem authority, or a way to pass paths
-over widget IPC. Package, capability, snapshot, frame, string, and private-state
-bounds remain unchanged.
+A sandboxed widget that needs a larger index or cache can use files in its
+own AppContainer local-data profile. This applies to both managed and native
+sandboxed workers. It does not grant general access to desktop files or let
+the widget pass arbitrary paths over IPC.
+
+A [full-access application](application-widgets.md) runs as the Windows user
+outside AppContainer. Its own databases, downloads and accounts have their
+own retention rules. Explain how users can clear them before uninstalling.
 
 For an unsigned Community package, the AppContainer profile identity includes
 the verified content digest. Changed package bytes therefore receive a new
@@ -119,9 +117,10 @@ while waiting for storage or a cross-process lock as normal teardown.
 ## Identity, updates, and retention
 
 The host hashes authenticated `PublisherId + NUL + PackageId` with SHA-256 to
-derive a path-safe opaque filename. Instance/version is excluded, so a trusted
-first-party update with the same stable publisher/package retains state. A
-different publisher or package cannot read it.
+derive a path-safe opaque filename. The version is excluded. Signed packages
+use the verified publisher root and package ID, so a properly delegated key
+rotation preserves access. The broker does not return that document to a
+different publisher or package.
 
 For unsigned community packages, the authenticated publisher authority includes
 the host-verified immutable content digest. Modified bytes therefore receive a
@@ -162,19 +161,24 @@ is approval to share settings with the reviewed replacement, not a claim that
 all preferences are nonsensitive. The transfer is a host-only operation, never a
 widget capability or an identity selected through widget IPC.
 
-Raw `install` and version-selection commands do not confer this approval. An
-uninstall followed by a different unsigned package installation also does not
-inherit settings by manifest ID alone. Reinstalling identical bytes can recover
-their existing state. Use the reviewed update flow for changed packages; no
-background scan or automatic migration of older namespaces occurs.
+Raw `install` and version selection do not approve a transfer between
+identities. Use a reviewed update to retain settings. Uninstalling and
+reinstalling is a different operation.
 
-Uninstall retains private state and tombstones. Reinstalling the same
-authenticated authority can recover them. Settings provides a separate **Clear
-local data** action for overlay-owned private state. It stops the selected widget,
-clears that state and starts a fresh worker generation. It does not remove
-credentials, provider data, packages, themes, settings, arbitrary user files or
-the AppContainer filesystem profile described above. Uninstall alone is not data
-deletion.
+### Clearing data and uninstalling
+
+**Clear local data** resets host-owned private state, configuration and
+browser data while keeping the widget installed. **Uninstall** removes the
+package and [clears the corresponding host data](../../src/WidgetCatalog/WidgetCatalog.DataRemoval.cs).
+A cleared document can leave a revision marker so an older update cannot
+restore its contents. Cleanup of a busy browser profile can finish later.
+Removing an obsolete package version during an update does not run this reset.
+
+The catalogue retains the trusted publisher root across uninstall. This
+does not restore saved preferences on reinstall. Disconnect services first
+if you want to remove separately stored credentials. Neither operation
+promises to erase downloaded files or independent application data.
+See [What keeps running, and what is saved?](../users/lifecycle.md).
 
 ## Bounds and storage guarantees
 

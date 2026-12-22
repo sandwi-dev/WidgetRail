@@ -30,6 +30,7 @@ public sealed class WidgetIndexedGroup : IList, INotifyCollectionChanged, INotif
         get => headerStyle;
         internal set { if (ReferenceEquals(headerStyle, value)) return; headerStyle = (BridgeNodeRenderStyles?)value; PropertyChanged?.Invoke(this, new(nameof(HeaderStyle))); }
     }
+    public bool IsFirst => StartIndex == 0;
     internal int StartIndex { get; }
     public int Count { get; }
     public event PropertyChangedEventHandler? PropertyChanged;

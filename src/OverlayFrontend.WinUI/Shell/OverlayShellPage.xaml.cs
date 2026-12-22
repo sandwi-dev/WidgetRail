@@ -834,7 +834,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                     else await ManageUserWebAppsAsync();
                 }
                 else if (request.IndexedLease is not null) await InvokeIntentAsync(request);
-                else if (activeWidget == "controller-mapper" &&
+                else if (activeWidget == ControllerMapperId &&
                     request.Action.ActionId == WidgetRail.WidgetPresentationSession.WidgetPresentationSession.ControllerTaskViewAction)
                 {
                     owner.Session.ValidateControllerTaskView(request.Displayed, request.Action);
@@ -847,7 +847,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                                 "controller-task-view", "Couldn’t open Task View");
                     }
                 }
-                else if (activeWidget == "controller-mapper" && request.Action.ActionId == "refresh" &&
+                else if (activeWidget == ControllerMapperId && request.Action.ActionId == "refresh" &&
                     MappingRetryRequested is not null)
                 {
                     await MappingRetryRequested();

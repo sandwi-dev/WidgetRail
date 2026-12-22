@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1, "id": "widgetrail.firstparty.marketplace", "publisher": "widgetrail.firstparty",
-  "name": "WidgetRail Catalogue", "version": "0.2.4", "hostApi": { "minimum": "1.0", "maximumMajor": 1 },
+  "name": "WidgetRail Catalogue", "version": "0.2.5", "hostApi": { "minimum": "1.0", "maximumMajor": 1 },
   "entrypoint": { "runtime": "dotnet-worker", "assembly": "payload/MarketplaceWidget.dll", "type": "WidgetRail.FirstPartyWidgets.Marketplace.MarketplaceWidget" },
   "presentation": { "icon": "settings", "packageIcon": { "assetId": "marketplace.mark", "colorMode": "themeTint" } },
   "iconAssets": {
@@ -17,7 +17,9 @@
     "requests": [{ "id": "widgetrail.settings.widget.open", "version": 1,
       "payloadSchema": { "type": "object", "additionalProperties": false, "properties": { "packageId": { "type": "string", "minLength": 3, "maxLength": 128 } }, "required": ["packageId"] } },
       { "id": "widgetrail.settings.appearance.open", "version": 1, "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } }],
-    "handles": [{ "id": "widgetrail.marketplace.open", "version": 1,
+    "handles": [{ "id": "widgetrail.marketplace.listing.open", "version": 1,
+      "payloadSchema": { "type": "object", "additionalProperties": false, "properties": { "packageId": { "type": "string", "minLength": 3, "maxLength": 128 } }, "required": ["packageId"] } },
+      { "id": "widgetrail.marketplace.open", "version": 1,
       "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } }]
   },
   "residencyPolicy": { "schemaVersion": 1, "mode": "unload-after-idle", "idleSeconds": 120 },

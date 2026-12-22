@@ -64,6 +64,7 @@ public sealed partial class MainWindow
         chooserHidePending = false; ++chooserHideVersion;
         var entering = !overlayRequestedVisible;
         overlayRequestedVisible = true;
+        pendingDockApproach = null;
         if (entering)
         {
             ++overlayVisibilityVersion;
@@ -74,16 +75,20 @@ public sealed partial class MainWindow
         if (RootFrame.Content is Shell.OverlayShellPage page)
         {
             placementWindow = source != 0 ? source : input?.PlacementWindow ?? WinRT.Interop.WindowNative.GetWindowHandle(this);
-            if (source != 0)
-            {
-                // Consume the desktop HWND while it is still alive. All queued
-                // placement reads use the overlay on the chosen display.
-                ResolveOverlayPlacement(page);
-                placementWindow = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            }
+            // A dock click supplies its own HWND. Other openings follow the
+            // foreground target, including Windows' normal desktop fallback.
+            var display = OverlayDisplayArea.Resolve(Win32Interop.GetWindowIdFromWindow(placementWindow), AppWindow.Id);
+            if (display is not null)
+                page.PrepareOpeningDisplay(page.HasDisplayPreferences ? DisplayKey(display) : null);
+            ResolveOverlayPlacement(page, display);
+            // The source may retire as soon as the dock hands off to the rail.
+            placementWindow = WinRT.Interop.WindowNative.GetWindowHandle(this);
             QueueDisplayRefresh();
             BeginForegroundBackground();
             page.PrepareDesktopEntrance(desktopOrigin != null && overlayMotion != null);
+            // Reopening can activate a retained surface before StartInput. Send
+            // the captured target now, without admitting any controller input early.
+            SetMappingVisibility(page, true);
             page.SetVisible(true, desktopWidget: desktopWidget, customizeDesktop: customizeDesktop);
         }
         AppWindow.Show();
@@ -155,6 +160,8 @@ public sealed partial class MainWindow
     private void InitializeOverlaySizing(OverlayShellPage page)
     {
         placementWindow = input?.PlacementWindow ?? WinRT.Interop.WindowNative.GetWindowHandle(this);
+        page.DisplayKey = DisplayKey;
+        page.AppearanceLoaded += _ => WarmDisplayKeys(page);
         page.BridgeReady += QueueDisplayRefresh;
         page.SizingChanged += QueueOverlayPlacement;
         RootFrame.SizeChanged += (_, _) => QueueOverlayPlacement();
@@ -175,7 +182,15 @@ public sealed partial class MainWindow
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OverlayDisplaySettingsChanged;
     }
 
-    private void OverlayDisplaySettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => QueueDisplayRefresh());
+    private void OverlayDisplaySettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() =>
+    {
+        ++displayTopology;
+        pendingDockApproach = waitingDockDisplay = null;
+        displayKeys.Clear();
+        if (RootFrame.Content is OverlayShellPage page) WarmDisplayKeys(page);
+        QueueDisplayRefresh();
+        QueueDesktopDock();
+    });
     private void OverlayXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => QueueOverlayPlacement();
     private void OverlayWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
@@ -186,6 +201,41 @@ public sealed partial class MainWindow
         if (current == placementDisplay) return;
         placementWindow = WinRT.Interop.WindowNative.GetWindowHandle(this);
         QueueDisplayRefresh();
+    }
+
+    // Shared by overlays, dock peers and banners. A cache miss never runs
+    // display hardware queries on the UI thread or changes Settings' target.
+    private readonly Dictionary<ulong, string?> displayKeys = new();
+    private int displayTopology;
+
+    private void WarmDisplayKeys(OverlayShellPage page)
+    {
+        if (cleanupStarted || !page.HasDisplayPreferences || displayKeys.Count != 0) return;
+        var displays = DisplayArea.FindAll();
+        for (var i = 0; i < displays.Count; ++i) DisplayKey(displays[i]);
+    }
+
+    private string? DisplayKey(DisplayArea display)
+    {
+        var id = display.DisplayId.Value;
+        if (displayKeys.TryGetValue(id, out var key)) return key;
+        displayKeys[id] = null;
+        _ = ResolveDisplayKeyAsync(id, Win32Interop.GetMonitorFromDisplayId(display.DisplayId), displayTopology);
+        return null;
+    }
+
+    private async Task ResolveDisplayKeyAsync(ulong id, nint monitor, int generation)
+    {
+        string? key;
+        try { key = await Task.Run(() => DisplayScaleIdentity.Resolve(WindowDisplayContext.ReadMonitor(monitor).DevicePaths)); }
+        catch (Exception e)
+        {
+            Diagnostics.FrontendFailureLog.Current.Write("display-identity", e);
+            key = null;
+        }
+        if (cleanupStarted || generation != displayTopology) return;
+        displayKeys[id] = key ?? string.Empty;
+        if (waitingDockDisplay == id) QueueDesktopDock();
     }
 
     private void QueueDisplayRefresh()
@@ -207,7 +257,8 @@ public sealed partial class MainWindow
                 var target = placementWindow;
                 var context = await Task.Run(() => WindowDisplayContext.Read(target));
                 if (cleanupStarted) return;
-                if (target != placementWindow) { displayDirty = true; continue; }
+                // One HWND can cross multiple monitors while the adapter lookup runs.
+                if (displayDirty || target != placementWindow) { displayDirty = true; continue; }
                 await page.SetDisplayAsync(context);
                 QueueOverlayPlacement();
             }
@@ -229,11 +280,11 @@ public sealed partial class MainWindow
         })) placementQueued = false;
     }
 
-    private void ResolveOverlayPlacement(OverlayShellPage page)
+    private void ResolveOverlayPlacement(OverlayShellPage page, DisplayArea? destination = null)
     {
         var appearance = page.Appearance;
         var target = placementWindow != 0 ? placementWindow : WinRT.Interop.WindowNative.GetWindowHandle(this);
-        var display = OverlayDisplayArea.Resolve(Win32Interop.GetWindowIdFromWindow(target), AppWindow.Id);
+        var display = destination ?? OverlayDisplayArea.Resolve(Win32Interop.GetWindowIdFromWindow(target), AppWindow.Id);
         // Preserve the last valid placement if Windows is between display
         // configurations. Display/XamlRoot notifications will request it again.
         if (display is null) return;
@@ -241,10 +292,8 @@ public sealed partial class MainWindow
         // The work-area shell stays stationary across widget sizes. Native Grid
         // owns its chrome and the content surface resolves within the space above it.
         ScaleRoot.InterfaceScale = appearance.InterfaceScale;
-        var placement = new Placement { X = work.X, Y = work.Y, Width = work.Width, Height = work.Height };
         placementDisplay = display.DisplayId.Value;
-        if (AppWindow.Position.X == placement.X && AppWindow.Position.Y == placement.Y &&
-            AppWindow.Size.Width == placement.Width && AppWindow.Size.Height == placement.Height)
+        if (OverlayDisplayArea.Matches(AppWindow, work))
         {
             // The remembered foreground HWND chooses only the monitor. Its DPI
             // awareness must not decide our layout scale. Wait for our own XAML
@@ -255,7 +304,7 @@ public sealed partial class MainWindow
             return;
         }
         applyingPlacement = true;
-        try { AppWindow.MoveAndResize(new RectInt32(placement.X, placement.Y, placement.Width, placement.Height)); }
+        try { OverlayDisplayArea.Place(AppWindow, work); }
         finally { applyingPlacement = false; }
     }
 

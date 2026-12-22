@@ -18,6 +18,13 @@ public sealed record MediaPlayerElement : WidgetElement
     /// <summary>Show or fade a custom header together with this player's Overlay transport.</summary>
     public GridLayoutElement VideoOverlay(GridLayoutElement header) =>
         header with { NativeBinding = new(Id, NativeMediaRole.VideoOverlay) };
+    /// <summary>Seek to the next or previous timestamp without changing playback state. Requires protocol 165.</summary>
+    public ButtonElement CueButton(string id, string label, IReadOnlyList<NativeTextCue> cues, bool forward) =>
+        UI.Button(label, "native.transport", id) with
+        {
+            NativeBinding = new(Id, forward ? NativeMediaRole.NextCue : NativeMediaRole.PreviousCue) { Cues = cues }
+        };
+
     public ButtonElement Back10(string id) =>
         UI.Button("−10 s", "native.transport", id) with { NativeBinding = new(Id, NativeMediaRole.Back10), AccessibilityLabel = "Back 10 seconds" };
     public ButtonElement Forward10(string id) =>

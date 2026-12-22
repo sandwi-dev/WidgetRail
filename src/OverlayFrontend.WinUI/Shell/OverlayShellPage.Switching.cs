@@ -62,6 +62,16 @@ internal sealed partial class OverlayShellPage
             {
                 token.ThrowIfCancellationRequested();
                 if (!visible) return false;
+                // Reopening the same widget can already activate it in TryBackgroundAsync.
+                // Only the profile reader depends on the bridge accepting this opening's
+                // target. Never cancel the shared exchange when a selection is superseded.
+                if (id == ControllerMapperId && mappingPublication is { } publication)
+                {
+                    var result = await publication.WaitAsync(token);
+                    token.ThrowIfCancellationRequested();
+                    if (result is null || publication != mappingPublication)
+                        throw new InvalidOperationException("Could not confirm the current app. Reopen Controller Mapper.");
+                }
                 var previousId = activeWidget;
                 var previous = previousId is not null && retainedSurfaces.TryGetValue(previousId, out var displayed) ? displayed : null;
                 if (previous is not null && previous.Presenter.CapturePresentationState() is { } memory)

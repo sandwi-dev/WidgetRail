@@ -483,7 +483,7 @@ internal sealed class DesktopDockPreview : IDisposable
     {
         if (disposed || keyboard || popupActivated || !Visible || overlayVisible()) return;
         RememberForeground();
-        HwndExtensions.SetForegroundWindow(Handle);
+        window.ActivateForPopup();
         popupActivated = GetForegroundWindow() == Handle;
         if (!popupActivated) ForegroundSource = null;
     }

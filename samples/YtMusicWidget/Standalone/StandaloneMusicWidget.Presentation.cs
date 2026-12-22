@@ -10,6 +10,7 @@ public sealed partial class StandaloneMusicWidget
         lock (_gate)
         {
             var state = _service.State;
+            if (_dockSelection.IsCancellationRequested || !ReferenceEquals(state.Queue, _dockQueue)) _dockQueue = null;
             var panel = _panel;
             var compact = panel is not null;
             var content = panel == "setup" ? Setup(state) : Browse(state);
@@ -47,25 +48,23 @@ public sealed partial class StandaloneMusicWidget
             if (state.Current is not null)
                 root = PlaybackShortcuts(root);
 
-            var pinned = PlaybackShortcuts(UI.Stack("music.pinned", Player(state, "pinned", showWaveform: notificationSettings.WaveformInPins))
-                .InputScope("music.pinned").Classes("music-root", "music-pinned-root"));
-            var view = new WidgetView(root, InitialFocusId: _tab == "queue" && panel is null ? NavigationFocusId : entry, Surface: new()
+            var view = new WidgetView(root, InitialFocusId: entry, Surface: new()
             {
                 Appearance = WidgetSurfaceAppearance.DesktopAcrylic,
                 Mode = WidgetSurfaceMode.Adaptive, PreferredWidth = compact ? 760 : 840,
                 PreferredHeight = compact ? 440 : 580, MinimumWidth = 620, MinimumHeight = compact ? 360 : 400,
             })
             {
-                FocusGroupEntryRequest = _focusRequest,
-                ScrollRevealRequest = _tab == "queue" && panel is null && _queueReveal?.IndexedItem?.QueryGeneration == _browse.Collection.Descriptor.QueryGeneration
-                    ? _queueReveal : null,
+                FocusGroupEntryRequest = _focusRequest?.IndexedItem is { } target &&
+                    target.QueryGeneration != _browse.Collection.Descriptor.QueryGeneration ? null : _focusRequest,
                 QuickActions = state.Current is null ? [] :
                     [new(ControllerButton.X, "player.toggle", state.Player.Playing ? "Pause" : "Play") { TrayOffer = _service.GetTrayOffer(state, "play-pause") },
                      new(ControllerButton.LeftBumper, "player.previous", "Previous song") { TrayOffer = _service.GetTrayOffer(state, "previous") },
                      new(ControllerButton.RightBumper, "player.next", "Next song") { TrayOffer = _service.GetTrayOffer(state, "next") }],
-                PinnedLayouts = state.Current is null ? [] : [WidgetView.PinnedLayout("music.compact", "Compact now playing",
-                    new() { Appearance = WidgetSurfaceAppearance.DesktopAcrylic, Mode = WidgetSurfaceMode.Compact, PreferredWidth = 360, PreferredHeight = 440, MinimumWidth = 320, MinimumHeight = 300 },
-                    pinned, initialFocusId: "player.pinned.toggle")],
+                PinnedLayouts = state.Current is null ? [] : [_playerPin.PresentWithDock(
+                    () => PlaybackShortcuts(UI.Stack("music.pinned", Player(state, "pinned", showWaveform: notificationSettings.WaveformInPins))
+                        .InputScope("music.pinned").Classes("music-root", "music-pinned-root")),
+                    () => DockPlayer(state), new(380, 320, HideHeading: true))],
             };
             view = ExportView(view);
             if (!state.Connected || state.Current is null)
@@ -128,12 +127,14 @@ public sealed partial class StandaloneMusicWidget
                 : "Connect your account for your playlists, albums and saved songs.", "setup.description").Classes("music-copy"));
             children.Add(UI.Button(state.Connected ? "Browse library" : "Sign in with Google", state.Connected ? "tab.library" : "signin", "setup.primary")
                 .Classes("music-primary"));
+            var disconnecting = Operations.IsBusy("music.disconnect");
             var secondary = new List<WidgetElement>
             {
                 UI.Button(state.Connected ? "Reconnect" : "Browse without signing in", state.Connected ? "signin" : "tab.home", "setup.secondary.action")
-                    .Classes("music-secondary"),
+                    .Disabled(disconnecting).Classes("music-secondary"),
             };
-            if (state.Connected) secondary.Add(UI.Button("Disconnect", "disconnect", "disconnect").Classes("music-secondary"));
+            if (state.Connected) secondary.Add(UI.Button(disconnecting ? "Disconnecting…" : "Disconnect", "disconnect", "disconnect")
+                .Disabled(disconnecting).Classes("music-secondary"));
             children.Add(UI.Row("setup.secondary", secondary.ToArray()).Classes("music-controls"));
         }
         children.Add(UI.Switch("Waveform in pins and flyouts", notificationSettings.WaveformInPins,
@@ -275,7 +276,7 @@ public sealed partial class StandaloneMusicWidget
 
     private string NavigationFocusId => WidgetIds.Scope("music.nav").KeyedId("compact", _tab);
 
-    private static WidgetElement Player(MusicState state, string mode, string? adjacentFocus = null, bool showWaveform = true)
+    private static WidgetElement Player(MusicState state, string mode, string? adjacentFocus = null, bool showWaveform = true, bool dock = false)
     {
         var prefix = "player." + mode;
         var pane = mode == "main";
@@ -324,18 +325,78 @@ public sealed partial class StandaloneMusicWidget
             ? UI.Image(current.Artwork, prefix + ".artwork", current.Title, ImageFit.Cover).Classes("music-artwork")
             : UI.Icon(WidgetGlyph.Music, prefix + ".artwork", "No artwork").Classes("music-artwork", "music-artwork-placeholder");
         if (!pane) artwork = artwork.AddClasses("music-pinned-artwork");
-        var content = new List<WidgetElement>
-        { UI.Row(prefix + ".artwork.frame", artwork).Classes("music-artwork-frame") };
-        content.Add(UI.Text(current.Title,prefix+".title").Classes("music-track-title"));
-        content.Add(UI.Text(p.Buffering ? "Buffering…" : current.Subtitle, prefix + ".artist").Classes("music-player-subtitle"));
-        content.Add(seekRow);
-        content.Add(controls);
-        content.Add(UI.Row(prefix + ".volume.row",
-            UI.Icon(WidgetGlyph.Volume, prefix + ".volume.icon", "Volume").Classes("music-volume-icon"),
+        var title = UI.Text(current.Title,prefix+".title").Classes("music-track-title");
+        var artist = UI.Text(p.Buffering ? "Buffering…" : current.Subtitle, prefix + ".artist").Classes("music-player-subtitle");
+        var volume = UI.Row(prefix + ".volume.row",
+            UI.Icon(p.Muted || p.Volume == 0 ? WidgetGlyph.Muted : WidgetGlyph.Volume,
+                prefix + ".volume.icon", p.Muted ? "Muted" : "Volume").Classes("music-volume-icon"),
             UI.Slider(p.Volume, 0, 1, .05, "player.volume", prefix + ".volume", "Volume", Math.Round(p.Volume * 100) + "%")
-                .RequireControllerActivation().Classes("music-grow")).Classes("music-volume-row"));
-        return UI.VerticalScroll(prefix + ".scroll", content.ToArray())
-            .Classes("music-player", pane ? "music-player-pane" : "music-player-pinned") with { ShowScrollbar = false };
+                .RequireControllerActivation().Classes("music-grow")).Classes("music-volume-row");
+        if (dock)
+        {
+            var heading = UI.Row(prefix + ".identity", artwork.AddClasses("music-dock-art"),
+                UI.Stack(prefix + ".copy", title.AddClasses("music-dock-title"),
+                    artist.AddClasses("music-dock-artist")).Classes("music-grow")).Classes("music-dock-header");
+            return UI.Stack(prefix + ".player", heading, seekRow, controls, volume).Classes("music-dock-player");
+        }
+        var cover = UI.Row(prefix + ".artwork.frame", artwork).Classes("music-artwork-frame");
+        if (!pane)
+        {
+            var body = UI.Stack(prefix + ".body", cover, title.AddClasses("music-pin-title"), artist,
+                seekRow, controls, volume).Classes("music-pin-body");
+            return UI.VerticalScroll(prefix + ".scroll", body)
+                .Classes("music-player", "music-player-pinned") with { ShowScrollbar = false };
+        }
+        return UI.VerticalScroll(prefix + ".scroll", cover, title, artist, seekRow, controls, volume)
+            .Classes("music-player", "music-player-pane") with { ShowScrollbar = false };
+    }
+
+    private static IEnumerable<int> Upcoming(MusicState state)
+    {
+        var index = state.Index;
+        for (var step = 0; step < 10; ++step)
+        {
+            index = MusicQueue.Next(state.Queue.Count, index, state.Repeat, ended: false);
+            if (index < 0 || index == state.Index) yield break;
+            yield return index;
+        }
+    }
+
+    private WidgetElement DockPlayer(MusicState state)
+    {
+        // A new flyout can be selected without an intervening unselected render.
+        // Keep row identities stable only within this selection and queue order.
+        var selection = _playerPin.SelectionCancellationToken;
+        if (selection != _dockSelection || !ReferenceEquals(_dockQueue, state.Queue))
+        {
+            _dockSelection = selection;
+            _dockQueue = state.Queue;
+            _dockGeneration++;
+        }
+        var entries = new List<WidgetElement>();
+        foreach (var index in Upcoming(state))
+        {
+            var item = state.Queue[index];
+            var id = $"music.dock.row.{_dockGeneration}.{index}";
+            WidgetElement image = item.Artwork.StartsWith("https://", StringComparison.Ordinal)
+                ? UI.Image(item.Artwork, id + ".art", item.Title, ImageFit.Cover).Classes("music-row-art")
+                : UI.Icon(WidgetGlyph.Music, id + ".art", "No artwork").Classes("music-row-art", "music-row-icon");
+            var copy = UI.Stack(id + ".copy",
+                UI.Text(item.Title, id + ".title").Classes("music-row-title"),
+                UI.Text(item.Subtitle, id + ".artist").Classes("music-row-artist")).Classes("music-grow");
+            entries.Add(UI.ActionSurface($"dock.play.{_dockGeneration}.{index}", id,
+                WidgetPlayerTimeline.Label("Play " + item.Title + ". " + item.Subtitle),
+                ActionSurfaceOrientation.Horizontal, image, copy).Classes("music-track", "music-dock-track"));
+        }
+        var body = new List<WidgetElement> { Player(state, "pinned", showWaveform: notificationSettings.WaveformInPins, dock: true) };
+        if (entries.Count == 0)
+            body.Add(UI.Text("End of queue", "music.dock.end").Classes("music-player-subtitle"));
+        else
+        {
+            body.Add(UI.Text("Up next", "music.dock.heading").Classes("music-section-title"));
+            body.Add(UI.VerticalScroll("music.dock.queue", entries.ToArray()).Classes("music-dock-queue"));
+        }
+        return PlaybackShortcuts(UI.Stack("music.pinned", body.ToArray()).InputScope("music.pinned").Classes("music-dock"));
     }
 
     private static TileArtwork Artwork(MusicItem item) => item.Artwork.StartsWith("https://", StringComparison.Ordinal)

@@ -267,6 +267,11 @@ for screen readers. Compact and clipped tiles show the app name and visual
 detail on hover. Wide tiles with fully visible text show only the app name.
 Omitting `toolTip` reuses the accessible name as the visual detail.
 
+Shorten variable text before publishing. These limits count UTF-16 code
+units. An oversized line in any variant causes the SDK to reject the whole
+report, leaving the previous icon visible. Keep the longer spoken label
+separate, as in [the music widgets](../../samples/Shared/PlaybackRailIcon.cs).
+
 Use Grid, Stack, Row, Spacer, Text, Progress, LineGraph, [Drawing](drawings.md), Icon, ControllerGlyph
 or one Image. Keep the normal glyph fallback for package SVG icons.
 A live icon can refer to its own declared package icons only.

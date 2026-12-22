@@ -192,7 +192,11 @@ namespace WidgetRail.OverlayFrontend.WinUI.Validation
             Check(drawing.LayerCount == 0, "No pending drawing resurrected after retirement");
             stack.Children.Remove(old);
             stack.Children.Remove(drawing);
+            WidgetDrawing.CheckSignalHandoff();
+            checks.Add("Measured audio blends from fallback and releases old levels");
             await CheckDrawingMotionAsync(stack, scene, checks);
+            if (Environment.GetCommandLineArgs().Contains("--drawing-scrubber"))
+                await CheckScrubberAsync(stack, palette, checks);
             if (Environment.GetCommandLineArgs().Contains("--drawing-density"))
                 await CheckDensityAsync(stack, palette, checks);
 

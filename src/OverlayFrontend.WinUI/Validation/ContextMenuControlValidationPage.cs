@@ -143,7 +143,9 @@ internal sealed partial class ContextMenuControlValidationPage : Page, IAsyncDis
     {
         await Task.Delay(175);
         await FocusAsync(focused);
-        Check(presenter.CaptureControllerGuide().Any(hint => hint.Button == button && hint.Label == "Options"), $"guide and dispatch resolve the same {button} context owner {owner}");
+        var expected = button == ControllerButton.Menu && presenter.CaptureControllerGuide().Any(hint =>
+            hint.Button == ControllerButton.X && hint.Label == "Options") ? "More" : "Options";
+        Check(presenter.CaptureControllerGuide().Any(hint => hint.Button == button && hint.Label == expected), $"guide and dispatch resolve the same {button} context owner {owner}");
         Check(await presenter.HandleControllerButtonAsync(button), $"{button} handled for {owner} at {sequence}");
         await WaitAsync(() => presenter.HasTransientControl && FocusedId.StartsWith($"Widget.{owner}.Context.", StringComparison.Ordinal));
     }

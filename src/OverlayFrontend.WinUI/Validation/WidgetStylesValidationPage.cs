@@ -50,6 +50,8 @@ internal sealed partial class WidgetStylesValidationPage : Page, IAsyncDisposabl
 
     private async Task RunAsync()
     {
+        if (Shell.FrontendArguments.Value(Environment.GetCommandLineArgs(), "--player-panels") is { } players)
+        { await PlayerPanelsAsync(players); return; }
         if (Shell.FrontendArguments.Value(Environment.GetCommandLineArgs(), "--toast-checks") is { } toastPath)
         { await ToastChecksAsync(toastPath); return; }
         if (Shell.FrontendArguments.Value(Environment.GetCommandLineArgs(), "--discord-shelf-fixtures") is { } shelfPath)
@@ -259,7 +261,7 @@ internal sealed partial class WidgetStylesValidationPage : Page, IAsyncDisposabl
             return;
         }
         if (Environment.GetCommandLineArgs().Contains("--flow-layout-only"))
-        { await FlowSpacingAndJustificationAsync(); return; }
+        { await FlowSpacingAndJustificationAsync(); await GrowingControlsAndGroupHeadersAsync(); return; }
         if (Environment.GetCommandLineArgs().Contains("--explicit-grid-only"))
         { await ExplicitGridAsync(); return; }
         if(Shell.FrontendArguments.Value(Environment.GetCommandLineArgs(),"--explicit-grid-result") is {} gridResult)

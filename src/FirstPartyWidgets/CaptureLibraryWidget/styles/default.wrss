@@ -28,6 +28,7 @@
 .capture-library-heading { gap: 4px; justify: center; }
 .capture-header-tools { width: 100%; min-width: 0px; align: center; gap: 6px; }
 .capture-record-action { color: var(--danger, #d97c7c); }
+.capture-refresh { align: center; gap: 6px; }
 .capture-gallery-count { flex-grow: 0; color: var(--text-muted); }
 .capture-gallery { flex-grow: 1; min-height: 0px; padding: 4px; gap: 12px; }
 .capture-card-title { flex-grow: 1; min-width: 0px; font-size: 15px; font-weight: 600; max-lines: 1; text-overflow: ellipsis; }
@@ -45,7 +46,7 @@
 .capture-toolbar-command { min-height: 44px; min-width: 44px; padding: 8px 10px; gap: 10px; align: center; justify: center; corner-radius: 8px; border-width: 1px; border-color: alpha(var(--text-muted), .25); background: alpha(var(--surface-raised), .45); }
 .capture-toolbar-icon, .capture-toolbar-record-icon { width: 22px; height: 22px; font-size: 22px; }
 .capture-toolbar-record-icon { color: var(--danger, #d97c7c); }
-.capture-toolbar-badge { width: 18px; height: 18px; font-size: 18px; color: var(--text-muted); }
+.capture-toolbar-badge { font-size: 18px; color: var(--text-muted); }
 .capture-card-info { font-size: 12px; font-weight: 400; color: var(--text-muted); max-lines: 1; text-overflow: ellipsis; }
 .capture-card-title-row { width: 100%; min-width: 0px; gap: 6px; align: center; }
 .capture-card-favorite { width: 16px; flex-grow: 0; text-align: end; font-size: 14px; color: var(--data-gold, var(--accent)); }

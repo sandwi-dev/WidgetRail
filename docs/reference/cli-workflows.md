@@ -11,6 +11,7 @@ WidgetRail editions include the CLI; it is not automatically added to PATH.
 | Check SDK selection and locate the host | `wrail doctor [project-directory]` |
 | Generate and build a widget | [Create a project](cli-projects.md) |
 | Run a named scenario, inspect a snapshot, replay input | [Scenarios and replay](cli-scenarios.md) |
+| Sign packages, verify a publisher and rotate release keys | [Signing workflow](../developers/widget-signing.md) |
 | Package, install, select versions, and remove | [Package operations](cli-packages.md) |
 | Browse GitHub releases and manually review updates | [GitHub packages](cli-packages.md#discover-packages-on-github) |
 | Repair a recorded worker-authority cleanup failure | [Authority recovery](../maintainers/authority-recovery.md) |
@@ -22,7 +23,9 @@ version changes so you do not modify your normal installed widgets.
 ## Authoring loop
 
 Change the widget, build, run a scenario, and validate. Use `wrail dev` when you
-want the development package served through a running host. It watches the
+want to try an unsigned project with a matching development CLI and host.
+An isolated catalogue does not relax the release signature requirement.
+The development command watches the
 declared project inputs and rebuilds a development generation.
 
 Start with `wrail doctor .` from your project directory. It checks the selected

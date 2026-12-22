@@ -3,6 +3,39 @@ using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 using WidgetRail.WidgetStyling;
 
+if (args is ["--export-panels" or "--export-matched-panels" or "--export-queue-states", var outputDirectory])
+{
+    var (playerWidget, harness) = await Start();
+    try
+    {
+        var matched = args[0] == "--export-matched-panels";
+        var songs = WidgetRail.Tests.RendererFixtureExporter.SampleTracks.Select((title, index) =>
+            new MusicItem("song" + (index + 1), "song", title, "Midnight Orchestra",
+            matched && index == 0 ? "https://example.invalid/comparison.png" : "")).ToArray();
+        harness.SetPlayback(true, "song1");
+        harness.ReplaceQueue(songs);
+        if (matched) harness.PauseForComparison();
+        var wrss = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(AppContext.BaseDirectory, "standalone.wrss", matched);
+        WidgetRail.Tests.RendererFixtureExporter.WritePlayer(outputDirectory, "ytmusic-pin", playerWidget.RenderSnapshot("music",1), "music.compact", wrss);
+        Check(await playerWidget.OnControllerInputAsync(new(ControllerButton.View, ControllerEventPhase.Pressed,
+            ControllerInputContext.PinnedLayoutSelection, SnapshotSequence:1)
+            { PinnedLayoutId="music.compact", IsPinnedLayoutSelected=true, IsDockPanel=true }), "Dock selection declined");
+        WidgetRail.Tests.RendererFixtureExporter.WritePlayer(outputDirectory, "ytmusic-dock", playerWidget.RenderSnapshot("music",2), "music.compact", wrss);
+        if (args[0] == "--export-queue-states")
+        {
+            long sequence = 2;
+            foreach (var remaining in new[] { 50, 11, 10, 3, 1, 0 })
+            {
+                harness.ReplaceQueue(Enumerable.Range(0, remaining + 1).Select(i => songs[i % songs.Length]).ToArray());
+                WidgetRail.Tests.RendererFixtureExporter.WritePlayer(Path.Combine(outputDirectory, remaining.ToString()),
+                    "ytmusic-dock", playerWidget.RenderSnapshot("music", ++sequence), "music.compact", wrss);
+            }
+        }
+    }
+    finally { await WidgetTestHost.DestroyAsync(playerWidget); }
+    return 0;
+}
+
 if (args is ["--export-queue-layout", var queueDirectory])
 {
     Directory.CreateDirectory(queueDirectory);
@@ -230,7 +263,9 @@ var tests = new List<(string, Func<Task>)>
     ("Music suggestions retain loaded names and recent searches as fallback without browsing", LocalSuggestions),
     ("Provider search suggestions preserve ranking, fall back, and reject cancelled or retired requests", RemoteSuggestions),
     ("Suggestion adapter binds account identity, rejects late replies and permits timeout fallback", SearchSuggestionTests.Run),
-    ("Queue entry reveals the playing occurrence once without row focus", QueueEntryReveal),
+    ("Queue entry reveals the playing occurrence once with exact row focus", QueueEntryReveal),
+    ("Dock previews ten upcoming queue occurrences independently", DockQueuePreview),
+    ("A paused player shares its actual queue across dock and tabs without refetching", QueueRemovalTests.DockJourney),
     ("Song liking uses existing menus and updates every occurrence after acknowledgement", SongLikePresentation),
     ("Scrubber commands convert milliseconds to player seconds", SeekUnits),
     ("Sign-in can be canceled from the controller without waiting for its timeout", CancelAuth),
@@ -1084,6 +1119,56 @@ static async Task LocalSuggestions()
     finally { await WidgetTestHost.DestroyAsync(widget); }
 }
 
+static async Task DockQueuePreview()
+{
+    var (widget, service) = await Start();
+    try
+    {
+        var repeated = new MusicItem("same", "song", "Repeated");
+        service.ReplaceQueue(Enumerable.Repeat(repeated, 15).ToArray());
+        var view = widget.RenderSnapshot("dock", 1);
+        Check(await widget.OnControllerInputAsync(new(ControllerButton.View, ControllerEventPhase.Pressed,
+            ControllerInputContext.PinnedLayoutSelection, SnapshotSequence: view.Sequence)
+            { PinnedLayoutId = "music.compact", IsPinnedLayoutSelected = true, IsDockPanel = true }), "Dock selection rejected");
+        ViewNode[] Preview()
+        {
+            var panel = widget.RenderSnapshot("dock", 2);
+            foreach (var error in ViewSnapshotValidator.Validate(panel)) throw new Exception(error.ToString());
+            return Nodes(panel.PinnedLayouts.Single().Root!).Where(n => n.ActionId?.StartsWith("dock.play.") == true).ToArray();
+        }
+        foreach (int upcoming in new[] { 0, 1, 3, 10, 11, MusicQueue.MaximumItems - 1 })
+        {
+            service.ReplaceQueue(Enumerable.Repeat(repeated, upcoming + 1).ToArray());
+            Check(Preview().Length == Math.Min(upcoming, 10), "Preview size " + upcoming);
+        }
+        service.ReplaceQueue([repeated, repeated, repeated]);
+        service.SelectCurrent(2);
+        service.SetRepeat("one");
+        Check(Preview().Length == 0, "Repeat one should not add the current track");
+        service.SetRepeat("all");
+        Check(Preview().Length == 2, "Repeat all should wrap only once");
+        service.SetRepeat("off");
+        service.ReplaceQueue(Enumerable.Repeat(repeated, 15).ToArray());
+        var snapshot = widget.RenderSnapshot("dock", 2);
+        foreach (var error in ViewSnapshotValidator.Validate(snapshot)) throw new Exception(error.ToString());
+        var layout = snapshot.PinnedLayouts.Single();
+        var rows = Nodes(layout.Root!).Where(n => n.ActionId?.StartsWith("dock.play.") == true).ToArray();
+        Check(layout.Dock?.Active == true && rows.Length == 10 && rows.Select(n => n.Id).Distinct().Count() == 10, "Dock queue preview missing");
+        await widget.OnActionAsync(new(rows[9].ActionId!, rows[9].Id));
+        await Until(() => service.Commands.Contains("queue"));
+        Check(service.LastValue == 10, "Wrong duplicate selected");
+        service.SelectCurrent(10);
+        Check(Preview().Length == 4 && Preview()[0].Id.EndsWith(".11", StringComparison.Ordinal), "Eleventh item missing");
+        await widget.OnActionAsync(new(rows[9].ActionId!, rows[9].Id));
+        Check(service.Commands.Count(x => x == "queue") == 1, "Current item restarted by a stale gesture");
+        service.ReplaceQueue([repeated]);
+        await widget.OnActionAsync(new(rows[9].ActionId!, rows[9].Id));
+        Check(service.Commands.Count(x => x == "queue") == 1, "Retired queue accepted");
+        Check(Nodes(widget.RenderSnapshot("dock", 3).PinnedLayouts.Single().Root!).Any(n => n.Id == "music.dock.end"), "Empty queue hint missing");
+    }
+    finally { await WidgetTestHost.DestroyAsync(widget); }
+}
+
 static async Task QueueEntryReveal()
 {
     var (widget, service) = await Start();
@@ -1093,26 +1178,26 @@ static async Task QueueEntryReveal()
         service.SelectCurrent(120);
         await widget.OnActionAsync(new("tab.queue", "test"));
         var view = widget.Render();
-        var request = view.ScrollRevealRequest!;
-        Check(request.IndexedItem?.Index == 120 && view.FocusGroupEntryRequest?.GroupId == "music.navigation.header" &&
-            view.InitialFocusId!.StartsWith("music.nav.", StringComparison.Ordinal), "Queue entry moves focus or reveals wrong occurrence");
+        var request = view.FocusGroupEntryRequest!;
+        Check(request.IndexedItem?.Index == 120 && view.ScrollRevealRequest is null &&
+            view.InitialFocusId == "music.scroll.queue", "Queue entry moves focus or reveals wrong occurrence");
         foreach (var error in ViewSnapshotValidator.Validate(view.CreateSnapshot("entry", 1))) throw new Exception(error.ToString());
         service.PlaybackTick(); service.SelectCurrent(121);
-        Check(widget.Render().ScrollRevealRequest == request, "Playback change requests another reveal");
+        Check(widget.Render().FocusGroupEntryRequest == request, "Playback change requests another reveal");
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Visible);
-        Check(widget.Render().ScrollRevealRequest == request, "Hide/reopen creates another reveal");
+        Check(widget.Render().FocusGroupEntryRequest == request, "Hide/reopen creates another reveal");
         service.ReplaceQueue(service.State.Queue.Skip(1).ToArray());
-        Check(widget.Render().ScrollRevealRequest is null, "Membership change reissues stale reveal");
+        Check(widget.Render().FocusGroupEntryRequest?.IndexedItem is null, "Membership change reissues stale reveal");
         await widget.OnActionAsync(new("tab.home", "test"));
         await widget.OnActionAsync(new("tab.queue", "test"));
-        Check(widget.Render().ScrollRevealRequest!.RequestId > request.RequestId, "Queue reentry did not create a new request");
+        Check(widget.Render().FocusGroupEntryRequest!.RequestId > request.RequestId, "Queue reentry did not create a new request");
         await widget.OnActionAsync(new("tab.home", "test"));
         service.SetPlayback(false);
         await widget.OnActionAsync(new("tab.queue", "test"));
-        Check(widget.Render().ScrollRevealRequest is null, "Empty entry invents playing target");
+        Check(widget.Render().FocusGroupEntryRequest?.IndexedItem is null, "Empty entry invents playing target");
         service.ReplaceQueue([new("late", "song", "Late")]);
-        Check(widget.Render().ScrollRevealRequest is null, "Late data takes over scrolling after empty entry");
+        Check(widget.Render().FocusGroupEntryRequest?.IndexedItem is null, "Late data takes over scrolling after empty entry");
     }
     finally { await WidgetTestHost.DestroyAsync(widget); }
 }
@@ -1159,6 +1244,11 @@ static async Task SeekUnits()
         Check(bands.Length == 4 && bands.Count(n => n.Drawing!.SliderTrack!.Remaining) == 2 &&
             bands.All(n => n.Drawing!.SliderTrack!.SliderId == "player.main.seek.slider" && n.StyleClasses.Contains("moving")),
             "Seek uses one native slider and a pair of split waveform bands");
+        var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(AppContext.BaseDirectory,"standalone.wrss");
+        var styles = WidgetRail.WidgetBridge.BridgeRenderStyleResolver.Resolve(initial,theme);
+        Check(styles["player.main.seek.wave.bass"].Base["animation-input"].Text == "playback 0" &&
+            styles["player.main.seek.wave.lead"].Base["animation-input"].Text == "playback 3",
+            "The main scrubber must receive the playback session bass and energy channels.");
         var pin = initial.PinnedLayouts.Single().Root!;
         var compact = Nodes(pin).Where(n => n.Drawing?.SliderTrack != null).ToArray();
         Check(compact.Length == 4 && compact.Count(n => n.Drawing!.SliderTrack!.Remaining) == 2 &&
@@ -1263,6 +1353,11 @@ sealed class FakeService : IMusicService
     {
         State = new(true, [new("next", "song", "Next", "Artist", "https://example.org/next.png")],
             0, false, "off", new("next", Buffering: true));
+        Changed?.Invoke();
+    }
+    public void PauseForComparison()
+    {
+        State = State with { Player = new("song1", false, Duration: 74, Volume: .45, Muted: true) };
         Changed?.Invoke();
     }
     public void SetPlayback(bool playing, string trackId = "test")

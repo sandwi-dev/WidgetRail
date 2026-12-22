@@ -1055,7 +1055,7 @@ public sealed partial class PlayniteLibraryLayoutTests
             Assert.IsTrue(nodes.Where(node => node.ActionId == PlayniteLibraryActions.DetailsOpen).All(node => node.ContextMenuButton == ControllerButton.X));
             var menu = nodes.Single(node => node.Id == "playnite-library.library.menu");
             Assert.AreEqual(ControllerButton.Menu, menu.ContextMenuButton);
-            Assert.IsTrue(menu.ContextActions.Any(action => action.ActionId == PlayniteLibraryActions.CategoriesOpen));
+            Assert.IsTrue(menu.SelectOptions.Any(action => action.ActionId == PlayniteLibraryActions.CategoriesOpen));
             if (route == PlayniteLibraryRoute.Browse)
             {
                 var frame = nodes.Single(node => node.Id == "playnite-library.browse.frame");

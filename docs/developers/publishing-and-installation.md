@@ -60,8 +60,9 @@ run the exact apply command printed by the report. For a local package, use
 `wrail update <widget-id> --file <package.wrwidget>` instead of raw install. Checking never installs or
 activates a package. See [GitHub package updates](../reference/cli-packages.md#review-and-apply-an-update).
 
-The old version remains installed until removed. Do not overwrite published
-bytes or promise that a new package can silently inherit previous consent.
+Ordinary updates retain the selected version and one previous version.
+An emergency key change can prevent rollback. Use a new version for changed
+bytes and call out any newly requested permissions.
 See [Versioning](../maintainers/versioning.md).
 
 ## Choose a license

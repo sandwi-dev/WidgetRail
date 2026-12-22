@@ -181,15 +181,21 @@ instance/version ID is excluded so an authenticated update from the same
 publisher/package authority can retain pairing. Another publisher, package, or
 slot receives a different target, and target names do not disclose identifiers.
 
-The provider contract deliberately depends on **authenticated** publisher
-authority, not manifest publisher text alone. For today's unsigned packages,
-that authority is the host-verified content-tree digest: changed bytes receive a
-different secret namespace even if publisher/package/version text is reused,
-while rollback to the exact verified bytes regains the same namespace. Future
-signed publisher authority may intentionally retain secrets across authenticated
-updates. Publisher signing/revocation and uninstall/profile cleanup still need
-product policy before public distribution, so document unsigned updates as
-re-pair boundaries and do not promise uninstall cleanup yet.
+The [installed identity](../../src/WidgetCatalog/InstalledWidgetAuthority.cs)
+determines which credential the provider can read.
+
+- A signed update with the same verified publisher root, package ID and slot can
+  reuse the credential. Rotating an authorized release key keeps the same root.
+- In unsigned development builds, the verified content digest identifies the
+  publisher authority. Changed bytes use a different namespace. Restoring the
+  exact bytes can recover a credential that still exists.
+- Moving from an unsigned package to a signed installation changes that
+  authority. Plan for pairing again. Never use the manifest publisher label
+  to find credentials from another identity.
+
+If an integration needs to forget its pairing, expose a disconnect action and
+clear the known slots before uninstall. Removing a package does not enumerate
+independent credentials. See [Security and trust](../maintainers/security-and-trust.md).
 
 ## Errors and recovery
 

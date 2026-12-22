@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -99,6 +100,16 @@ public:
         if (enabled_ == enabled) return;
         enabled_ = enabled;
         pending_.reset();
+        armed_ = !held_;
+    }
+    void Rebase(const GamepadState& state) noexcept {
+        std::scoped_lock lock(mutex_);
+        pending_.reset();
+        // Do not invent chord ownership. A previously consumed shortcut
+        // stays masked through release, but a standalone game button must
+        // remain held when the next report merely changes another control.
+        held_ = (state.buttons & 0x30) != 0;
+        if (!held_) consumed_ = false;
         armed_ = !held_;
     }
     void RetireReader() noexcept {
@@ -216,6 +227,7 @@ public:
     bool BeginInteraction() noexcept {
         std::scoped_lock l(mutex_);
         latestInput_.reset();
+        waitForRelease_ = rebaseInput_ = false;
         return input_.BeginInteraction();
     }
     void RetireInteraction(bool retiringReader = false) noexcept {
@@ -223,9 +235,26 @@ public:
         input_.RetireInteraction();
         if (retiringReader) { guides_.clear(); shortcut.RetireReader(); }
         latestInput_.reset();
+        waitForRelease_ = rebaseInput_ = false;
+    }
+    void RetireStaleInput(const GamepadState& current) noexcept override {
+        std::scoped_lock lock(mutex_);
+        guides_.clear();
+        shortcut.Rebase(current);
+        input_.DiscardPending();
+        latestInput_ = GamepadState{};
+        rebaseInput_ = true;
+        waitForRelease_ = !ControllerIsolationNeutralEntry(current);
     }
     bool PublishInput(const GamepadState& state, std::uint64_t ordinal) noexcept override {
         std::scoped_lock l(mutex_);
+        if (waitForRelease_) {
+            if (ControllerIsolationNeutralEntry(state)) {
+                waitForRelease_ = false;
+                shortcut.Rebase(state);
+            }
+            return true;
+        }
         const auto routed = shortcut.Observe(state);
         if (!input_.Push(routed, ordinal)) return false;
         latestInput_ = routed;
@@ -242,8 +271,16 @@ public:
         NotifyPlatform();
         return true;
     }
-    bool Pop(GamepadState& state, std::uint32_t& remaining) noexcept {
+    bool Pop(GamepadState& state, std::uint32_t& remaining, bool& rebase) noexcept {
         std::scoped_lock l(mutex_);
+        rebase = std::exchange(rebaseInput_, false);
+        if (rebase) {
+            // Prime a neutral baseline without consuming a fresh press or
+            // manufacturing a release for a gesture held across the stall.
+            state = {};
+            remaining = static_cast<std::uint32_t>(input_.size());
+            return false;
+        }
         const auto next = input_.TakeNext();
         if (!next) {
             // Published history and its current state share this lock, so a
@@ -265,6 +302,7 @@ private:
     mutable std::mutex mutex_;
     ControllerIsolationInputEventQueue input_;
     std::optional<GamepadState> latestInput_;
+    bool waitForRelease_{}, rebaseInput_{};
     struct GuideEdge { std::uint64_t encoded, queuedAt; };
     std::deque<GuideEdge> guides_;
     void DropExpiredGuides(std::uint64_t now) noexcept {
@@ -820,7 +858,9 @@ struct ControllerIsolationHostSession::Impl final {
         const auto failureDetail = [&] {
             return L" fault=" + std::to_wstring(static_cast<unsigned>(routing.fault())) +
                 L" stage=" + routing.failureStage() + L" reader=" +
-                std::to_wstring(static_cast<unsigned>(routing.readerFault()));
+                std::to_wstring(static_cast<unsigned>(routing.readerFault())) +
+                L" depth=" + std::to_wstring(routing.lastDepth()) +
+                (routing.futureReading() ? L" futureMs=" : L" ageMs=") + std::to_wstring(routing.lastDrainAge());
         };
         auto result = routing.PrepareSession(authority, descriptor.enrollment, GetTickCount64(), true);
         if (result == ControllerIsolationRoutingResult::Waiting) {
@@ -913,7 +953,9 @@ struct ControllerIsolationHostSession::Impl final {
             ? L"Controller isolation physical XInput Guide compatibility polling active cadence-ms=25"
             : L"Controller isolation physical XInput Guide compatibility polling unavailable");
         auto nextGuideCompatibilityPoll = GetTickCount64();
-        std::uint64_t guideCompatibilityOrdinal{};
+        std::uint64_t guideCompatibilityOrdinal{}, reportedRecoveries{};
+        auto previousTick = GetTickCount64();
+        ULONGLONG longestTick{}, previousPump{}, previousGuidePoll{};
         std::wstring firstFailure;
         LocalControllerOwnerAction inFlight{LocalControllerOwnerAction::None};
         ULONGLONG nextDesktopCheck{};
@@ -951,8 +993,9 @@ struct ControllerIsolationHostSession::Impl final {
             // Only a successfully contained, visible overlay can relinquish
             // ownership. Reuse the normal drain and release barrier. No new
             // timer or thread, and no desktop queries during ordinary play.
+            const auto probeStarted = GetTickCount64();
             if (output.otherDesktop) {
-                const auto at = GetTickCount64();
+                const auto at = probeStarted;
                 if (output.route == DesktopRoute::Overlay && wantsOverlay &&
                     inFlight == LocalControllerOwnerAction::None &&
                     routing.state() == ControllerIsolationRoutingState::OverlayInteraction &&
@@ -976,6 +1019,8 @@ struct ControllerIsolationHostSession::Impl final {
                 if (output.route != DesktopRoute::Overlay)
                     wantsOverlay = output.route == DesktopRoute::Returning;
             }
+            const auto transitionStarted = GetTickCount64();
+            const auto precedingState = routing.state();
             const auto action = inFlight == LocalControllerOwnerAction::None
                 ? DecideLocalControllerOwnerAction(ConvertProgress(routing.state()), wantsOverlay)
                 : LocalControllerOwnerAction::None;
@@ -991,19 +1036,63 @@ struct ControllerIsolationHostSession::Impl final {
                 queues.RetireInteraction();
                 result = routing.CloseOverlay(authority, kNeutralDwellInputMilliseconds, GetTickCount64());
             }
+            const auto now = GetTickCount64();
+            const auto tickMs = now - previousTick;
+            longestTick = (std::max)(longestTick, tickMs);
+            previousTick = now;
+            // Reports may arrive while the preceding pump or Guide poll is
+            // blocked. Attribute only the calls adjoining this drain. Format
+            // on recovery or fault, never for an ordinary sample.
+            const auto timing = [&](ULONGLONG pumpMs) {
+                // Correlate with display restore timestamps even if the UI
+                // reads this message much later. Never route on wall time.
+                using namespace std::chrono;
+                const auto utc = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+                const auto tickUtc = utc - static_cast<std::int64_t>(GetTickCount64() - now);
+                return L" tickAtMs=" + std::to_wstring(now) +
+                    L" tickUtcMs=" + std::to_wstring(tickUtc) +
+                    L" tickMs=" + std::to_wstring(tickMs) +
+                    L" priorState=" + std::to_wstring(static_cast<unsigned>(precedingState)) +
+                    L" longestTickMs=" + std::to_wstring(longestTick) +
+                    L" prevPumpMs=" + std::to_wstring(previousPump) +
+                    L" guidePollMs=" + std::to_wstring(previousGuidePoll) +
+                    L" desktopProbeMs=" + std::to_wstring(transitionStarted - probeStarted) +
+                    L" transitionMs=" + std::to_wstring(now - transitionStarted) +
+                    L" pumpMs=" + std::to_wstring(pumpMs);
+            };
             if (result != ControllerIsolationRoutingResult::Applied &&
                 result != ControllerIsolationRoutingResult::Waiting) {
                 retryDiscovery = routing.fault() == RoutingFault::DeviceDisconnected;
                 firstFailure = L"Controller isolation local transition rejected result=" +
-                    std::to_wstring(static_cast<unsigned>(result)) + failureDetail(); break;
+                    std::to_wstring(static_cast<unsigned>(result)) + failureDetail() + timing(0); break;
             }
             if (action != LocalControllerOwnerAction::None &&
                 result == ControllerIsolationRoutingResult::Waiting)
                 inFlight = action;
-            const auto now = GetTickCount64();
             result = routing.Pump(now);
+            const auto pumpMs = GetTickCount64() - now;
+            const bool recovered = routing.recoveries() != reportedRecoveries;
+            if (recovered) {
+                reportedRecoveries = routing.recoveries();
+                if (reportedRecoveries <= 8) {
+                    const auto batch = routing.lastRecovery();
+                    QueueDiagnostic(L"Controller input resynchronized without reattachment count=" +
+                        std::to_wstring(reportedRecoveries) + L" depth=" + std::to_wstring(batch.depth) +
+                        L" ageMs=" + std::to_wstring(batch.ageMs) +
+                        L" atMs=" + std::to_wstring(batch.atMs) +
+                        L" sampleMs=" + std::to_wstring(batch.sampleMs) +
+                        L" state=" + std::to_wstring(static_cast<unsigned>(batch.state)) + timing(pumpMs));
+                }
+            }
+            if (result == ControllerIsolationRoutingResult::Faulted) {
+                retryDiscovery = routing.fault() == RoutingFault::DeviceDisconnected;
+                firstFailure = L"Controller isolation routing" + failureDetail() + timing(pumpMs); break;
+            }
+            previousPump = pumpMs;
+            previousGuidePoll = 0;
             if (guideCompatibilityAvailable &&
                 now >= nextGuideCompatibilityPoll) {
+                const auto guideStarted = GetTickCount64();
                 nextGuideCompatibilityPoll =
                     now + kGuideCompatibilityPollMilliseconds;
 #if defined(WRAIL_LOCAL_CONTROLLER_TESTING)
@@ -1012,14 +1101,13 @@ struct ControllerIsolationHostSession::Impl final {
 #else
                 const auto slots = guideCompatibility.PollRisingEdges();
 #endif
-                if (slots != 0) {
+                const auto guideFinished = GetTickCount64();
+                previousGuidePoll = guideFinished - guideStarted;
+                if (!recovered && slots != 0 &&
+                    guideFinished - now <= RoutingBudgets{}.maximumQueuedReadingAgeMilliseconds) {
                     (void)queues.PublishGuide(
                         true, now * 1'000, ++guideCompatibilityOrdinal);
                 }
-            }
-            if (result == ControllerIsolationRoutingResult::Faulted) {
-                retryDiscovery = routing.fault() == RoutingFault::DeviceDisconnected;
-                firstFailure = L"Controller isolation routing" + failureDetail(); break;
             }
             const bool transitionComplete =
                 ((inFlight == LocalControllerOwnerAction::Enter ||
@@ -1265,7 +1353,7 @@ bool ControllerIsolationHostSession::Poll(ControllerIsolationHostReading& readin
     reading.progress = impl_->progress; reading.state = impl_->latest;
     reading.dualSense = impl_->dualSense;
     if (impl_->desktopHandoff) reading.state = {};
-    else reading.queuedInput = impl_->queues.Pop(reading.state, reading.remainingInputStates);
+    else reading.queuedInput = impl_->queues.Pop(reading.state, reading.remainingInputStates, reading.rebaseInput);
     diagnostic = impl_->TakeDiagnosticLocked();
     return impl_->progress != LocalControllerProgress::Fault;
 }

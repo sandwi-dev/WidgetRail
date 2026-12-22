@@ -182,8 +182,11 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         var restoreIntent = entryIntentVersion;
         var entryFocusBeforePublication = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
         var entryOwnedBeforePublication = pendingEntryRestore is { } entryBefore && NativeRestoreStillOwnsFocus(EntryTarget(), entryBefore.NativeFallback);
+        // Moving a retained row can temporarily give another live binding focus.
+        // It has no stronger claim than an empty focus slot on the next update.
+        if (sameOwner && IsStructuralFallback(entryFocusBeforePublication)) focused = null;
         var pendingFocus = sameOwner && focused is null && pendingRestore is { } pending &&
-            NativeRestoreStillOwnsFocus(pending) ? pending.Target : null;
+            NativeRestoreStillOwnsFocus(pending.Target, pending.NativeFallback, entryFocusBeforePublication) ? pending.Target : null;
         var reconciliationFocus = focused ?? pendingFocus;
         var oldScope = activeScope;
         if (!sameOwner || oldScope != nextPresentation.Scope) pendingEntryRestore = null;
@@ -426,6 +429,9 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
     private NativeFocusRestore? CaptureNativeRestore(Binding? target) => target is null ? null :
         new(target, XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject);
 
+    private bool IsStructuralFallback(DependencyObject? current) =>
+        current is not null && ReferenceEquals(current, pendingRestore?.NativeFallback);
+
     private bool NativeRestoreStillOwnsFocus(NativeFocusRestore restore) => NativeRestoreStillOwnsFocus(restore.Target, restore.NativeFallback);
 
     private bool NativeRestoreStillOwnsFocus(Binding? target, DependencyObject? fallback)
@@ -518,9 +524,18 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         {
             // GotFocus for the synchronous native removal fallback can arrive after
             // Apply. Its delayed notification is still part of that replacement.
-            if (pendingEntryRestore is { Replacement: { } replacement, NativeFallback: { } fallback } &&
-                binding.Identity != replacement && XamlRoot is not null &&
-                ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), fallback)) return;
+            if (nativeTarget is null && pendingRestore is not null && XamlRoot is not null &&
+                IsStructuralFallback(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject)) return;
+            if (pendingEntryRestore is { NativeFallback: { } fallback } entry && XamlRoot is not null &&
+                ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), fallback))
+            {
+                if (entry.Replacement is { } replacement && binding.Identity != replacement) return;
+                // Dialog teardown can focus a temporary control before Enter,
+                // then deliver GotFocus after we queue the remembered target.
+                // Only ignore that exact fallback while restoring native focus.
+                if (nativeTarget is null && restoreNativeFocus && RememberedBinding() is { } preferred &&
+                    !ReferenceEquals(preferred, binding) && Navigable(preferred)) return;
+            }
             // A new native/pointer/automation focus choice after structural
             // reconciliation supersedes the pending low-priority restoration.
             pendingRestore = null;
@@ -548,9 +563,17 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         if (TryActivatePrimaryPreview(binding.Element)) return;
         if (declarations[identity.Id].Node.PlaybackBinding is { } native)
         {
-            if (presentation is { } origin && await AdmitBindingAsync(origin) &&
-                bindings.GetValueOrDefault(identity.Id) == binding && declarations[identity.Id].Node.PlaybackBinding == native)
+            var player = NativeControlOwner(identity, native);
+            if (player?.Track is not { } track || presentation is not { } origin) return;
+            TraceFocus($"native-invoke {native.Role}");
+            if (await AdmitBindingAsync(origin) && bindings.GetValueOrDefault(identity.Id) == binding && Eligible(binding) &&
+                NativeControlOwner(identity, native) == player && player.Track == track &&
+                SameNativeCommand(native, declarations[identity.Id].Node.PlaybackBinding))
+            {
                 InvokeNativeControl(identity, native);
+                TraceFocus($"native-dispatched {native.Role}");
+            }
+            else TraceFocus($"native-retired {native.Role}");
             return;
         }
         if (!CanDispatchAction || declarations[identity.Id].Node.ActionId is not { } action) return;
@@ -765,6 +788,11 @@ internal sealed partial class WidgetViewPresenter : ContentControl, IAsyncDispos
         if (element is TextBlock text) WidgetTextStyleAdapter.SetSource(text, node.Kind == ViewNodeKind.TextEntry ? TextEntryLabel(node) : node.Text ?? string.Empty);
         if (element is Control control)
         {
+            // An ordinary action can reuse the play button's ID during loading.
+            // Do not inherit its temporary decoder handoff focus policy.
+            if (control is Button { AllowFocusWhenDisabled: true } &&
+                (node.PlaybackBinding?.Role != NativeMediaRole.PlayPause || node.IsDisabled == true))
+                control.AllowFocusWhenDisabled = false;
             control.IsEnabled = node.IsDisabled != true;
             // Selection is authored state, not a ToggleButton command. Preserve
             // native Invoke semantics while announcing both selection and work.

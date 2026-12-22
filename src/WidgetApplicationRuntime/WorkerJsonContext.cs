@@ -21,6 +21,8 @@ namespace WidgetRail.WidgetRuntime;
 [JsonSerializable(typeof(CaptureLibraryBatchMetadataRequest))]
 [JsonSerializable(typeof(CaptureLibraryBatchResult))]
 [JsonSerializable(typeof(CaptureLibraryChanged))]
+[JsonSerializable(typeof(CaptureSourceReviewRequest))]
+[JsonSerializable(typeof(CaptureSourceReviewResult))]
 [JsonSerializable(typeof(CaptureLibraryChooseSourceRequest))]
 [JsonSerializable(typeof(CaptureLibraryContextSaveResult))]
 [JsonSerializable(typeof(CaptureLibraryContextsPage))]

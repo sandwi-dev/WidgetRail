@@ -13,6 +13,9 @@ public sealed record CaptureLibraryChooseSourceRequest(string Label)
 }
 public sealed record CaptureLibrarySourceChoice(CaptureLibrarySource? Source);
 public sealed record CaptureLibrarySourceReference(string SourceId);
+/// <summary>Requests a trusted host review. The caller cannot choose the recipient or approve a mutation.</summary>
+public sealed record CaptureSourceReviewRequest(string SourceId, string Action);
+public sealed record CaptureSourceReviewResult(bool Completed, int Removed = 0, int Skipped = 0, int Failed = 0);
 /// <summary>A provider reference relative to an owned source grant; never an absolute path.</summary>
 public sealed record CaptureLibraryLinkRequest(string SourceId, string RelativePath, CaptureSaveContext? Context = null);
 public sealed record CaptureLibraryLinkResult(CaptureLibraryItem Item);

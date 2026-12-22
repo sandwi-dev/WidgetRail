@@ -14,7 +14,9 @@ public sealed partial class MusicLibraryWidget
     {
         loaded = session with { Lyrics = sheet };
         lyricVersion++;
-        readingRevision = null;
+        // A new sheet can replace the current one without changing the player
+        // revision. The old manual reading position belongs to neither view.
+        readingRevision = pinReadingRevision = null;
         // A consumed request can outlive a query change but cannot refer to
         // a collection or a Current line button that is no longer rendered.
         if (navigation.Value.Route != Page.Lyrics) return;

@@ -17,7 +17,7 @@ public sealed partial class MainWindow
     private bool acceptedMap;
     private string? appliedAppKey;
     private BackgroundWindowEvent? mappingEvent;
-    private nint mappingHook;
+    private nint mappingHook, announcedForeground;
     private bool mappingQueued, mappingWarning, mappingOverlay, mappingActive;
     private long mappingRead, mappingObservation;
     private Guid? appliedProfile;
@@ -40,27 +40,7 @@ public sealed partial class MainWindow
         };
         input.ExclusiveControlPaused += _ => SetMappingControl(false);
         input.MappingAvailabilityChanged += SetMappingControl;
-        input.VisibilityForMapping += shown =>
-        {
-            if (cleanupStarted || shown == mappingOverlay) return;
-            mappingOverlay = shown;
-            if (shown)
-            {
-                // The foreground return path already validated and captured
-                // the window before activation. Never use WidgetRail itself.
-                ObserveMappingTarget(foregroundReturnTarget, page, force: true);
-                _ = ExchangeMappingAsync(page);
-            }
-            else
-            {
-                // The owner will reopen gameplay only after release. Clear
-                // the previous destination before Windows activates another.
-                ApplyLayout(null);
-                // Retire a displayed ticket even if Exclusive control is off.
-                _ = ExchangeMappingAsync(page);
-                _ = RefreshProfilesAsync(page);
-            }
-        };
+        input.VisibilityForMapping += shown => SetMappingVisibility(page, shown);
         page.BridgeReady += () => { if (mappingOverlay) _ = ExchangeMappingAsync(page); };
         page.MappingSelectionChanged += () =>
         {
@@ -71,6 +51,30 @@ public sealed partial class MainWindow
             ObserveMappingTarget(foregroundReturnTarget, page, force: true);
             return ExchangeMappingAsync(page);
         };
+    }
+
+    private void SetMappingVisibility(OverlayShellPage page, bool shown)
+    {
+        if (mappingStore is null || cleanupStarted || shown == mappingOverlay) return;
+        mappingOverlay = shown;
+        announcedForeground = 0;
+        ++mappingObservation;
+        if (shown)
+        {
+            // The foreground return path already validated and captured
+            // the window before activation. Never use WidgetRail itself.
+            ObserveMappingTarget(foregroundReturnTarget, page, force: true);
+            _ = ExchangeMappingAsync(page);
+        }
+        else
+        {
+            // The owner will reopen gameplay only after release. Clear
+            // the previous destination before Windows activates another.
+            ApplyLayout(null);
+            // Retire a displayed ticket even if Exclusive control is off.
+            _ = ExchangeMappingAsync(page);
+            _ = RefreshProfilesAsync(page);
+        }
     }
 
     private void SetMappingControl(bool enabled)
@@ -151,9 +155,11 @@ public sealed partial class MainWindow
             {
                 // Same foreground notification as the browser dialog observer.
                 // Callback is rooted and delivered on the dispatcher thread.
-                mappingEvent ??= (hook, _, _, _, _, _, _) =>
+                mappingEvent ??= (hook, _, window, _, _, _, _) =>
                 {
-                    if (mappingHook != hook || cleanupStarted || mappingQueued || mappingOverlay) return;
+                    if (mappingHook != hook || cleanupStarted || mappingOverlay) return;
+                    announcedForeground = window;
+                    if (mappingQueued) return;
                     mappingQueued = DispatcherQueue.TryEnqueue(() =>
                     {
                         mappingQueued = false;
@@ -180,6 +186,16 @@ public sealed partial class MainWindow
     {
         if (cleanupStarted || mappingOverlay || !mappingActive || mappingHook == 0) return;
         var observation = ++mappingObservation;
+        // EVENT_SYSTEM_FOREGROUND can precede the new foreground HWND.
+        // The old app may still be a perfectly valid target. Withdraw its
+        // automatic map without announcing a profile change during the gap.
+        if (announcedForeground != 0 && DesktopDockEdge.GetForegroundWindow() != announcedForeground)
+        {
+            if (layouts.Mode == ControllerMappingMode.Auto) ApplyLayout(null);
+            _ = ConfirmMappingForegroundAsync(page, observation);
+            return;
+        }
+        announcedForeground = 0;
         if (mappingWindows.IsOverlayForeground || nativeBrowserDialog?.HasForeground == true)
         {
             ApplyLayout(null);
@@ -221,6 +237,24 @@ public sealed partial class MainWindow
         }
     }
 
+    private async Task ConfirmMappingForegroundAsync(OverlayShellPage page, long observation)
+    {
+        // Bound the wait to the same 400 ms as an unidentified target. A
+        // superseding event, overlay visit or disabled hook invalidates it.
+        var deadline = Environment.TickCount64 + 400;
+        do
+        {
+            await Task.Delay(16);
+            if (observation != mappingObservation || cleanupStarted || mappingQueued) return;
+        }
+        while (Environment.TickCount64 < deadline && DesktopDockEdge.GetForegroundWindow() != announcedForeground);
+
+        // The notification is only a hint. Resolve the actual window and
+        // verify the process even after the deadline or a cancelled switch.
+        announcedForeground = 0;
+        ReconcileMapping(page);
+    }
+
     private async Task RecheckUncertainTargetAsync(OverlayShellPage page, long observation)
     {
         await Task.Delay(400);
@@ -244,6 +278,7 @@ public sealed partial class MainWindow
         if (ApplyLayout(null)) confirmedProfile = null;
         if (mappingWarning || input?.HasActiveExclusiveController != true) return;
         mappingWarning = true;
+        input?.TraceInput("Controller mapping notice: foreground identity unavailable");
         page.MappingUnavailable(true);
     }
 
@@ -261,6 +296,7 @@ public sealed partial class MainWindow
     private void StopMappingObservation()
     {
         confirmedProfile = null;
+        announcedForeground = 0;
         ++mappingObservation;
         if (mappingHook != 0) { UnhookWinEvent(mappingHook); mappingHook = 0; }
     }

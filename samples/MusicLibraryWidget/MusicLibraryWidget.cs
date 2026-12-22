@@ -42,9 +42,12 @@ public sealed partial class MusicLibraryWidget : Widget
         var directory = stateDirectory ?? (Path.IsPathFullyQualified(root ?? "") ? root! :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "WidgetRail", "applications", "widgetrail.samples.music-library"));
+        compactLayout = CreatePinnedLayoutHandle("music.compact", "Compact player", PinHints(432,224));
+        upNextLayout = CreatePinnedLayoutHandle("music.upcoming", "Up next", PinHints(408,356));
         openingFeedback = CreateTimedMutation(WidgetOperationLifetime.Widget);
         retryFeedback = CreateTimedMutation(WidgetOperationLifetime.Widget);
         skipNotifications = CreateNotificationPublisher("queue.notice","queue-skip","playback-errors");
+        queueNotice = CreateToastSlot();
         notice = CreateToastSlot();
         settingsNotice = CreateToastSlot();
         store = new(directory);

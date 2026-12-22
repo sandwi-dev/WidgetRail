@@ -7,6 +7,9 @@ namespace WidgetRail.OverlayFrontend.WinUI.Validation;
 /// <summary>Synthetic desktop input for native routing checks; never controller evidence.</summary>
 internal static partial class NativeContextProbeInput
 {
+    internal static uint? DockHitProcess(nint window) =>
+        GetWindowThreadProcessId(window, out var pid) == 0 ? null : pid;
+
     internal static async Task RightClickAsync(FrameworkElement target)
     {
         var window = DemandOwnForeground();
@@ -81,6 +84,6 @@ internal static partial class NativeContextProbeInput
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial nint GetForegroundWindow();
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial uint GetWindowThreadProcessId(nint window, out uint process);
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial int GetCursorPos(out NativePoint point);
-    [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial int SetCursorPos(int x, int y);
+    [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] internal static partial int SetCursorPos(int x, int y);
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial int ClientToScreen(nint window, ref NativePoint point);
 }

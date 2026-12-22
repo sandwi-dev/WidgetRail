@@ -14,6 +14,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class OverlayShellPage
 {
+    private Task? mappingDeliveryForValidation;
     internal Notifications.NotificationCenter MappingTestNotifications => EnsureNotificationCenter();
     internal bool MappingBannerVisible(string title, string body) =>
         notificationBanner is { IsVisible: true, Interactive: false } &&
@@ -35,10 +36,10 @@ internal sealed partial class OverlayShellPage
         dialog.ChoiceIdsForValidation.Contains(id);
     internal void SelectKeyboardChoice(string id) => hostChoiceDialog!.CompleteChoice(id);
     internal bool DraftIsReady => gameDraft is { IsLoaded: true };
-    internal void InsertTestDraft()
+    internal void InsertTestDraft(bool reuse)
     {
-        gameDraft!.InsertForValidation("probe");
-        gameDraft.Handle(ControllerButton.RightTrigger, ControllerEventPhase.Pressed);
+        if (!reuse) gameDraft!.InsertForValidation("probe");
+        gameDraft!.Handle(ControllerButton.RightTrigger, ControllerEventPhase.Pressed);
     }
 
     internal void ValidateControllerTools(string path, Func<Task> keyboard)
@@ -100,6 +101,56 @@ internal sealed partial class OverlayShellPage
             {
                 if (startup is not null) await startup;
                 await Until(() => visible && foreground && !switching);
+                if (Environment.GetCommandLineArgs().Contains("--verify-mapper-reopen"))
+                {
+                    bool Shows(string name) => activeWidget == ControllerMapperId && !switching && surface != null &&
+                        Tree(surface).OfType<TextBlock>().Any(t => t.Text == name && t.IsLoaded && t.ActualWidth > 0);
+                    WidgetRail.WidgetBridge.BridgeMappingTarget Target(char key, string name) =>
+                        new(Guid.NewGuid(), new string(key, 64), name, null, false);
+                    step = "select mapper over app A";
+                    await ExchangeMappingAsync(Target('A', "Probe A"));
+                    await SelectAsync(ControllerMapperId);
+                    await Until(() => Shows("Probe A") && Find("mapper.assign") != null);
+                    checks.Add(step);
+                    foreach (var (key, name) in new[] { ('B', "Probe B"), ('A', "Probe A") })
+                    {
+                        step = "retire target before reopening";
+                        SetVisible(false);
+                        await transitions.WaitAsync(lifetime.Token);
+                        transitions.Release();
+                        await ExchangeMappingAsync(new(null, null, null, null, false));
+                        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        mappingDeliveryForValidation = release.Task;
+                        var publication = ExchangeMappingAsync(Target(key, name));
+                        try
+                        {
+                            step = "withhold app while restoring " + name;
+                            SetVisible(true);
+                            await Task.Delay(300);
+                            if (!switching || Shows("Not identified"))
+                                throw new InvalidOperationException("Mapper activated before the new target was acknowledged.");
+                        }
+                        finally
+                        {
+                            mappingDeliveryForValidation = null;
+                            release.TrySetResult();
+                        }
+                        if (await publication == null) throw new InvalidOperationException("Target rejected.");
+                        step = "show " + name + " and Assign profile without manual refresh";
+                        await Until(() => Shows(name) && Find("mapper.assign") != null);
+                        checks.Add(step);
+                    }
+                    step = "unknown app clears the old action";
+                    SetVisible(false);
+                    await transitions.WaitAsync(lifetime.Token);
+                    transitions.Release();
+                    await ExchangeMappingAsync(new(null, null, null, null, true));
+                    SetVisible(true);
+                    await Until(() => Shows("Not identified") && Find("mapper.assign") == null);
+                    checks.Add(step);
+                    File.WriteAllText(path, JsonSerializer.Serialize(new { passed = true, checks }));
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--rail-context"))
                 {
                     await Focus("category.appearance");
@@ -802,8 +853,17 @@ internal sealed partial class OverlayShellPage
                     Sample(0, 0, NavigationDirection.Up, stick:true);
                     Sample(0, 0);
                     await Until(() => editor.FocusedChoiceId == "pad");
+                    if (!guard.WaitingForMovement)
+                        throw new InvalidOperationException("Stick did not reclaim pointer ownership");
+                    // GetCursorInfo can still report the previous arrow in the
+                    // same dispatcher turn as SetCursor. Bound the visibility
+                    // check to one mouse guard tick, without delaying ownership.
+                    var cursorDeadline = Environment.TickCount64 + 33;
+                    while (guard.WaitingForMovement && Validation.OverlayMouseValidationPage.CursorVisible() &&
+                           Environment.TickCount64 < cursorDeadline)
+                        await Task.Delay(1);
                     if (!guard.WaitingForMovement || Validation.OverlayMouseValidationPage.CursorVisible())
-                        throw new InvalidOperationException($"Stick did not reclaim pointer ownership, guard={guard.WaitingForMovement}, {Validation.OverlayMouseValidationPage.NativeHit()}");
+                        throw new InvalidOperationException($"Stick failed to hide cursor, guard={guard.WaitingForMovement}, {Validation.OverlayMouseValidationPage.NativeHit()}");
                     checks.Add("A opens Controller, B goes back, D-pad and stick navigate immediately without View");
                     checks.Add("Idle frames leave the mouse available and stick navigation hides it again");
                     Sample(0x1000, 0x1000);
@@ -899,7 +959,13 @@ internal sealed partial class OverlayShellPage
                     await Command(ControllerButton.A);
                     step = "new profile with desktop starting layout";
                     await Until(() => Focused() == "Widget.dialog.create.name");
-                    await To("dialog.create.name", FocusNavigationDirection.Down, "dialog.create.default");
+                    // The wide name field straddles the two starting layouts.
+                    // XY focus may enter either segment, depending on DPI rounding.
+                    surface!.MoveFocus(FocusNavigationDirection.Down, false);
+                    await Until(() => Focused() is "Widget.dialog.create.default" or "Widget.dialog.create.desktop");
+                    if (Focused() == "Widget.dialog.create.default")
+                        await To("dialog.create.default", FocusNavigationDirection.Right, "dialog.create.desktop");
+                    await To("dialog.create.desktop", FocusNavigationDirection.Left, "dialog.create.default");
                     await To("dialog.create.default", FocusNavigationDirection.Right, "dialog.create.desktop");
                     await Command(ControllerButton.A);
                     await To("dialog.create.desktop", FocusNavigationDirection.Down, "dialog.create.create.save");

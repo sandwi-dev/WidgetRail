@@ -927,8 +927,10 @@ public sealed partial class MediaSessionsWidget : Widget
                 ("Media service disconnected", "Retry the trusted Windows media service."),
             _ => ("Media unavailable", "Try again; no app identity or process details were exposed."),
         };
-        var retry = UI.Button(reloadInFlight ? "Loading…" : state == MediaSessionsViewState.PermissionDenied ? "Allow access" : "Try again", "media.retry", "media.retry")
-            .Icon(WidgetGlyph.Refresh, "Reload media sessions")
+        var retryLabel = reloadInFlight ? "Loading…"
+            : state == MediaSessionsViewState.PermissionDenied ? "Allow access" : "Try again";
+        var retry = UI.Button(retryLabel, "media.retry", "media.retry")
+            .Icon(WidgetGlyph.Refresh, retryLabel)
             .Disabled(!IsActive || reloadInFlight)
             .Busy(reloadInFlight)
             .Classes("media-retry");

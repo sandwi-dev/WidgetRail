@@ -26,6 +26,8 @@ public:
 class ControllerIsolationGuideSink {
 public:
     virtual ~ControllerIsolationGuideSink() = default;
+    // Called before resuming publication after a lost input interval.
+    virtual void RetireStaleInput(const GamepadState&) noexcept {}
     [[nodiscard]] virtual bool PublishGuide(
         bool pressed,
         std::uint64_t sourceTimestampMicroseconds,
@@ -105,11 +107,23 @@ public:
     [[nodiscard]] ControllerIsolationRoutingState state() const noexcept {
         return state_;
     }
+    // One transition and the following Pump can drain different batches
+    // before the owner reads diagnostics. Preserve the recovered one.
+    struct RecoveryTiming {
+        std::size_t depth{};
+        std::uint64_t ageMs{}, atMs{}, sampleMs{};
+        ControllerIsolationRoutingState state{};
+    };
+    [[nodiscard]] RecoveryTiming lastRecovery() const noexcept { return lastRecovery_; }
+    [[nodiscard]] std::uint64_t recoveries() const noexcept { return recoveries_; }
+    [[nodiscard]] std::uint64_t lastDrainAge() const noexcept { return lastDrainAge_; }
+    [[nodiscard]] std::size_t lastDepth() const noexcept { return lastDepth_; }
+    [[nodiscard]] bool futureReading() const noexcept { return futureReading_; }
     [[nodiscard]] RoutingFault fault() const noexcept { return core_.fault(); }
     [[nodiscard]] const wchar_t* failureStage() const noexcept { return failureStage_ ? failureStage_ : L"none"; }
     [[nodiscard]] ControllerReaderFault readerFault() const noexcept { return readerFault_; }
     [[nodiscard]] GamepadState currentState() const noexcept {
-        return lastSourceState_.value_or(GamepadState{});
+        return committedState_;
     }
 
 private:
@@ -146,6 +160,7 @@ private:
     [[nodiscard]] bool ProcessIngressEvent(
         const ControllerReaderEvent& event) noexcept;
     [[nodiscard]] bool DrainCore(std::uint64_t& nowMilliseconds) noexcept;
+    [[nodiscard]] bool RecoverExpiredBatch(std::uint64_t& nowMilliseconds) noexcept;
     [[nodiscard]] bool DrainFeedback() noexcept;
     [[nodiscard]] ControllerIsolationRoutingResult BeginTransition(
         PendingTransitionKind kind,
@@ -176,6 +191,9 @@ private:
     std::optional<std::uint64_t> lastSourceTimestamp_;
     std::optional<GamepadState> lastSourceState_;
     std::optional<std::uint64_t> sampledFenceTimestamp_;
+    // Only stale recovery retires Guide history. Routine close/neutral
+    // samples must not suppress an independently arriving Guide tap.
+    std::uint64_t retiredGuideThroughTimestamp_{};
     std::optional<GamepadState> sampledFenceState_;
     std::optional<std::uint64_t> producerPendingSinceMilliseconds_;
     std::optional<std::uint64_t> ordinaryDrainBarrierOrdinal_;
@@ -183,6 +201,21 @@ private:
     bool lastSourceConnected_{};
     std::uint64_t lastReadingOrdinal_{};
     std::uint64_t lastConsumedIngressOrdinal_{};
+    // Stage notifications until the entire barrier, including a suspended
+    // producer's suffix, has passed the same clock check as gameplay output.
+    struct Publication {
+        ControllerReaderEventKind kind;
+        std::uint64_t timestamp, observedAt, ordinal;
+        GamepadState state;
+    };
+    std::array<Publication, ControllerReaderCapacity> publications_{};
+    std::size_t publicationCount_{}, lastDepth_{};
+    GamepadState committedState_{};
+    std::optional<std::uint64_t> oldestQueued_;
+    std::uint64_t newestQueued_{};
+    std::uint64_t recoveries_{}, lastDrainAge_{};
+    RecoveryTiming lastRecovery_{};
+    bool futureReading_{};
     bool outputOwned_{};
 };
 

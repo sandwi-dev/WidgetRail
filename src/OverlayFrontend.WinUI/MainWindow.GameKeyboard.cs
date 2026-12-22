@@ -44,7 +44,11 @@ public sealed partial class MainWindow
                 unsentDraft = null;
                 text = await page.ComposeGameDraftAsync(app.DisplayName, initial);
                 if (string.IsNullOrEmpty(text)) return;
-                if (!Ready()) return;
+                if (!Ready())
+                {
+                    KeepDraft("The original app changed. Nothing was inserted.");
+                    return;
+                }
                 if (text.Any(char.IsControl) || text.Contains('\u2028') || text.Contains('\u2029'))
                 {
                     KeepDraft("Remove line breaks and control characters before inserting.");
@@ -85,9 +89,42 @@ public sealed partial class MainWindow
                         return;
                     }
                     handoff.Committed = true;
-                    if (!direct) input?.SetVisible(false);
-                    CompleteOverlayHide(restoreForeground: true);
-                    if (!CanSend())
+                    var heldPump = input?.CanTypeInGame == true ? input : null;
+                    if (heldPump is null) input?.SetVisible(false);
+                    var handle = (nint)(nuint)target.Handle;
+                    var before = WindowsTaskWindowActivation.Observe(handle);
+                    var accepted = CompleteOverlayHide(restoreForeground: true);
+                    // Keep the controller captured while Windows changes the foreground.
+                    // Discard fresh input during this gap, never pass it to the game or editor.
+                    bool interrupted = false;
+                    void AwaitForeground(ControllerFrame frame)
+                    {
+                        if (frame.Connected == 0 || frame.ForegroundExclusive == 0 ||
+                            frame.PressedButtons != 0 || frame.LeftTriggerPressed != 0 || frame.RightTriggerPressed != 0)
+                            interrupted = true;
+                    }
+                    if (heldPump is not null) heldPump.GameKeyboardInput = AwaitForeground;
+                    bool confirmed;
+                    try
+                    {
+                        confirmed = await GameKeyboardConfirmation.ConfirmAsync(accepted, (long)handle,
+                            before.LastInputAvailable ? before.LastInputTick : null, () =>
+                            {
+                                var now = WindowsTaskWindowActivation.Observe(handle);
+                                return new(!interrupted && (heldPump is null || heldPump.CanTypeInGame) &&
+                                    !cleanupStarted && !overlayRequestedVisible &&
+                                    ReferenceEquals(handoff, taskHandoff) && handoff.Version == overlayVisibilityVersion &&
+                                    now.TargetVisible && !now.TargetMinimized && windows.IsCurrent(target),
+                                    now.Foreground, now.LastInputAvailable ? now.LastInputTick : null);
+                            }, handoff.Cancellation.Token);
+                    }
+                    finally
+                    {
+                        if (heldPump is not null && heldPump.GameKeyboardInput == AwaitForeground)
+                            heldPump.GameKeyboardInput = null;
+                    }
+                    input?.TraceInput($"Game keyboard return accepted={accepted} confirmed={confirmed} elapsedMs={Environment.TickCount64 - before.Timestamp}");
+                    if (!confirmed || !CanSend())
                     {
                         KeepDraft("The app lost focus. Reopen Game keyboard to try again.");
                         return;
@@ -98,13 +135,19 @@ public sealed partial class MainWindow
                         return;
                     }
                     var result = typeInForeground(new(KeyboardEditKind.Insert, text), false, CanSend);
+                    input?.TraceInput($"Game keyboard draft delivery={result}");
                     if (result == GameInputResult.Partial) page.KeyboardNotice("Only part was inserted. Check the field.");
                     else if (result != GameInputResult.Delivered) KeepDraft("Nothing inserted. Reopen the draft to retry.");
                 }
+                catch (OperationCanceledException) when (handoff.Cancellation.IsCancellationRequested)
+                {
+                    KeepDraft("The handoff was interrupted. Nothing was inserted.");
+                }
                 finally
                 {
-                    if (handoff.Committed && direct && stopGameKeyboard is null && !overlayRequestedVisible)
-                        input?.SetVisible(false);
+                    if (handoff.Committed && stopGameKeyboard is null && !overlayRequestedVisible &&
+                        input is { IsActive: true } pendingPump)
+                        pendingPump.SetVisible(false);
                     FinishOverlayHandoff(page, handoff);
                 }
             }
@@ -134,6 +177,9 @@ public sealed partial class MainWindow
             if (closed) return;
             closed = true;
             stopGameKeyboard = null;
+#if ENABLE_WIDGET_VALIDATION
+            keyboardTestPeer = null;
+#endif
             pump.GameKeyboardInput = null;
             pump.ExclusiveControlPaused -= Paused;
             pump.MappingAvailabilityChanged -= AvailabilityChanged;
@@ -194,6 +240,9 @@ public sealed partial class MainWindow
                 Children = { grid }
             });
             window.SetNonActivatingInput();
+#if ENABLE_WIDGET_VALIDATION
+            keyboardTestPeer = window;
+#endif
             window.CloseRequested += Close;
             stopGameKeyboard = Close;
             pump.ExclusiveControlPaused += Paused;

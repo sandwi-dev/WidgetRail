@@ -603,7 +603,7 @@ static Task CapabilityVocabularyIsClosed()
     Assert.True(PlatformCapabilities.All.Single(capability => capability.Id == PlatformCapabilities.WindowCaptureV1)
         .InFlightContinuationOperations!.SetEquals(["capture.web-prepare", "capture.web-prepare-constrained", "capture.replay.configure", "capture.replay.start", "capture.replay.save"]));
     Assert.True(PlatformCapabilities.All.Single(capability => capability.Id == PlatformCapabilities.CaptureLibraryManageV1)
-        .InFlightContinuationOperations!.SetEquals(["capture-library.open-folder", "capture-library.reveal", "capture-library.copy", "capture-library.save-copy", "capture-library.choose-source", "capture-library.change-destination"]));
+        .InFlightContinuationOperations!.SetEquals(["capture-library.open-folder", "capture-library.reveal", "capture-library.copy", "capture-library.save-copy", "capture-library.review-source", "capture-library.choose-source", "capture-library.change-destination"]));
     var copyOptions = new BrokerPipeTransportOptions { RequestTimeout = TimeSpan.FromSeconds(10) };
     var defaultCopy = BrokerJson.ParseRequest(Request(Identity(), PlatformCapabilities.CaptureLibraryManageV1, "capture-library.save-copy", new { }));
     Assert.Equal(TimeSpan.FromSeconds(BrokerTransportLimits.CaptureCopyTimeoutSeconds + 5), BrokerPipeRequestTimeoutPolicy.Resolve(copyOptions, defaultCopy));
@@ -2720,6 +2720,18 @@ static async Task AudioOperationsAreSanitized()
         new { sessionId = "audio-1", volume = 0.4 }));
     Assert.True(controlled.Succeeded);
     Assert.Equal(1, backend.AudioControlCalls);
+    var game = (await backend.GetAudioSessionsAsync(default)).Single();
+    Assert.Equal(0.4, game.Volume);
+    Assert.True(!game.IsMuted);
+    var other = new AudioSessionSummary("audio-2", "Music", 0.35, false, true);
+    backend.SetAudioSessions([other, game]);
+    var muted = await broker.HandleAsync(Request(identity,
+        PlatformCapabilities.AudioSessionsControlV1, PlatformCapabilities.AudioSessionSetMuted,
+        new { sessionId = game.SessionId, isMuted = true }));
+    Assert.True(muted.Succeeded);
+    var sessions = await backend.GetAudioSessionsAsync(default);
+    Assert.Equal(other, sessions[0]);
+    Assert.Equal(game with { IsMuted = true }, sessions[1]);
 }
 
 static async Task MasterOutputContracts()

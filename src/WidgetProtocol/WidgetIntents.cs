@@ -53,6 +53,7 @@ public static class WidgetIntentContracts
     public const string SearchVideo = "widgetrail.video.search";
     public const string OpenWidgetSettings = "widgetrail.settings.widget.open";
     public const string OpenWidgetPermissions = "widgetrail.settings.permissions.open";
+    public const string OpenMarketplaceListing = "widgetrail.marketplace.listing.open";
     public const string OpenMarketplace = "widgetrail.marketplace.open";
     public const string OpenAppUpdates = "widgetrail.settings.updates.open";
     public const string OpenExclusiveControl = "widgetrail.settings.exclusive-control.open";
@@ -138,6 +139,7 @@ public static class WidgetIntentContracts
           "packageId":{"type":"string","minLength":3,"maxLength":128}
         },"required":["packageId"]}
         """));
+    public static WidgetIntentContract MarketplaceListing { get; } = new(OpenMarketplaceListing, 1, WidgetSettings.PayloadSchema);
     public static WidgetIntentContract WidgetPermissions { get; } = new(OpenWidgetPermissions, 1, WidgetSettings.PayloadSchema);
 
     public static WidgetIntentContract GameHelp { get; } = new(AskGameHelp, 1, Schema("""{"type":"object","additionalProperties":false,"properties":{"gameName":{"type":"string","minLength":1,"maxLength":256}},"required":["gameName"]}"""));
@@ -209,7 +211,7 @@ public static class WidgetIntentContracts
                     if (kind == "requests" && compiled.Id == OpenWebNotification)
                         add(path, "host_origin_intent", "Native web notification activation may be handled but cannot be requested by a widget.");
                     var standard = compiled.Id switch { OpenWebPage => compiled.Version == 2 ? WebV2 : Web, OpenWebNotification => WebNotification, OpenVideo => Video, SearchVideo => VideoSearch, AskGameHelp => GameHelp,
-                        OpenWidgetSettings => WidgetSettings, OpenWidgetPermissions => WidgetPermissions, OpenMarketplace => Marketplace, OpenAppUpdates => AppUpdates, OpenAppearance => Appearance,
+                        OpenWidgetSettings => WidgetSettings, OpenWidgetPermissions => WidgetPermissions, OpenMarketplace => Marketplace, OpenMarketplaceListing => MarketplaceListing, OpenAppUpdates => AppUpdates, OpenAppearance => Appearance,
                         OpenExclusiveControl => ExclusiveControl,
                         OpenCaptureLibrary => compiled.Version == 2 ? CaptureLibraryV2 : CaptureLibrary, OpenRelatedItem => RelatedItem,
                         AssociateCaptures => CaptureAssociation, FileShare => compiled.Version == 2 ? AddressedFiles : Files, InvokeSummaryAction => compiled.Version == 2 ? SummaryActionV2 : SummaryAction,

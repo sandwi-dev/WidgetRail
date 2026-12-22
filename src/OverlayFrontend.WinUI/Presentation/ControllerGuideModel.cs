@@ -28,7 +28,12 @@ internal static class ControllerGuideModel
         foreach (var button in order)
         {
             if (unavailableContextButtons?.Contains(button) == true) continue;
-            if (contextButtons.Contains(button)) { hints.Add(new(Prompt(button), "Options", button)); continue; }
+            if (contextButtons.Contains(button))
+            {
+                var labelForMenu = contextButtons.Count > 1 && button == ControllerButton.Menu ? "More" : "Options";
+                hints.Add(new(Prompt(button), labelForMenu, button));
+                continue;
+            }
             var resolved = ControllerShortcutResolver.ResolvePath(path, button, ControllerEventPhase.Pressed);
             if (resolved.Status != ControllerShortcutResolutionStatus.Resolved) continue;
             var label = Normalize(!string.IsNullOrWhiteSpace(resolved.Shortcut!.Label) ? resolved.Shortcut.Label :

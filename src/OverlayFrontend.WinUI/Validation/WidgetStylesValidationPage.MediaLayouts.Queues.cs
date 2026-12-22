@@ -17,6 +17,8 @@ namespace WidgetRail.OverlayFrontend.WinUI.Validation;
 
 internal sealed partial class WidgetStylesValidationPage
 {
+    private static IEnumerable<ViewNode> Nodes(ViewNode node) => new[] { node }.Concat(node.Children.SelectMany(Nodes));
+
     private async Task NativeMediaQueuesAsync(string directory)
     {
         var catalog = new ThemeCatalog(new PlatformSettingsPaths(directory));
@@ -142,7 +144,6 @@ internal sealed partial class WidgetStylesValidationPage
                     await CaptureQueue(Path.Combine(directory, name + ".png"));
             }
         }
-        static IEnumerable<ViewNode> Nodes(ViewNode node) => new[] { node }.Concat(node.Children.SelectMany(Nodes));
         void CheckIndicator(Button owner, string name)
         {
             var indicator = Descendants(owner).OfType<WidgetContextIndicator>().Single();

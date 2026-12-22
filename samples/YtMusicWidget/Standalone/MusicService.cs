@@ -77,7 +77,6 @@ public sealed partial class MusicService : IMusicService
                 lock (_gate)
                 {
                     _providerAccountGeneration = result.TryGetProperty("accountGeneration", out var account) ? account.GetInt64() : 0;
-                    _ratingAccountChanging = false;
                     _state = _state with { Connected = result.GetProperty("connected").GetBoolean() };
                     _checkpointEnabled = result.TryGetProperty("playback", out var saved);
                     if (_checkpointEnabled) RestorePlaybackLocked(saved);
@@ -118,10 +117,21 @@ public sealed partial class MusicService : IMusicService
     public async Task DisconnectAsync(CancellationToken token)
     {
         ResetSongLikes();
-        lock (_gate) { _selection?.Cancel(); _generation++; }
-        if (_player is not null) await _player.CallAsync("stop", null, token).ConfigureAwait(false);
-        await InitializeAsync(token).ConfigureAwait(false);
-        var result = await _backend!.CallAsync("disconnect", null, token).ConfigureAwait(false);
+        long epoch, generation;
+        lock (_gate) { epoch = _ratingEpoch; _selection?.Cancel(); generation = ++_generation; }
+        JsonElement result;
+        try
+        {
+            // Retire delayed loads in the player as well as in the service.
+            if (_player is not null) await _player.CallAsync("stop", new JsonObject { ["generation"] = generation }, token).ConfigureAwait(false);
+            await InitializeAsync(token).ConfigureAwait(false);
+            result = await _backend!.CallAsync("disconnect", null, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_gate) if (_ratingEpoch == epoch) _ratingAccountChanging = false;
+            throw;
+        }
         lock (_gate)
         {
             _providerAccountGeneration = result.TryGetProperty("accountGeneration", out var account) ? account.GetInt64() : 0;
@@ -173,18 +183,8 @@ public sealed partial class MusicService : IMusicService
         return page;
     }
 
-    public async Task SelectQueueItemAsync(IReadOnlyList<MusicItem> expectedQueue, int index, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        lock (_gate)
-        {
-            // A captured occurrence cannot become a different song if shuffle,
-            // insertion or account changes replace the queue before execution.
-            if (!ReferenceEquals(_state.Queue, expectedQueue) || index < 0 || index >= expectedQueue.Count) return;
-            _state = _state with { Index = index };
-        }
-        await SelectAsync(token).ConfigureAwait(false);
-    }
+    public Task SelectQueueItemAsync(IReadOnlyList<MusicItem> expectedQueue, int index, CancellationToken token) =>
+        SelectAsync(token, row: (expectedQueue, index));
 
     public async Task RadioAsync(MusicItem song, CancellationToken token)
     {
@@ -205,7 +205,7 @@ public sealed partial class MusicService : IMusicService
             throw new ArgumentException("Select a song from a valid queue.");
         lock (_gate)
         {
-            if (expectedAccount is { } account) RequireQueueAccount(account, token);
+            RequireQueueAccount(expectedAccount, token);
             // A queue entry is an occurrence, even when callers repeat the same object.
             _originalQueue = tracks.Select(track => track with { }).ToArray();
             var queue = _state.Shuffle ? MusicQueue.Shuffled(_originalQueue, index, Random.Shared) : _originalQueue;
@@ -224,7 +224,7 @@ public sealed partial class MusicService : IMusicService
         long generation;
         lock (_gate)
         {
-            if (!ReferenceEquals(_state.Queue, expectedQueue) || index < 0 || index >= expectedQueue.Count) return;
+            if (_ratingAccountChanging || _closing || !ReferenceEquals(_state.Queue, expectedQueue) || index < 0 || index >= expectedQueue.Count) return;
             var removedNext = _state.Current is not null && index == Destination("next");
             var removal = MusicQueue.Remove(_state, _originalQueue, index);
             removedCurrent = removal.CurrentRemoved;
@@ -306,10 +306,10 @@ public sealed partial class MusicService : IMusicService
 
     // Account transitions and queue publication share the same lock. Checking at
     // the mutation boundary also covers a disconnect after browse has completed.
-    private void RequireQueueAccount(long expected, CancellationToken token)
+    private void RequireQueueAccount(long? expected, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (expected != _ratingEpoch || _ratingAccountChanging || _lifetime.IsCancellationRequested)
+        if ((expected.HasValue && expected != _ratingEpoch) || _ratingAccountChanging || _closing || _lifetime.IsCancellationRequested)
             throw new OperationCanceledException("The music account changed while loading songs.", token);
     }
 
@@ -357,7 +357,8 @@ public sealed partial class MusicService : IMusicService
         MusicQueue.Next(_state.Queue.Count, _state.Index, _state.Repeat, ended: command == "ended");
 
     private async Task<bool> SelectAsync(CancellationToken token, long? expectedGeneration = null, bool refresh = false,
-        string? step = null, TrayActionOffer? expectedOffer = null, bool resume = false)
+        string? step = null, TrayActionOffer? expectedOffer = null, bool resume = false,
+        (IReadOnlyList<MusicItem> Queue, int Index)? row = null)
     {
         MusicItem current;
         double position;
@@ -366,11 +367,20 @@ public sealed partial class MusicService : IMusicService
         CancellationToken selectionToken;
         lock (_gate)
         {
-            if (expectedGeneration is { } expected && expected != _generation) return false;
+            if (_ratingAccountChanging || _closing || (expectedGeneration is { } expected && expected != _generation)) return false;
             token.ThrowIfCancellationRequested();
             // Validate the displayed tray target and advance the queue in the same critical section.
             if (expectedOffer is not null && OfferLocked(step ?? "play-pause") != expectedOffer) return false;
-            if (step is not null)
+            // A disconnect may be waiting for the player to stop with the old
+            // queue still visible. Validate and capture the occurrence under
+            // the same lock that starts the new player generation.
+            if (row is { } selected)
+            {
+                if (!ReferenceEquals(_state.Queue, selected.Queue) ||
+                    (uint)selected.Index >= _state.Queue.Count) return false;
+                _state = _state with { Index = selected.Index };
+            }
+            else if (step is not null)
             {
                 var index = Destination(step);
                 if ((uint)index >= _state.Queue.Count) return false;
@@ -586,6 +596,9 @@ public sealed partial class MusicService : IMusicService
     public async Task CommandAsync(string command, double? value, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        // Account withdrawal cancels the active stream but can leave its
+        // controls visible while the web player acknowledges Stop.
+        lock (_gate) if (_ratingAccountChanging || _closing) return;
         if (command == "volume")
         {
             if (value is not { } requested || !double.IsFinite(requested)) return;

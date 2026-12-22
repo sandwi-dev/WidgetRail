@@ -161,6 +161,13 @@ opens the dedicated Catalogue with an empty object payload. Its schema is
 `OpenWidget` presentation. This navigation contract does not grant installation
 authority to its sender; users still review and approve each package in Catalogue.
 
+To show a specific listing use `widgetrail.marketplace.listing.open` version 1
+(`WidgetIntentContracts.MarketplaceListing`) with an object containing just
+`packageId`. The Catalogue opens the matching details page when available.
+Capture Library uses this to help recover missing folder integrations.
+The intent cannot install a package or authorize a connection. Review both
+separately. The empty-payload contract above remains unchanged.
+
 An optional `intents` manifest object contains `requests` and `handles` arrays.
 Each entry carries `id`, positive integer `version`, and `payloadSchema`.
 Handler entries additionally accept `supportsPassiveDelivery` and

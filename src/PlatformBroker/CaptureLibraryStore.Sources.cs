@@ -10,7 +10,11 @@ namespace WidgetRail.PlatformBroker;
 
 public sealed partial class CaptureLibraryStore
 {
-    private sealed record SourceGrant(string Id, string Label, string Directory, BrokerWidgetIdentity Owner, bool Enabled = true);
+    private sealed record SourceGrant(string Id, string Label, string Directory, BrokerWidgetIdentity Owner, bool Enabled = true)
+    {
+        // A reviewed repair changes management authority, never capture provenance.
+        public BrokerWidgetIdentity? Manager { get; init; }
+    }
     private sealed class SourceWatch : IDisposable
     {
         internal readonly object Gate = new();
@@ -56,16 +60,16 @@ public sealed partial class CaptureLibraryStore
         sourceStop.Dispose();
     }
     private string SourceFile(string id) { DemandId(id); return Path.Combine(root, "source-" + id + ".grant"); }
-    private SourceGrant ReadSource(string id)
+    private SourceGrant ReadSource(string id, bool reload = false)
     {
         DemandId(id);
-        if (sourceGrants.TryGetValue(id, out var cached)) return cached;
+        if (!reload && sourceGrants.TryGetValue(id, out var cached)) return cached;
         var path = SourceFile(id); PlainPath(path);
         if (!File.Exists(path) || new FileInfo(path).Length > 64 * 1024) throw Error("capture_library_source_unavailable");
         var source = JsonSerializer.Deserialize<SourceGrant>(File.ReadAllText(path));
         if (source is null || source.Owner is null || source.Id != id || !CaptureLibrarySourceLimits.ValidLabel(source.Label) || !Path.IsPathFullyQualified(source.Directory))
             throw Error("capture_library_source_unavailable");
-        source.Owner.Validate(); sourceGrants[id] = source; return source;
+        source.Owner.Validate(); source.Manager?.Validate(); sourceGrants[id] = source; return source;
     }
     private string ResolveSourcePath(SourceGrant source, string relative)
     {
@@ -95,7 +99,7 @@ public sealed partial class CaptureLibraryStore
     {
         IdempotencyKey = "source-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceId + "/" + context.IdempotencyKey))).ToLowerInvariant()
     };
-    private void LoadSources()
+    private void LoadSources(bool reload = false)
     {
         foreach (var path in Directory.EnumerateFiles(root, "source-*.grant"))
         {
@@ -103,10 +107,13 @@ public sealed partial class CaptureLibraryStore
             try
             {
                 if (!CaptureLimits.ValidToken(id)) continue;
-                var source = ReadSource(id);
+                var source = ReadSource(id, reload);
                 if (!source.Enabled && SourceRows(id, 0).Length == 0 && DeleteOwned(path)) sourceGrants.TryRemove(id, out _);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or BrokerException) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or BrokerException)
+            {
+                if (reload) sourceGrants.TryRemove(id, out _);
+            }
         }
     }
     /// <summary>Host-only grant creation: directory must come from native user selection.</summary>
@@ -122,7 +129,7 @@ public sealed partial class CaptureLibraryStore
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            using var ownership = Own(); LoadSources();
+            using var ownership = Own(); LoadSources(reload: true);
             var source = sourceGrants.Values.FirstOrDefault(s => HasSourceAccess(s, owner) && s.Directory.Equals(directory, StringComparison.OrdinalIgnoreCase));
             if (source is null)
             {
@@ -142,7 +149,7 @@ public sealed partial class CaptureLibraryStore
     public async Task<CaptureLibrarySources> SourcesAsync(BrokerWidgetIdentity owner, CancellationToken token)
     {
         owner.Validate(); await gate.WaitAsync(token).ConfigureAwait(false);
-        try { using var ownership = Own(); LoadSources(); return new(sourceGrants.Values.Where(s => HasSourceAccess(s, owner)).Select(SourceView).ToArray()); }
+        try { using var ownership = Own(); LoadSources(reload: true); return new(sourceGrants.Values.Where(s => HasSourceAccess(s, owner)).Select(SourceView).ToArray()); }
         finally { gate.Release(); }
     }
     private CaptureLibrarySource SourceView(SourceGrant source)
@@ -157,25 +164,31 @@ public sealed partial class CaptureLibraryStore
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            using var ownership = Own(); var source = ReadSource(id);
+            using var ownership = Own(); var source = ReadSource(id, reload: true);
             if (!HasSourceAccess(source, owner)) throw Error("permission_denied");
             token.ThrowIfCancellationRequested();
-            // Persist revocation before cleanup. A cancelled/failed cleanup resumes
-            // in the broker, without reauthorizing or rediscovering provider files.
-            WriteSource(source with { Enabled = false });
-            WriteSourceMarker(SourceRetiredPath(root, id));
-            if (sourceWatches.TryRemove(id, out var watch)) watch.Dispose();
-            while (true)
-            {
-                var batch = SourceRows(id, 0);
-                if (batch.Length == 0) break;
-                foreach (var saved in batch) { token.ThrowIfCancellationRequested(); RemoveLinkedMetadata(saved); }
-            }
-            if (DeleteOwned(SourceFile(id))) sourceGrants.TryRemove(id, out _);
-            NotifyChanged();
+            DisconnectSource(source, token);
         }
         finally { gate.Release(); }
     }
+    private void DisconnectSource(SourceGrant source, CancellationToken token)
+    {
+        var id = source.Id;
+        // Persist revocation before cleanup. A cancelled/failed cleanup resumes
+        // in the broker, without reauthorizing or rediscovering provider files.
+        WriteSource(source with { Enabled = false });
+        WriteSourceMarker(SourceRetiredPath(root, id));
+        if (sourceWatches.TryRemove(id, out var watch)) watch.Dispose();
+        while (true)
+        {
+            var batch = SourceRows(id, 0);
+            if (batch.Length == 0) break;
+            foreach (var saved in batch) { token.ThrowIfCancellationRequested(); RemoveLinkedMetadata(saved); }
+        }
+        if (DeleteOwned(SourceFile(id))) sourceGrants.TryRemove(id, out _);
+        NotifyChanged();
+    }
+
     public async Task RemoveLinkAsync(CaptureLibraryMutationReference reference, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(reference); DemandId(reference.Id);
@@ -262,7 +275,7 @@ public sealed partial class CaptureLibraryStore
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            using var ownership = Own(); var source = ReadSource(sourceId);
+            using var ownership = Own(); var source = ReadSource(sourceId, reload: !trustedScan);
             if (!SourceEnabled(source) || !trustedScan && !HasSourceAccess(source, owner)) throw Error("permission_denied");
             var path = ResolveSourcePath(source, relative);
             var pathKey = source.Id + "/" + relative.Replace('\\', '/').ToUpperInvariant();

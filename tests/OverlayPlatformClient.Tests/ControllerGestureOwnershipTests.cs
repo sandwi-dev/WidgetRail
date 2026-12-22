@@ -8,6 +8,26 @@ namespace WidgetRail.OverlayPlatformClient.Tests;
 public sealed class ControllerGestureOwnershipTests
 {
     [TestMethod]
+    public void MenuAndXKeepIndependentOwnershipThroughSimultaneousPressAndRelease()
+    {
+        var buttons = ControllerGestureOwnership.DigitalButtons.ToArray();
+        Assert.AreEqual(ControllerButton.Menu, buttons.Single(b => b.Mask == 0x0010).Button);
+        Assert.AreEqual(ControllerButton.View, buttons.Single(b => b.Mask == 0x0020).Button);
+        Assert.AreEqual(ControllerButton.X, buttons.Single(b => b.Mask == 0x4000).Button);
+        var gestures = new ControllerGestureOwnership();
+        gestures.CaptureFrame(new() { PressedButtons = 0x4010 });
+        Assert.IsTrue(gestures.Owns(ControllerButton.Menu));
+        Assert.IsTrue(gestures.Owns(ControllerButton.X));
+        Assert.IsFalse(gestures.Owns(ControllerButton.View));
+        gestures.ReleaseDigitalButtons(new() { ReleasedButtons = 0x4000 });
+        Assert.IsTrue(gestures.Owns(ControllerButton.Menu));
+        Assert.IsFalse(gestures.Owns(ControllerButton.X));
+        gestures.CaptureFrame(new() { PressedButtons = 0x4000, ReleasedButtons = 0x0010 });
+        Assert.IsTrue(gestures.Owns(ControllerButton.X));
+        Assert.IsFalse(gestures.Owns(ControllerButton.Menu));
+    }
+
+    [TestMethod]
     public void MenuGestureStaysOwnedUntilExactlyOneRelease()
     {
         var gestures = new ControllerGestureOwnership();

@@ -57,6 +57,24 @@ internal static class SettingsPolicyScenarios
             "Overlay position preference was not admitted.");
         Require(SettingsPreferencePolicy.TryCreate("rail.position.top", out var top), "Top rail choice missing.");
         Require(SettingsPreferencePolicy.TryCreate("rail.position.bottom", out var bottom), "Bottom rail choice missing.");
+        var layout = PlatformSettingsDocument.Default;
+        void ChooseLayout(string action)
+        {
+            Require(SettingsPreferencePolicy.TryCreate(action, out var change), "Missing display-specific choice");
+            layout = change.Apply(layout);
+        }
+        ChooseLayout("position.choose.center.on.a");
+        ChooseLayout("rail.position.top.on.b");
+        var a = DisplayLayout.ApplyTo(layout.Appearance, "a");
+        Require(!a.RailAtTop && a.OverlayPosition == OverlayPosition.Center, "A was changed by editing B.");
+        ChooseLayout("position.choose.right.on.b");
+        ChooseLayout("position.choose.left.on.a");
+        var b = DisplayLayout.ApplyTo(layout.Appearance, "b");
+        Require(b.RailAtTop && b.OverlayPosition == OverlayPosition.BottomRight, "B did not preserve both preferences.");
+        var inherited = DisplayLayout.ApplyTo(layout.Appearance, "unseen");
+        Require(!inherited.RailAtTop && inherited.OverlayPosition == OverlayPosition.BottomLeft &&
+            layout.Appearance.DisplayLayouts.Count == 2, "New displays must inherit without saving.");
+        Require(!SettingsPreferencePolicy.TryCreate("rail.position.top.on.", out _), "Missing display was accepted.");
         var positioned = PlatformSettingsDocument.Default;
         Require(!positioned.Appearance.RailAtTop, "Existing configurations should default to bottom.");
         positioned = top.Apply(positioned);

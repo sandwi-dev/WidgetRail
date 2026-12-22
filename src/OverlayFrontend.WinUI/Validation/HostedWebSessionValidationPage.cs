@@ -30,6 +30,12 @@ internal sealed partial class HostedWebSessionValidationPage : Page, IAsyncDispo
     {
         try
         {
+            if (Environment.GetCommandLineArgs().Contains("--music-motion-only"))
+            {
+                await VerifyMusicAdaptersAsync();
+                Write(true, null);
+                return;
+            }
             var source = WebSessionSource.Package("index.html", new EmbeddedMediaResource[] { new() { Path = "index.html", ContentType = "text/html" },
                 new(){Path="fixture.json",ContentType="application/json"} }) with { AllowAutoplay = true };
             var definition = new WebSessionDefinition("fixture", "Synthetic packaged session", source);

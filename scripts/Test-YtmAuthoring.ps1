@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$BridgeExecutable,
-    [Parameter(Mandatory)][ValidateSet('reordered','removed','ambiguous','performance')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('reordered','removed','ambiguous','performance','queue','queue-last','queue-changing')][string]$Mode,
     [Parameter(Mandatory)][string]$OutputDirectory
 )
 $ErrorActionPreference='Stop'

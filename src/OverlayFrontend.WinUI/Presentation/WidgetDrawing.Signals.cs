@@ -8,7 +8,7 @@ internal sealed partial class WidgetDrawing
 {
     private NativePlaybackOwner.Track? candidate, listening;
     private bool suppressSignals, contrastSignals;
-    private long signalPaint;
+    private long signalPaint, firstSignal;
 
     internal void BindSignals(NativePlaybackOwner.Track? track, bool reduced)
     {
@@ -44,8 +44,14 @@ internal sealed partial class WidgetDrawing
         if (drawing == null || (source != null && source != listening)) return;
         var now = Environment.TickCount64;
         var elapsed = signalPaint == 0 ? 33 : Math.Clamp(now - signalPaint, 1, 100);
+        if (signalPaint == 0) firstSignal = now;
         signalPaint = source == null ? 0 : now;
         var release = drawing.AudioSmoothingMilliseconds;
+        // A visible fallback has its authored geometry, not the transform
+        // for silent audio. Blend from that geometry on the first fresh
+        // samples, without holding any level from a previous subscription.
+        var blend = release == 0 || drawing.AudioFallbackOpacity == 0
+            ? 1d : Math.Min(1d, (now - firstSignal) / (double)Math.Min(100, release));
         var decay = release == 0 ? 1 : 1 - Math.Exp(-elapsed / (double)release);
         var attack = release == 0 ? 1 : 1 - Math.Exp(-elapsed * 3d / release);
         foreach (var layer in layers.Values)
@@ -58,7 +64,7 @@ internal sealed partial class WidgetDrawing
             }
             double input = source.SignalValue(binding);
             if (binding.Threshold > 0) input = input >= binding.Threshold ? 1 : 0;
-            layer.Animate(binding, input, attack, decay, geometryX, geometryY);
+            layer.Animate(binding, input, attack, decay, geometryX, geometryY, blend, drawing.AudioFallbackOpacity);
         }
     }
 
@@ -79,13 +85,30 @@ internal sealed partial class WidgetDrawing
             transform = null;
         }
 
-        internal void Animate(AudioDrawingBinding binding, double input, double attack, double decay, double sx, double sy)
+        internal void Animate(AudioDrawingBinding binding, double input, double attack, double decay,
+            double sx, double sy, double blend, double? fallbackOpacity)
         {
             smoothed += (input - smoothed) * (input > smoothed ? attack : decay);
             double value = binding.From + (binding.To - binding.From) * smoothed;
+            if (blend < 1)
+            {
+                var start = binding.Property switch
+                {
+                    AudioProperty.Scale or AudioProperty.ScaleX or AudioProperty.ScaleY => 1,
+                    AudioProperty.Opacity => fallbackOpacity ?? Value.Opacity,
+                    AudioProperty.StrokeWidth => Value.StrokeWidth,
+                    _ => 0
+                };
+                value = start + (value - start) * blend;
+            }
+            if (binding.Property != AudioProperty.Opacity && double.IsNaN(applied))
+            {
+                var start = fallbackOpacity ?? Value.Opacity;
+                Shape.Opacity = start + (Value.Opacity - start) * blend;
+            }
             if (Math.Abs(applied - value) <= .0005) return;
-            if (double.IsNaN(applied)) Shape.Opacity = Value.Opacity;
-            applied = value;
+            // Keep updating opacity during the handoff even for constant audio.
+            applied = blend < 1 ? double.NaN : value;
             if (binding.Property == AudioProperty.Opacity) { Shape.Opacity = value; return; }
             if (binding.Property == AudioProperty.StrokeWidth) { Shape.StrokeThickness = value; return; }
             if (transform == null)

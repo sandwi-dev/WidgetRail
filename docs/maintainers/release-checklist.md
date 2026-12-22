@@ -10,9 +10,11 @@ branding. Publishing those artifacts is a separate step.
 
 ## Signed widget cutover
 
-Include the [preview.50 upgrade and optional File Explorer cleanup instructions](../releases/0.1.0-preview.50.md)
-in the public release notes. Keep the folder names and the warning about
-unsigned builds intact when copying the notes into GitHub.
+For preview.51, start from the [local release draft](../releases/0.1.0-preview.51.md).
+Keep the upgrade warning and link to the [preview.50 File Explorer cleanup instructions](../releases/0.1.0-preview.50.md)
+for users coming from preview.49 or earlier. Preserve the folder names
+and the warning about unsigned builds. Remove the draft notice only when
+preparing the approved release body and after checking the assets below.
 
 Build and test the entire signed distribution with the same publisher root.
 Use disposable keys in public examples and test reports. Keep operator
@@ -69,9 +71,15 @@ sharing them.
 ## Prepare the public repository
 
 - Review the README, user guides, and product screenshots in `docs/images`.
+  For preview.51, the two remaining Performance Monitor images and Catalogue
+  screenshot URL updates are non-blocking follow-ups (DOC05d).
 - Check the MIT license and third-party license/branding notices.
 - Review the Git history being published for secrets and personal information. Deleting old notes from the current tree does not erase history.
-- Establish the reporting channel described in [SECURITY.md](../../SECURITY.md).
+- Verify the private reporting channel described in [SECURITY.md](../../SECURITY.md).
+  Check that a signed-in contributor without write access can see **Report a
+  vulnerability** on GitHub’s Security page, or publish a monitored private
+  contact. A security policy file alone does not enable private reports.
+  For preview.51, setting up the private channel is a non-blocking follow-up (DOC07b).
 - Run CI on the exact proposed main commit after an authorized push.
 
 ## Check documentation for this build
@@ -156,6 +164,24 @@ generically erase arbitrary add-on-owned stores. Review and document those
 cleanup boundaries before describing uninstall as removing every possible sign-in.
 
 ## Publish deliberately
+
+Lead both the checked-in release notes and the rendered GitHub release with
+**Download WidgetRail for Windows x64**. Link the standard installer directly,
+state what comes with it and direct add-on users to Catalogue. Follow with the
+Bare installer, verification instructions and SHA256SUMS.txt. Keep upgrade
+warnings immediately visible. Use absolute links in the GitHub release body.
+
+- Match both installer links to the actual tagged assets under
+  `releases/download/v<VERSION>/`. The standard filename is
+  `WidgetRail-<VERSION>-win-x64-setup.exe` and Bare adds `Bare-` before the version.
+  Never combine a moving latest tag with a versioned filename.
+- Check Authenticode status for each build and update the SmartScreen wording
+  accordingly. Compare both SHA-256 values with the matching entries before
+  release and check that a different file fails verification.
+- Keep public README and Getting started downloads on the last published build
+  until the new assets are public. Once authorized and live, test both direct
+  links signed out, then update those pages, the checksum link and the example
+  filenames together. Check the rendered links, hashes and edition labels again.
 
 Publish every Catalogue-listed widget as a package, including widgets preinstalled
 by Production. SDK Gallery, Clock, Embedded Media Sample and Full Application

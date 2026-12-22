@@ -33,7 +33,7 @@ internal static class SettingsUsabilityScenarios
         if (Walk(pages[SettingsPage.About].Root).Single(node => node.Id == "settings.back").Focus?.Down != "about.updates")
             throw new Exception("About Back must reach App updates before Diagnostics.");
         if (!Has(SettingsPage.Appearance, "interface.stepper") || !Has(SettingsPage.Appearance, "overlay.focus-animation") ||
-            Has(SettingsPage.Overlay, "interface.stepper") || Has(SettingsPage.Appearance, "overlay.position"))
+            Has(SettingsPage.Overlay, "interface.stepper") || Has(SettingsPage.Overlay, "overlay.position") || !Has(SettingsPage.Appearance, "overlay.position"))
             throw new Exception("Category ownership overlaps.");
         if (Has(SettingsPage.Accessibility, "motion.system") || Has(SettingsPage.Accessibility, "contrast.high"))
             throw new Exception("Competing switches survived.");

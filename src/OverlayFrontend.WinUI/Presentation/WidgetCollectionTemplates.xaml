@@ -252,6 +252,7 @@
         x:Key="WidgetIndexedGroupHeaderTemplate"
         x:DataType="collections:WidgetIndexedGroup">
         <local:WidgetGroupHeader
+            IsFirst="{x:Bind IsFirst, Mode=OneWay}"
             Text="{x:Bind Header, Mode=OneWay}"
             ShowRule="{x:Bind ShowHeaderRule, Mode=OneWay}"
             HeaderStyle="{x:Bind HeaderStyle, Mode=OneWay}" />

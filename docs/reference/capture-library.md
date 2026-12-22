@@ -524,6 +524,40 @@ count and unsupported files discovered by the bounded scan. Linking the same exa
 folder again for the same owner returns its existing grant; overlapping folders
 from different owners fail with `capture_library_source_overlap`.
 
+### Review and repair a folder connection
+
+Open **Capture Library → Menu → Capture folders**. The list includes folders
+connected by other widgets and earlier installations. The available and
+unavailable counts exclude hidden entries, which appear separately. A missing
+original can reappear when its drive reconnects. A new file with the same name
+has its own history.
+
+- **Repair connection** lets you choose an installed widget to manage one folder.
+  Use **View in Catalogue** if the previous package is missing. Install and
+  enable the widget, return to Capture folders, then choose the recipient again.
+  Check the folder, package and signing key before confirming. This preserves
+  the library entries and changes who can manage this folder. It does not
+  restore missing media or move provider settings and credentials.
+- **Clean up missing entries** lets you review a batch of up to 64 missing
+  records, select entries and confirm. Only selected metadata and cached
+  previews are removed. A returning file can lose its title, favorite and
+  links after removal. Hidden entries, unreachable roots and occupied paths
+  are protected. Repeat the review if more missing entries remain.
+- **Disconnect** stops monitoring that folder and removes its indexed entries.
+  Original files stay where they are.
+
+For SDK consumers, `FolderInventoryAsync()` opts into management summaries
+on the read-only folder query. `GetSourcesAsync()` stays owner-scoped.
+`ReviewSourceAsync(sourceId, action)` accepts `repair`, `cleanup` or
+`disconnect` and requires interactive management access. The widget supplies
+neither a recipient nor a confirmation. WidgetRail obtains both in trusted
+UI and checks the installation, authority and target again before committing.
+The picker considers enabled signed packages declaring capture library read
+and manage, including optional declarations. Declarations show eligibility.
+A package may use those permissions for metadata alone. Choose an integration
+that supports folder management. A missing permission requires separate
+consent, and existing denials must be changed in Settings.
+
 The broker starts discovery for persisted sources independently of widget
 residency. It reconciles at startup, watches subsequent changes, and recovers
 missed changes after watcher overflow. Work is bounded (16 sources, 16 directory

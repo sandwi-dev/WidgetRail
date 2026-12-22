@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 
@@ -281,8 +283,8 @@ foreach (var name in new[] { "archive", "history" })
     if (Directory.Exists(path) && Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Any())
         failures.Add($"Retired notes remain: {name}");
 }
-foreach (var screenshot in new[] { "audio-mixer", "youtube-pinned" })
-    RequireLink(Path.Combine(repository, "README.md"), $"docs/images/widgets/{screenshot}.png");
+CheckGallery();
+ReleaseGuides.Check(repository, failures);
 RequireLink(Path.Combine(repository, "docs", "users", "controls.md"), "../images/overview-games-apps-radial.png");
 RequireLink(Path.Combine(repository, "docs", "users", "customization.md"), "../images/themes.png");
 RequireLink(Path.Combine(repository, "docs", "developers", "widget-authoring-guide.md"), "../images/sdk-gallery.png");
@@ -326,6 +328,77 @@ if (failures.Count != 0)
 
 Console.WriteLine($"Documentation contract passed ({markdownFiles.Length} Markdown files checked)." );
 return 0;
+
+void CheckGallery()
+{
+    var readme = Path.Combine(repository, "README.md");
+    var gallery = Path.Combine(repository, "docs", "users", "widget-gallery.md");
+    var galleryText = File.ReadAllText(gallery);
+    foreach (var (anchor, heading) in new[] { ("audio-mixer", "Audio Mixer"), ("youtube-video", "YouTube Video") })
+    {
+        RequireLink(readme, "docs/users/widget-gallery.md#" + anchor);
+        if (!Regex.IsMatch(galleryText, "^#{2,3} " + Regex.Escape(heading) + @"\r?$", RegexOptions.Multiline))
+            failures.Add($"Gallery link #{anchor} needs its destination heading.");
+    }
+    foreach (var shot in new[] { "desktop-dock", "playnite-library-home", "widgets/capture-library-replay",
+        "widgets/playnite-playing-now", "widgets/spotify-queue" })
+        RequireLink(readme, $"docs/images/{shot}.png");
+
+    var folder = Path.Combine(repository, "docs", "images", "widgets");
+    using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "capture-manifest.json")));
+    var records = manifest.RootElement.GetProperty("widgets").EnumerateArray()
+        .Concat(manifest.RootElement.GetProperty("additionalSessions").EnumerateArray());
+    var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+    Span<byte> header = stackalloc byte[24];
+    foreach (var record in records)
+    foreach (var image in record.GetProperty("images").EnumerateArray())
+    {
+        string id = (image.TryGetProperty("id", out var owner) ? owner : record.GetProperty("id")).GetString()!;
+        var path = Path.GetFullPath(image.GetProperty("file").GetString()!, folder);
+        var relative = Relative(path);
+        if (!relative.StartsWith("docs/images/", StringComparison.Ordinal) ||
+            !relative.EndsWith(".png", StringComparison.Ordinal) || !sources.TryAdd(relative, id) || !File.Exists(path))
+        {
+            failures.Add($"Invalid, repeated or missing gallery source: {relative}");
+            continue;
+        }
+
+        using var file = File.OpenRead(path);
+        var headerLength = file.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        file.Position = 0;
+        if (headerLength != header.Length ||
+            !header[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ||
+            !header[12..16].SequenceEqual("IHDR"u8) ||
+            BinaryPrimitives.ReadInt32BigEndian(header[16..]) != image.GetProperty("width").GetInt32() ||
+            BinaryPrimitives.ReadInt32BigEndian(header[20..]) != image.GetProperty("height").GetInt32() ||
+            file.Length != image.GetProperty("bytes").GetInt64() ||
+            Convert.ToHexStringLower(SHA256.HashData(file)) != image.GetProperty("sha256").GetString())
+            failures.Add($"Review image and refresh gallery manifest metadata: {relative}");
+    }
+
+    var required = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "widgetrail.samples.music-library", "widgetrail.samples.media-player", "task-switcher"
+    };
+    var inlineImages = new HashSet<string>(StringComparer.Ordinal);
+    foreach (Match match in markdownLink.Matches(galleryText))
+    {
+        var target = match.Groups["target"].Value;
+        if (!target.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) continue;
+        var relative = Relative(Path.GetFullPath(target, Path.GetDirectoryName(gallery)!));
+        if (!sources.TryGetValue(relative, out var id))
+            failures.Add($"Gallery image missing from capture manifest: {relative}");
+        else if (match.Value.StartsWith('!'))
+        {
+            if (!inlineImages.Add(relative)) failures.Add($"Repeated gallery screenshot: {relative}");
+            required.Remove(id);
+        }
+        if (match.Value.StartsWith("![]", StringComparison.Ordinal)) failures.Add($"Missing alt text: {target}");
+        if (id == "widgetrail.firstparty.task-switcher")
+            failures.Add("The Task Switcher widget screenshot predates the host utility.");
+    }
+    foreach (var id in required) failures.Add($"Missing gallery screenshot for {id}.");
+}
 
 void RequireLink(string file, string target)
 {

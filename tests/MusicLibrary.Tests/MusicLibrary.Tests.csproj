@@ -7,7 +7,17 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <Import Project="../../eng/NativeWidgetApplication.props" />
+  <PropertyGroup Condition="'$(PublishAot)' != 'true'">
+    <DefineConstants>$(DefineConstants);RENDERER_FIXTURES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' != 'true'">
+    <Compile Include="../Shared/RendererFixtureExporter.cs" Link="fixture/RendererFixtureExporter.cs" />
+    <Compile Include="../Shared/RendererFixtureBridgeProtocolException.cs" Link="fixture/RendererFixtureBridgeProtocolException.cs" />
+    <Compile Include="../../src/WidgetBridge.Contracts/BridgeRenderStyles.cs" Link="fixture/BridgeRenderStyles.cs" />
+    <Compile Include="../../src/WidgetBridge/BridgeRenderStyleResolver.cs" Link="fixture/BridgeRenderStyleResolver.cs" />
+  </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../src/Shared/AudioEnvelope.cs" Link="AudioEnvelope.cs" />
     <ProjectReference Include="../../samples/MusicLibraryWidget/MusicLibraryWidget.csproj" />
     <ProjectReference Include="../../src/WidgetStyling/WidgetStyling.csproj" />
     <None Include="../../samples/MusicLibraryWidget/styles/default.wrss" Link="styles/default.wrss" CopyToOutputDirectory="PreserveNewest" />

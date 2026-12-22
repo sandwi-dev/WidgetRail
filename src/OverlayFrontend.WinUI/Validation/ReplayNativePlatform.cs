@@ -126,8 +126,10 @@ internal sealed class ReplayNativePlatform : IOverlayPlatformNative
     public PlatformStatus AcquireForeground(nint handle, out uint confirmed)
     { confirmed = 1; return PlatformStatus.Ok; }
     public uint ObserveForegroundTarget(nint handle, nuint candidate, uint candidateIsValid) => 0;
-    public nuint RememberedForegroundTarget(nint handle) => 0;
-    public nuint ResolveForegroundTarget(nint handle, nuint fallback, uint rememberedTargetIsValid) => fallback;
+    internal nuint PlacementTarget { get; set; }
+    public nuint RememberedForegroundTarget(nint handle) => PlacementTarget;
+    public nuint ResolveForegroundTarget(nint handle, nuint fallback, uint rememberedTargetIsValid) =>
+        rememberedTargetIsValid != 0 && PlacementTarget != 0 ? PlacementTarget : fallback;
     public PlatformStatus ComputePlacement(in PlacementInput input, ref Placement output, out uint hasPlacement)
     { hasPlacement = 0; return PlatformStatus.Ok; }
     public NativeShortcutSource NativeShortcutButtons(nint handle, out ushort buttons)

@@ -53,6 +53,15 @@ internal sealed class CapturePinnedFile : IDisposable
         System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(40), identity.Length);
         return bytes;
     }
+    internal static (ulong Volume, ulong Low, ulong High) DirectoryIdentity(string path)
+    {
+        using var handle = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (handle.IsInvalid || (Basic(handle).Attributes & (uint)(FileAttributes.ReparsePoint | FileAttributes.Directory)) != (uint)FileAttributes.Directory ||
+            !GetId(handle, 18, out var id, Marshal.SizeOf<FileIdInfo>()) || (id.Low == 0 && id.High == 0))
+            throw new IOException("Capture folder identity unavailable.");
+        return (id.Volume, id.Low, id.High);
+    }
+
     internal static CaptureFileIdentity ReadIdentity(FileStream stream)
     {
         var basic = Basic(stream.SafeFileHandle);

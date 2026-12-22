@@ -4,7 +4,7 @@ namespace WidgetRail.Samples.MusicLibrary;
 
 internal sealed record LibraryPreferences(int MemoryMiB = 4, int ArtworkMiB = 128, bool ReuseLinks = true,
     bool AfterImport = false, string[]? Priority = null, string[]? Disabled = null, int OfflineMiB = 0, int SourceSeconds = 15, bool PrepareNext = true,
-    bool VisualizeAudio = true)
+    bool VisualizeAudio = true, bool WaveformInPins = true)
 {
     internal static readonly int[] OfflineLimits = [0, 256, 1024, 4096, 10240, 20480];
     internal static readonly int[] SourceLimits = [5, 15, 30, 60, 120];

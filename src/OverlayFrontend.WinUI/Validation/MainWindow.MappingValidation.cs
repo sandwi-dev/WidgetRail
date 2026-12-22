@@ -64,20 +64,68 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("Same profile reapplication notified or lost its map");
                 checks.Add("Repeated observation and same-app handoff kept the original notice");
                 var ticket = mappingContext.Ticket;
+                stage = "foreground hint before activation";
+                var own = WinRT.Interop.WindowNative.GetWindowHandle(this);
+                var observed = mappingObservation;
+                void Announce(nint hwnd) => mappingEvent!(mappingHook, 3, hwnd, 0, 0, 0, 0);
+                Announce(own);
+                await Until(() => mappingObservation > observed);
+                if (!mappingWindows.IsExactForeground(first) || backend.GameplayMap.Length != 0 ||
+                    count != 1 || confirmedProfile != profile.Id)
+                    throw new InvalidOperationException("A disputed foreground left the old map active or announced a switch.");
+                // The hinted window never takes foreground. Fall back to a
+                // verified current app without a second activation event.
+                await Until(() => backend.GameplayMap.SequenceEqual(layout.Compile()));
+                if (count != 1 || mappingContext.Ticket != ticket || appliedAppKey != app.Key)
+                    throw new InvalidOperationException("An obsolete hint changed the confirmed app or banner.");
+                observed = mappingObservation;
+                Announce(own);
+                Announce((nint)(nuint)first.Handle);
+                await Until(() => mappingObservation > observed);
+                if (!backend.GameplayMap.SequenceEqual(layout.Compile()) || count != 1)
+                    throw new InvalidOperationException("An earlier hint replaced the latest queued foreground.");
+                checks.Add("Delayed and superseded foreground events preserved the confirmed app without a false banner");
+                var beforeSwitch = mappingObservation;
                 File.WriteAllText(result + ".other", "");
                 stage = "second app automatic reset";
-                await Until(() => mappingContext.Name == "WRailControllerProbeB" && backend.GameplayMap.Length == 0);
+                try
+                {
+                    await Until(() => mappingContext.Name == "WRailControllerProbeB" && backend.GameplayMap.Length == 0);
+                }
+                catch (TimeoutException)
+                {
+                    var actual = mappingWindows.CaptureForegroundTarget();
+                    var isB = actual != null && mappingWindows.ResolveControllerApplication(actual)?.DisplayName == "WRailControllerProbeB";
+                    throw new TimeoutException($"Expected probe B. Foreground={isB}, observed={actual == mappingWindow}, " +
+                        $"observer={mappingHook != 0}, active={mappingActive}, visible={mappingOverlay}, " +
+                        $"queued={mappingQueued}, observations={mappingObservation - beforeSwitch}, map={backend.GameplayMap.Length}.");
+                }
                 if (ticket == mappingContext.Ticket) throw new InvalidOperationException("Same ticket across windows.");
                 await Until(() => page.MappingBannerVisible("Default controls restored", "WRailControllerProbeB"));
                 if (count != 2) throw new InvalidOperationException("Wrong default transition count");
                 checks.Add("An unrelated executable with the same title restored default controls and replaced the banner");
-                File.WriteAllText(result + ".return", "");
+                var otherApp = new ControllerApplication(mappingContext.Key!, mappingContext.Name!);
+                File.WriteAllText(result + ".back", "");
                 stage = "foreground returns";
                 await Until(() => backend.GameplayMap.SequenceEqual(layout.Compile()));
                 if (ticket == mappingContext.Ticket) throw new InvalidOperationException("Reused the previous visit ticket.");
                 await Until(() => page.MappingBannerVisible("Controller layout active", "Test · WRailControllerProbeA"));
                 if (count != 3) throw new InvalidOperationException("Wrong auto-return count");
                 checks.Add("New instance resolved same profile with fresh ticket and one return banner");
+                stage = "shared profile across two applications";
+                saved = await store.AssignAsync(saved.Revision, otherApp, profile.Id);
+                await RefreshProfilesAsync(page);
+                foreach (var (signal, target) in new[] { ("shared", otherApp), ("return", targetApp) })
+                {
+                    var previousVisit = mappingContext.Ticket;
+                    File.WriteAllText(result + "." + signal, "");
+                    await Until(() => mappingContext.Key == target.Key && appliedAppKey == target.Key &&
+                        mappingContext.Ticket != previousVisit && backend.GameplayMap.SequenceEqual(layout.Compile()));
+                    if (count != 3) throw new InvalidOperationException("Switching apps sharing a profile announced " + target.Name);
+                }
+                checks.Add("Two different apps sharing one profile kept the map and requested no new banners in either direction");
+                saved = await store.AssignAsync(saved.Revision, otherApp, Guid.Empty);
+                await RefreshProfilesAsync(page);
                 saved = await store.SetModeAsync(saved.Revision, ControllerMappingMode.Default);
                 await RefreshProfilesAsync(page);
                 if (count != 3 || backend.GameplayMap.Length != 0)
@@ -132,22 +180,50 @@ public sealed partial class MainWindow
                 {
                     var destination = mappingWindows.CaptureForegroundTarget()!;
                     var events = new List<Presentation.KeyboardEdit>();
-                    typeInForeground = (edit, _, current) =>
+                    var receiver = Environment.GetCommandLineArgs().Contains("--test-receiver-input");
+                    var compare = receiver && Environment.GetCommandLineArgs().Contains("--compare-keyboard-input");
+                    if (receiver)
+                    {
+                        using var targetProcess = System.Diagnostics.Process.GetProcessById((int)destination.ProcessId);
+                        var expected = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(result))!, "WRailControllerProbeA.exe");
+                        if (!string.Equals(targetProcess.MainModule?.FileName, expected, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("Only the isolated receiver may accept test input.");
+                    }
+                    Input.GameInputResult? simulatedResult = null;
+                    bool compatibility = false;
+                    typeInForeground = (edit, scan, current) =>
                     {
                         if (!current() || !mappingWindows.IsExactForeground(destination))
                             throw new InvalidOperationException("Attempted delivery outside the approved destination.");
                         events.Add(edit);
-                        return Input.GameInputResult.Delivered;
+                        if (!receiver) return Input.GameInputResult.Delivered;
+                        if (events.Count != 1 || scan != compatibility || edit.Text is not ("q" or "probe"))
+                            throw new InvalidOperationException("Unexpected test input");
+                        // Exercise host recovery without synthesizing a failed
+                        // Windows input call or writing a partial string.
+                        if (simulatedResult is { } simulated) return simulated;
+                        return Input.GuardedKeyboardChord.TypeGame(edit, scan,
+                            () => current() && mappingWindows.IsExactForeground(destination));
                     };
-                    foreach (var mode in new[] { "live", "draft" })
+                    string[] attempts = compare ? ["live", "mouse", "scan", "rejected", "draft", "partial"] :
+                        receiver ? ["live", "rejected", "draft", "partial"] : ["live", "draft"];
+                    foreach (var attempt in attempts)
                     {
-                        stage = mode + " overlay activation";
+                        simulatedResult = attempt switch
+                        {
+                            "rejected" => Input.GameInputResult.Rejected,
+                            "partial" => Input.GameInputResult.Partial,
+                            _ => null
+                        };
+                        compatibility = attempt == "scan";
+                        var mode = attempt switch { "live" or "mouse" => "live", "scan" => "scan", _ => "draft" };
+                        stage = attempt + " overlay activation";
                         if (!mappingWindows.IsExactForeground(destination)) throw new InvalidOperationException("Probe lost foreground.");
                         events.Clear();
                         ShowOverlay();
                         // ReplayNativePlatform simulates acquisition. The foreground
                         // fixture explicitly hands its window back to this test shell.
-                        File.WriteAllText(result + ".activate-" + mode, "");
+                        File.WriteAllText(result + ".activate-" + attempt, "");
                         await Until(() => page.HasForeground && input.IsForeground && foregroundReturnTarget == destination);
                         await Task.Delay(540);
                         stage = mode + " prompt";
@@ -159,27 +235,61 @@ public sealed partial class MainWindow
                             stage = "draft opens";
                             await Until(() => page.DraftIsReady);
                             await Task.Delay(220);
-                            page.InsertTestDraft();
+                            page.InsertTestDraft(reuse: receiver && attempt == "draft");
                         }
                         stage = mode + " returns to game";
                         await typing.WaitAsync(TimeSpan.FromSeconds(5));
                         await Until(() => !AppWindow.IsVisible && mappingWindows.IsExactForeground(destination));
-                        if (mode == "live")
+                        if (mode != "draft")
                         {
-                            stage = "direct typing";
+                            stage = attempt + " typing";
                             await Task.Delay(220);
-                            backend.Activate();
+                            if (attempt == "mouse")
+                            {
+                                if (keyboardTestPeer is not { } peer || !mappingWindows.IsExactForeground(destination))
+                                    throw new InvalidOperationException("Keyboard or external receiver lost before click.");
+                                await NativeContextProbeInput.ClickGameKeyboardLetterAsync(peer,
+                                    () => keyboardTestPeer == peer && mappingWindows.IsExactForeground(destination));
+                            }
+                            else backend.Activate();
                             await Until(() => events.Count > 0);
+                            if (stopGameKeyboard is null || !input.CanTypeInGame || !mappingWindows.IsExactForeground(destination))
+                                throw new InvalidOperationException("Letter ended the typing session.");
                             var close = ControllerFrame.Create();
                             close.Connected = 1;
                             close.State.Buttons = close.PressedButtons = 0x2000;
                             backend.Enqueue(close);
                             await Until(() => stopGameKeyboard is null);
                         }
-                        if (events.Count != 1 || events[0].Text != (mode == "live" ? "q" : "probe") ||
+                        if (events.Count != 1 || events[0].Text != (mode == "draft" ? "probe" : "q") ||
                             !mappingWindows.IsExactForeground(destination) || input.IsActive)
                             throw new InvalidOperationException("Unexpected delivery, focus or controller ownership.");
-                        checks.Add(mode + " returned the exact foreground, delivered once to an observer and retired input");
+                        if (attempt == "rejected")
+                        {
+                            if (unsentDraft?.Target != destination || unsentDraft.Text != "probe" ||
+                                File.Exists(result + ".received-draft") || File.Exists(result + ".unexpected"))
+                                throw new InvalidOperationException("Rejected insert did not preserve a private same-target draft.");
+                            checks.Add("Rejected insert kept the draft for the original window without typing");
+                            continue;
+                        }
+                        if (unsentDraft is not null) throw new InvalidOperationException("Stale automatic draft after " + attempt);
+                        if (attempt == "partial")
+                        {
+                            await Task.Delay(200);
+                            if (events.Count != 1 || File.Exists(result + ".unexpected"))
+                                throw new InvalidOperationException("Partial insert was retried");
+                            checks.Add("Simulated partial insert did not replay or retain a draft");
+                            continue;
+                        }
+                        if (receiver)
+                        {
+                            var receipt = result + ".received-" + attempt;
+                            await Until(() => File.Exists(receipt));
+                            if (File.Exists(result + ".unexpected"))
+                                throw new InvalidOperationException("Unexpected input reached the receiver");
+                        }
+                        checks.Add(attempt + " returned the exact foreground, delivered once to " +
+                            (receiver ? "the isolated receiver" : "an observer") + " and retired input");
                     }
                 }
             }

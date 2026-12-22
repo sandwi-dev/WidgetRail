@@ -16,7 +16,8 @@ public sealed partial class CaptureLibraryStore
         SourceMarkerExists(Path.Combine(directory, "source-" + grant.Id + ".grant")) && !SourceMarkerExists(SourceRetiredPath(directory, grant.Id));
     private bool HasSourceAccess(SourceGrant grant, BrokerWidgetIdentity identity) => HasSourceAccess(root, grant, identity);
     private static bool HasSourceAccess(string directory, SourceGrant grant, BrokerWidgetIdentity identity) => SourceEnabled(directory, grant) &&
-        (SameOwner(grant.Owner, identity) && !SourceMarkerExists(SourceOwnerRetiredPath(directory, grant.Id)) || SourceMarkerExists(SourceAccessPath(directory, grant.Id, identity)));
+        (grant.Manager is { } manager ? SameOwner(manager, identity) :
+         SameOwner(grant.Owner, identity) && !SourceMarkerExists(SourceOwnerRetiredPath(directory, grant.Id)) || SourceMarkerExists(SourceAccessPath(directory, grant.Id, identity)));
 
     /// <summary>Called only by reviewed package settings transfer using verified old/new installation identities.</summary>
     internal static async Task KeepReviewedSourceAccessAsync(string directory, BrokerWidgetIdentity previous, BrokerWidgetIdentity replacement, CancellationToken token)
@@ -28,7 +29,7 @@ public sealed partial class CaptureLibraryStore
         foreach (var grant in ReadAuthorityGrants(directory))
         {
             token.ThrowIfCancellationRequested();
-            if (HasSourceAccess(directory, grant, previous)) WriteSourceMarker(SourceAccessPath(directory, grant.Id, replacement));
+            if (grant.Manager is null && HasSourceAccess(directory, grant, previous)) WriteSourceMarker(SourceAccessPath(directory, grant.Id, replacement));
         }
     }
     /// <summary>Durable uninstall cleanup removes exact retired installation access, preserving separately approved successors.</summary>
@@ -40,6 +41,11 @@ public sealed partial class CaptureLibraryStore
         foreach (var grant in ReadAuthorityGrants(directory))
         {
             if (!SourceEnabled(directory, grant)) continue;
+            if (grant.Manager is { } manager)
+            {
+                if (owners.Any(owner => SameOwner(manager, owner))) WriteSourceMarker(SourceRetiredPath(directory, grant.Id));
+                continue;
+            }
             foreach (var owner in owners)
             {
                 token.ThrowIfCancellationRequested();
@@ -63,7 +69,7 @@ public sealed partial class CaptureLibraryStore
             try { grant = JsonSerializer.Deserialize<SourceGrant>(File.ReadAllText(path)) ?? throw Error("capture_library_source_unavailable"); }
             catch (JsonException) { throw Error("capture_library_source_unavailable"); }
             if (grant.Owner is null) throw Error("capture_library_source_unavailable");
-            DemandId(grant.Id); grant.Owner.Validate();
+            DemandId(grant.Id); grant.Owner.Validate(); grant.Manager?.Validate();
             if (Path.GetFileName(path) != "source-" + grant.Id + ".grant") throw Error("capture_library_source_unavailable");
             yield return grant;
         }

@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.music-library",
   "publisher": "widgetrail.samples",
   "name": "Music Library",
-  "version": "0.1.94",
+  "version": "0.1.95",
   "intents": {
     "requests": [
       { "id": "music.spotify.choose", "version": 1, "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } },
@@ -26,7 +26,7 @@
     { "id": "playback-errors", "name": "Skipped songs", "description": "Brief alerts when a song in the queue cannot play.", "enabledByDefault": true, "retention": "bannerOnly" }
   ],
   "pinningSupported": true,
-  "hostApi": { "minimum": "1.0", "maximumMajor": 1, "minimumProtocolVersion": 164 },
+  "hostApi": { "minimum": "1.0", "maximumMajor": 1, "minimumProtocolVersion": 165 },
   "entrypoint": { "runtime": "full-trust-application-v1", "executable": "payload/MusicLibraryWidget.exe" },
   "iconAssets": { "library.mark": { "path": "assets/icons/music-library.svg" } },
   "presentation": {

@@ -311,6 +311,21 @@ Pinned copies count towards the total presentation budget. Declare each
 binding beside its own viewport and reserve enough space for the longest
 line. For a long transcript, keep an independently scrollable collection.
 
+Protocol 165 adds optional cue navigation buttons for chapters, captions or lyrics.
+Declare them beside the same persistent viewport as your timed text.
+
+```csharp
+NativeTextCue[] cues = [new(1000, "Introduction"), new(24000, "First movement")];
+var back = player.CueButton("earlier", "Previous chapter", cues, forward: false);
+var next = player.CueButton("later", "Next chapter", cues, forward: true);
+```
+
+The host checks the current playback clock on activation. It skips to the previous
+or next cue without changing play or pause state. Buttons disable when the
+timeline is unseekable or there is no cue in that direction. Keep the cue list
+ordered and within the same bounds as timed text. Widgets using these buttons
+need `hostApi.minimumProtocolVersion` of 165 or higher.
+
 WRSS uses semantic part selectors, like the preview frame. Attach `player`
 as a class on the viewport. The host maintains minimum hit targets and
 system contrast colors.
@@ -606,6 +621,12 @@ var pulse = UI.Drawing(new DrawingDefinition(80, 80, [
 ```
 
 Each layer maps one normalized signal from `From` at silence to `To` at full scale. A positive `Threshold` gates it to either endpoint. Energy and bands use square-root compression of RMS, peak is linear. Band indexes 0–15 split at 60, 90, 130, 180, 250, 360, 510, 720, 1,020, 1,450, 2,050, 2,900, 4,100, 5,800 and 8,200 Hz. Bass combines 0–4, Mid 5–10 and Treble 11–15. History indexes 0–31 run from newest to oldest visible sample. The host aligns measurements to the playback clock and smooths rising values faster than falling values.
+
+For a visible fallback with smoothing enabled, the first valid sample retains
+the authored shape and opacity. The host blends into the measured values over
+the smoothing interval, capped at 100 ms. A hidden fallback or zero smoothing
+uses the measured response immediately. Losing the signal resets the drawing
+and discards old levels. A fresh subscription starts from the fallback again.
 
 Scale, ScaleX and ScaleY use factors from 0 to 4. OffsetX and OffsetY use drawing units from −4,096 to 4,096, Rotation uses degrees from −360 to 360, Opacity uses 0–1, and StrokeWidth uses 0–64 on stroked layers. Out-of-range values and missing or cross-surface players fail validation. Layer transforms compose inside the drawing's WRSS motion. Reduced motion, high contrast and unavailable data use the static drawing with the optional fallback opacity. Keep transport and accessible labels independent of these effects.
 

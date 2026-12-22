@@ -116,8 +116,11 @@ public sealed class SimulatedPlatformBrokerBackend : IPlatformBrokerBackend
     public AudioInputSummary AudioInput { get; set; } = new(0.5, false);
     public void SetAudioSessions(IEnumerable<AudioSessionSummary> sessions)
     {
-        _audioSessions.Clear();
-        _audioSessions.AddRange(sessions);
+        lock (_audioSessions)
+        {
+            _audioSessions.Clear();
+            _audioSessions.AddRange(sessions);
+        }
     }
 
     public void SetAudioDevices(IEnumerable<AudioDeviceSummary> devices)
@@ -204,14 +207,20 @@ public sealed class SimulatedPlatformBrokerBackend : IPlatformBrokerBackend
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<AudioSessionSummary>>(_audioSessions.ToArray());
+        lock (_audioSessions)
+            return Task.FromResult<IReadOnlyList<AudioSessionSummary>>(_audioSessions.ToArray());
     }
 
     public Task SetAudioSessionVolumeAsync(
         string sessionId, double volume, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        AudioControlCalls++;
+        lock (_audioSessions)
+        {
+            AudioControlCalls++;
+            var index = _audioSessions.FindIndex(session => session.SessionId == sessionId);
+            if (index >= 0) _audioSessions[index] = _audioSessions[index] with { Volume = volume };
+        }
         return Task.CompletedTask;
     }
 
@@ -219,7 +228,12 @@ public sealed class SimulatedPlatformBrokerBackend : IPlatformBrokerBackend
         string sessionId, bool isMuted, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        AudioControlCalls++;
+        lock (_audioSessions)
+        {
+            AudioControlCalls++;
+            var index = _audioSessions.FindIndex(session => session.SessionId == sessionId);
+            if (index >= 0) _audioSessions[index] = _audioSessions[index] with { IsMuted = isMuted };
+        }
         return Task.CompletedTask;
     }
 

@@ -5,8 +5,37 @@ namespace WidgetRail.OverlayFrontend.WinUI.Validation;
 
 internal static partial class NativeContextProbeInput
 {
+    // This peer must stay non-activating. Foreground belongs to the verified
+    // receiver, so guard both windows and the specific letter before clicking.
+    internal static async Task ClickGameKeyboardLetterAsync(Shell.PinnedWidgetWindow keyboard, Func<bool> receiverReady)
+    {
+        static Microsoft.UI.Xaml.Controls.Button? FindLetter(DependencyObject node)
+        {
+            if (node is Microsoft.UI.Xaml.Controls.Button { Content: "q", IsEnabled: true } key &&
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(key) == "Widget.TextEntry.Key.10") return key;
+            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+                if (FindLetter(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i)) is { } letter) return letter;
+            return null;
+        }
+        var target = FindLetter(keyboard.AutomationRoot) ?? throw new InvalidOperationException("Missing keyboard letter.");
+        var center = ScreenCenter(target);
+        if (!receiverReady() || GetCursorPos(out var previous) == 0) throw new InvalidOperationException("Receiver unavailable.");
+        try
+        {
+            await ContinuePointerMoveAsync(center, previous);
+            var latest = ScreenCenter(target);
+            if (!receiverReady() || GetCursorPos(out var at) == 0 || Math.Abs(at.X - latest.X) > 3 ||
+                Math.Abs(at.Y - latest.Y) > 3 || GetAncestor(WindowFromPoint(at), 2) != keyboard.Handle)
+                throw new InvalidOperationException("Receiver or keyboard moved before the letter click.");
+            SendLeftButton(up: false);
+            try { await Task.Delay(60); }
+            finally { SendLeftButton(up: true); }
+        }
+        finally { SendPointerMove(previous); }
+    }
+
     internal static string? LastPointerTrace { get; private set; }
-    internal static async Task ClickWindowElementAsync(nint window,FrameworkElement target,FrameworkElement? coordinateRoot=null,Windows.Foundation.Point? screenPoint=null,bool right=false,Windows.Foundation.Point? localPoint=null)
+    internal static async Task ClickWindowElementAsync(nint window,FrameworkElement target,FrameworkElement? coordinateRoot=null,Windows.Foundation.Point? screenPoint=null,bool right=false,Windows.Foundation.Point? localPoint=null,bool restorePointer=true)
     {
         DemandOwnForeground();GetWindowThreadProcessId(window,out var process);
         if(process!=Environment.ProcessId)throw new InvalidOperationException("Click target is not owned by the fixture.");
@@ -42,7 +71,7 @@ internal static partial class NativeContextProbeInput
             else{SendLeftButton(up:false);held=true;await Task.Delay(60);SendLeftButton(up:true);held=false;}
             await Task.Delay(120);
         }
-        finally{if(held)SendLeftButton(up:true);SendPointerMove(previous);}
+        finally{if(held)SendLeftButton(up:true);if(restorePointer)SendPointerMove(previous);}
     }
     internal static async Task HoverAsync(FrameworkElement target,Func<Task> verify)
     {

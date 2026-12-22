@@ -70,8 +70,13 @@ keeps its ordinary tray behavior. Navigation remains available while a download
 runs, and its progress/cancel action remains visible even when viewing another listing.
 
 **Download for review** (or **Download update for review**) verifies SHA-256 and
-validates the archive before offering installation. Downloading changes no
-installed widget. The review shows host/architecture compatibility, required and
+validates the archive before offering installation. Official builds require
+a signed widget. When prompted for a new publisher, compare the **publisher
+root fingerprint** with an independent source before accepting it. If the
+expected key differs, keep the installed version and contact the publisher.
+See [Security and trust](../maintainers/security-and-trust.md).
+Downloading leaves installed widgets unchanged.
+The review shows host/architecture compatibility, required and
 optional permissions, new permissions relative to the installed version, and the
 execution model. Full-access widgets explicitly warn that they run with the
 user's Windows-account access. The controller-native dialog starts on **Cancel**.
@@ -80,10 +85,11 @@ Installing requires this exact review. Fresh interactive installs start **enable
 and request permissions when a feature needs them. **Manage in Settings** opens
 the exact widget details directly through a destination loading state. Updates
 preserve enabled/disabled and stopped state. The review explains that ordinary
-widget settings will be kept. Approval copies only the bounded private-settings
-document into the exact replacement package namespace. Allow and Deny decisions
-for permissions declared by both versions are kept; new permissions need approval.
-Saved app references remain stable. Credentials are not transferred. Existing destination settings and cleared state are respected.
+widget settings will be kept. A signed update under the same root keeps its
+package identity. Allow and Deny decisions for permissions declared by both
+versions are kept. New permissions need approval. Saved app references remain
+stable. The update does not copy credentials between identities. A credential
+already stored under the same identity can still work.
 Ordinary updates retain the active version and one backup, cleaning older
 versions automatically. Locked files can remain until a later cleanup retry. To revert, disable the widget and open
 its **Technical details** in Settings, then choose **Revert to previous version**.

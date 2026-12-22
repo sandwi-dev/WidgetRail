@@ -4,6 +4,11 @@ namespace WidgetRail.OverlayFrontend.WinUI;
 
 public sealed partial class MainWindow
 {
+    // Replace only the OS launcher in this isolated process. Keep the real
+    // widget, intent admission, host handoff and recovery paths in use.
+    internal void CaptureDriverLaunches(List<Uri> requests) =>
+        externalWebLauncher = uri => { requests.Add(uri); return Task.FromResult(requests.Count > 1); };
+
     private async Task<IReadOnlyList<string>> ValidateWebIntentHandoffAsync(OverlayShellPage page)
     {
         var original = externalWebLauncher;

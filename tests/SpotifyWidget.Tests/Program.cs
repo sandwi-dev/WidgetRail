@@ -6,6 +6,53 @@ using WidgetRail.WidgetStyling;
 using System.Security.Cryptography;
 using System.Text;
 
+if (args is ["--export-matched-panels", var comparisonDirectory])
+{
+    var tracks = WidgetRail.Tests.RendererFixtureExporter.SampleTracks;
+    var harness = QueuePreviewHarness(tracks.Length - 1);
+    harness.Playback = harness.Playback with
+    {
+        IsPlaying = false, ProgressMilliseconds = 28000, DurationMilliseconds = 74000,
+        Item = harness.Playback.Item! with
+        {
+            Title = tracks[0], Subtitle = "Midnight Orchestra", ContextName = "Tidal Lines",
+            ArtworkUrl = "https://example.invalid/comparison.png"
+        }
+    };
+    harness.Queue = harness.Queue with { Items = harness.Queue.Items.Select((item, i) =>
+        item with { Title = tracks[i + 1], Subtitle = "Midnight Orchestra" }).ToArray() };
+    var widget = await StartAsync(harness);
+    try
+    {
+        var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(
+            Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss", true);
+        var host = WidgetTestHost.CreatePinnedLayoutHost(widget, "spotify.comparison");
+        Assert.True(await host.SelectAsync(SpotifyPresentation.UpNextPinnedLayoutId), "Select queue pin");
+        await WaitUntil(() => PinnedQueueRows(widget.Render().CreateSnapshot("inspect", 1)).Length == 10);
+        await host.ReplaceSnapshotAsync();
+        WidgetRail.Tests.RendererFixtureExporter.WritePlayer(comparisonDirectory, "spotify-queue",
+            host.CurrentSnapshot, SpotifyPresentation.UpNextPinnedLayoutId, theme);
+        Assert.True(await host.SelectAsync(SpotifyPresentation.CompactPinnedLayoutId), "Select compact pin");
+        WidgetRail.Tests.RendererFixtureExporter.WritePlayer(comparisonDirectory, "spotify-compact",
+            host.CurrentSnapshot, SpotifyPresentation.CompactPinnedLayoutId, theme);
+    }
+    finally { await StopAsync(widget); }
+    return;
+}
+
+if (args is ["--export-queue-states", var statesDirectory])
+{
+    await ExportSpotifyQueueStates(statesDirectory);
+    return;
+}
+
+if (args is ["--export-panels", var directory])
+{
+    Environment.SetEnvironmentVariable("WRAIL_PLAYER_FIXTURES", directory);
+    await PinnedUpNextLimit();
+    return;
+}
+
 if (args is ["--export-player-layout", var playerDirectory])
 {
     Environment.SetEnvironmentVariable("WRAIL_COLLECTION_LAYOUT_OUTPUT", playerDirectory);
@@ -122,8 +169,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Desktop acrylic covers every Spotify state and both pins without clearing content panels", SpotifyResponsiveLayoutTests.DesktopAcrylicBoundaries),
     ("Ready UI publishes persistent player navigation metadata and WRSS contracts", SpotifyResponsiveLayoutTests.PersistentPlayerNavigationAndMetadataContract),
     ("Collection pages load lazily and remain cached", LazyPageLoading),
+    ("Up Next pin and dock preview at most ten upcoming items", PinnedUpNextLimit),
+    ("Only the Up Next dock constrains queue height", UpNextDockViewport),
     ("Pinned Up Next is a finite native scroll with exact duplicate queue actions", PinnedUpNextFiniteActions),
     ("Pinned Up Next preserves disabled rows and rejects retired projection targets", PinnedUpNextDisabledAndRetired),
+    ("Admitted Up Next actions cannot cross panel lifetimes or queue replacements", DelayedUpNextActions),
     ("Typed pinned Up Next demand survives lifecycle and transport",
         TypedPinnedUpNextDemandSurvivesLifecycleAndTransport),
     ("Spotify pins require a loaded track and stay available while paused", PinnedUpNextDelayedStartup),
@@ -1057,6 +1107,116 @@ static async Task TypedPinnedUpNextDemandSurvivesLifecycleAndTransport()
     await StopAsync(widget);
 }
 
+static async Task UpNextDockViewport()
+{
+    var widget = await StartAsync(SpotifyHarness.Ready());
+    try
+    {
+        var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(
+            Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss");
+        const string layout = SpotifyPresentation.UpNextPinnedLayoutId;
+        long sequence = 0;
+        ViewSnapshot Publish() => widget.RenderSnapshot("spotify.pinned.viewport", ++sequence);
+        async Task Select(bool selected, bool dock)
+        {
+            var snapshot = Publish();
+            Assert.True(await widget.OnControllerInputAsync(new(ControllerButton.View, ControllerEventPhase.Pressed,
+                ControllerInputContext.PinnedLayoutSelection, SnapshotSequence:snapshot.Sequence)
+            {
+                PinnedLayoutId = selected ? layout : null, IsPinnedLayoutSelected = selected, IsDockPanel = dock
+            }), "Up Next selection failed");
+        }
+        foreach (var dock in new[] { false, true, false })
+        {
+            await Select(true, dock);
+            await WaitUntil(() => PinnedQueueRows(Publish()).Length > 0);
+            var snapshot = Publish();
+            Assert.Equal(0, ViewSnapshotValidator.Validate(snapshot).Count);
+            var pin = snapshot.PinnedLayouts.Single(p => p.Id == layout);
+            Assert.True(pin.Dock?.Active == dock, "Unexpected Up Next presentation");
+            var queue = Find(pin.Root!, "spotify.pinned-up-next.scroll");
+            var style = theme.Resolve(new WrssElement("scroll", StyleClasses:queue.StyleClasses.ToHashSet()));
+            Assert.Equal(dock ? "312px" : null, style?.Get("max-height")?.Text);
+            await Select(false, false);
+        }
+    }
+    finally { await StopAsync(widget); }
+}
+
+static SpotifyHarness QueuePreviewHarness(int count)
+{
+    var harness = SpotifyHarness.Ready();
+    var song = harness.Queue.Items[0] with { ArtworkUrl = "" };
+    harness.Playback = harness.Playback with { Item = harness.Playback.Item! with { ArtworkUrl = "" } };
+    harness.Queue = harness.Queue with { Items = Enumerable.Range(1, count).Select(i =>
+        song with { Uri = $"spotify:track:row{i}", Title = $"Track {i}" }).ToArray() };
+    return harness;
+}
+
+static async Task ExportSpotifyQueueStates(string directory)
+{
+    var theme = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(
+        Path.Combine(AppContext.BaseDirectory, "styles"), "default.wrss");
+    const string layout = SpotifyPresentation.UpNextPinnedLayoutId;
+    foreach (var count in new[] { 50, 11, 10, 3, 1, 0 })
+    {
+        var harness = QueuePreviewHarness(count);
+        var widget = await StartAsync(harness);
+        try
+        {
+            long sequence = 0;
+            ViewSnapshot Publish() => widget.RenderSnapshot("spotify.states", ++sequence);
+            foreach (var dock in new[] { false, true })
+            {
+                Assert.True(await widget.OnControllerInputAsync(new(ControllerButton.View, ControllerEventPhase.Pressed,
+                    ControllerInputContext.PinnedLayoutSelection, SnapshotSequence:Publish().Sequence)
+                    { PinnedLayoutId=layout, IsPinnedLayoutSelected=true, IsDockPanel=dock }), "Up Next selection failed");
+                await WaitUntil(() =>
+                {
+                    var view = Publish();
+                    return count > 0 ? PinnedQueueRows(view).Length == Math.Min(count, 10)
+                        : PinnedNodes(view.PinnedLayouts.Single(p => p.Id == layout).Root!).Any(n => n.Id == "spotify.pinned-up-next.empty");
+                });
+                WidgetRail.Tests.RendererFixtureExporter.WritePlayer(Path.Combine(directory, count.ToString()),
+                    dock ? "spotify-dock" : "spotify-queue", Publish(), layout, theme);
+                await widget.OnControllerInputAsync(new(ControllerButton.View, ControllerEventPhase.Pressed,
+                    ControllerInputContext.PinnedLayoutSelection, SnapshotSequence:Publish().Sequence)
+                    { IsPinnedLayoutSelected=false });
+            }
+        }
+        finally { await StopAsync(widget); }
+    }
+}
+
+static async Task PinnedUpNextLimit()
+{
+    foreach (var count in new[] { 0, 1, 3, 10, 11, 50 })
+    {
+        var harness = QueuePreviewHarness(count);
+        var widget = await StartAsync(harness);
+        try
+        {
+            var host = WidgetTestHost.CreatePinnedLayoutHost(widget, "spotify.pinned.limit");
+            Assert.True(await host.SelectAsync(SpotifyPresentation.UpNextPinnedLayoutId), "Select Up next");
+            await WaitUntil(() => PinnedQueueRows(widget.Render().CreateSnapshot("inspect", 1)).Length == Math.Min(count, 10));
+            await host.ReplaceSnapshotAsync();
+            var rows = PinnedQueueRows(host.CurrentSnapshot);
+            Assert.Equal(Math.Min(count, 10), rows.Length);
+            if (count == 11)
+            {
+                if (Environment.GetEnvironmentVariable("WRAIL_PLAYER_FIXTURES") is { Length: > 0 } output)
+                    WidgetRail.Tests.RendererFixtureExporter.WritePlayer(output, "spotify-queue", host.CurrentSnapshot,
+                        SpotifyPresentation.UpNextPinnedLayoutId, WidgetRail.Tests.RendererFixtureExporter.CompileTheme(
+                            Path.Combine(AppContext.BaseDirectory,"styles"),"default.wrss"));
+                Assert.True(await host.RouteActionAsync(ControllerButton.A, rows[9].Id), "Select last preview row");
+                await WaitUntil(() => harness.StartedPlayback.Count == 1);
+                Assert.SequenceEqual(new[] { "spotify:track:row10", "spotify:track:row11" }, harness.StartedPlayback.Single().ItemUris!);
+            }
+        }
+        finally { await StopAsync(widget); }
+    }
+}
+
 static async Task PinnedUpNextFiniteActions()
 {
     var harness = SpotifyHarness.Ready();
@@ -1108,6 +1268,78 @@ static async Task PinnedUpNextFiniteActions()
         Assert.Equal(1, harness.StartedPlayback.Count);
     }
     finally { await StopAsync(widget); }
+}
+
+static async Task DelayedUpNextActions()
+{
+    // Keep Queue open so revoking the panel does not also clear its backing
+    // resource. Hold the SDK serial action queue with a transport command.
+    foreach (var change in new[] { "unchanged", "metadata", "revoke", "reopen", "move-out", "move-within" })
+    {
+        var harness = SpotifyHarness.Ready();
+        var song = harness.Queue.Items[0];
+        harness.Queue = harness.Queue with { Items = Enumerable.Range(1, 14).Select(i =>
+            song with { Uri = $"spotify:track:row{i}", Title = $"Track {i}" }).ToArray() };
+        var widget = await StartAsync(harness);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
+            await widget.OnActionAsync(new("spotify.nav.queue", "spotify.nav.queue"));
+            await WaitUntil(() => harness.QueueCalls == 1);
+            var host = WidgetTestHost.CreatePinnedLayoutHost(widget, "spotify.delayed");
+            Assert.True(await host.SelectAsync(SpotifyPresentation.UpNextPinnedLayoutId), "Select Up Next");
+            await WaitUntil(() => PinnedQueueRows(widget.Render().CreateSnapshot("probe", 1)).Length == 10);
+            await host.ReplaceSnapshotAsync();
+            var row = PinnedQueueRows(host.CurrentSnapshot)[8];
+            var pin = host.CurrentSnapshot.PinnedLayouts.Single(p => p.Id == SpotifyPresentation.UpNextPinnedLayoutId);
+            harness.ControlWait = release.Task;
+            Assert.True(await host.RouteActionAsync(ControllerButton.X, pin.InitialFocusId!), "Hold toggle");
+            await WaitUntil(() => harness.Commands.Count == 1);
+            Assert.True(await host.RouteActionAsync(ControllerButton.A, row.Id), "Admit row nine");
+            if (change is "revoke" or "reopen")
+            {
+                Assert.True(await host.RevokeAsync(), "Revoke Up Next");
+                if (change == "reopen")
+                    Assert.True(await host.SelectAsync(SpotifyPresentation.UpNextPinnedLayoutId), "Reopen Up Next");
+            }
+            if (change == "metadata")
+            {
+                var order = harness.Queue.Items.ToArray();
+                order[8] = order[8] with { Title = "Metadata update" };
+                harness.Queue = harness.Queue with { Items = order };
+                await widget.OnActionAsync(new("spotify.page.retry", "spotify.page.retry"));
+                await WaitUntil(() => PinnedQueueRows(widget.Render().CreateSnapshot("probe", 1)) is { Length: 10 } rows &&
+                    PinnedNodes(rows[8]).Any(n => n.Text == "Metadata update"));
+            }
+            if (change is "move-out" or "move-within")
+            {
+                var order = harness.Queue.Items.ToList();
+                var moved = order[8];
+                order.RemoveAt(8);
+                order.Insert(change == "move-out" ? order.Count : 2, moved);
+                harness.Queue = harness.Queue with { Items = order };
+                await widget.OnActionAsync(new("spotify.page.retry", "spotify.page.retry"));
+                await WaitUntil(() => harness.QueueCalls >= 2 &&
+                    PinnedQueueRows(widget.Render().CreateSnapshot("probe", 1)) is { Length: 10 } rows && rows[8].Id != row.Id);
+            }
+            await host.ReplaceSnapshotAsync();
+            release.TrySetResult();
+            await WidgetTestHost.WaitForActionsAsync(widget);
+            var valid = change is "unchanged" or "metadata";
+            Assert.True(harness.StartedPlayback.Count == (valid ? 1 : 0),
+                $"Delayed row action did not respect {change}");
+            if (valid)
+                Assert.SequenceEqual(harness.Queue.Items.Skip(8).Select(i => i.Uri).ToArray(),
+                    harness.StartedPlayback.Single().ItemUris!);
+            Assert.Equal(1, harness.Commands.Count);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await StopAsync(widget);
+        }
+    }
 }
 
 static async Task PinnedUpNextDisabledAndRetired()

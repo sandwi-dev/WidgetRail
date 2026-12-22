@@ -198,7 +198,7 @@ public sealed partial class PlayniteLibraryWidget
                 lock(_gate)if(context.IsCurrent&&ReferenceEquals(captureSetup.Snapshot.Value,owner))UpdateCaptureDraft(value=>value with{FeedbackTone=AlertTone.Danger,Message=error switch
                 {
                     WidgetCapabilityUnavailableException=>"Update WidgetRail to link capture folders.",
-                    WidgetCapabilityException{ErrorCode:"capture_library_source_overlap"}=>"Choose a separate folder for Playnite captures. This folder overlaps WidgetRail storage or another linked folder.",
+                    WidgetCapabilityException{ErrorCode:"capture_library_source_overlap"}=>"This overlaps storage or another linked folder. Check Capture Library → Capture folders for Repair connection, or choose a separate folder.",
                     PlayniteCaptureSettingsRejectedException{Code:"capture_settings_editing"}=>"Close Playnite’s settings window, then try again.",
                     PlayniteCaptureSettingsRejectedException{Code:"capture_settings_changed"}=>"Settings changed in Playnite. Refresh before saving again.",
                     _=>"Could not complete the change. Refresh to check the current settings; close Playnite’s settings window if it is open.",

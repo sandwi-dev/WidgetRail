@@ -1114,13 +1114,16 @@ existing full-widget context menu and action-validation path.
 
 With protocol v137, a `UI.CommandMenu` can set `UseMenuShortcut = true` to open
 from anywhere in its active input scope. The native button shows the current
-controller's Menu/Options glyph before its label. Set `NativeContextMenuOnly = true`
+controller's Menu/Options glyph before its label. Use this control when a
+toolbar menu also needs to open with a click. A `UI.ControllerHint` displays
+a prompt and has no primary click action. Set `NativeContextMenuOnly = true`
 on an action surface to keep right-click and keyboard context actions available
 while reserving the controller shortcut for the toolbar. Capture Library uses
 this combination to keep Favorite on individual cards.
 
-The host guide automatically advertises **Options** with the actual Menu, X or Y
-binding when the resolved menu has an available action. These hints take priority
+The host guide advertises **Options** with the actual Menu, X or Y
+binding when the resolved menu has an available action. If a separate
+context menu is available alongside Menu, the Menu prompt reads **More**. These hints take priority
 over ordinary shortcuts when space is limited; host Back/Close hints remain.
 The guide fits complete hints to the measured available width with no fixed
 hint-count limit. If both LT/RT or both LB/RB have available labeled shortcuts,

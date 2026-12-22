@@ -4,6 +4,8 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 // if its partner disappears or the compact overlay has no second row.
 internal sealed class DesktopDockLayout
 {
+    // Values from the Windows QUERY_USER_NOTIFICATION_STATE enumeration.
+    internal enum NotificationState { Busy = 2, FullscreenD3D = 3, AcceptsNotifications = 5, QuietTime = 6 }
     internal enum CardLimit { None, TextSize, Space }
 
     internal static (double Width, double Height, double Scale) Available(PinnedMonitor monitor, double interfaceScale)
@@ -23,6 +25,30 @@ internal sealed class DesktopDockLayout
     // monitor origins. Shared spans require a more deliberate dwell.
     internal readonly record struct Screen(int X, int Y, int Width, int Height)
     {
+        // Busy and exclusive D3D describe the whole desktop. Only suppress the
+        // covered display, even if a fullscreen browser still reports maximized.
+        internal bool AllowsDock(NotificationState state, Screen foreground, bool maximized, bool desktop)
+        {
+            bool fullscreen = state is NotificationState.Busy or NotificationState.FullscreenD3D;
+            if (!fullscreen && state is not (NotificationState.AcceptsNotifications or NotificationState.QuietTime)) return false;
+            if (desktop || (maximized && !fullscreen)) return true;
+            return foreground.Width > 0 && foreground.Height > 0 &&
+                (foreground.X > X || foreground.Y > Y ||
+                 foreground.X + foreground.Width < X + Width || foreground.Y + foreground.Height < Y + Height);
+        }
+
+        // A restored desktop window can retain borders from a different scale.
+        // Require a caption and resize frame with equal overhang on all four
+        // edges. A screen-sized window or a borderless popup does not qualify.
+        internal bool MatchesMaximizedFrame(Screen window, uint style)
+        {
+            const uint caption = 0x00C00000, thickFrame = 0x00040000, popup = 0x80000000;
+            var border = X - window.X;
+            return (style & (popup | caption | thickFrame)) == (caption | thickFrame) &&
+                border > 0 && Y - window.Y == border &&
+                window.Width - Width == 2 * border && window.Height - Height == 2 * border;
+        }
+
         // The work area already accounts for every permanent reservation.
         // A hidden Explorer bar can straddle the edge by only a few pixels.
         // Use its full thickness, never add it twice or borrow another screen's bar.

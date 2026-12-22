@@ -11,11 +11,48 @@ namespace WidgetRail.OverlayFrontend.WinUI.Validation;
 
 internal sealed partial class ShellChromeValidationPage
 {
+    private async Task CheckGroupGuideMotionAsync()
+    {
+        var openGroup = new ControllerGuideHint(ControllerPrompt.A, "Open group", ControllerButton.A);
+        var rail = ControllerGuideModel.TrayHints(false).Select(h => h.Button == ControllerButton.A ? openGroup : h).ToArray();
+        void ShowRail(string name) => guide.Present(("folder", name), true, [], rail, dockTitle: name);
+        static bool HasRailStyle(Panel panel) =>
+            panel.Children.OfType<Border>().Single().Visibility == Microsoft.UI.Xaml.Visibility.Visible &&
+            panel.Children.OfType<TextBlock>().Single().Text == "WidgetRail" &&
+            ColorOf(panel.Children.OfType<Button>().First().Background).A == 0;
+
+        ShowRail("Controls");
+        Host.UpdateLayout();
+        await Until(() => !guide.IsFading);
+        var count = guide.FadeCount;
+        ShowRail("WidgetRail");
+        Host.UpdateLayout();
+        var outgoing = (Panel)guide.BackgroundSurface;
+        Check(HasRailStyle(outgoing) && guide.FadeCount == count, "identical group actions update only the caption");
+        guide.Present("group-menu", true, [], ControllerGuideModel.WithHost((ControllerGuideHint[])[openGroup with { Label = "Open" }]));
+        Host.UpdateLayout();
+        var menu = (Panel)guide.BackgroundSurface;
+        Check(guide.IsFading && guide.FadeCount == count + 1 && HasRailStyle(outgoing) && guide.OutgoingIsPassive,
+            "opening a group keeps the rail title and backing on its fading commands");
+        Check(menu.Children.OfType<Border>().Single().Visibility == Microsoft.UI.Xaml.Visibility.Collapsed &&
+            menu.Children.OfType<TextBlock>().Single().Text.Length == 0 &&
+            ColorOf(menu.Children.OfType<Button>().First().Background).A > 0,
+            "only the incoming menu uses separate buttons");
+        await Until(() => !guide.IsFading);
+        ShowRail("WidgetRail");
+        Host.UpdateLayout();
+        Check(guide.IsFading && guide.FadeCount == count + 2 && HasRailStyle((Panel)guide.BackgroundSurface) &&
+            menu.Children.OfType<Border>().Single().Visibility == Microsoft.UI.Xaml.Visibility.Collapsed,
+            "closing a group preserves the outgoing menu styling");
+        await Until(() => !guide.IsFading);
+    }
+
     private async Task CheckGuideMotionAsync(IReadOnlyDictionary<string, BridgeNodeRenderStyles> palette, AppearanceSettings appearance)
     {
         appearance = appearance with { Motion = MotionPreference.Full, SectionAnimation = WidgetSectionAnimation.Slide,
             WidgetAnimationSpeed = .5, Contrast = ContrastPreference.Standard, Transparency = TransparencyPreference.Full };
         UpdateStyles(palette, appearance, true);
+        await CheckGroupGuideMotionAsync();
         void Present(string context, string label, bool ready = true) => guide.Present(context, ready,
             (ControllerGuideHint[])[new(ControllerPrompt.A, label, ControllerButton.A)], ControllerGuideModel.WithHost([]));
         Present("motion-before", "Before"); Host.UpdateLayout();

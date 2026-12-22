@@ -14,6 +14,9 @@ if(!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath (Join-Path $insta
 & (Join-Path $PSScriptRoot 'Assert-WinUiCaptureNativeExports.ps1') -DllPath (Join-Path $frontend 'WinUiWindowPreviewNative.dll')
 New-Item -ItemType Directory -Path "$output/profile" -Force | Out-Null
 $catalogFolder='widgets'
+$bundlePath=Join-Path $installation 'initial-widgets.json'
+$checkBundle=Test-Path -LiteralPath $bundlePath -PathType Leaf
+$checks=@('Actual published executable','Browser owner initialized','Initial Settings widget ready','No handled startup failure')
 if(Test-Path -LiteralPath "$installation/release.json"){
     $manifest=Get-Content -LiteralPath "$installation/release.json" -Raw|ConvertFrom-Json
     if($manifest.PSObject.Properties.Name -contains 'widgetPublisherFingerprint' -and $manifest.widgetPublisherFingerprint){$catalogFolder='signed-widgets'}
@@ -40,6 +43,45 @@ try {
         Start-Sleep -Milliseconds 200
     }
     if(!$ready){throw 'Published frontend did not reach the initial widget after browser-owner initialization.'}
+    # Settings can be interactive while the bridge is still seeding packages.
+    # A clean launch must admit the entire bundle before the probe exits.
+    if($checkBundle){
+        $initial=Get-Content -LiteralPath $bundlePath -Raw | ConvertFrom-Json
+        $expected=@($initial.widgets | ForEach-Object { $_.id } | Sort-Object)
+        $terminal=$null
+        $catalogReady=$false
+        $deadline=[DateTime]::UtcNow.AddSeconds(60)
+        while([DateTime]::UtcNow -lt $deadline){
+            if($app.HasExited){throw "Published frontend exited before catalogue validation ($($app.ExitCode))."}
+            if(!$terminal -and (Test-Path -LiteralPath "$output/profile/overlay.log")){
+                $terminal=Select-String -LiteralPath "$output/profile/overlay.log" -Pattern 'stage=installed-catalog-terminal result=(validated|rejected) packages=(\d+) ' | Select-Object -First 1
+            }
+            if($terminal){
+                $catalogReady=Select-String -LiteralPath "$output/startup.log" -Pattern 'startup phase=(initial-)?catalog-complete ' -Quiet
+                if($catalogReady -or $terminal.Matches[0].Groups[1].Value -eq 'rejected'){break}
+            }
+            Start-Sleep -Milliseconds 200
+        }
+        if(!$terminal){throw 'The bridge did not finish validating the starter catalogue.'}
+        $observation=$terminal.Matches[0]
+        if($observation.Groups[1].Value -ne 'validated' -or [int]$observation.Groups[2].Value -ne $expected.Count){
+            throw "Expected $($expected.Count) starter packages. $($terminal.Line)"
+        }
+        if(!$catalogReady){throw 'The frontend never finished loading the validated catalogue.'}
+        $statePath="$output/profile/$catalogFolder/catalog-state.json"
+        $enabled=@()
+        $receipts=@()
+        if(Test-Path -LiteralPath $statePath){
+            $state=Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+            $enabled=@($state.widgets | Where-Object { $_.enabled } | ForEach-Object { $_.id } | Sort-Object)
+            $receipts=@($state.seededPackageIds | Sort-Object)
+        }
+        if(($enabled -join ',') -cne ($expected -join ',') -or
+            ($receipts -join ',') -cne ($expected -join ',')){
+            throw 'The initially enabled widget IDs or seed receipts differ from the bundle.'
+        }
+        $checks+="Validated and enabled $($expected.Count) starter packages"
+    }
     if(Test-Path -LiteralPath $errorLog){
         $stream=[IO.File]::Open($errorLog,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
         try {
@@ -51,9 +93,9 @@ try {
             }
         } finally {$stream.Dispose()}
     }
-    @{passed=$true;processId=$app.Id;frontend=$frontend;checks=@('Actual published executable','Browser owner initialized','Initial Settings widget ready','No handled startup failure')} |
+    @{passed=$true;processId=$app.Id;frontend=$frontend;checks=$checks} |
         ConvertTo-Json | Set-Content "$output/result.json"
-    Write-Output 'PASS Published startup reaches Settings after browser-owner initialization.'
+    Write-Output ('PASS Published startup. ' + ($checks -join ' / '))
 } catch {
     @{passed=$false;error=$_.Exception.Message} | ConvertTo-Json | Set-Content "$output/result.json"
     throw

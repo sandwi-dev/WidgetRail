@@ -13,7 +13,9 @@ internal sealed partial class WidgetViewPresenter
     internal bool ReadyActionForValidation(string id) =>
         bindings.TryGetValue(id, out var binding) && binding.Identity.Scope == activeScope && Eligible(binding);
 
-    internal Control? PlayerControlForValidation(string id) =>
+    internal Microsoft.UI.Xaml.FrameworkElement? PlayerElementForValidation(string id) =>
         bindings.TryGetValue(id, out var binding) && binding.Identity.Scope == activeScope &&
-        binding.Element is Control { IsLoaded: true, ActualWidth: > 0 } control ? control : null;
+        binding.Element is { IsLoaded: true, ActualWidth: > 0 } element ? element : null;
+
+    internal Control? PlayerControlForValidation(string id) => PlayerElementForValidation(id) as Control;
 }

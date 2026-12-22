@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$HomeOnly)
+param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$HomeOnly, [switch]$StartupOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -25,7 +25,10 @@ $result = Join-Path $output 'result.json'
 $fixtureArguments = @(
     '--shell-no-controller', '--validation-platform-activation', ('--shell-config="{0}"' -f $config),
     ('--validate-settings-navigation="{0}"' -f $result))
-if ($HomeOnly) { $fixtureArguments += '--settings-home-only' }
+if ($StartupOnly) {
+    $fixtureArguments = @('--shell-no-controller', '--validation-platform-activation', ('--shell-config="{0}"' -f $config),
+        ('--validate-appearance-settings="{0}"' -f $result), '--verify-startup-settings')
+} elseif ($HomeOnly) { $fixtureArguments += '--settings-home-only' }
 $fixture = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -WindowStyle Hidden -PassThru -ArgumentList $fixtureArguments
 $fixture.Id | Set-Content (Join-Path $output 'pid.txt')
 try {

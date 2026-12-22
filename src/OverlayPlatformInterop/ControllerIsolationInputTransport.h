@@ -18,6 +18,7 @@ public:
         if (generation_ == std::numeric_limits<std::uint64_t>::max()) return false;
         Clear(); ++generation_; active_ = true; return true;
     }
+    void DiscardPending() noexcept { Clear(); }
     void RetireInteraction() noexcept { active_ = false; Clear(); }
     [[nodiscard]] bool Push(const GamepadState& state, std::uint64_t ordinal) noexcept {
         if (!active_) return true;

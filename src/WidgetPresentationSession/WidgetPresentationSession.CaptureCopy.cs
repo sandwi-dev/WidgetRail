@@ -3,6 +3,14 @@ namespace WidgetRail.WidgetPresentationSession;
 
 public sealed partial class WidgetPresentationSession
 {
+    public async Task<BridgeSourceRecipient[]?> CaptureSourceRecipientsAsync(string id, CancellationToken token) =>
+        BridgeJson.FromElement<BridgeCaptureCurrent>((await RequestAsync(BridgeMessageTypes.CheckCaptureSource,
+            new BridgeCaptureReference(id) { IncludeSourceRecipients = true }, BridgeMessageTypes.CheckCaptureSource, token).ConfigureAwait(false)).Payload).Recipients;
+
+    public async Task CompleteCaptureReviewAsync(string id, BridgeSourceDecision decision, CancellationToken token) =>
+        _ = await RequestAsync(BridgeMessageTypes.CompleteCaptureSource,
+            new BridgeCaptureCopyDestination(id, null) { Decision = decision }, BridgeMessageTypes.CompleteCaptureSource, token).ConfigureAwait(false);
+
     public async Task<bool> IsCaptureSourceCurrentAsync(string id, CancellationToken token = default) =>
         BridgeJson.FromElement<BridgeCaptureCurrent>((await RequestAsync(BridgeMessageTypes.CheckCaptureSource, new BridgeCaptureReference(id), BridgeMessageTypes.CheckCaptureSource, token).ConfigureAwait(false)).Payload).Current;
     public async Task CompleteCaptureSourceAsync(string id, string? directory, CancellationToken token = default) =>

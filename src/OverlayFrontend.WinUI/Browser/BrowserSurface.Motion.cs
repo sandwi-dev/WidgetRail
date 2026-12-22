@@ -33,6 +33,7 @@ internal sealed partial class BrowserSurface
     private readonly List<Listener> motionListeners = [];
     private string? motionToken;
     private long nextSample;
+    private bool hasMotionSample;
     internal IDisposable? SubscribeMotion(int channel, Action<double?> apply)
     {
         if (!IsHostedPackage || retired || faulted || documentLeasesStopping || core == null ||
@@ -46,6 +47,7 @@ internal sealed partial class BrowserSurface
     private void ChangeMotionDemand(bool enabled)
     {
         nextSample = 0;
+        hasMotionSample = false;
         motionToken = enabled ? Guid.NewGuid().ToString("N") : null;
         try
         {
@@ -62,7 +64,11 @@ internal sealed partial class BrowserSurface
     private bool ConsumeMotionFrame(string json)
     {
         if (!json.StartsWith("{\"widgetRailMotion\":", StringComparison.Ordinal)) return false;
-        if (motionToken == null || json.Length > 256 || Environment.TickCount64 < nextSample) return true;
+        if (motionToken == null || json.Length > 256) return true;
+        // A source can stop supplying levels immediately after a frame. The
+        // one reset must reach the listener even inside the sample interval.
+        var throttled = Environment.TickCount64 < nextSample;
+        if (throttled && (!hasMotionSample || !json.Contains("null", StringComparison.Ordinal))) return true;
         try
         {
             using var doc = JsonDocument.Parse(json, new() { MaxDepth = 3 });
@@ -71,15 +77,20 @@ internal sealed partial class BrowserSurface
                 root.GetProperty("widgetRailMotion").GetString() != motionToken ||
                 !root.TryGetProperty("values", out var values)) return true;
             double[]? frame = null;
-            if (values.ValueKind != JsonValueKind.Null)
+            if (values.ValueKind == JsonValueKind.Null)
             {
-                if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() != 4) return true;
+                if (!hasMotionSample) return true;
+            }
+            else
+            {
+                if (throttled || values.ValueKind != JsonValueKind.Array || values.GetArrayLength() != 4) return true;
                 frame = new double[4];
                 for (int i = 0; i < frame.Length; ++i)
                     if (values[i].ValueKind != JsonValueKind.Number || !values[i].TryGetDouble(out frame[i]) ||
                         frame[i] is not (>= 0 and <= 1)) return true;
             }
-            nextSample = Environment.TickCount64 + 30;
+            hasMotionSample = frame != null;
+            if (hasMotionSample) nextSample = Environment.TickCount64 + 30;
             foreach (var listener in motionListeners) listener.Sample(frame);
         }
         catch (JsonException) { }

@@ -380,11 +380,29 @@ namespace WidgetRail.OverlayFrontend.WinUI
                             Check(GetCursorPos(out var previous) != 0 && !MouseDown, "Pointer available for display checks");
                             var screens = DisplayArea.FindAll();
                             var targetsByDisplay = new List<Point>();
+                            var expectedEdges = new Dictionary<Point, bool>();
+                            var suppressed = new List<Point>();
                             for (int n = 0; n < screens.Count; n++)
                             {
+                                var edgeTop = top;
+                                if (page.HasDisplayLayouts)
+                                {
+                                    var monitor = Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(screens[n].DisplayId);
+                                    var context = await Task.Run(() => WindowsDisplayProvider.WindowDisplayContext.ReadMonitor(monitor));
+                                    var key = await Task.Run(() => WindowsDisplayProvider.DisplayScaleIdentity.Resolve(context.DevicePaths));
+                                    if (string.IsNullOrEmpty(key)) throw new InvalidOperationException("Missing physical monitor identity");
+                                    edgeTop = page.DockEdgeForDisplay(key);
+                                }
                                 var bounds = screens[n].OuterBounds;
                                 var area = screens[n].WorkArea;
-                                using var probe = new DesktopDockEdge(0, bounds, top);
+                                var middle = area.X + area.Width / 2;
+                                suppressed.Add(new(middle, edgeTop ? bounds.Y + bounds.Height - 1 : bounds.Y));
+                                if (page.DesktopPrimaryOnly && screens[n].DisplayId != DisplayArea.Primary.DisplayId)
+                                {
+                                    suppressed.Add(new(middle, edgeTop ? bounds.Y : bounds.Y + bounds.Height - 1));
+                                    continue;
+                                }
+                                using var probe = new DesktopDockEdge(0, bounds, edgeTop);
                                 if (!probe.Available(probe.UsableArea(area))) continue;
                                 var neighbors = new List<DesktopDockLayout.Screen>();
                                 for (int j = 0; j < screens.Count; j++)
@@ -394,14 +412,15 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                     neighbors.Add(new(r.X, r.Y, r.Width, r.Height));
                                 }
                                 var spans = DesktopDockLayout.ExposedEdges(new(bounds.X, bounds.Y, bounds.Width, bounds.Height),
-                                    neighbors.ToArray(), top, area.X, area.Width);
-                                var end = top ? bounds.Y : bounds.Y + bounds.Height - 1;
+                                    neighbors.ToArray(), edgeTop, area.X, area.Width);
+                                void AddPoint(Point p) { targetsByDisplay.Add(p); expectedEdges.Add(p, edgeTop); }
+                                var end = edgeTop ? bounds.Y : bounds.Y + bounds.Height - 1;
                                 if (spans.Length == 0)
-                                    targetsByDisplay.Add(new(area.X + area.Width / 2, end + (top ? 3 : -3)));
+                                    AddPoint(new(area.X + area.Width / 2, end + (edgeTop ? 3 : -3)));
                                 foreach (var span in spans)
                                 {
-                                    targetsByDisplay.Add(new(span.Start + Math.Min(span.Width / 2, 58), end));
-                                    if (span.Width > 580) targetsByDisplay.Add(new(span.Start + span.Width - 58, end));
+                                    AddPoint(new(span.Start + Math.Min(span.Width / 2, 58), end));
+                                    if (span.Width > 580) AddPoint(new(span.Start + span.Width - 58, end));
                                 }
                             }
                             Check(targetsByDisplay.Count >= 2, "Found usable physical display edges");
@@ -410,9 +429,10 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 var last = previous;
                                 void Move(Point destination)
                                 {
-                                    if (GetForegroundWindow() != bench.Handle || MouseDown || GetCursorPos(out var actual) == 0 ||
-                                        Math.Abs(actual.X - last.X) > 2 || Math.Abs(actual.Y - last.Y) > 2)
-                                        throw new InvalidOperationException("Pointer or test foreground changed");
+                                    if (GetForegroundWindow() != bench.Handle || MouseDown || GetCursorPos(out var actual) == 0)
+                                        throw new InvalidOperationException("Lost the guarded test foreground or pointer");
+                                    if (Math.Abs(actual.X - last.X) > 2 || Math.Abs(actual.Y - last.Y) > 2)
+                                        throw new InvalidOperationException($"Pointer moved from {last.X},{last.Y} to {actual.X},{actual.Y}");
                                     NativeContextProbeInput.MoveOnDockBench(destination);
                                     last = destination;
                                 }
@@ -423,29 +443,74 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 await Task.Delay(420);
                                 Check(resting == desktopDock && !resting.TimerActive && baseline == resting.Samples,
                                     "A final movement check leaves no hidden timer or polling");
+                                if (Environment.GetCommandLineArgs().Contains("--desktop-dock-seam"))
+                                {
+                                    // Start on the lower monitor and arrive inside the UPPER
+                                    // monitor's bottom band in one move, before it has a peer.
+                                    var seam = targetsByDisplay.Single(p => !expectedEdges[p] &&
+                                        DisplayArea.GetFromPoint(new(p.X, p.Y), DisplayAreaFallback.Nearest)?.DisplayId !=
+                                        DisplayArea.GetFromPoint(new(p.X, p.Y + 5), DisplayAreaFallback.Nearest)?.DisplayId);
+                                    var below = new Point(seam.X, seam.Y + 180);
+                                    var above = new Point(seam.X, seam.Y - 180);
+                                    Move(below);
+                                    await Task.Delay(250);
+                                    var clock = Stopwatch.StartNew();
+                                    Move(seam);
+                                    await Task.Delay(155);
+                                    Check(desktopDock?.Visible != true, "First arrival does not reveal immediately");
+                                    await Until(() => desktopDock is { Ready: true } peer &&
+                                        peer.Bounds.Y < seam.Y && peer.Bounds.Y + peer.Bounds.Height > seam.Y - peer.Clearance,
+                                        "first shared edge dwell");
+                                    Check(clock.ElapsedMilliseconds >= 400,
+                                        $"First dwell on upper bottom edge at {seam.X},{seam.Y} reached ready in {clock.ElapsedMilliseconds} ms");
+                                    Move(above);
+                                    await Until(() => desktopDock?.Visible == false, "leave the upper edge");
+                                    Move(seam);
+                                    await Task.Delay(60);
+                                    Move(below);
+                                    await Task.Delay(750);
+                                    Check(desktopDock is { Visible: false } && GetCursorPos(out var parked) != 0 &&
+                                        Math.Abs(parked.Y - below.Y) <= 2, "Crossing down leaves the pointer free and the dock hidden");
+                                    Move(seam);
+                                    await Task.Delay(60);
+                                    Move(above);
+                                    await Task.Delay(750);
+                                    Check(desktopDock is { Visible: false } && GetCursorPos(out parked) != 0 &&
+                                        Math.Abs(parked.Y - above.Y) <= 2, "Crossing up leaves the pointer free and the dock hidden");
+                                    return;
+                                }
+                                foreach (var rejected in suppressed)
+                                {
+                                    Move(rejected);
+                                    await Task.Delay(850);
+                                    Check(desktopDock is { Visible:false },
+                                        $"Noneligible edge {rejected.X},{rejected.Y} stays hidden");
+                                }
+                                var collisions = new List<string>();
                                 foreach (var point in targetsByDisplay)
                                 {
+                                    var edgeTop = expectedEdges[point];
                                     // Keep the single-jump probe available separately. Windows
                                     // can omit the only OBJID_CURSOR notification on a warp.
                                     if (Environment.GetCommandLineArgs().Contains("--desktop-dock-pointer"))
                                     {
                                         foreach (int insetPx in new[] { 140, 70, 24, 12 })
                                         {
-                                            Move(new(point.X, point.Y + (top ? insetPx : -insetPx)));
+                                            Move(new(point.X, point.Y + (edgeTop ? insetPx : -insetPx)));
                                             await Task.Delay(22);
                                         }
                                     }
                                     Move(point);
                                     await Until(() => desktopDock is { Ready:true } peer && peer.Bounds.X <= point.X &&
                                         peer.Bounds.X + peer.Bounds.Width > point.X &&
-                                        Math.Abs((top ? peer.Bounds.Y - peer.Clearance : peer.Bounds.Y + peer.Bounds.Height - 1 + peer.Clearance) - point.Y) <= 4, $"reveal at {point.X},{point.Y}");
+                                        Math.Abs((edgeTop ? peer.Bounds.Y - peer.Clearance : peer.Bounds.Y + peer.Bounds.Height - 1 + peer.Clearance) - point.Y) <= 4, $"reveal at {point.X},{point.Y}");
                                     var revealed = desktopDock!;
                                     bool dockHit = GetAncestor(WindowFromPoint(point), 2) == revealed.Handle;
                                     Check(GetForegroundWindow() == bench.Handle && dockHit == (revealed.Clearance == 0),
                                         $"Reveal at {point.X},{point.Y} respects {revealed.Clearance}px clearance and foreground");
                                     if (revealed.Clearance > 0)
                                     {
-                                        Move(new(point.X, point.Y + (top ? 1 : -1) * revealed.Clearance / 2));
+                                        Move(new(point.X, point.Y + (edgeTop ? 1 : -1) * revealed.Clearance / 2));
                                         await Task.Delay(410);
                                         Check(revealed.Ready, "Crossing taskbar retains revealed dock beyond leave grace");
                                     }
@@ -453,16 +518,22 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                         revealed.Bounds.Y + revealed.Bounds.Height / 2);
                                     Move(inside);
                                     await Task.Delay(380);
-                                    Check(revealed.Visible && GetAncestor(WindowFromPoint(inside), 2) == revealed.Handle,
-                                        "Moving from the edge into the tile keeps the same dock");
+                                    var hit = GetAncestor(WindowFromPoint(inside), 2);
+                                    if (revealed.Visible && hit != revealed.Handle &&
+                                        NativeContextProbeInput.DockHitProcess(hit) is uint pid && pid != 0 && pid != Environment.ProcessId)
+                                        collisions.Add($"External window pid {pid} at {inside.X},{inside.Y}");
+                                    else
+                                        Check(revealed.Visible && hit == revealed.Handle,
+                                            $"Inside {inside.X},{inside.Y} visible={revealed.Visible} ownership={hit == revealed.Handle}");
                                     // Cross monitors directly on the next iteration, from this open dock.
                                     if (point != targetsByDisplay[^1] &&
                                         Math.Abs(point.Y - targetsByDisplay[targetsByDisplay.IndexOf(point) + 1].Y) < 8)
                                     {
-                                        Move(new(inside.X, point.Y + (top ? 3 : -3) * revealed.Bounds.Height));
+                                        Move(new(inside.X, point.Y + (edgeTop ? 3 : -3) * revealed.Bounds.Height));
                                         await Until(() => !revealed.Visible, "pointer leave");
                                     }
                                 }
+                                Check(collisions.Count == 0, collisions.Count == 0 ? "All dock targets clear" : string.Join(", ", collisions));
                             }
                             finally { NativeContextProbeInput.RestoreDockPointer(previous); }
                             await page.DisableDesktopDockAsync();
@@ -1653,6 +1724,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
         internal Task EnableDesktopForTestAsync()
         {
             var next = dock with { DesktopDock = true,
+                DesktopPrimaryOnly = dock.DesktopPrimaryOnly || Environment.GetCommandLineArgs().Contains("--desktop-dock-primary-only"),
                 DesktopShortcut = !Environment.GetCommandLineArgs().Any(a => a is "--desktop-dock-click-through" or "--desktop-dock-no-shortcut") };
             if (Environment.GetCommandLineArgs().Contains("--desktop-dock-transfer") && catalogItems.Count >= 6)
                 next = next.Assign(catalogItems[2].Id, "Tools").Assign(catalogItems[3].Id, "Tools")

@@ -38,7 +38,7 @@ internal sealed partial class OverlayShellPage
     internal void NotifyAutomaticLayout(string? layout, string app, Func<bool> current) =>
         _ = ShowHostNoticeAsync(layout is null ? app : $"{layout} · {app}", "automatic-layout",
             layout is null ? "Default controls restored" : "Controller layout active",
-            widgetId: "controller-mapper", current: current);
+            widgetId: ControllerMapperId, current: current);
 
     private async Task ShowHostNoticeAsync(string text, string id, string title,
         WidgetNotificationRetention retention = WidgetNotificationRetention.BannerOnly, string widgetId = "settings",

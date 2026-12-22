@@ -23,10 +23,22 @@ internal sealed partial class OverlayShellPage
             : "Default controls active. Check your saved controller profiles.",
             "controller-mapping", foreground ? "Can’t identify the app" : "Controller profiles unavailable");
 
-    internal async Task<BridgeMappingSelection?> ExchangeMappingAsync(BridgeMappingTarget target)
+    private const string ControllerMapperId = "controller-mapper";
+    private Task<BridgeMappingSelection?>? mappingPublication;
+
+    internal Task<BridgeMappingSelection?> ExchangeMappingAsync(BridgeMappingTarget target) =>
+        mappingPublication = PublishMappingAsync(target);
+
+    private async Task<BridgeMappingSelection?> PublishMappingAsync(BridgeMappingTarget target)
     {
         if (retired || owner is null) return null;
-        try { return await owner.Session.ExchangeMappingTargetAsync(target, lifetime.Token); }
+        try
+        {
+#if ENABLE_WIDGET_VALIDATION
+            if (mappingDeliveryForValidation is { } delivery) await delivery.WaitAsync(lifetime.Token);
+#endif
+            return await owner.Session.ExchangeMappingTargetAsync(target, lifetime.Token);
+        }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return null; }
         catch (Exception error)
         {

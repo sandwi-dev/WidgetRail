@@ -36,13 +36,15 @@
 .music-body { min-width: 0px; min-height: 0px; flex-grow: 1; padding: 12px; background: var(--surface-raised); corner-radius: 12px; overflow: clip; }
 .music-player { min-width: 0px; min-height: 0px; gap: 8px; padding: 12px; align: center; justify: center; background: var(--surface-raised); corner-radius: 12px; overflow: clip; }
 .music-player.music-player-pane { width: 320px; min-width: 260px; max-width: 340px; flex-grow: 0; }
-.music-player.music-player-pinned { width: 100%; flex-grow: 1; background: transparent; }
-.music-pinned-root { min-height: 0px; padding: 12px; }
+.music-player.music-player-pinned { width: 100%; flex-grow: 1; background: transparent; padding: 4px; gap: 6px; }
+.music-pinned-root { min-height: 0px; padding: 4px 8px; }
+.music-pin-body { width: 100%; min-width: 0px; min-height: 90vh; gap: 2px; justify: center; align: center; }
+.music-track-title.music-pin-title { font-size: 18px; max-lines: 1; }
 .music-artwork-frame { width: 100%; justify: center; }
 .music-artwork { width: 142px; height: 142px; corner-radius: 10px; }
 .music-artwork-placeholder { padding: 46px; color: var(--text-muted); }
-.music-artwork.music-pinned-artwork { width: 112px; height: 112px; }
-.music-artwork-placeholder.music-pinned-artwork { padding: 34px; }
+.music-artwork.music-pinned-artwork { width: 20vh; height: 20vh; max-width: 112px; max-height: 112px; }
+.music-artwork-placeholder.music-pinned-artwork { padding: 14px; }
 .music-track-title { width: 100%; font-size: 21px; font-weight: 600; line-height: 1.15; max-lines: 2; text-align: center; text-overflow: ellipsis; }
 .music-player-subtitle { width: 100%; color: var(--text-muted); font-size: 13px; max-lines: 1; text-align: center; text-overflow: ellipsis; }
 .music-like-action { width:36px; height:36px; padding:8px; background:transparent; border-color:transparent; color:var(--text-muted); }
@@ -111,20 +113,20 @@
 .seek-band { width: 100%; height: 44px; margin: 4px 0px 0px; gap: 0; transform-origin: center; overflow: clip; }
 .seek-envelope-bass { animation: seek-bass-pulse infinite; animation-input: playback 0; }
 .seek-envelope-lead { animation: seek-lead-pulse infinite; animation-input: playback 3; }
-/* The seek target remains legible even during silence. */
+/* Keep a visible progress ribbon in silence, with room for the pulse to grow. */
 @motion seek-bass-pulse {
     duration: 1480ms;
     easing: ease-in-out;
-    0% { scale-y: .60; }
+    0% { scale-y: .36; }
     50% { scale-y: 1; }
-    100% { scale-y: .60; }
+    100% { scale-y: .36; }
 }
 @motion seek-lead-pulse {
     duration: 1060ms;
     easing: ease-in-out;
-    0% { scale-y: .68; }
+    0% { scale-y: .44; }
     50% { scale-y: 1; }
-    100% { scale-y: .68; }
+    100% { scale-y: .44; }
 }
 .seek-bass { color: #ff4774; }
 .seek-lead { color: #ff4774; }
@@ -166,3 +168,18 @@
 .rail-curve { graph-curve: periodic; min-height: 0; }
 .rail-curve-bass { color: #ff4774; graph-glow-opacity: .22; animation: wave-roll infinite; }
 .rail-curve-lead { color: #ffb3a4; graph-glow-opacity: .13; animation: wave-return infinite; }
+
+.music-dock { width: 100%; min-width: 0px; gap: 10px; padding: 4px; }
+.music-dock-player { width: 100%; gap: 6px; }
+.music-dock-header { width: 100%; gap: 12px; align: center; }
+.music-artwork.music-pinned-artwork.music-dock-art { width: 68px; height: 68px; }
+.music-artwork-placeholder.music-pinned-artwork.music-dock-art { padding: 20px; }
+.music-track-title.music-dock-title { font-size: 18px; text-align: start; max-lines: 1; }
+.music-player-subtitle.music-dock-artist { text-align: start; }
+.music-dock-queue { width: 100%; max-height: 196px; min-height: 0px; padding: 4px 10px 4px 4px; gap: 4px; }
+.music-track.music-dock-track { min-height: 60px; padding: 6px 8px; align: center; background: var(--surface-raised); }
+.music-row-art { width: 42px; height: 42px; corner-radius: 6px; overflow: clip; }
+.music-row-icon { padding: 10px; background: alpha(var(--text), .08); }
+.music-row-title, .music-row-artist { max-lines: 1; text-overflow: ellipsis; }
+.music-row-title { font-size: 15px; font-weight: 600; }
+.music-row-artist { font-size: 14px; color: var(--text-muted); }

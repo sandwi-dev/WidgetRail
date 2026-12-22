@@ -38,6 +38,12 @@ Full-trust packages can be inspected without approving their installation.
 Add `--json` for structured metadata. Inspection validates package structure;
 it does not prove publisher identity or runtime behavior.
 
+The unsigned example below uses a **development CLI**. For the CLI shipped
+with preview.50 and later, [sign the package](../developers/widget-signing.md)
+before installing it. Check the publisher root independently and supply
+`--trust-key` on first install for a community ID. Using `--catalog` selects
+a storage location and leaves the build’s signature policy in force.
+
 <!-- canonical-author-journey:pack-install -->
 ```powershell
 & $wrail pack .\scratch\VolumeControl `
@@ -107,10 +113,10 @@ Hashes verify bytes, not publishers. Remote installation does not create an
 automatic update subscription. See [Publishing](../developers/publishing-and-installation.md)
 and [Package format](widget-packaging.md).
 
-For controller-friendly discovery, use [Settings' widget catalogue](widget-marketplace.md).
-It shares this downloader and package validation. Catalogue installations also
-record their GitHub source for CLI update checks; installation never enables a
-widget automatically.
+For controller-friendly discovery, open [WidgetRail Catalogue](widget-marketplace.md).
+It shares the downloader and package checks and records the GitHub source
+for updates. A fresh installation through Catalogue or Settings starts enabled.
+With `wrail install`, enable the new widget separately using `wrail enable`.
 
 ## Discover packages on GitHub
 
@@ -161,14 +167,19 @@ tag, asset and SHA-256. Review it before running it. A widget must be disabled
 before apply; the update transaction checks identity, publisher, compatibility
 and current selection again, then selects the new version disabled. Changed
 execution models are rejected. Full-trust widgets still require explicit
-`--accept-full-trust`. Previous versions remain available for rollback.
+`--accept-full-trust`. Ordinary updates retain one previous
+version. [Signing policy](widget-packaging.md#delegated-signatures-version-two)
+can prevent rollback to a retired key.
 
-Reviewed widget updates also keep the bounded `HostServices.PrivateState`
-settings document. The review states this explicitly; the apply command approves
-the settings transfer along with that exact package. Matching permission decisions
-(Allow and Deny) and saved app references are preserved. New permissions still
-need approval; credentials are not copied. Existing settings for the destination package, including cleared
-state, remain intact. If the old worker still holds its package files, close
+Signed updates use the same publisher root and package ID to retain
+`HostServices.PrivateState`. For unsigned development updates the apply
+command approves a bounded transfer to the reviewed package. Existing
+destination settings, including cleared state, take precedence. Matching
+permission decisions (Allow and Deny) and saved app references are preserved.
+New permissions still need approval. Credentials are never copied between
+identities. See [private state retention](private-widget-state.md#identity-updates-and-retention).
+
+If the old worker still holds its package files, close
 WidgetRail and retry; the CLI will not copy a potentially stale snapshot.
 Catalogue and Settings handle worker retirement automatically without disabling
 the widget.

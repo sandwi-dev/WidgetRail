@@ -9,7 +9,9 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length != 3 || !int.TryParse(args[0], out var pid) ||
+        bool compare = args.Length == 4 && args[3] == "--compare";
+        bool receiver = compare || (args.Length == 4 && args[3] == "--receiver");
+        if ((!receiver && args.Length != 3) || !int.TryParse(args[0], out var pid) ||
             !long.TryParse(args[1], out var handle)) return 2;
         using var shell = Process.GetProcessById(pid);
         if (shell.ProcessName != "OverlayFrontend.WinUI" ||
@@ -33,10 +35,33 @@ internal static partial class Program
             return closing ? 0 : 1;
         }
         using var form = new Form { Text = "WidgetRail keyboard test", Width = 640, Height = 190 };
-        var field = new TextBox { Multiline = true, Dock = DockStyle.Fill };
+        var field = new TextBox { Name = "KeyboardReceiver", Multiline = true, Dock = DockStyle.Fill };
         form.Controls.Add(field);
+        if (receiver)
+        {
+            // Report the result only. Never persist keys or edited text.
+            var result = Path.GetFullPath(args[2]);
+            if (!string.Equals(Path.GetDirectoryName(result), Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
+                    StringComparison.OrdinalIgnoreCase) || Path.GetFileName(result) != "result.json") return 4;
+            var expected = compare ? "qqqprobe" : "qprobe";
+            var scanKeyDown = false;
+            field.TextChanged += (_, _) =>
+            {
+                if (!expected.StartsWith(field.Text, StringComparison.Ordinal)) File.WriteAllText(result + ".unexpected", "");
+                else if (field.Text == "q") File.WriteAllText(result + ".received-live", "");
+                else if (compare && field.Text == "qq") File.WriteAllText(result + ".received-mouse", "");
+                else if (compare && field.Text == "qqq" && scanKeyDown) File.WriteAllText(result + ".received-scan", "");
+                else if (field.Text == expected) File.WriteAllText(result + ".received-draft", "");
+            };
+            field.KeyDown += (_, e) =>
+            {
+                if (compare && field.Text == "qq" && e.KeyCode == Keys.Q) scanKeyDown = true;
+                if (e.KeyCode == Keys.Enter) File.WriteAllText(result + ".unexpected", "");
+            };
+        }
         var deadline = Environment.TickCount64 + 90000;
-        var requests = new Queue<string>(["live", "draft"]);
+        var requests = new Queue<string>(compare ? ["live", "mouse", "scan", "rejected", "draft", "partial"] :
+            receiver ? ["live", "rejected", "draft", "partial"] : ["live", "draft"]);
         using var timer = new System.Windows.Forms.Timer { Interval = 40 };
         timer.Tick += (_, _) =>
         {

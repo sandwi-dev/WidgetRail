@@ -8,15 +8,29 @@ internal static class DisplayScaleTests
         var store = new PlatformSettingsStore(new PlatformSettingsPaths(root));
         try
         {
-            var fallback = AppearanceSettings.Default with { InterfaceScale = 1.1, TextScale = 1.2 };
+            var fallback = AppearanceSettings.Default with
+            {
+                InterfaceScale = 1.1, TextScale = 1.2, OverlayPosition = OverlayPosition.BottomRight, RailAtTop = true
+            };
             await store.ReplaceAsync(PlatformSettingsDocument.Default with { Appearance = fallback });
             var legacy = await File.ReadAllTextAsync(store.Paths.SettingsFile);
             // The new property is additive; simulate an older writer.
             var json = System.Text.Json.Nodes.JsonNode.Parse(legacy)!;
             json["appearance"]!.AsObject().Remove("displayScales");
+            json["appearance"]!.AsObject().Remove("displayLayouts");
             await File.WriteAllTextAsync(store.Paths.SettingsFile, json.ToJsonString());
             var loaded = await store.LoadAsync();
             Check(DisplayScalePolicy.Resolve(loaded.Appearance, "unseen") == new DisplayScaleSettings(1.1, 1.2));
+            Check(DisplayLayout.ApplyTo(loaded.Appearance, "unseen") is
+                { OverlayPosition: OverlayPosition.BottomRight, RailAtTop: true, DisplayLayouts.Count: 0 });
+            await store.UpdateAsync(current => current with
+            {
+                Appearance = DisplayLayout.Save(current.Appearance, "monitor-a", OverlayPosition.Center, false)
+            });
+            await store.UpdateAsync(current => current with
+            {
+                Appearance = DisplayLayout.Save(current.Appearance, "monitor-b", OverlayPosition.BottomLeft, true)
+            });
             await store.UpdateAsync(current => current with
             {
                 Appearance = DisplayScalePolicy.Set(current.Appearance, "monitor-a", new(0.5, 1.4)),
@@ -34,6 +48,13 @@ internal static class DisplayScaleTests
             Check(DisplayScalePolicy.Resolve(loaded.Appearance, "monitor-a") == new DisplayScaleSettings(0.5, 1.4));
             Check(DisplayScalePolicy.Resolve(loaded.Appearance, "monitor-b") == new DisplayScaleSettings(1.25, 0.9));
             Check(DisplayScalePolicy.Resolve(loaded.Appearance, null) == new DisplayScaleSettings(1.1, 1.2));
+            Check(DisplayLayout.ApplyTo(loaded.Appearance, "monitor-a") is
+                { OverlayPosition: OverlayPosition.Center, RailAtTop: false });
+            Check(DisplayLayout.ApplyTo(loaded.Appearance, "monitor-b") is
+                { OverlayPosition: OverlayPosition.BottomLeft, RailAtTop: true });
+            foreach (var target in new[] { "monitor-c", null, "" })
+                Check(DisplayLayout.ApplyTo(loaded.Appearance, target) is
+                    { OverlayPosition: OverlayPosition.BottomLeft, RailAtTop: true, DisplayLayouts.Count: 2 });
             var before = await File.ReadAllTextAsync(store.Paths.SettingsFile);
             try
             {

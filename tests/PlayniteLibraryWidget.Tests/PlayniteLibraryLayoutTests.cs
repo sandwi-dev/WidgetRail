@@ -189,19 +189,21 @@ public sealed partial class PlayniteLibraryLayoutTests
             "playnite-library-header-row", StringComparer.Ordinal)));
         var library = nodes.Single(node => node.Id == "playnite-library.library.menu");
         Assert.IsNull(library.ActionId);
-        Assert.IsFalse(library.IsFocusable);
+        Assert.IsTrue(library.IsFocusable);
+        Assert.IsTrue(library.IsCommandMenu == true);
+        Assert.AreEqual("More", library.Text);
         Assert.AreEqual(ControllerButton.Menu, library.ContextMenuButton);
+        Assert.AreEqual(4, Nodes(topActions).Count(node => node.IsFocusable));
         CollectionAssert.AreEquivalent(new[] { PlayniteLibraryActions.HomeOpen, PlayniteLibraryActions.BrowseOpen, PlayniteLibraryActions.AchievementsOpen },
-            Nodes(topActions).Where(node => node.IsFocusable).Select(node => node.ActionId).ToArray());
+            Nodes(topActions).Where(node => node.IsFocusable && node.Id != library.Id).Select(node => node.ActionId).ToArray());
         CollectionAssert.AreEqual(new[]
         {
             LauncherWidget.SettingsOpen,
             "playnite-library.categories.open",
             "playnite-library.hidden.open",
             LauncherWidget.PlayniteOpenActionId,
-        }, library.ContextActions.Select(action => action.ActionId).ToArray());
-        Assert.IsTrue(nodes.Any(node =>
-            node.Id == "playnite-library.library.menu.key" && node.ControllerPrompt == ControllerPrompt.Menu));
+        }, library.SelectOptions.Select(action => action.ActionId).ToArray());
+        Assert.IsEmpty(library.ContextActions, "The native command menu owns the Menu glyph and popup.");
         var rail = nodes.Single(node => node.Id == PlayniteLibraryPresentation.HomeRailId);
         Assert.AreEqual(ViewNodeKind.IndexedCollection, rail.Kind);
         Assert.AreEqual(ScrollAxis.Horizontal, rail.ScrollAxis);
@@ -252,8 +254,7 @@ public sealed partial class PlayniteLibraryLayoutTests
             "styles", "default.wrss"));
         Assert.IsFalse(styles.Contains("\nbutton {", StringComparison.Ordinal),
             "Playnite WRSS must not style every Button through a bare element selector.");
-        Assert.IsTrue(topActions.Children[^1].Children.All(node =>
-            !node.IsFocusable));
+        Assert.AreSame(library, topActions.Children[^1].Children.Single(node => node.IsFocusable));
         StringAssert.Contains(styles,
             ".playnite-library-rail { width: 100%; min-width: 0px; gap: 0px; padding: 12px 6px 16px; }");
         StringAssert.Contains(styles,

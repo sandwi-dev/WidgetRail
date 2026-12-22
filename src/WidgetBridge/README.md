@@ -3,7 +3,8 @@
 The bridge is a disposable managed sidecar. The native overlay starts it with a
 random pipe name and a host catalog path; the bridge creates a
 current-user-only named-pipe server and exits after the native connection ends.
-The native host never loads the runtime, SDK, or third-party widget assemblies.
+The WinUI host renders the bridge’s declarative output. Third-party widget
+assemblies and native workers execute in separate processes.
 
 ```powershell
 WidgetBridge.exe --host-pipe wrail-host-<random> --catalog widgets.json
@@ -11,7 +12,8 @@ WidgetBridge.exe --host-pipe wrail-host-<random> --catalog widgets.json
 
 The bridge waits 10 seconds for its native client by default. Configure
 `--accept-timeout-ms` and `--max-message-bytes` when launching it. The default
-message ceiling is 1 MiB and the absolute ceiling is 4 MiB.
+and absolute frame limits both use [`MaximumEncodedArtworkFrameBytes`](../WidgetProtocol/ProtocolConstants.cs)
+(currently 12 MiB). Individual payload types have their own limits.
 
 ## Framing and envelope
 
@@ -256,8 +258,10 @@ widget's next snapshot.
 
 Native code never reads or parses WRSS. The bridge loads each configured widget
 style package, layers it with the current platform/user theme, and compiles
-typed results per global revision. Every `snapshot` response has
-this exact additional shape:
+typed results per global revision. The excerpt below omits other required
+fields. The [bridge envelope](../WidgetBridge.Contracts/BridgeProtocol.cs)
+and the [widget snapshot](../WidgetProtocol/ProtocolConstants.cs) have
+independent protocol versions.
 
 ```json
 {
@@ -266,7 +270,7 @@ this exact additional shape:
   "requestId": 3,
   "payload": {
     "widgetId": "clock",
-    "snapshot": { "protocolVersion": 1, "sequence": 1 },
+    "snapshot": { "protocolVersion": 165, "sequence": 1 },
     "renderStyles": {
       "refresh": {
         "base": {
@@ -348,9 +352,9 @@ trusted Job-only exceptions with host-owned executable, arguments, and policy.
 community execution model: the catalog pins shell ID, package ID/root, instance,
 icon, and optional presentation metadata, while the package manifest supplies
 publisher, entrypoint, name, capabilities, memory request, residency, and
-styles. These entries use the packaged generic worker and mandatory host-owned
-AppContainer identity; a manifest or worker message cannot request Job-only
-execution.
+styles. Sandboxed entries use the generic managed worker or their declared
+native worker executable. Both require a host-created AppContainer. A manifest
+or worker message cannot request the Settings launch policy.
 
 Catalog structure, the complete declared widget/package identity set, and the
 shared generic worker are validated before individual admission. Malformed
@@ -366,9 +370,8 @@ generation path. Invalid styles are never replaced with an empty or prior theme.
 
 At startup the bridge also discovers the current-user `WidgetCatalog` and joins
 enabled, host/architecture-compatible packages in persisted order. It assigns
-each installed package an exact read-only package root, package-specific
-AppContainer identity, and the packaged
-`WidgetWorkerHost`. Listing remains lazy and does not launch workers. Disabled
+each installed package a verified package root and selects its launch path
+from the validated runtime and trust model. Listing does not launch workers. Disabled
 packages stay inert. Invalid installed state or package integrity publishes a
 trusted-only catalog revision; Community registrations are removed
 synchronously and running workers retire before a stale ID can relaunch. A
@@ -377,10 +380,10 @@ package is skipped with a bounded warning. Supported
 required and optional manifest declarations are combined into the broker
 declaration set; neither kind is auto-granted.
 
-`WidgetWorkerHost` loads the manifest entrypoint only from the immutable package
-root, rejects path escape/reparse points, requires a public concrete SDK
-`Widget` type, and resolves dependencies inside the package. Installed package
-workers run in a package-specific, capability-free Low-integrity AppContainer
+For `dotnet-worker`, `WidgetWorkerHost` loads a public concrete SDK `Widget`
+type from the verified package root. It rejects path escapes and reparse
+points. For `native-worker-v1`, the host launches the package executable.
+Both sandboxed runtimes use a package-specific, capability-free Low-integrity AppContainer
 with a stripped environment, explicit read/execute runtime and package grants,
 and Job Object process-tree accounting/UI/cleanup restrictions. Child processes
 remain in the same non-breakaway Job and are terminated with it. Main and
@@ -392,8 +395,8 @@ Win32k system-call disable is not active: testing that mitigation caused
 CoreCLR DLL initialization failure (`0xC0000142`). Job Object UI restrictions
 remain enabled.
 
-Trusted bundled Settings temporarily remains Job-only for desktop-user
-resources not yet brokered. The standalone
+Trusted bundled Settings uses a host-controlled Job-only path for desktop-user
+resources. The standalone
 [YouTube Music application](../../samples/YtMusicWidget/README.md) installs through
 the Community catalog as `full-trust-application-v1`, with explicit full-trust
 approval. Its package owns authentication, catalogue access and local playback;
@@ -401,14 +404,12 @@ it does not use the sandboxed worker's AppContainer or companion broker.
 The Settings exception is host policy and cannot be introduced through catalog
 JSON or a package manifest.
 
-Audio Mixer, Network Controls, Games & Apps, and Now Playing are
-`bundledWidgets`, not trusted-worker shortcuts. A Windows conformance suite
-builds and installs those same four package layouts, merges them through
-`WidgetCatalog`/`BridgeCatalog`, launches the generic worker in the package
-AppContainer, drives lifecycle, validates a snapshot, and observes a simulated
-brokered action. `wrail dev` points `--installed-catalog-root` at a unique
-session catalog, so local author builds traverse this same bridge path without
-mutating the user's installed catalog. The legacy
+Audio Mixer, Network Controls, Games & Apps and Now Playing are ordinary
+sandboxed packages in the [standard installation](../../eng/release-content.json).
+The managed conformance fixture exercises the generic worker path. Check
+[the native worker list](../../eng/native-workers.json) for release builds.
+`wrail dev` supplies a session catalogue through `--development-catalog-root`
+so local author builds leave installed widgets alone. The legacy
 [YT Music companion fixture](../../tests/YtMusicCompanionFixture/README.md) adds
 a Community-package AppContainer conformance case built and installed by the
 public CLI rather than appearing in `bundledWidgets`. This fixture does not test
@@ -418,10 +419,10 @@ the standalone YouTube Music application; its checks are documented in the
 The bridge watches current-user catalog state and package changes without
 polling, publishes complete semantic revisions, preserves compatible workers,
 and retires workers whose identity, code, declarations, or isolation policy
-changes. Reload/list remains lazy. This integration is still not a marketplace
-or publisher-trust guarantee: production needs package signatures/revocation,
-CPU quotas, disk/profile quotas and cleanup, and a broker security audit/history
-surface.
+changes. Reload and listing remain lazy. Official builds enforce package
+signatures and pin publisher roots per ID. Live requests still belong to the
+exact worker generation. Read [Security and trust](../../docs/maintainers/security-and-trust.md)
+for separate permission, application approval and key recovery rules.
 
 ## Indexed collection range transport
 

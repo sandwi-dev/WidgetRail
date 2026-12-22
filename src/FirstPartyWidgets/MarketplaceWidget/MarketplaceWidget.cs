@@ -16,6 +16,7 @@ public sealed partial class MarketplaceWidget : Widget
         WidgetFocusRequest? ThemePageFocus = null, WidgetFocusRequest? ReturnFocus = null, IReadOnlyList<string>? StartingUpdates = null,
         WidgetNavigationOperation Navigation = WidgetNavigationOperation.Replace);
     private readonly WidgetModel<State> model;
+    private static readonly CompiledWidgetIntentContract openListing = CompiledWidgetIntentContract.Create(WidgetIntentContracts.MarketplaceListing);
     private static readonly CompiledWidgetIntentContract open = CompiledWidgetIntentContract.Create(WidgetIntentContracts.Marketplace);
     private readonly WidgetQueryResource<ThemeBrowseQuery, ThemeBrowsePage> themePages;
     private readonly WidgetQueryResource<CatalogueThemeSelection, CatalogueThemeStatus> themeStatus;
@@ -76,9 +77,13 @@ public sealed partial class MarketplaceWidget : Widget
     public override ValueTask<WidgetIntentResult> OnIntentAsync(WidgetIntentRequest request,CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!IsActive || !request.IsWellFormed() || request.ContractId != open.Id || request.Version != open.Version ||
-            request.SchemaDigest != open.SchemaDigest || !open.Accepts(request.Payload)) return ValueTask.FromResult(WidgetIntentResult.Rejected);
-        model.Update(s => s with { Selected = null, SelectedTheme = null, ReviewToken = null, Section = Section.Browse,
+        var contract = request.ContractId == openListing.Id ? openListing : open;
+        if (!IsActive || !request.IsWellFormed() || request.ContractId != contract.Id || request.Version != contract.Version ||
+            request.SchemaDigest != contract.SchemaDigest || !contract.Accepts(request.Payload)) return ValueTask.FromResult(WidgetIntentResult.Rejected);
+        var id = contract == openListing ? request.Payload.GetProperty("packageId").GetString() : null;
+        if (id is not null && model.Value.ReviewToken is not null) return ValueTask.FromResult(WidgetIntentResult.Rejected);
+        model.Update(s => s with { Selected = id, LastSelected = id ?? s.LastSelected, Search = id is null ? s.Search : "",
+            SelectedTheme = null, ReviewToken = null, Section = Section.Browse,
             SearchFocusRequested = false, ThemePageFocus = null, ReturnFocus = null, Navigation = WidgetNavigationOperation.Replace });
         return ValueTask.FromResult(WidgetIntentResult.Accepted);
     }

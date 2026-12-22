@@ -8,6 +8,7 @@ namespace WidgetRail.OverlayFrontend.WinUI;
 public sealed partial class MainWindow
 {
     private DesktopDockPreview? desktopDock;
+    private ulong? pendingDockApproach, waitingDockDisplay;
     private bool desktopQueued, desktopPaused, desktopLocked, desktopSuspended, desktopSessionRegistered;
     private nint desktopSessionWindow;
     private DesktopDockPreview? desktopOrigin, desktopReturn;
@@ -180,6 +181,8 @@ public sealed partial class MainWindow
     private void RefreshDesktopDock(OverlayShellPage page, bool returning = false)
     {
         var enteredDisplay = desktopDock?.TravelRequested == true;
+        var approach = pendingDockApproach;
+        pendingDockApproach = waitingDockDisplay = null;
         RetireDesktopPeer();
         if (!page.DesktopDockEnabled)
         {
@@ -223,6 +226,22 @@ public sealed partial class MainWindow
         page.DesktopDockWorkArea = new(work.X, work.Y, work.Width, work.Height);
         var bounds = display.OuterBounds;
         var top = page.Appearance.RailAtTop;
+        if (page.HasDisplayLayouts && !returning && !AppWindow.IsVisible && !overlayRequestedVisible)
+        {
+            var id = display.DisplayId.Value;
+            // A fast move can reach the destination edge before its display
+            // identity is available. Retiring the previous peer must not lose
+            // that approach. Never arm a parked pointer after startup or resume.
+            enteredDisplay |= !page.DesktopPrimaryOnly && approach == id;
+            var key = DisplayKey(display);
+            if (key is null)
+            {
+                waitingDockDisplay = id;
+                if (enteredDisplay) pendingDockApproach = id;
+                return;
+            }
+            top = page.DockEdgeForDisplay(key);
+        }
         if (!returning && (AppWindow.IsVisible || overlayRequestedVisible))
         {
             if (page.DesktopDockStatus is not "Shortcut in use" and not "Edge busy · Shortcut in use")
@@ -240,7 +259,7 @@ public sealed partial class MainWindow
         var (available, height, scale) = DesktopDockLayout.Available(monitor, page.Appearance.InterfaceScale);
         if (available < 100) { page.DesktopDockStatus = "Display too narrow"; return; }
         var strip = page.CreateDesktopStrip(available, item => OpenDesktopTile(page, item),
-            availableHeight: height);
+            availableHeight: height, top: top);
         if (page.DesktopSettings is { } settings)
             strip.Customize = () => OpenDesktopTile(page, settings, customize: true);
         desktopDock = new(display, scale, top, page.SystemAnimationsEnabled && page.Appearance.Motion != PlatformSettings.MotionPreference.Reduced,

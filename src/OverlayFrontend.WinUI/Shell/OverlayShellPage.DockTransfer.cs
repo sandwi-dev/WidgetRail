@@ -42,6 +42,9 @@ internal sealed partial class OverlayShellPage
         Rect Bounds(FrameworkElement el) => el.TransformToVisual(layer).TransformBounds(new(0, 0, el.ActualWidth, el.ActualHeight));
         var rail = Bounds(DockSurface);
         if (rail.Width <= 0 || rail.Height <= 0) return null;
+#if ENABLE_WIDGET_VALIDATION
+        if (opening) transferRailAtTop = rail.Top + rail.Height / 2 < layer.ActualHeight / 2;
+#endif
         var source = peer.Strip;
         var slots = new Dictionary<string,int>(StringComparer.Ordinal);
         for (int n = 0; n < source.Tiles.Count; n++)

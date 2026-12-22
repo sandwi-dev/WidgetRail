@@ -38,6 +38,9 @@ internal sealed partial class OverlayShellPage
             mockPump.Failed += error => pumpFailure = error;
             try
             {
+                // A cold isolated installation can still be admitting its
+                // catalog. Do not mistake the connecting view for recovery.
+                if (startup is not null) await startup;
                 var discoveryBackend = new ReplayNativePlatform { FastGuidePolling = false };
                 var toggles = 0;
                 using (var discovery = new PlatformInputPump(DispatcherQueue, (nint)hostWindow, discoveryBackend, path + ".discovery.log"))
@@ -83,6 +86,129 @@ internal sealed partial class OverlayShellPage
                 await Until(() => Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true } && StatusContains("Off"));
                 Check(TextContains("Widget.controllers.hidhide.status", "Ready") && TextContains("Widget.controllers.vigem.status", "Ready"),
                     "actual Controllers page displays native prerequisite readiness and actionable exclusive control");
+                if (Environment.GetCommandLineArgs().Contains("--verify-driver-links"))
+                {
+                    var window = (MainWindow)App.Window!;
+                    var requests = new List<Uri>();
+                    window.CaptureDriverLaunches(requests);
+                    var before = backend.ExclusiveControlCalls;
+                    if (Environment.GetCommandLineArgs().Contains("--internal-driver-links"))
+                    {
+                        const string browserId = "widgetrail.samples.browser";
+                        await Until(() => catalogItems.Any(item => item.Id == browserId));
+                        foreach (var (button, repo, navigation) in new[] { ("hidhide", "HidHide", 2), ("vigem", "ViGEmBus", 3) })
+                        {
+                            var target = "Widget.controllers." + button + ".releases";
+                            await FocusReady(target);
+                            if (navigation == 2) NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Enter);
+                            else
+                            {
+                                // PlatformInputPump supplies current level as well as
+                                // edges. Feed the same idle, press, release sequence.
+                                var owned = shellGestures.Owns(ControllerButton.A);
+                                var frame = ControllerFrame.Create();
+                                frame.Connected = 1;
+                                Receive(frame);
+                                Check(!shellGestures.Owns(ControllerButton.A),
+                                    $"Neutral after keyboard launch allows new A press (prior claim={owned})");
+                                frame.PressedButtons = frame.State.Buttons = 0x1000;
+                                Receive(frame);
+                                frame.PressedButtons = frame.State.Buttons = 0;
+                                frame.ReleasedButtons = 0x1000;
+                                Receive(frame);
+                            }
+                            WebBrowserDocument? Document(ViewNode node) =>
+                                node.WebBrowser ?? node.Children.Select(Document).FirstOrDefault(value => value is not null);
+                            await Until(() => requests.Count > 0 || HostChoiceActive ||
+                                (activeWidget == browserId && !switching && surface?.CurrentBinding is { } binding &&
+                                    Document(binding.View.Root)?.Url == "https://github.com/nefarius/" + repo + "/releases"));
+                            Check(requests.Count == 0 && !HostChoiceActive && activeWidget == browserId &&
+                                Document(surface!.CurrentBinding!.View.Root)?.NavigationId == navigation,
+                                $"{repo} reached the installed Browser once without external handoff");
+                            await SelectAsync("settings", true);
+                            await Until(() => MainFocusEnabled && activeWidget == "settings" &&
+                                Find(target) is Control { IsLoaded:true, IsEnabled:true });
+                        }
+                        Check((await store.LoadAsync()).Controllers == original.Controllers &&
+                            backend.ExclusiveControlCalls == before, "Returning from Browser did not change controller settings");
+                        return;
+                    }
+                    async Task MoveToLink(NavigationDirection direction, string id)
+                    {
+                        var frame = ControllerFrame.Create();
+                        frame.Connected = 1;
+                        frame.DpadNavigation = new() { Direction = direction, Phase = NavigationPhase.Pressed };
+                        Receive(frame);
+                        await Until(() => Find(id) is Control link && link.IsLoaded &&
+                            ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), link));
+                        Check(true, $"D-pad {direction} reaches {id}");
+                    }
+                    var hidhide = await FocusReady("Widget.controllers.hidhide.releases");
+                    // Reproduce a late focus notification in the exact interval
+                    // between Enter and its queued focus callback. The same
+                    // RememberFocus path runs when capturing the live page.
+                    var presenter = surface!;
+                    var fallback = (Control)Find("Widget.settings.back")!;
+                    var other = (Control)Find("Widget.controllers.vigem.releases")!;
+                    foreach (var chooseOther in new[] { false, true })
+                    {
+                        presenter.SetAutomaticFocusEnabled(false);
+                        Check(fallback.Focus(FocusState.Keyboard), "Native fallback focused while suspended");
+                        presenter.SetAutomaticFocusEnabled(true);
+                        presenter.Enter(restoreNativeFocus:true);
+                        if (chooseOther) Check(other.Focus(FocusState.Keyboard), "New focus choice during return");
+                        var expected = chooseOther ? other : hidhide;
+                        var saved = presenter.CapturePresentationState();
+                        Check(saved?.Focus.Any(item => item.Scope == "controllers.exclusive.page" &&
+                            "Widget." + item.Id == AutomationProperties.GetAutomationId(expected)) == true,
+                            chooseOther ? "New choice supersedes entry" : "Delayed fallback cannot replace entry");
+                        await Task.Delay(150);
+                        Check(ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), expected), "Settled on the intended control");
+                    }
+                    await MoveToLink(NavigationDirection.Up, "Widget.controllers.hidhide.releases");
+                    await MoveToLink(NavigationDirection.Down, "Widget.controllers.vigem.releases");
+                    await MoveToLink(NavigationDirection.Up, "Widget.controllers.hidhide.releases");
+                    Check(AutomationProperties.GetName(hidhide) == "View HidHide releases on GitHub",
+                        "Accessible HidHide action");
+                    await RouteButtonAsync(ControllerButton.A, ControllerEventPhase.Pressed);
+                    await RouteButtonAsync(ControllerButton.A, ControllerEventPhase.Released);
+                    await Until(() => hostChoiceDialog is { IsLoaded: true });
+                    Check(requests.Count == 1 && requests[0].AbsoluteUri == "https://github.com/nefarius/HidHide/releases" &&
+                        hostChoiceDialog!.Title?.ToString() == "Could not open browser",
+                        $"Controller requested HidHide once and launch failure is visible (calls={requests.Count}, title={hostChoiceDialog?.Title})");
+                    hostChoiceDialog!.ControllerAdmission.Observe(new() { Connected = 1 }, ownsInput: true);
+                    hostChoiceDialog.Handle(ControllerButton.B, ControllerEventPhase.Pressed);
+                    await Until(() => !HostChoiceActive && MainFocusEnabled && !switching);
+                    // The resumed worker may replace the original native button.
+                    // Assert the live control in this scope, after dialog teardown.
+                    string FocusedId() => FocusManager.GetFocusedElement(XamlRoot) is DependencyObject focused
+                        ? AutomationProperties.GetAutomationId(focused) : "none";
+                    var immediate = FocusedId();
+                    await Task.Delay(400);
+                    var currentLink = Find("Widget.controllers.hidhide.releases");
+                    Check(currentLink is Control { IsLoaded: true, IsEnabled:true } &&
+                        ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), currentLink),
+                        $"Back restores the failed link (immediate={immediate}, settled={FocusedId()}, " +
+                        $"sameButton={currentLink == hidhide}, scope={surface?.CurrentBinding?.View.ActiveInputScopeId})");
+                    var vigem = await FocusReady("Widget.controllers.vigem.releases");
+                    Check(AutomationProperties.GetName(vigem) == "View ViGEmBus releases on GitHub",
+                        "Accessible ViGEmBus action");
+                    var point = new Windows.Foundation.Point(vigem.ActualWidth * .5, vigem.ActualHeight * .5);
+                    await Until(() => VisualTreeHelper.FindElementsInHostCoordinates(
+                        vigem.TransformToVisual(null).TransformPoint(point), surface).Contains(vigem));
+                    await NativeContextProbeInput.LeftClickAsync(vigem, point);
+                    await Until(() => !window.AppWindow.IsVisible || HostChoiceActive);
+                    Check(!HostChoiceActive && requests.Count == 2 &&
+                        requests[1].AbsoluteUri == "https://github.com/nefarius/ViGEmBus/releases",
+                        "One pointer activation hands off the ViGEmBus release page and closes the overlay");
+                    window.ShowOverlay();
+                    await Until(() => visible && MainFocusEnabled && activeWidget == "settings");
+                    Check((await store.LoadAsync()).Controllers == original.Controllers &&
+                        backend.ExclusiveControlCalls == before, "Neither action changes controller settings");
+                    return;
+                }
+                await FocusReady("Widget.controllers.hidhide.releases");
+                await FocusReady("Widget.controllers.vigem.releases");
                 Check(backend.ExclusiveControlCalls == 1 && backend.ExclusiveControlRequests[0] == 0,
                     "initial off receipt checks native recovery of policy left by a crashed owner");
                 backend.ControllerPrerequisiteFlags = 0;
@@ -118,7 +244,7 @@ internal sealed partial class OverlayShellPage
                 backend.FailedControlState = PlatformControllerControlState.Failed;
                 await Invoke("Widget.controllers.exclusive-control");
                 await Settled(true, PlatformControllerControlState.Failed, 3);
-                await Until(() => StatusContains("could not start") && Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true });
+                await Until(() => StatusContains("Normal controller input has been restored") && Find("Widget.controllers.exclusive-control") is Control { IsEnabled: true });
                 var failedRevision = (await store.LoadAsync()).Controllers.Revision;
                 Check(pumpFailure is null && backend.DestroyCalls == 0, "expected setup failure retains the controller owner and Settings retry control");
                 backend.ExclusiveControlResult = PlatformStatus.Ok;
@@ -184,6 +310,7 @@ internal sealed partial class OverlayShellPage
                     backend.PreferredKey == string.Concat(Enumerable.Repeat("AB", 32)), "deferred output and preferred controller reach the next start");
                 await Invoke("Widget.controllers.preferred");
                 await UntilAsync(async () => (await store.LoadAsync()).Controllers.PreferredController is null);
+                await Until(() => TextContains("Widget.controllers.preferred.row.description", "Remember the current controller"));
                 await Invoke("Widget.controllers.exclusive-control");
                 await Settled(false, PlatformControllerControlState.Off, 11);
                 // Same profile on a release host. Only the test backend's
@@ -329,10 +456,10 @@ internal sealed partial class OverlayShellPage
             {
                 var id = "Widget.controllers." + field;
                 var option = id + ".Option." + choice;
-                var control = await FocusReady(id);
-                var select = FrameworkElementAutomationPeer.CreatePeerForElement(control);
-                ((IExpandCollapseProvider)select.GetPattern(PatternInterface.ExpandCollapse)).Expand();
-                await Until(() => Popup(option) is Control { IsLoaded: true, IsEnabled: true });
+                await Invoke(id);
+                await Until(() => Popup(option) is Control { IsLoaded: true, IsEnabled: true } &&
+                    FocusManager.GetFocusedElement(XamlRoot) is DependencyObject focused &&
+                    AutomationProperties.GetAutomationId(focused).StartsWith(id + ".Option.", StringComparison.Ordinal));
                 var peer = FrameworkElementAutomationPeer.CreatePeerForElement(Popup(option)!);
                 ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
                 await Until(() => surface is { HasTransientControl: false } && Popup(option) is null);

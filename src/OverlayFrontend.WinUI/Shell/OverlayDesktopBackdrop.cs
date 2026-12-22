@@ -17,6 +17,44 @@ internal sealed partial class OverlayDesktopBackdrop : IDisposable
     private SolidColorBrush? brush;
     private nint handle;
     private bool disposed;
+    private RectInt32? requestedBounds;
+    private bool placing;
+    private bool queued;
+
+    internal bool Matches(RectInt32 area) => window is not null && OverlayDisplayArea.Matches(window.AppWindow, area);
+
+    // Windows can apply a suggested DPI resize during a cross-monitor move.
+    // First move the hidden peer, then correct its size in destination pixels.
+    private bool Place(RectInt32 area)
+    {
+        if (window is null || placing) return false;
+        placing = true;
+        try
+        {
+            var peer = window.AppWindow;
+            if (!Matches(area))
+            {
+                if (peer.IsVisible) peer.Hide();
+                OverlayDisplayArea.Place(peer, area);
+            }
+            return Matches(area);
+        }
+        finally { placing = false; }
+    }
+
+    private void BoundsChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (placing || queued || disposed || requestedBounds is not { } target ||
+            !(args.DidSizeChange || args.DidPositionChange) || Matches(target)) return;
+        queued = true;
+        if (!window!.DispatcherQueue.TryEnqueue(() =>
+        {
+            queued = false;
+            if (!disposed && requestedBounds is { } current && !Matches(current))
+                BoundsInvalidated?.Invoke();
+        })) queued = false;
+    }
+    internal event Action? BoundsInvalidated;
     private Grid? root;
     internal UIElement MotionLayer { get { EnsureWindow(); return root!; } }
     internal event Action? DismissRequested;
@@ -27,18 +65,34 @@ internal sealed partial class OverlayDesktopBackdrop : IDisposable
     internal void Apply(nint overlay, RectInt32 bounds, Color color, double opacity, bool visible)
     {
         if (disposed) return;
-        if (!visible || opacity <= 0) { window?.AppWindow.Hide(); return; }
+        if (placing) return;
+        if (!visible || opacity <= 0) { requestedBounds = null; window?.AppWindow.Hide(); return; }
+        requestedBounds = bounds;
         EnsureWindow();
         // Native host treats the backdrop as one opaque RGB brush with independent
         // window opacity. Authored brush alpha is not multiplied into that setting.
         color.A = (byte)Math.Clamp(Math.Round(Math.Clamp(opacity, 0, .8) * 255), 0, 255);
         if(brush!.Color!=color)brush.Color = color;
-        var moved=window!.AppWindow.Position.X != bounds.X || window.AppWindow.Position.Y != bounds.Y ||
-            window.AppWindow.Size.Width != bounds.Width || window.AppWindow.Size.Height != bounds.Height;
-        if (moved)
-            window.AppWindow.MoveAndResize(bounds);
+        var moved = !Matches(bounds);
+        if (moved && !Place(bounds)) return;
         var showing=!IsVisible;
-        if (showing) window.AppWindow.Show(activateWindow: false);
+        if (showing)
+        {
+            window!.AppWindow.Show(activateWindow: false);
+            if (!Matches(bounds))
+            {
+                if (!Place(bounds)) return;
+                window.AppWindow.Show(activateWindow: false);
+                // A platform that rejects both requested sizes must never expose
+                // an oversized input surface or start a show/resize loop.
+                if (!Matches(bounds))
+                {
+                    requestedBounds = null;
+                    window.AppWindow.Hide();
+                    return;
+                }
+            }
+        }
         // Ordinary view publications must not refresh a native frame or pull the
         // scrim above pins already correctly placed between it and the overlay.
         if(moved||showing)OverlayWindowFrame.SuppressBorder(handle);
@@ -52,7 +106,7 @@ internal sealed partial class OverlayDesktopBackdrop : IDisposable
         }
         catch(Win32Exception)
         {
-            window.AppWindow.Hide();
+            window!.AppWindow.Hide();
             throw;
         }
     }
@@ -77,11 +131,13 @@ internal sealed partial class OverlayDesktopBackdrop : IDisposable
         AutomationProperties.SetAccessibilityView(root, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         root.PointerPressed += (_, args) => { args.Handled = true; DismissRequested?.Invoke(); };
         window.Content = root;
+        window.AppWindow.Changed += BoundsChanged;
     }
 
     public void Dispose()
     {
         if (disposed) return; disposed = true;
+        if (window != null) window.AppWindow.Changed -= BoundsChanged;
         window?.AppWindow.Hide(); window?.Close(); window = null; brush = null; handle = 0;
     }
 

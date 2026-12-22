@@ -127,7 +127,11 @@ file sealed class JournalClient : IPlayniteLibraryBridgeClient, IPlayniteBridgeC
             var unlocked = activityLibrary.Unlocks.Where(row => row.GameId == gameId).Select(row =>
                 new PlayniteAchievement(row.Name, row.Description ?? "", true, row.UnlockedAt, row.Percent, null, false)
                     { Id = row.AchievementId, Icon = row.Icon }).ToArray();
-            return ValueTask.FromResult(new PlayniteAchievements(true, unlocked.Length, unlocked.Length, unlocked)
+            var total = activityLibrary.AchievementTotals?.GetValueOrDefault(gameId, unlocked.Length) ?? unlocked.Length;
+            if (total < unlocked.Length || total > 10_000) throw new InvalidDataException("Invalid fixture achievement total.");
+            var locked = Enumerable.Range(unlocked.Length, total - unlocked.Length).Select(index =>
+                new PlayniteAchievement("Hidden achievement", "", false, null, null, null, true) { Id = $"locked-{index}" });
+            return ValueTask.FromResult(new PlayniteAchievements(true, total, unlocked.Length, [.. unlocked, .. locked])
                 { Provider = PlayniteAchievementProvider.PlayniteAchievements, ConnectionId = "fixture-profile" });
         }
         if (!File.Exists(Path.Combine(root, "achievement-overview.json"))) return ValueTask.FromResult(PlayniteAchievements.Unavailable);
@@ -172,4 +176,5 @@ file sealed record PerformanceOptions(int GameCount=2000,bool Artwork=true,int D
 file sealed record AchievementOptions(string Availability = "ready");
 file sealed record ActivityLibrary(PlayniteBridgeGame[] Games, PlayniteRecentSession[] Sessions, PlayniteRecentAchievement[] Unlocks,
     string? CaptureProfile = null, Dictionary<string, uint>? SteamAppIds = null, int DetailDelayMilliseconds = 0,
-    Dictionary<string, string>? TrailerLinks = null, Dictionary<string, string>? OfficialWebsites = null);
+    Dictionary<string, string>? TrailerLinks = null, Dictionary<string, string>? OfficialWebsites = null,
+    Dictionary<string, int>? AchievementTotals = null);

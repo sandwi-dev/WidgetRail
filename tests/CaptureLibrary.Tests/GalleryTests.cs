@@ -568,6 +568,8 @@ internal static partial class GalleryTests
         internal Func<CaptureAttachmentRequest,CancellationToken,ValueTask<WidgetCapabilityAcknowledgement>>? ReleaseOverride;
         internal Action<CaptureAttachmentRequest>? OnReleased;
         internal readonly List<CaptureLibrarySource> Sources = [];
+        internal readonly List<CaptureLibraryFolder> SharedFolders = [];
+        internal readonly List<CaptureSourceReviewRequest> FolderReviews = [];
         internal Func<CancellationToken,Task>? BeforeQuery;
         internal CaptureLibraryQuery? LastQuery;
         internal CaptureLibraryChooseSourceRequest? LastSourceRequest;
@@ -609,6 +611,11 @@ internal static partial class GalleryTests
                     [new("1080p30-hardware",1920,1080,30,3_000_000,12_000_000,CaptureEncoderMode.Hardware)],[CaptureAudioMode.None],true,120))
                 .WithHandler(WidgetCaptureCapabilities.RecordingCapabilities,async(request,token)=>
                 {EncodingQueries.Add(request);return EncodingOverride is {} custom?await custom(request,token):RecordingCapabilities(request);})
+                .WithHandler(WidgetCaptureLibrarySourceCapabilities.Review, (request, _) =>
+                {
+                    FolderReviews.Add(request);
+                    return ValueTask.FromResult(new CaptureSourceReviewResult(false));
+                })
                 .WithHandler(WidgetCaptureLibrarySourceCapabilities.List,(_,_) => ValueTask.FromResult(new CaptureLibrarySources(Sources.ToArray())))
                 .WithHandler(WidgetCaptureLibrarySourceCapabilities.Choose,(request,_) =>
                 {
@@ -638,7 +645,7 @@ internal static partial class GalleryTests
                 .WithResponse(WidgetCaptureLibraryCapabilities.Applications,new CaptureLibraryApplications([],false))
                 .WithHandler(WidgetCaptureLibraryCapabilities.Folders,(request,_)=>ValueTask.FromResult(new CaptureLibraryFolders(
                     new[] { new CaptureLibraryFolder("", "WidgetRail captures", Items.Count(item => item.SourceId is null)) }
-                        .Concat(Sources.Select(source => new CaptureLibraryFolder(source.Id, source.Label, Items.Count(item => item.SourceId == source.Id)))).ToArray(),request.Revision ?? "a")))
+                        .Concat(SharedFolders).Concat(Sources.Select(source => new CaptureLibraryFolder(source.Id, source.Label, Items.Count(item => item.SourceId == source.Id)))).ToArray(),request.Revision ?? "a")))
                 .WithHandler(WidgetCaptureLibraryCapabilities.Groups,(request,token)=>{if(GroupsOverride is not null)return GroupsOverride(request,token);var count=Read(request.Query).Length;return ValueTask.FromResult(new CaptureLibraryGroups(count==0?[]:[new("unknown",count)],count,revision.ToString("x")));})
                 .WithHandler(WidgetCaptureLibraryCapabilities.Query,async(request,token)=>
                 {
@@ -730,7 +737,8 @@ internal static partial class GalleryTests
         private CaptureLibraryItem[] Read(CaptureLibraryQuery query)=>(query.HiddenOnly?HiddenItems:Items).Where(item=>(!query.AvailableOnly || item.Available) && (!query.UnavailableOnly || !item.Available) && (!query.FavoritesOnly||item.IsFavorite)&&
             (query.SourceId is null || (item.SourceId ?? "") == query.SourceId) &&
             (string.IsNullOrWhiteSpace(query.Search)||item.Title!.Contains(query.Search,StringComparison.OrdinalIgnoreCase))).ToArray();
-        internal void Notify(){revision++;Signal();}
+        internal void AdvanceRevision() => revision++;
+        internal void Notify(){AdvanceRevision();Signal();}
         internal void Signal() => changes.Writer.TryWrite(new(revision));
         internal ViewSnapshot View()=>Host?.PublishSnapshot() ?? Widget.RenderSnapshot("gallery",1);
         internal ViewNode? Collection=>Node("capture-library.entries");

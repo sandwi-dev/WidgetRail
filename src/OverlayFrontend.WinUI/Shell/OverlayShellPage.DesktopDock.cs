@@ -318,8 +318,11 @@ internal sealed partial class OverlayShellPage
     internal bool CanOpenDesktopTile(BridgeWidgetDescriptor item) =>
         DesktopDockAvailable && catalogItems.Any(entry => ReferenceEquals(item, entry));
 
+    internal bool HasDisplayLayouts => savedAppearance.DisplayLayouts.Count != 0;
+    internal bool DockEdgeForDisplay(string id) => WidgetRail.PlatformSettings.DisplayLayout.ApplyTo(savedAppearance, id).RailAtTop;
+
     internal DesktopDockStrip CreateDesktopStrip(double available, Action<BridgeWidgetDescriptor> open,
-        IReadOnlyList<string>? only = null, double availableHeight = double.PositiveInfinity)
+        IReadOnlyList<string>? only = null, double availableHeight = double.PositiveInfinity, bool? top = null)
     {
         var tall = only == null && DesktopDockLayout.FitsTall(available, availableHeight, Appearance.TextScale);
         var palette = ShellChromePalette.Resolve(ShellPalette, Appearance);
@@ -391,7 +394,7 @@ internal sealed partial class OverlayShellPage
         var requests = Enumerable.Range(0, entries.Count).Select(Request).ToArray();
         var layout = DesktopDockLayout.Fit(requests, available, availableHeight, dock.Gap, dock.Size,
             Appearance.TextScale, palette.HighContrast);
-        var strip = new DesktopDockStrip(layout, palette, dock, Appearance.RailAtTop, open, PresentDesktopPanel);
+        var strip = new DesktopDockStrip(layout, palette, dock, top ?? Appearance.RailAtTop, open, PresentDesktopPanel);
         strip.AnimateActions = SystemAnimationsEnabled && Appearance.Motion != MotionPreference.Reduced;
         strip.UseAcrylic = Appearance.AcrylicEffects && Appearance.Transparency == TransparencyPreference.Full;
         strip.PanelHints = PublishedPanel;

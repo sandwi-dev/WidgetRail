@@ -26,7 +26,11 @@ namespace wrail::audio
         std::array<unsigned, Size> reversed{};
         std::array<unsigned, Size / 2> bucket{};
         std::array<float, Size> window{};
-        std::array<float, Size> left{}, right{};
+        // MediaPlayer may supply the endpoint's 5.1/7.1 mix even for a mono song.
+        // Preserve phase-independent analysis and skip FFT work for silent channels.
+        static constexpr unsigned MaxRate = 48000;
+        std::array<std::array<float, MaxRate / 40>, 8> samples{};
+        unsigned audible{};
         unsigned rate{}, channels{}, count{}, length{};
         double energy{}, normalization{};
         float peak{};
@@ -69,13 +73,13 @@ namespace wrail::audio
                 roots[i] = {float(std::cos(Tau * i / Size)), float(-std::sin(Tau * i / Size))};
         }
 
-        void Reset() noexcept { count = 0; peak = 0; energy = 0; }
+        void Reset() noexcept { count = 0; peak = 0; energy = 0; audible = 0; }
 
         bool Configure(unsigned hz, unsigned channelCount) noexcept
         {
             Reset();
             length = 0;
-            if (hz < 8000 || hz > 48000 || (channelCount != 1 && channelCount != 2)) return false;
+            if (hz < 8000 || hz > MaxRate || !channelCount || channelCount > samples.size()) return false;
             rate = hz;
             channels = channelCount;
             length = hz / 40;
@@ -103,18 +107,21 @@ namespace wrail::audio
             for (unsigned i = 0; i < frames; ++i)
             {
                 if (!count) start = ticks + int64_t(i) * 10000000 / rate;
-                auto a = left[count] = sample(*pcm++);
-                auto b = right[count] = channels == 2 ? sample(*pcm++) : 0.f;
-                energy += a * a + b * b;
-                peak = std::max({peak, std::abs(a), std::abs(b)});
+                for (unsigned c = 0; c < channels; ++c)
+                {
+                    auto value = samples[c][count] = sample(*pcm++);
+                    if (value != 0.f) audible |= 1u << c;
+                    energy += value * value;
+                    peak = std::max(peak, std::abs(value));
+                }
                 if (++count != length) continue;
                 Levels levels{};
                 if (peak > 0)
                 {
                     levels.rms = float(std::sqrt(energy / (length * channels)));
                     levels.peak = peak;
-                    Spectrum(left.data(), levels);
-                    if (channels == 2) Spectrum(right.data(), levels);
+                    for (unsigned c = 0; c < channels; ++c)
+                        if (audible & (1u << c)) Spectrum(samples[c].data(), levels);
                     for (auto& v : levels.bands) v = float(std::min(1., std::sqrt(v * normalization)));
                 }
                 publish(start, levels);

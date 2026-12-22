@@ -64,10 +64,11 @@ The standalone package currently supports Windows x64.
 - **Play next** also works on playlists and albums. Songs are inserted together in their original order, including when shuffle is already enabled. The current song keeps playing.
 - Choose **Start radio** to replace the queue with recommendations based on it.
 - Use **Queue** to select a different queued song. The current song stays highlighted while you browse.
-- Entering **Queue** scrolls to the playing song once, leaving controller focus on the navigation controls. Playback changes and queue edits do not repeatedly move your view.
+- Entering **Queue** focuses the playing song and scrolls it into view once. Playback changes and queue edits do not repeatedly move your view.
 - In Queue, open a song's **Menu** and choose **Remove from queue**. Only that occurrence is removed, even if the song appears more than once. Removing the next song prepares its replacement when possible. A tray shortcut that still points to the removed occurrence is rejected. Removing the playing song advances to the next; paused playback stays paused. Removing the last song stops, unless Repeat All can wrap to a remaining song.
 - Use the player on the left for playback, seeking, volume, shuffle and repeat while browsing on the right.
 - Pin **Compact now playing** to keep controls beside your game.
+- The bright part of the seek bar shows playback progress. The two moving bands react to bass and overall audio level when available. Otherwise the curves follow a repeating animation. Their peaks do not predict where a loud passage occurs later in the song.
 - Open the widget's **Settings** with **Y** and turn off **Waveform in pins and flyouts** to use a standard seek bar on those surfaces. The waveform is on by default and stays visible in the main player regardless of this setting.
 - When connected, use the heart beside the seek slider or **Like song** in a song's Menu. An outlined heart means not liked; a filled heart confirms the saved rating. Choose it again to remove your like. This is YouTube Music's thumbs-up rating, separate from Add to library. The heart keeps focus while the request is pending.
 
@@ -116,6 +117,8 @@ the queue limit. Remaining songs are not loaded automatically.
 `%LOCALAPPDATA%\WidgetRail\applications\widgetrail.samples.ytmusic\stream-urls.dpapi`.
 It holds at most 512 URLs and 4 MB, with no audio downloads. Disconnecting clears it.
 You can also delete just this file after quitting WidgetRail; it rebuilds as needed.
+
+The desktop dock’s **Now playing** panel lets you scroll and select up to ten upcoming songs without leaving your current page.
 
 **Is the whole queue preloaded?** Only its metadata is loaded. The player buffers
 the current song and can prepare the next stream URL and a small opening audio range in memory; it does not

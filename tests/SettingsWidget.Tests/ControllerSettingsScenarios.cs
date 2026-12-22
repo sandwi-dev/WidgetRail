@@ -378,6 +378,25 @@ internal static class ControllerSettingsScenarios
             { Controllers = new() { OpenShortcut = (ControllerOpenShortcut)99 } }).Count == 0)
             throw new Exception("Unknown shortcut values must be rejected.");
         if (document.Controllers.ExclusiveControl) throw new Exception("Exclusive control must default off.");
+        foreach (var (phase, label) in new[]
+        {
+            (ControllerControlState.Active, "Active"),
+            (ControllerControlState.Failed, "Needs attention"),
+            (ControllerControlState.RecoveryRequired, "Needs attention"),
+            (ControllerControlState.PausedForXboxMode, "Paused in Xbox mode"),
+            (ControllerControlState.WaitingForController, "Waiting for controller"),
+            (ControllerControlState.Unavailable, "Unavailable"),
+            (ControllerControlState.Starting, "Starting")
+        })
+        {
+            var enabledSettings = document with { Controllers = new() { ExclusiveControl = true } };
+            var overview = ControllerSettingsPresentation.Render(new SettingsPresentationState(SettingsPage.Controllers,
+                enabledSettings, new ThemeCatalogSnapshot([]), PlatformDiagnosticsSnapshot.Unavailable() with
+                { Controllers = new ControllerControlStatus(phase, true, true, true) }, null, "Ready", true, false, false));
+            var help = Descendants(overview.CreateSnapshot("settings", 1).Root).Single(node => node.Id == "controllers.help");
+            if (help.AccessibilityLabel != "Exclusive control: " + label || help.Text != label + "  ›")
+                throw new Exception("Overview should show runtime status for " + phase);
+        }
         foreach (var flags in Enumerable.Range(0, 8))
         {
             var status = new ControllerControlStatus(ControllerControlState.Off,
@@ -397,7 +416,9 @@ internal static class ControllerSettingsScenarios
             if (ViewSnapshotValidator.Validate(exclusive).Count != 0) throw new Exception("Invalid exclusive-control page.");
             var json = JsonSerializer.Serialize(snapshot) + JsonSerializer.Serialize(ControllerSettingsPresentation.Render(state, details: true).CreateSnapshot("settings", 2));
             foreach (var text in new[] { "Input behavior", "Required drivers", "Exclusive control", "HidHide", "ViGEmBus",
-                "your game also reacts", "controller stops working in a game",
+                "hides your selected controller", "Closing the overlay keeps Exclusive control on",
+                "View HidHide releases on GitHub", "View ViGEmBus releases on GitHub",
+                "https://github.com/nefarius/HidHide/releases", "https://github.com/nefarius/ViGEmBus/releases", "controller stops working in a game",
                 "single controller press may register twice in Settings or the Windows app switcher",
                 "Status - " })
                 if (!json.Contains(text, StringComparison.Ordinal)) throw new Exception("Missing guidance: " + text);

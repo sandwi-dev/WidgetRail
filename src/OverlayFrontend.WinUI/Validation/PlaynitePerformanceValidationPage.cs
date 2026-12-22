@@ -104,6 +104,13 @@ internal sealed partial class PlaynitePerformanceValidationPage : Page
             }
             await session.EstablishPresentationAsync(session.GetTarget(WidgetId),WidgetLifecycleState.Interactive,lifetime.Token);
             await Until(()=>session.GetState(WidgetId)?.LastGood?.Snapshot is {} snapshot&&Nodes(snapshot.Root).Any(n=>n.ActionId=="playnite-library.browse.open"));
+            var menuChecks = Environment.GetCommandLineArgs().Contains("--playnite-menu-checks");
+            if (menuChecks)
+            {
+                await Until(() => foreground.IsOverlayForeground && Descendants(presenter).OfType<ListView>()
+                    .Any(list => list.Items.Count > 10 && list.ContainerFromIndex(0) is Control { IsEnabled:true, IsLoaded:true }));
+                await CheckPosterMenusAsync(Descendants(presenter).OfType<ListView>().First(list => list.Items.Count > 10), "Home");
+            }
             var wheelNavigation = Environment.GetCommandLineArgs().Contains("--playnite-wheel-navigation");
             if (wheelNavigation)
             {
@@ -119,6 +126,11 @@ internal sealed partial class PlaynitePerformanceValidationPage : Page
             await Until(()=>foreground.IsOverlayForeground);
             await Until(()=>presenter.IsGuidePresentationReady(requireFocus:false));
             Sample("ready");
+            if (menuChecks)
+            {
+                await CheckPosterMenusAsync(View()!, "Library");
+                return;
+            }
             if (wheelNavigation)
             {
                 await CheckWheelNavigationAsync(View()!, false);
@@ -343,6 +355,110 @@ internal sealed partial class PlaynitePerformanceValidationPage : Page
         }
         navigationChecks.Add("Search replacement and restoration during native motion retire old ranges without delayed scrolling");
     }
+    private async Task CheckPosterMenusAsync(ListViewBase list, string section)
+    {
+        const string toolbar = "Widget.playnite-library.library.menu.Option.";
+        var observations = new Queue<string>();
+        void Record(string value)
+        {
+            if (observations.Count == 60) observations.Dequeue();
+            observations.Enqueue($"{Environment.TickCount64} {value}");
+        }
+        var rows = presenter.PlayerRowsForValidation(section == "Home" ?
+            "playnite-library.library.grid" : "playnite-library.library.scroll")!;
+        presenter.FocusTracePhasesOnly = true;
+        presenter.FocusTrace = Record;
+        rows.NavigationTrace = Record;
+        presenter.NavigationObserved = Record;
+        string Focus() => FocusManager.GetFocusedElement(presenter.XamlRoot) is DependencyObject element
+            ? Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) : "";
+        await Until(() => list.ContainerFromIndex(0) is Control { IsEnabled:true, IsLoaded:true, ActualWidth: > 0 });
+        ((Control)list.ContainerFromIndex(0)).Focus(FocusState.Keyboard);
+        await Until(() => FocusedIndex(list) == 0 && presenter.IsGuidePresentationReady(requireFocus:true));
+        var scroll = Descendants(list).OfType<ScrollViewer>().First();
+        foreach (var afterScrolling in new[] { false, true })
+        {
+            if (afterScrolling)
+            {
+                // Move focus and viewport together as a user does. Calling
+                // ScrollIntoView on an unrequested placeholder bypasses the owner.
+                var horizontal = list is ListView;
+                for (int step = 0; step < (horizontal ? 8 : 4); step++)
+                {
+                    await Until(() => presenter.CurrentBinding?.IsCurrent == true &&
+                        presenter.IsGuidePresentationReady(requireFocus: true));
+                    var old = FocusedIndex(list)!.Value;
+                    Record($"Moving from {old} with pending navigation={rows.HasPendingNativeNavigation} entry={rows.IsEntryPending} continuity={rows.HasPendingContinuityForValidation}");
+                    var handled = presenter.MoveFocus(horizontal ? FocusNavigationDirection.Right : FocusNavigationDirection.Down);
+                    Record($"Requested move, pending navigation={rows.HasPendingNativeNavigation} entry={rows.IsEntryPending}");
+                    try { await Until(() => FocusedIndex(list) > old); }
+                    catch (TimeoutException e)
+                    {
+                        File.WriteAllLines(Path.Combine(output, "navigation-failure.log"), observations);
+                        throw new InvalidOperationException($"{section} navigation stopped after {old}, handled={handled}, " +
+                            $"focus={Focus()}, scroll={scroll.HorizontalOffset},{scroll.VerticalOffset}, {presenter.FocusDiagnostics()}", e);
+                    }
+                }
+                await Until(() => (horizontal ? scroll.HorizontalOffset : scroll.VerticalOffset) > 0 &&
+                    presenter.IsGuidePresentationReady(requireFocus:true));
+            }
+            var index = FocusedIndex(list)!.Value;
+            var poster = (Control)list.ContainerFromIndex(index);
+            await Until(() => WidgetScrollViewport.ContentBounds(scroll).Contains(poster.TransformToVisual(scroll)
+                .TransformPoint(new(poster.ActualWidth / 2, poster.ActualHeight / 2))));
+            navigationChecks.Add($"{section} focused {index} at {scroll.HorizontalOffset:F0},{scroll.VerticalOffset:F0}");
+            var guide = presenter.CaptureControllerGuide();
+            if (!guide.Any(h => h.Button == ControllerButton.Menu && h.Label == "More") ||
+                !guide.Any(h => h.Button == ControllerButton.X && h.Label == "Options"))
+                throw new InvalidOperationException($"{section} {index} ambiguous guide: " +
+                    string.Join(", ", guide.Select(h => $"{h.Button}={h.Label}")));
+            foreach (var gesture in new[] { "Menu", "X", "Shift+F10", "Right-click" })
+            {
+                if (!foreground.IsOverlayForeground || presenter.HasTransientControl || FocusedIndex(list) != index)
+                    throw new InvalidOperationException($"Lost focus before {section} {index} {gesture}");
+                if (gesture == "Shift+F10") NativeContextProbeInput.Keyboard(true);
+                else if (gesture == "Right-click") await NativeContextProbeInput.RightClickAsync(poster);
+                else
+                {
+                    var key = gesture == "Menu" ? ControllerButton.Menu : ControllerButton.X;
+                    await presenter.HandleControllerButtonAsync(key);
+                    await presenter.HandleControllerButtonAsync(key, ControllerEventPhase.Released);
+                }
+                await Until(() => presenter.HasTransientControl && (Focus().Contains(".Context.", StringComparison.Ordinal) ||
+                    Focus().StartsWith(toolbar, StringComparison.Ordinal)));
+                var opened = Focus();
+                if (opened.StartsWith(toolbar, StringComparison.Ordinal) != (gesture == "Menu"))
+                    throw new InvalidOperationException($"{section} {index} {gesture} opened {opened}");
+                await presenter.HandleControllerButtonAsync(ControllerButton.B);
+                await presenter.HandleControllerButtonAsync(ControllerButton.B, ControllerEventPhase.Released);
+                // Back revokes command authority synchronously. The native flyout
+                // can still be closing and returning focus on the following frame.
+                await Until(() => !presenter.HasTransientControl && FocusedIndex(list) == index &&
+                    !VisualTreeHelper.GetOpenPopupsForXamlRoot(presenter.XamlRoot).Any(p => p.IsOpen));
+                navigationChecks.Add($"{section} {index}: {gesture} opened {opened}, Back restored poster");
+            }
+        }
+
+        var more = presenter.PlayerControlForValidation("playnite-library.library.menu") as Button
+            ?? throw new InvalidOperationException($"{section} has no active More button");
+        foreach (var gesture in new[] { "Click", "Right-click", "Shift+F10" })
+        {
+            if (!foreground.IsOverlayForeground || presenter.HasTransientControl)
+                throw new InvalidOperationException($"Lost foreground before {section} More {gesture}");
+            if (gesture == "Click") await NativeContextProbeInput.LeftClickAsync(more, new(more.ActualWidth / 2, more.ActualHeight / 2));
+            else if (gesture == "Right-click") await NativeContextProbeInput.RightClickAsync(more);
+            else NativeContextProbeInput.Keyboard(true);
+            await Until(() => presenter.HasTransientControl && Focus() == toolbar + "settings");
+            await presenter.HandleControllerButtonAsync(ControllerButton.B);
+            await presenter.HandleControllerButtonAsync(ControllerButton.B, ControllerEventPhase.Released);
+            await Until(() => !presenter.HasTransientControl && ReferenceEquals(FocusManager.GetFocusedElement(presenter.XamlRoot), more));
+            navigationChecks.Add($"{section}: {gesture} directly opened More, Back restored the button");
+        }
+        presenter.FocusTrace = null;
+        presenter.NavigationObserved = null;
+        rows.NavigationTrace = null;
+    }
+
     private static int? FocusedIndex(ListViewBase view)
     {
         for(var current=FocusManager.GetFocusedElement(view.XamlRoot) as DependencyObject;current is not null;

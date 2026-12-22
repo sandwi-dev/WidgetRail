@@ -39,6 +39,9 @@ public sealed partial class CaptureLibraryWidget
         {
             UI.Text(DetailName(state), "capture-library.heading").Classes("capture-heading", "capture-detail-name"),
         };
+        if (selectedCapture?.SourceId is { } sourceId &&
+            galleryQuery.Folders.FirstOrDefault(folder => folder.SourceId == sourceId) is { } source)
+            info.Add(UI.Text(source.Label, "capture-library.detail.folder").Classes("capture-help"));
         if (state.SelectedId is not null && selectedCapture is { } selected)
             info.Add(UI.Stack("capture-library.detail.title-field",
                 UI.Text("Title", "capture-library.title.label").Classes("capture-field-label"),

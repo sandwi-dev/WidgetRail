@@ -1,5 +1,6 @@
 #include "../../src/OverlayPlatformInterop/ControllerIsolationRoutingSession.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -19,6 +20,15 @@ void Check(const bool condition, const char* message) {
         std::cerr << "FAILED: " << message << '\n';
         std::exit(EXIT_FAILURE);
     }
+}
+
+void WaitForReservedProducer(ControllerIsolationRoutingSession& session) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!session.readerIngress().ProducerPausedForTest() &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    Check(session.readerIngress().ProducerPausedForTest(),
+          "routing fixture pauses an actual producer after ticket reservation");
 }
 
 RoutingAuthority Authority(const std::uint64_t generation = 1) {
@@ -128,6 +138,11 @@ struct GuideEvent final {
 struct FakeGuideSink final : ControllerIsolationGuideSink {
     bool accepts{true};
     std::vector<GuideEvent> events;
+    std::size_t retired{};
+    void RetireStaleInput(const GamepadState&) noexcept override {
+        ++retired;
+        events.clear();
+    }
 
     bool PublishGuide(
         const bool pressed,
@@ -432,13 +447,7 @@ void ReservedProducerDefersBarrierAndCachedNeutral() {
         published = source.Publish(
             ControllerReaderEventKind::Reading, 101, 21, held);
     });
-    for (std::size_t attempt = 0;
-         attempt < 10'000 &&
-             !session.readerIngress().ProducerPausedForTest(); ++attempt) {
-        std::this_thread::yield();
-    }
-    Check(session.readerIngress().ProducerPausedForTest(),
-          "routing fixture pauses an actual producer after ticket reservation");
+    WaitForReservedProducer(session);
     const auto reportsBeforeEnter = output.reports.size();
     Check(session.EnterOverlay(authority, 21) ==
               ControllerIsolationRoutingResult::Waiting &&
@@ -473,11 +482,7 @@ void ReservedProducerDefersBarrierAndCachedNeutral() {
         secondPublished = source.Publish(
             ControllerReaderEventKind::Reading, 104, 26, held);
     });
-    for (std::size_t attempt = 0;
-         attempt < 10'000 &&
-             !session.readerIngress().ProducerPausedForTest(); ++attempt) {
-        std::this_thread::yield();
-    }
+    WaitForReservedProducer(session);
     Check(session.Pump(44) == ControllerIsolationRoutingResult::Waiting &&
               session.state() == ControllerIsolationRoutingState::AwaitingPlaying,
           "neutral prefix cannot resume while a held suffix is unpublished");
@@ -509,11 +514,7 @@ void PendingEnterCanBeRecontainedOnHostLoss() {
         published = source.Publish(
             ControllerReaderEventKind::Reading, 101, 21, held);
     });
-    for (std::size_t attempt = 0;
-         attempt < 10'000 &&
-             !session.readerIngress().ProducerPausedForTest(); ++attempt) {
-        std::this_thread::yield();
-    }
+    WaitForReservedProducer(session);
     Check(session.EnterOverlay(authority, 21) ==
               ControllerIsolationRoutingResult::Waiting &&
               session.HoldContained(authority, 22) ==
@@ -572,11 +573,7 @@ void StuckProducerFaultsOnlyAfterRealQueueAge() {
         published = source.Publish(
             ControllerReaderEventKind::Reading, 101, 21);
     });
-    for (std::size_t attempt = 0;
-         attempt < 10'000 &&
-             !session.readerIngress().ProducerPausedForTest(); ++attempt) {
-        std::this_thread::yield();
-    }
+    WaitForReservedProducer(session);
     Check(session.EnterOverlay(authority, 21) ==
               ControllerIsolationRoutingResult::Waiting &&
               session.Pump(121) == ControllerIsolationRoutingResult::Waiting &&
@@ -594,13 +591,17 @@ void StuckProducerFaultsOnlyAfterRealQueueAge() {
 void ReadingAgeUsesTheCompletedBarrier() {
     for (const auto observed : {21u, 22u, 123u}) {
         FakeSource source; FakeOutput output; FakeGuideSink guide;
+        static std::uint64_t clock;
+        clock = 0;
         ControllerIsolationRoutingSession session{source, output, guide, {}, nullptr,
-            []() noexcept -> std::uint64_t { return 122; }};
+            []() noexcept { return clock; }};
         const auto authority = Authority();
         Prepare(session, authority, Enrollment(), source, output);
-        Check(session.CommitPlaying(authority, 10, 0) == ControllerIsolationRoutingResult::Waiting &&
-              session.Pump(20) == ControllerIsolationRoutingResult::Applied,
-              "clock fixture enters gameplay");
+        Check(session.CommitPlaying(authority, 10, 0) == ControllerIsolationRoutingResult::Waiting,
+              "clock fixture starts neutral dwell");
+        clock = 20;
+        Check(session.Pump(20) == ControllerIsolationRoutingResult::Applied, "clock fixture enters gameplay");
+        clock = 122;
         Check(source.Publish(ControllerReaderEventKind::Reading, 101, observed, GamepadState{1}), "publish timed report");
         const auto result = session.Pump(21);
         if (observed == 22) {
@@ -612,6 +613,288 @@ void ReadingAgeUsesTheCompletedBarrier() {
                   std::wstring_view(session.failureStage()) == L"drain-core",
                   "expired and future reports still fault after the drain clock advances");
         }
+    }
+}
+
+void RecoverExpiredIngress() {
+    using Result = ControllerIsolationRoutingResult;
+    using State = ControllerIsolationRoutingState;
+    using Event = ControllerReaderEventKind;
+    const auto authority = Authority();
+    const GamepadState held{0x1000}, stick{0, 0, 0, 24576};
+    for (const auto control : {held, stick}) {
+        FakeSource source; FakeOutput output; FakeGuideSink guide; FakeHostInputSink host;
+        ControllerIsolationRoutingSession session{source, output, guide, {}, &host};
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting &&
+              session.Pump(20) == Result::Applied, "begin steady gameplay");
+        Check(source.Publish(Event::Reading, 101, 21, control) &&
+              session.Pump(21) == Result::Applied && output.reports.back() == control,
+              "press before a stall");
+        const auto reports = output.reports.size();
+        source.current = {103, 175, control, true};
+        Check(source.Publish(Event::Reading, 102, 22, {}) &&
+              source.Publish(Event::Reading, 103, 173, control) &&
+              session.Pump(175) == Result::Applied && output.reports.size() == reports &&
+              session.state() == State::Playing && session.recoveries() == 1,
+              "unchanged held state after stall is neither released nor repeated");
+        source.current = {104, 320, {}, true};
+        Check(source.Publish(Event::Reading, 104, 180, {}) &&
+              session.Pump(320) == Result::Waiting && session.state() == State::AwaitingPlaying &&
+              output.reports.back() == GamepadState{} && output.removals == 0,
+              "a lost release immediately clears output even without another report");
+        Check(session.Pump(339) == Result::Waiting && session.Pump(340) == Result::Applied &&
+              session.state() == State::Playing && output.opens == 1, "same slot resumes after neutral dwell");
+        Check(session.EnterOverlay(authority, 341) == Result::Applied, "enter recovered overlay");
+        source.current = {107, 520, control, true};
+        Check(source.Publish(Event::GuidePressed, 105, 342) &&
+              source.Publish(Event::Reading, 106, 343, control) &&
+              source.Publish(Event::Reading, 107, 344, control) &&
+              session.Pump(520) == Result::Applied && guide.events.empty() && host.events.empty() &&
+              guide.retired == 3 && session.state() == State::OverlayInteraction &&
+              session.currentState() == control, "retire stale guide and overlay edges, retain physical fence");
+        source.current = {108, 521, {}, true};
+        Check(source.Publish(Event::Reading, 108, 521, {}) && session.Pump(521) == Result::Applied &&
+              source.Publish(Event::Reading, 109, 522, control) && session.Pump(522) == Result::Applied &&
+              host.events.size() == 2 && host.events.back().state == control &&
+              output.reports.back() == GamepadState{}, "fresh press after recovery delivered once, game stays neutral");
+        source.current = {110, 700, {}, true};
+        Check(source.Publish(Event::Reading, 110, 523, {}) &&
+              session.CloseOverlay(authority, 10, 700) == Result::Waiting &&
+              session.Pump(720) == Result::Applied && output.removals == 0 && output.opens == 1,
+              "closing during another stall preserves normal release dwell");
+        source.current = {111, 900, control, true};
+        Check(source.Publish(Event::Reading, 111, 722, control) &&
+              session.EnterOverlay(authority, 900) == Result::Applied &&
+              session.state() == State::OverlayInteraction && output.reports.back() == GamepadState{},
+              "opening during a stale gameplay press remains contained");
+    }
+    for (int failure = 0; failure < 5; ++failure) {
+        FakeSource source; FakeOutput output; FakeGuideSink guide;
+        ControllerIsolationRoutingSession session{source, output, guide};
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting &&
+              session.Pump(20) == Result::Applied, "begin fail-closed fixture");
+        Check(source.Publish(Event::Reading, 101, 21, held), "seed expired press");
+        source.current = {101, 150, held, true};
+        if (failure == 0) source.current.connected = false;
+        if (failure == 1) source.current.observedAtMilliseconds = 21;
+        if (failure == 2) output.submitSucceeds = false;
+        if (failure == 3) {
+            Check(source.Publish(Event::Reading, 102, 160, {}), "future suffix");
+            source.current = {102, 150, {}, true};
+        }
+        if (failure == 4) Check(source.Publish(Event::GuidePressed, 102, 160), "future Guide suffix");
+        Check(session.Pump(150) == Result::Faulted && output.removals == 1 &&
+              session.recoveries() == 0, "invalid recovery never resumes gameplay");
+        if (failure == 4)
+            Check(session.lastDepth() == 1 && session.futureReading() && session.lastDrainAge() == 10,
+                "a future Guide callback reports its own lead and the current queued reading count");
+    }
+}
+
+void RecoveryDwellRequiresContinuousNeutral() {
+    using Result = ControllerIsolationRoutingResult;
+    using State = ControllerIsolationRoutingState;
+    using Event = ControllerReaderEventKind;
+    const auto authority = Authority();
+    for (const auto input : {GamepadState{0x1000}, GamepadState{0, 220}, GamepadState{0, 0, 0, 26000}}) {
+        FakeSource source; FakeOutput output; FakeGuideSink guide;
+        ControllerIsolationRoutingSession session{source, output, guide};
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting &&
+            session.Pump(20) == Result::Applied, "begin release barrier fixture");
+        Check(source.Publish(Event::Reading, 101, 21, input) &&
+            session.Pump(21) == Result::Applied && output.reports.back() == input,
+            "apply held control before display stall");
+        source.current = {102, 150, {}, true};
+        Check(source.Publish(Event::Reading, 102, 22, {}) &&
+            session.Pump(150) == Result::Waiting && session.recoveries() == 1 &&
+            output.reports.back() == GamepadState{}, "neutralize after expired release");
+        // Both events were produced in the same drain barrier. The final
+        // neutral report alone does not establish an uninterrupted dwell.
+        source.current = {104, 170, {}, true};
+        Check(source.Publish(Event::Reading, 103, 166, input) &&
+            source.Publish(Event::Reading, 104, 170, {}) &&
+            session.Pump(170) == Result::Waiting && session.state() == State::AwaitingPlaying,
+            "a held prefix resets neutral dwell even when a queued release follows");
+        const auto count = output.reports.size();
+        source.current = {105, 175, input, true};
+        Check(source.Publish(Event::Reading, 105, 175, input) &&
+            session.Pump(175) == Result::Waiting && output.reports.size() == count,
+            "a bounce during recovery stays contained");
+        source.current = {106, 180, {}, true};
+        Check(source.Publish(Event::Reading, 106, 180, {}) &&
+            session.Pump(180) == Result::Waiting && session.Pump(199) == Result::Waiting &&
+            session.Pump(200) == Result::Applied && output.reports.size() == count,
+            "only continuous neutral state resumes the same virtual pad");
+        Check(source.Publish(Event::Reading, 107, 201, input) && session.Pump(201) == Result::Applied &&
+            output.reports.size() == count + 1 && output.reports.back() == input &&
+            output.opens == 1 && !output.removals, "one fresh actuation reaches gameplay after a full dwell");
+    }
+}
+
+void RejectInconsistentBarrierBeforePublishing() {
+    using Result = ControllerIsolationRoutingResult;
+    using Event = ControllerReaderEventKind;
+    const auto authority = Authority();
+    for (const bool overlay : {false, true}) {
+        FakeSource source; FakeOutput output; FakeGuideSink guide; FakeHostInputSink host;
+        ControllerIsolationRoutingSession session{source, output, guide, {}, &host};
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting &&
+            session.Pump(20) == Result::Applied &&
+            (!overlay || session.EnterOverlay(authority, 21) == Result::Applied), "prepare timestamp fixture");
+        Check(source.Publish(Event::Reading, 101, 99, GamepadState{0x1000}) &&
+            source.Publish(Event::GuidePressed, 102, 100) &&
+            source.Publish(Event::Reading, 103, 101, {}) &&
+            session.Pump(100) == Result::Faulted && session.futureReading() &&
+            session.fault() == RoutingFault::StaleQueuedReading && !session.recoveries() &&
+            output.removals == 1 && guide.events.empty() && host.events.empty(),
+            "a future suffix rejects the batch without publishing UI or Guide events");
+        for (const auto& state : output.reports)
+            Check(state == GamepadState{}, "a rejected clock batch must not briefly forward a press to gameplay");
+    }
+}
+
+void RecoveryDeadlineAndLateCallbacks() {
+    using Result = ControllerIsolationRoutingResult;
+    using Event = ControllerReaderEventKind;
+    const auto authority = Authority();
+    static std::uint64_t clock;
+    for (const auto finished : {149u, 250u, 251u}) {
+        clock = 0;
+        FakeSource source; FakeOutput output; FakeGuideSink guide; FakeHostInputSink host;
+        ControllerIsolationRoutingSession session{source, output, guide, {}, &host,
+            []() noexcept { return clock; }};
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting, "start recovery clock dwell");
+        clock = 20;
+        Check(session.Pump(20) == Result::Applied && session.EnterOverlay(authority, 21) == Result::Applied,
+            "prepare bounded recovery clock");
+        clock = 150;
+        const GamepadState press{0x1000};
+        Check(source.Publish(Event::Reading, 101, 22, press) &&
+            source.Publish(Event::Reading, 102, 23, {}), "delay a complete confirmation tap");
+        source.current = {104, finished, {}, true};
+        source.duringSample = [finished] { clock = finished; };
+        const auto result = session.Pump(150);
+        Check(host.events.empty() && guide.events.empty(), "expired confirmation is never replayed");
+        if (finished != 250) {
+            Check(result == Result::Faulted && output.removals == 1 && !session.recoveries(),
+                "clock rollback and an overlong recovery both fail closed");
+            continue;
+        }
+        Check(result == Result::Applied && session.recoveries() == 1 && output.removals == 0,
+            "recovery at the exact deadline preserves ownership");
+        clock = 251;
+        Check(source.Publish(Event::Reading, 103, 250, press) &&
+            source.Publish(Event::Reading, 104, 250, {}) &&
+            source.Publish(Event::Reading, 105, 251, press) && session.Pump(251) == Result::Applied &&
+            host.events.size() == 1 && host.events.front().state == press && output.reports.back() == GamepadState{},
+            "only one post-fence button survives late callbacks from the display change");
+    }
+}
+
+void RecoveryTraceSurvivesFreshInput() {
+    using Result = ControllerIsolationRoutingResult;
+    using Event = ControllerReaderEventKind;
+    const auto authority = Authority();
+    FakeSource source; FakeOutput output; FakeGuideSink guide; FakeHostInputSink host;
+    ControllerIsolationRoutingSession session{source, output, guide, {}, &host};
+    Prepare(session, authority, Enrollment(), source, output);
+    Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting &&
+        session.Pump(20) == Result::Applied, "prepare transition timing fixture");
+    Check(source.Publish(Event::Reading, 101, 22, GamepadState{0x1000}) &&
+        source.Publish(Event::Reading, 102, 24, {}), "delay a tap before entering the overlay");
+    source.current = {102, 160, {}, true};
+    // The owner performs EnterOverlay and then Pump before collecting
+    // diagnostics. A fresh callback can arrive during the recovery sample.
+    source.duringSample = [&] {
+        Check(source.Publish(Event::Reading, 103, 160, GamepadState{0x2000}), "fresh input after the fence");
+    };
+    Check(session.EnterOverlay(authority, 160) == Result::Applied &&
+        session.Pump(161) == Result::Applied && session.recoveries() == 1 &&
+        host.events.size() == 1 && host.events.front().state.buttons == 0x2000,
+        "fresh input after a transition is delivered once");
+    const auto batch = session.lastRecovery();
+    Check(batch.depth == 2 && batch.ageMs == 138 && batch.atMs == 160 &&
+        batch.state == ControllerIsolationRoutingState::Playing && batch.sampleMs == 0 &&
+        session.lastDepth() == 1 && session.lastDrainAge() == 1,
+        "transition recovery diagnostics must still describe the expired batch");
+}
+
+void RecoveryFencesLateGuideCallbacks() {
+    using Result = ControllerIsolationRoutingResult;
+    using Event = ControllerReaderEventKind;
+    const auto authority = Authority();
+    for (const bool overlay : {false, true}) {
+        FakeSource source; FakeOutput output; FakeGuideSink guide; FakeHostInputSink host;
+        ControllerIsolationRoutingSession session{source, output, guide, {}, &host};
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting &&
+            session.Pump(20) == Result::Applied &&
+            (!overlay || session.EnterOverlay(authority, 21) == Result::Applied), "prepare split Guide fixture");
+        Check(source.Publish(Event::Reading, 101, 22, GamepadState{0x1000}),
+            "stale confirmation precedes the recovery sample");
+        source.current = {104, 150, {}, true};
+        source.duringSample = [&] {
+            // These events arrive after the pump captured its barrier, but the
+            // sampled state already includes the associated physical reports.
+            Check(source.Publish(Event::GuidePressed, 102, 150) &&
+                source.Publish(Event::GuideReleased, 103, 150) &&
+                source.Publish(Event::Reading, 104, 150, {}) &&
+                source.Publish(Event::GuidePressed, 104, 150),
+                "late GameInput callbacks and a paired DualSense report enter the next batch");
+        };
+        Check(session.Pump(150) == Result::Applied && session.recoveries() == 1 &&
+            session.Pump(151) == Result::Applied && guide.events.empty() && host.events.empty(),
+            "delayed Guide callbacks at or before the recovery fence cannot toggle the overlay");
+        Check(source.Publish(Event::GuideReleased, 105, 152) &&
+            source.Publish(Event::GuidePressed, 106, 152) && session.Pump(152) == Result::Applied &&
+            guide.events.size() == 2 && !guide.events[0].pressed && guide.events[1].pressed &&
+            guide.events[1].timestamp == 106 && output.opens == 1 && !output.removals,
+            "the first fresh Guide press after recovery is delivered once");
+        Check(source.Publish(Event::GuidePressed, 104, 155) && session.Pump(154) == Result::Faulted &&
+            std::wstring_view(session.failureStage()) == L"guide-clock" && output.removals == 1,
+            "an invalid observation clock cannot hide behind the recovery fence");
+        Check(!session.lastDepth() && session.futureReading() && session.lastDrainAge() == 1,
+            "a Guide-only fault cannot inherit the earlier expired reading's depth or age");
+    }
+}
+
+void CachedReleaseCannotOutliveItsFreshnessBudget() {
+    using Result = ControllerIsolationRoutingResult;
+    using Event = ControllerReaderEventKind;
+    const auto authority = Authority();
+    for (const bool closeDuringStall : {false, true}) {
+        FakeSource source; FakeOutput output; FakeGuideSink guide;
+        ControllerIsolationRoutingSession session{source, output, guide};
+        Prepare(session, authority, Enrollment(), source, output);
+        Check(session.CommitPlaying(authority, 10, 0) == Result::Waiting &&
+            session.Pump(20) == Result::Applied &&
+            (!closeDuringStall || session.EnterOverlay(authority, 21) == Result::Applied),
+            "start cached HID release fixture");
+        const GamepadState held{0x1000};
+        Check(source.Publish(Event::Reading, 101, 22, held) && session.Pump(22) == Result::Applied,
+            "button held before the display change");
+        // The reader can still be connected while it has no newer HID
+        // reports. This neutral is 90 ms old when recovery samples it.
+        source.current = {103, 60, {}, true};
+        Check(source.Publish(Event::Reading, 102, 23, {}) &&
+            (closeDuringStall ? session.CloseOverlay(authority, 10, 150) : session.Pump(150)) == Result::Waiting &&
+            session.recoveries() == 1 && output.reports.back() == GamepadState{},
+            "valid cached release starts neutral dwell");
+        Check(session.Pump(170) == Result::Waiting && output.removals == 0,
+            "a cached release past 100 ms cannot finish the dwell");
+        const auto count = output.reports.size();
+        source.current = {104, 171, held, true};
+        Check(source.Publish(Event::Reading, 104, 171, held) && session.Pump(171) == Result::Waiting &&
+            output.reports.size() == count, "delayed held input stays contained without verified continuous neutral");
+        source.current = {105, 172, {}, true};
+        Check(session.Pump(172) == Result::Waiting && session.Pump(191) == Result::Waiting &&
+            session.Pump(192) == Result::Applied && output.opens == 1 && output.removals == 0,
+            "a fresh physical release restores the same slot after its own dwell");
     }
 }
 
@@ -682,6 +965,13 @@ int main() {
     ControlTrafficCannotStarveReadingPump();
     StuckProducerFaultsOnlyAfterRealQueueAge();
     ReadingAgeUsesTheCompletedBarrier();
+    RecoverExpiredIngress();
+    RecoveryDwellRequiresContinuousNeutral();
+    RejectInconsistentBarrierBeforePublishing();
+    RecoveryDeadlineAndLateCallbacks();
+    RecoveryTraceSurvivesFreshInput();
+    RecoveryFencesLateGuideCallbacks();
+    CachedReleaseCannotOutliveItsFreshnessBudget();
     ContainedInputPreservesTapAndSustainedAnalogOrder();
     std::cout << "ControllerIsolationRoutingSessionTests passed " << checks
               << " checks.\n";

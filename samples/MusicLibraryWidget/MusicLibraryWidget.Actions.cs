@@ -266,6 +266,11 @@ public sealed partial class MusicLibraryWidget
             var previousRevision = revision;
             var previousRoute = nav.Route;
             var id = action.ActionId;
+            if (id.StartsWith("pin.", StringComparison.Ordinal))
+            {
+                HandlePinAction(id);
+                return ValueTask.CompletedTask;
+            }
             if (pendingUnlink is { } linked && id is not ("next" or "previous"))
             {
                 if (id == "unlink.cancel") pendingUnlink = null;

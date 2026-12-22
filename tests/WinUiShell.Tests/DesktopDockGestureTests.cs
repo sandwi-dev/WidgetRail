@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using WidgetRail.OverlayFrontend.WinUI.Shell;
+using NotificationState = WidgetRail.OverlayFrontend.WinUI.Shell.DesktopDockLayout.NotificationState;
 
 namespace WidgetRail.WinUiShell.Tests;
 
@@ -7,6 +8,69 @@ namespace WidgetRail.WinUiShell.Tests;
 public sealed class DesktopDockGestureTests
 {
     private readonly DesktopDockGesture dock = new();
+
+    [TestMethod]
+    public void FullscreenOnlyBlocksTheDisplaysCoveredByTheForegroundWindow()
+    {
+        var tv = new DesktopDockLayout.Screen(-3840, -451, 3840, 2160);
+        var wide = new DesktopDockLayout.Screen(0, 0, 5120, 1440);
+        var upper = new DesktopDockLayout.Screen(101, -1440, 2560, 1440);
+        foreach (var state in new[] { NotificationState.Busy, NotificationState.FullscreenD3D })
+        {
+            Assert.IsTrue(wide.AllowsDock(state, tv, false, false), $"TV fullscreen, dock on ultrawide, state {state}");
+            Assert.IsTrue(tv.AllowsDock(state, wide, true, false));
+            Assert.IsTrue(upper.AllowsDock(state, wide, false, false));
+            Assert.IsFalse(tv.AllowsDock(state, tv, false, false));
+            Assert.IsFalse(wide.AllowsDock(state, wide, true, false));
+            Assert.IsFalse(wide.AllowsDock(state, new(-3840, -451, 8960, 2160), false, false));
+        }
+    }
+
+    [TestMethod]
+    public void DockKeepsDesktopAndMaximizedWindowsButRespectsGlobalBlocks()
+    {
+        var screen = new DesktopDockLayout.Screen(0, 0, 5120, 1440);
+        Assert.IsTrue(screen.AllowsDock(NotificationState.AcceptsNotifications, screen, true, false));
+        Assert.IsTrue(screen.AllowsDock(NotificationState.AcceptsNotifications, screen, false, true));
+        Assert.IsFalse(screen.AllowsDock(NotificationState.AcceptsNotifications, screen, false, false));
+        foreach (int state in new[] { 1, 4, 7 })
+            Assert.IsFalse(screen.AllowsDock((NotificationState)state, new(-3840, -451, 3840, 2160), false, true));
+    }
+
+    [TestMethod]
+    public void RestoredFrameCanDifferFromTheCurrentMonitorsResizeMetrics()
+    {
+        var wide = new DesktopDockLayout.Screen(0, 0, 5120, 1440);
+        var tv = new DesktopDockLayout.Screen(-3840, -451, 3840, 2160);
+        const uint framed = 0x14C70000;
+        Assert.IsTrue(tv.MatchesMaximizedFrame(new(-3857, -468, 3874, 2194), framed));
+        foreach (var window in new[] { new DesktopDockLayout.Screen(-9, -9, 5138, 1458), new(-14, -14, 5148, 1468) })
+        {
+            var maximized = wide.MatchesMaximizedFrame(window, framed);
+            Assert.IsTrue(maximized);
+            Assert.IsTrue(wide.AllowsDock(NotificationState.AcceptsNotifications, window, maximized, false));
+            Assert.IsFalse(wide.AllowsDock(NotificationState.Busy, window, maximized, false));
+            Assert.IsFalse(wide.AllowsDock(NotificationState.FullscreenD3D, window, maximized, false));
+            Assert.IsFalse(wide.MatchesMaximizedFrame(window with { X = window.X + 1 }, framed));
+            Assert.IsFalse(wide.MatchesMaximizedFrame(window with { Height = window.Height - 1 }, framed));
+            Assert.IsFalse(wide.MatchesMaximizedFrame(window, 0x94000000));
+            Assert.IsFalse(wide.MatchesMaximizedFrame(window, framed | 0x80000000));
+            Assert.IsFalse(wide.MatchesMaximizedFrame(window, 0x14C00000));
+            Assert.IsFalse(wide.MatchesMaximizedFrame(window, 0x14040000));
+        }
+    }
+
+    [TestMethod]
+    public void ExactFullscreenAndUnevenOverscanDoNotCountAsAFrame()
+    {
+        var wide = new DesktopDockLayout.Screen(0, 0, 5120, 1440);
+        foreach (var window in new[] { wide, new(-9, -14, 5138, 1468), new(-3840, -451, 8960, 2160) })
+        {
+            bool framed = wide.MatchesMaximizedFrame(window, 0x14C70000);
+            Assert.IsFalse(framed);
+            Assert.IsFalse(wide.AllowsDock(NotificationState.AcceptsNotifications, window, framed, false));
+        }
+    }
 
     [TestMethod]
     public void HiddenTaskbarUsesFullDepthOnItsOwnEdgeOnly()

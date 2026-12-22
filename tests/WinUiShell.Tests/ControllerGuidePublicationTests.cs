@@ -14,6 +14,27 @@ public sealed class ControllerGuidePublicationTests
     private static readonly ControllerGuideHint[] Host = [Back, Close];
 
     [TestMethod]
+    public void GroupCaptionAndCommandsChangeTogetherEvenWhenTheMenuIsPending()
+    {
+        var state = new ControllerGuidePublication();
+        var group = new ControllerGuideHint(ControllerPrompt.A, "Open group", ControllerButton.A);
+        var open = group with { Label = "Open" };
+        state.Update("rail", true, [group], Host, 0, "Controls");
+        Assert.IsTrue(state.Update("rail", true, [group], Host, 1, "WidgetRail"));
+        Assert.AreEqual("WidgetRail", state.DisplayedTitle);
+        Assert.IsFalse(state.Update("group-switch", false, [], [], 2));
+        Assert.AreEqual("WidgetRail", state.DisplayedTitle);
+        AssertHints(state.Displayed, group, Back, Close);
+        AssertHints(state.Latest);
+        Assert.IsTrue(state.Update("group-menu", true, [open], Host, 3));
+        Assert.IsNull(state.DisplayedTitle);
+        AssertHints(state.Displayed, open, Back, Close);
+        Assert.IsTrue(state.Update("rail", true, [group], Host, 4, "Controls"));
+        Assert.AreEqual("Controls", state.DisplayedTitle);
+        AssertHints(state.Displayed, group, Back, Close);
+    }
+
+    [TestMethod]
     public void DashboardDeclarationPublishesAcrossChooserModesAndEmptyOwnerClearsActions()
     {
         var state = new ControllerGuidePublication();

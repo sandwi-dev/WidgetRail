@@ -34,6 +34,12 @@ choose again. A game opened before isolation started may still have direct
 controller access.
 If a press registers twice, reconnect your controller or restart the game.
 
+In preview.51, if input pauses briefly during a display change, release the
+buttons, triggers and sticks, then try again. WidgetRail discards delayed
+input when it can confirm the current controller state. You can keep the
+overlay closed during recovery. Check **Settings → Controllers → Exclusive
+control** if input stays unavailable.
+
 Windows can assign a new gamepad interface when a controller reconnects. If
 WidgetRail cannot verify that the same controller is still isolated, it pauses
 Exclusive control. Retry from **Settings → Controllers → Exclusive control**.

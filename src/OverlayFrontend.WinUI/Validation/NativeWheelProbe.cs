@@ -12,10 +12,10 @@ internal sealed partial class NativeWheelProbe : IDisposable
     private readonly NativePoint previous;
     private readonly FrameworkElement target;
     private bool movedCursor;
-    internal NativeWheelProbe(FrameworkElement target)
+    internal NativeWheelProbe(FrameworkElement target, nint? ownerWindow = null)
     {
         this.target = target;
-        window = WinRT.Interop.WindowNative.GetWindowHandle(App.Window);
+        window = ownerWindow ?? WinRT.Interop.WindowNative.GetWindowHandle(App.Window);
         DemandOwned(window);
         var bounds = target.TransformToVisual(null).TransformBounds(new Rect(0, 0, target.ActualWidth, target.ActualHeight));
         var scale = target.XamlRoot.RasterizationScale;

@@ -157,7 +157,12 @@ public sealed partial class MusicLibraryWidget
             PreferencesAction(id);
         else if (!locked && settingsOpen)
         {
-            if (id == "source.visualize" && writable && inspecting == null && configuring == null)
+            if (id == "source.waveform" && writable && inspecting == null && configuring == null)
+            {
+                library.Preferences = library.Preferences with { WaveformInPins = !library.Preferences.WaveformInPins };
+                Save();
+            }
+            else if (id == "source.visualize" && writable && inspecting == null && configuring == null)
             {
                 library.Preferences = library.Preferences with { VisualizeAudio = !library.Preferences.VisualizeAudio };
                 PublishIcon();
@@ -366,6 +371,7 @@ public sealed partial class MusicLibraryWidget
             if (providers.Any(p => p.Enabled && p.Shelves.Length > 0))
                 fields.Add(UI.Text("Choose Show on Home in Discover. Use Move first on Home to arrange those shelves.", "order.home").Classes("dialog-copy"));
             fields.Add(UI.Text("Playback","playback.title").Classes("heading"));
+            fields.Add(UI.Switch("Waveform in pins and flyouts",preferences.WaveformInPins,"source.waveform","source.waveform").Disabled(!writable));
             fields.Add(UI.Switch("Animate with the music",preferences.VisualizeAudio,"source.visualize","source.visualize").Disabled(!writable));
             fields.Add(UI.Switch("Prepare next song",library.Preferences.PrepareNext,"source.ahead","source.ahead").Disabled(!writable));
             fields.Add(UI.Text("Start 90 seconds before the end. Add-ons may cache the next song on your account.", "ahead.help").Classes("dialog-copy"));

@@ -65,6 +65,9 @@ ControllerIsolationRoutingSession::PrepareSession(
         return ControllerIsolationRoutingResult::RejectedAuthority;
     failureStage_ = nullptr;
     readerFault_ = ControllerReaderFault::None;
+    recoveries_ = lastDrainAge_ = lastDepth_ = 0;
+    lastRecovery_ = {};
+    futureReading_ = false;
     authority_ = authority;
     if (!ingress_.Open(authority, enrollment.enrollmentToken)) {
         Fail(L"open-reader");
@@ -167,6 +170,10 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::HoldContaine
     const auto result = state_ == ControllerIsolationRoutingState::Playing
         ? core_.EnterOverlay(authority, nowMilliseconds)
         : core_.HoldOverlay(authority, nowMilliseconds);
+    if (core_.queuedReadings() == 0) {
+        oldestQueued_.reset();
+        publicationCount_ = 0;
+    }
     if (result == CommandResult::Applied)
         state_ = ControllerIsolationRoutingState::OverlayInteraction;
     else if (result == CommandResult::Faulted)
@@ -221,6 +228,7 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::Pump(
             Fail(L"sample-release");
             return ControllerIsolationRoutingResult::Faulted;
         }
+        if (drainClock_) nowMilliseconds = drainClock_();
     }
     const auto result = core_.Tick(nowMilliseconds, current);
     if (result == CommandResult::Resumed) {
@@ -244,6 +252,7 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::Stop(
     lastSourceTimestamp_.reset();
     lastSourceState_.reset();
     sampledFenceTimestamp_.reset();
+    retiredGuideThroughTimestamp_ = 0;
     sampledFenceState_.reset();
     producerPendingSinceMilliseconds_.reset();
     ordinaryDrainBarrierOrdinal_.reset();
@@ -251,6 +260,9 @@ ControllerIsolationRoutingResult ControllerIsolationRoutingSession::Stop(
     lastSourceConnected_ = false;
     lastReadingOrdinal_ = 0;
     lastConsumedIngressOrdinal_ = 0;
+    publicationCount_ = 0;
+    oldestQueued_.reset();
+    committedState_ = {};
     outputOwned_ = false;
     state_ = ControllerIsolationRoutingState::Disabled;
     return Convert(result);
@@ -294,6 +306,7 @@ ControllerIsolationRoutingSession::SampleCurrentFence() noexcept {
     if (!source_.SampleCurrent(current)) return std::nullopt;
     const auto mapped = MapCurrent(current);
     if (!mapped) return std::nullopt;
+    committedState_ = current.state;
     sampledFenceTimestamp_ = current.sourceTimestampMicroseconds;
     sampledFenceState_ = current.state;
     return mapped;
@@ -423,11 +436,10 @@ bool ControllerIsolationRoutingSession::ProcessIngressEvent(
     }
     if (event.kind == ControllerReaderEventKind::GuidePressed ||
         event.kind == ControllerReaderEventKind::GuideReleased) {
-        if (guideSink_.PublishGuide(event.kind == ControllerReaderEventKind::GuidePressed,
-                                    event.sourceTimestampMicroseconds, event.ingressOrdinal))
-            return true;
-        failureStage_ = L"guide-queue";
-        return false;
+        if (publicationCount_ == publications_.size()) return false;
+        publications_[publicationCount_++] = {event.kind, event.sourceTimestampMicroseconds,
+            event.observedAtMilliseconds, event.ingressOrdinal, {}};
+        return true;
     }
     if (event.kind == ControllerReaderEventKind::Reading &&
         sampledFenceTimestamp_) {
@@ -444,11 +456,17 @@ bool ControllerIsolationRoutingSession::ProcessIngressEvent(
     if (admission != ReadingAdmission::Accepted &&
         admission != ReadingAdmission::Duplicate)
         return false;
-    if (hostInputSink_ && state_ == ControllerIsolationRoutingState::OverlayInteraction &&
-        admission != ReadingAdmission::Duplicate &&
-        !hostInputSink_->PublishInput(event.state, event.ingressOrdinal)) {
-        failureStage_ = L"overlay-input-queue";
-        return false;
+    if (admission == ReadingAdmission::Duplicate) return true;
+    if (!oldestQueued_) {
+        oldestQueued_ = newestQueued_ = event.observedAtMilliseconds;
+    } else {
+        oldestQueued_ = (std::min)(*oldestQueued_, event.observedAtMilliseconds);
+        newestQueued_ = (std::max)(newestQueued_, event.observedAtMilliseconds);
+    }
+    if (hostInputSink_ && state_ == ControllerIsolationRoutingState::OverlayInteraction) {
+        if (publicationCount_ == publications_.size()) return false;
+        publications_[publicationCount_++] = {event.kind, event.sourceTimestampMicroseconds,
+            event.observedAtMilliseconds, event.ingressOrdinal, event.state};
     }
     return true;
 }
@@ -485,7 +503,9 @@ ControllerIsolationRoutingSession::ContinueTransition(
 
     pendingTransition_.reset();
     if (pending.kind == PendingTransitionKind::EnterOverlay) {
-        const auto result = core_.EnterOverlay(authority_, nowMilliseconds);
+        const auto result = core_.mode() == RoutingMode::AwaitingNeutral
+            ? core_.HoldOverlay(authority_, nowMilliseconds)
+            : core_.EnterOverlay(authority_, nowMilliseconds);
         if (result == CommandResult::Applied) {
             state_ = ControllerIsolationRoutingState::OverlayInteraction;
         } else {
@@ -499,6 +519,7 @@ ControllerIsolationRoutingSession::ContinueTransition(
         Fail(L"close-sample");
         return ControllerIsolationRoutingResult::Faulted;
     }
+    if (drainClock_) nowMilliseconds = drainClock_();
     const auto result = core_.CloseOverlay(
         authority_, *current,
         pending.measuredP99ReadingIntervalMilliseconds, nowMilliseconds);
@@ -515,10 +536,81 @@ bool ControllerIsolationRoutingSession::DrainCore(
     // The producer may timestamp a new report after Pump starts but before
     // it captures the ingress barrier. Check age against the clock after
     // collection, never against a producer-provided timestamp.
-    if (drainClock_ && core_.queuedReadings() != 0) nowMilliseconds = drainClock_();
-    if (core_.Drain(nowMilliseconds) != CommandResult::Faulted) return true;
-    Fail(L"drain-core");
-    return false;
+    if (drainClock_ && (oldestQueued_ || publicationCount_)) nowMilliseconds = drainClock_();
+    // A future Guide edge is a clock fault even in a batch whose ordinary
+    // readings would otherwise qualify for recovery.
+    for (std::size_t i = 0; i < publicationCount_; ++i) {
+        const auto& event = publications_[i];
+        if (event.kind != ControllerReaderEventKind::Reading && event.observedAt > nowMilliseconds) {
+            lastDepth_ = core_.queuedReadings();
+            futureReading_ = true;
+            lastDrainAge_ = event.observedAt - nowMilliseconds;
+            Fail(L"guide-clock"); return false;
+        }
+    }
+    const auto depth = core_.queuedReadings();
+    if (depth) {
+        lastDepth_ = depth;
+        futureReading_ = newestQueued_ > nowMilliseconds;
+        lastDrainAge_ = futureReading_ ? newestQueued_ - nowMilliseconds : nowMilliseconds - *oldestQueued_;
+        oldestQueued_.reset();
+        if (!futureReading_ && lastDrainAge_ > budgets_.maximumQueuedReadingAgeMilliseconds) {
+            if (RecoverExpiredBatch(nowMilliseconds)) return true;
+            // The original expired reading remains in the core on rejection,
+            // so its normal fail-closed path still records the timing fault.
+        }
+    }
+    if (core_.Drain(nowMilliseconds) == CommandResult::Faulted) {
+        Fail(L"drain-core");
+        return false;
+    }
+    committedState_ = lastSourceState_.value_or(GamepadState{});
+    for (std::size_t i = 0; i < publicationCount_; ++i) {
+        const auto& event = publications_[i];
+        if (event.kind == ControllerReaderEventKind::Reading) {
+            if (!hostInputSink_->PublishInput(event.state, event.ordinal)) {
+                Fail(L"overlay-input-queue"); return false;
+            }
+        } else if (event.timestamp > retiredGuideThroughTimestamp_ &&
+            nowMilliseconds - event.observedAt <= budgets_.maximumQueuedReadingAgeMilliseconds &&
+            !guideSink_.PublishGuide(event.kind == ControllerReaderEventKind::GuidePressed,
+                event.timestamp, event.ordinal)) {
+            Fail(L"guide-queue"); return false;
+        }
+    }
+    publicationCount_ = 0;
+    return true;
+}
+
+bool ControllerIsolationRoutingSession::RecoverExpiredBatch(std::uint64_t& nowMilliseconds) noexcept {
+    // Keep SampleCurrentFence unavailable to ordinary playing callers. This
+    // path is exclusively for a completed, expired barrier and cannot publish
+    // its sample as gameplay or overlay input.
+    const auto started = nowMilliseconds;
+    SelectedControllerCurrent sample;
+    if (!source_.SampleCurrent(sample) || ingress_.fault() != ControllerReaderFault::None ||
+        !output_.Healthy()) return false;
+    const auto mapped = MapCurrent(sample);
+    if (!mapped) return false;
+    if (drainClock_) {
+        const auto finished = drainClock_();
+        if (finished < nowMilliseconds ||
+            finished - nowMilliseconds > budgets_.maximumQueuedReadingAgeMilliseconds) return false;
+        nowMilliseconds = finished;
+    }
+    const auto result = core_.RecoverExpiredBatch(*mapped, nowMilliseconds);
+    if (result != CommandResult::Applied && result != CommandResult::Waiting) return false;
+    lastRecovery_ = {lastDepth_, lastDrainAge_, started, nowMilliseconds - started, state_};
+    if (core_.mode() == RoutingMode::AwaitingNeutral)
+        state_ = ControllerIsolationRoutingState::AwaitingPlaying;
+    sampledFenceTimestamp_ = sample.sourceTimestampMicroseconds;
+    retiredGuideThroughTimestamp_ = sample.sourceTimestampMicroseconds;
+    sampledFenceState_ = sample.state;
+    committedState_ = sample.state;
+    publicationCount_ = 0;
+    guideSink_.RetireStaleInput(sample.state);
+    ++recoveries_;
+    return true;
 }
 
 bool ControllerIsolationRoutingSession::DrainFeedback() noexcept {

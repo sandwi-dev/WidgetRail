@@ -3,9 +3,17 @@ param(
     [Parameter(Mandatory)][string]$BridgeInstallation,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$SettingsSoak,
+    [switch]$ReceiverInput,
+    # Requires WinApp CLI, a US keyboard layout and Caps Lock off.
+    [switch]$CompareKeyboardInput,
     [switch]$PreferencePages
 )
 $ErrorActionPreference = 'Stop'
+if ($CompareKeyboardInput) {
+    if ($PreferencePages) { throw 'Keyboard comparison requires the mapping runner.' }
+    $ReceiverInput = $true
+    $null = Get-Command winapp -ErrorAction Stop
+}
 $root = Split-Path $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh evidence directory.' }
@@ -32,7 +40,7 @@ function Wait-ControllerTestFile([string]$File,[int]$Seconds) {
     }
 }
 
-$tests = if ($PreferencePages) { 'controller-tools' } else { 'app-mapping','controller-tools' }
+$tests = if ($CompareKeyboardInput) { 'app-mapping' } elseif ($PreferencePages) { 'controller-tools' } else { 'app-mapping','controller-tools' }
 foreach ($test in $tests) {
     $dir = (New-Item -ItemType Directory -Path "$output/$test").FullName
     $result = "$dir/result.json"
@@ -42,7 +50,17 @@ foreach ($test in $tests) {
         ConvertTo-Json | Set-Content -LiteralPath "$dir/config.json"
     $arguments = @('--show','--shell-no-controller', ('--shell-config="' + $dir + '/config.json"'),
         ('--validate-' + $test + '="' + $result + '"'))
-    if ($test -eq 'app-mapping') { $arguments += '--test-game-handoff' }
+    if ($test -eq 'app-mapping') {
+        $arguments += '--test-game-handoff'
+        if ($ReceiverInput) {
+            $arguments += '--test-receiver-input'
+            if ($CompareKeyboardInput) { $arguments += '--compare-keyboard-input' }
+            Copy-Item -LiteralPath "$bin/WRailControllerProbeA.exe" -Destination "$dir/WRailControllerProbeA.exe"
+            foreach ($file in Get-ChildItem -LiteralPath $bin -File -Filter 'ControllerForegroundProbe.*') {
+                Copy-Item -LiteralPath $file.FullName -Destination $dir
+            }
+        }
+    }
     else {
         $arguments += '--validation-platform-activation'
         if ($PreferencePages) {
@@ -56,16 +74,32 @@ foreach ($test in $tests) {
     $shell = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $arguments -WindowStyle Hidden -PassThru
     try {
         if ($test -eq 'app-mapping') {
-            foreach ($stage in 'ready','other','return') {
+            foreach ($stage in 'ready','other','back','shared','return') {
                 Wait-ControllerTestFile "$result.$stage" 18
                 if (Test-Path -LiteralPath $result) { break }
                 $shell.Refresh()
-                $letter = if ($stage -eq 'other') { 'B' } else { 'A' }
+                $letter = if ($stage -in 'other','shared') { 'B' } else { 'A' }
                 $channel = if ($stage -eq 'return') { '"'+$result+'"' } else { 'observe' }
                 # These interactive text fields must be visible to qualify as a
-                # foreground return destination. Input delivery is observed only.
-                $probes.Add((Start-Process -FilePath "$bin/WRailControllerProbe$letter.exe" -WorkingDirectory $bin -WindowStyle Normal -PassThru -ArgumentList @(
-                    $shell.Id.ToString(),$shell.MainWindowHandle.ToString(),$channel)))
+                # foreground return destination. Only the final A instance may
+                # receive the fixed sample after its identity has been verified.
+                $location = if ($ReceiverInput -and $letter -eq 'A') { $dir } else { $bin }
+                $launch = @($shell.Id.ToString(),$shell.MainWindowHandle.ToString(),$channel)
+                if ($ReceiverInput -and $stage -eq 'return') {
+                    $launch += $(if ($CompareKeyboardInput) { '--compare' } else { '--receiver' })
+                }
+                $probe = Start-Process -FilePath "$location/WRailControllerProbe$letter.exe" -WorkingDirectory $location -WindowStyle Normal -PassThru -ArgumentList $launch
+                $probes.Add($probe)
+                if ($CompareKeyboardInput) {
+                    # Starting a process does not guarantee it will become the foreground window.
+                    # Focus only this stage's receiver, before the keyboard handoff starts.
+                    if (!$probe.WaitForInputIdle(5000) -or $probe.HasExited) {
+                        throw "Foreground probe $stage did not start for shell $($shell.MainWindowHandle)."
+                    }
+                    & winapp ui focus KeyboardReceiver --app $probe.Id --json |
+                        Set-Content -LiteralPath "$dir/focus-$stage.json"
+                    if ($LASTEXITCODE) { throw "Probe $stage did not take focus." }
+                }
             }
         }
         Wait-ControllerTestFile $result 200

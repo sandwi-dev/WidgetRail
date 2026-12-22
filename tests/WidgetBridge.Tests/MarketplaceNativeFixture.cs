@@ -25,7 +25,11 @@ internal static class MarketplaceNativeFixture
         root=Path.GetFullPath(root);
         if(root!=Path.GetFullPath(config.ProfileRoot)||root==PlatformSettingsPaths.CreateDefault().RootDirectory)
             throw new InvalidOperationException("Native catalogue fixture requires its exact isolated profile.");
-        var packages=new[]{"widgetrail.firstparty.performance-monitor","widgetrail.firstparty.audio-mixer"}.Select(id=>
+        var examples = Path.Combine(root, "example-games.json");
+        string[] ids = File.Exists(examples)
+            ? ["widgetrail.firstparty.games-apps"]
+            : ["widgetrail.firstparty.performance-monitor", "widgetrail.firstparty.audio-mixer"];
+        var packages=ids.Select(id=>
         {
             var path=Path.Combine(config.PackagesDirectory,id+".wrwidget");
             using var archive=ZipFile.OpenRead(path);
@@ -36,7 +40,7 @@ internal static class MarketplaceNativeFixture
         }).ToArray();
         var catalogPath=Path.Combine(config.ReleaseRoot,"widget-catalog.json");
         var worker=Path.Combine(config.ReleaseRoot,"runtime","WidgetWorkerHost","WidgetWorkerHost.exe");
-        var installed=Path.Combine(root,"widgets");
+        var installed=Path.Combine(root,WidgetPackagePolicy.CatalogFolder);
         var paths=new PlatformSettingsPaths(root);var store=new PlatformSettingsStore(paths);
         var initial=await BridgeCatalog.LoadWithInstalledObservedAsync(catalogPath,installed,worker,default);
         if(initial.Warnings.Count!=0)throw new InvalidDataException(string.Join("; ",initial.Warnings));
@@ -56,8 +60,24 @@ internal static class MarketplaceNativeFixture
         var sources=new BridgeMarketplaceSources(packages.Select(p=>new CuratedWidget(p.Manifest.Id,p.Manifest.Publisher,
             p.Manifest.Name,"Local acceptance package. Uses the normal review, permissions and update workflow.",[],
             ["This fixture serves verified local widget archives; it makes no GitHub requests."])).ToArray(),http,clock);
+        var simulator = new SimulatedPlatformBrokerBackend();
+        simulator.SetAudioSessions([new("game", "Test game", .8, false, true), new("music", "Test music", .35, false, true)]);
+        simulator.SetAudioDevices([new("headphones", "Headphones", AudioDeviceDirection.Output, true),
+            new("mic", "Headset microphone", AudioDeviceDirection.Input, true)]);
+        if (File.Exists(examples))
+        {
+            // A disposable list of public titles and provider-produced icons.
+            // No installed software is enumerated and the simulator cannot launch apps.
+            var games = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(examples))!;
+            var icons = games.Select((item, i) => (Id: $"example-{i}", item.Key, item.Value)).ToArray();
+            simulator.SetAppLibraryBackend(icons.Select(game =>
+                new AppLibraryBackendItemSummary(game.Id, game.Id, game.Key, AppLibraryKind.Game,
+                    "example", "Steam") { SourceIdentity = "source-steam" }));
+            simulator.AppLibraryIconHandler = (id, _) =>
+                Task.FromResult(new AppLibraryIconSummary(icons.FirstOrDefault(game => game.Id == id).Value));
+        }
         await using var server=new WidgetBridgeServer(pipe,initial.Catalog,256*1024,appearance,consent,
-            new SimulatedPlatformBrokerBackend(),monitor,residencyBudget:null,capabilityDiagnosticSink:null,
+            simulator,monitor,residencyBudget:null,capabilityDiagnosticSink:null,
             settingsStore:store,marketplaceSources:sources);
         monitor.Start();
         await server.RunAsync(TimeSpan.FromSeconds(30),default);
@@ -76,6 +96,9 @@ internal static class MarketplaceNativeFixture
     {
         private readonly ConcurrentDictionary<string,byte[]> archives=new();
         private readonly object logGate=new();
+        // Release-policy tests must advertise the original version and serve the exact signed bytes.
+        private static string Version(Package package, Control state) =>
+            WidgetPackagePolicy.ReleaseFingerprint is null ? state.Version : package.Manifest.Version;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             var state=ReadControl(config.ControlPath);var uri=request.RequestUri!;
@@ -98,16 +121,17 @@ internal static class MarketplaceNativeFixture
                 if(!uri.AbsolutePath.Contains("/releases",StringComparison.Ordinal))throw new InvalidOperationException("Unexpected metadata request.");
                 return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new[]{new{
                     draft=false,prerelease=false,tag_name="native-fixture-"+state.Version,
-                    assets=packages.Select(p=>new{name=p.Manifest.Id+"-"+state.Version+".wrwidget",size=Archive(p,state.Version).Length,
-                        digest="sha256:"+Convert.ToHexString(SHA256.HashData(Archive(p,state.Version)))}).ToArray()}}))};
+                    assets=packages.Select(p=>new{name=p.Manifest.Id+"-"+Version(p,state)+".wrwidget",size=Archive(p,Version(p,state)).Length,
+                        digest="sha256:"+Convert.ToHexString(SHA256.HashData(Archive(p,Version(p,state))))}).ToArray()}}))};
             }
             if(uri.Host!="github.com")throw new InvalidOperationException("The native fixture never falls back to external HTTP.");
-            var package=packages.Single(p=>uri.AbsolutePath.EndsWith(p.Manifest.Id+"-"+state.Version+".wrwidget",StringComparison.Ordinal));
+            var package=packages.Single(p=>uri.AbsolutePath.EndsWith(p.Manifest.Id+"-"+Version(p,state)+".wrwidget",StringComparison.Ordinal));
             await Task.Delay(state.DownloadDelayMs,token);
-            return state.FailPackage==package.Manifest.Id?new(HttpStatusCode.ServiceUnavailable):new(HttpStatusCode.OK){Content=new ByteArrayContent(Archive(package,state.Version))};
+            return state.FailPackage==package.Manifest.Id?new(HttpStatusCode.ServiceUnavailable):new(HttpStatusCode.OK){Content=new ByteArrayContent(Archive(package,Version(package,state)))};
         }
         private byte[] Archive(Package package,string version)=>archives.GetOrAdd(package.Manifest.Id+":"+version,_=>
         {
+            if (WidgetPackagePolicy.ReleaseFingerprint is not null) return File.ReadAllBytes(package.Path);
             using var original=ZipFile.OpenRead(package.Path);using var buffer=new MemoryStream();
             using(var output=new ZipArchive(buffer,ZipArchiveMode.Create,leaveOpen:true))
             foreach(var entry in original.Entries)

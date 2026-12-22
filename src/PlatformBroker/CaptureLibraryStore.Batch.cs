@@ -81,23 +81,33 @@ public sealed partial class CaptureLibraryStore
         {
             using var ownership = Own(); RefreshEntry(reference.Id, forceMetadata: true);
             var saved = IndexRows("WHERE id=$id", ("$id", reference.Id)).FirstOrDefault() ?? throw Error("capture_library_not_found");
-            var path = MediaPath(saved); PlainPath(path);
-            // File.Exists also returns false for access errors and offline volumes.
-            var containingFolder = saved.Item.SourceId is { } sourceId ? ReadSource(sourceId).Directory : captureDirectory;
-            if (!Directory.Exists(containingFolder)) throw Error("capture_library_source_unavailable");
-            try { _ = File.GetAttributes(path); throw Error("capture_library_metadata_conflict"); }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) when (Directory.Exists(containingFolder)) { }
-            if (saved.Item.Revision != reference.ContentRevision || saved.Item.MetadataRevision != reference.MetadataRevision)
-                throw Error("capture_library_metadata_conflict");
-            token.ThrowIfCancellationRequested();
-            // This operation removes only unavailable library metadata. Never
-            // delete the public media path, even if a file appears after checking.
-            if (!DeleteOwned(MetadataPath(reference.Id))) throw Error("capture_library_io_failed");
-            IndexRemove(reference.Id); verified.Remove(reference.Id);
-            DeleteThumbnails(reference.Id);
+            DemandMissingFile(saved);
+            ForgetMissing(saved, reference, token);
         }
         finally { gate.Release(); }
+    }
+
+    private void DemandMissingFile(Saved saved)
+    {
+        var path = MediaPath(saved); PlainPath(path);
+        // File.Exists also returns false for access errors and offline volumes.
+        var containingFolder = saved.Item.SourceId is { } sourceId ? ReadSource(sourceId).Directory : captureDirectory;
+        if (!Directory.Exists(containingFolder)) throw Error("capture_library_source_unavailable");
+        try { _ = File.GetAttributes(path); throw Error("capture_library_metadata_conflict"); }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) when (Directory.Exists(containingFolder)) { }
+    }
+
+    private void ForgetMissing(Saved saved, CaptureLibraryMutationReference reference, CancellationToken token)
+    {
+        if (saved.Item.Revision != reference.ContentRevision || saved.Item.MetadataRevision != reference.MetadataRevision)
+            throw Error("capture_library_metadata_conflict");
+        token.ThrowIfCancellationRequested();
+        // This operation removes only unavailable library metadata. Never
+        // delete the public media path, even if a file appears after checking.
+        if (!DeleteOwned(MetadataPath(reference.Id))) throw Error("capture_library_io_failed");
+        IndexRemove(reference.Id); verified.Remove(reference.Id);
+        DeleteThumbnails(reference.Id);
     }
 
     internal async Task<string> RevealPathAsync(string id, CancellationToken token)

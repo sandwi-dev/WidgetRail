@@ -34,7 +34,10 @@ public sealed partial class StandaloneMusicWidget : Widget
     private bool _loading, _signingIn, _initialized;
     private long _pageGeneration;
     private FocusGroupEntryRequest? _focusRequest;
-    private ScrollRevealRequest? _queueReveal;
+    private readonly PinnedLayoutHandle _playerPin;
+    private IReadOnlyList<MusicItem>? _dockQueue;
+    private long _dockGeneration;
+    private CancellationToken _dockSelection;
     private string? _panel;
     private sealed record BrowseReturn(WidgetCollectionItemKey Key, string Kind, string Id);
     private BrowseReturn? _panelReturnItem;
@@ -44,6 +47,10 @@ public sealed partial class StandaloneMusicWidget : Widget
     public StandaloneMusicWidget(IMusicService service)
     {
         trackNotifications = CreateNotificationPublisher("music.track-notification", "now-playing", "song-changes");
+        _playerPin = CreatePinnedLayoutHandle("music.compact", "Compact now playing",
+            new() { Appearance = WidgetSurfaceAppearance.DesktopAcrylic, Mode = WidgetSurfaceMode.Compact,
+                PreferredWidth = 360, PreferredHeight = 440, MinimumWidth = 320, MinimumHeight = 300 },
+            "player.pinned.toggle", "music.pinned");
         _service = service;
         _browse = GetBrowseState("home", "");
         _service.Changed += ServiceChanged;
@@ -173,11 +180,18 @@ public sealed partial class StandaloneMusicWidget : Widget
     private void SetStatus(string value) { lock (_gate) _status = value; Invalidate(); }
     private string ContentGroupId => _panel == "setup" ? "music.content.setup"
         : _kind == "library" && _service.State.Connected ? _browse.ScrollId : _browse.GroupId;
-    private void EnterContent()
+    private void EnterContent(bool enterPlaying = false)
     {
         var request = CreateFocusRequest();
         if (_panel is null && _browse.Items.Length > 0 && !(_tab == "library" && !_service.State.Connected))
         {
+            if (enterPlaying && _browse.Query.Queue && _browse.Query.PlayingIndex is var playing &&
+                (uint)playing < (uint)_browse.Items.Length && ReferenceEquals(_browse.Source, _browse.Query.RatingState.Queue))
+            {
+                _focusRequest = request.EnterCollection(_browse.Collection, _browse.ScrollId,
+                    _browse.Collection.FocusTarget(_browse.ScrollId, _browse.Items[playing].Key, playing));
+                return;
+            }
             var index = ReturnIndex(_panelReturnItem);
             _focusRequest = index < 0 ? request.EnterCollection(_browse.Collection, _browse.ScrollId) :
                 request.ReturnToCollection(_browse.Collection, _browse.ScrollId,
@@ -202,7 +216,7 @@ public sealed partial class StandaloneMusicWidget : Widget
 
     private static BrowseReturn CaptureReturn(BrowseEntry entry) => new(entry.Key, entry.Item.Kind, entry.Item.Id);
 
-    private void LoadPage(BrowseReturn? returnItem = null, bool refresh = true)
+    private void LoadPage(BrowseReturn? returnItem = null, bool refresh = true, bool enterPlaying = false)
     {
         string kind, value;
         long generation;
@@ -218,13 +232,13 @@ public sealed partial class StandaloneMusicWidget : Widget
                 if (kind == "queue" && !ReferenceEquals(_browse.Source, _service.State.Queue))
                     ReplaceCollection(_service.State.Queue);
                 else UpdateBrowseContent();
-                EnterContent(); Invalidate(); return;
+                EnterContent(enterPlaying); Invalidate(); return;
             }
             _browse.Kind = kind; _browse.Value = value; _browse.Loaded = false;
             ReplaceCollection([]);
             Page = new(kind == "search" ? "Search" : kind == "library" ? "Library" : "Home", []);
             _loading = kind is not ("queue" or "setup") && !(kind == "search" && value.Length == 0);
-            if (!_loading) { _status = ""; ReplaceCollection(kind == "queue" ? _service.State.Queue : []); _browse.Loaded = true; EnterContent(); Invalidate(); return; }
+            if (!_loading) { _status = ""; ReplaceCollection(kind == "queue" ? _service.State.Queue : []); _browse.Loaded = true; EnterContent(enterPlaying); Invalidate(); return; }
             _status = "Loading…";
         }
         Invalidate();
@@ -277,27 +291,12 @@ public sealed partial class StandaloneMusicWidget : Widget
         lock (_gate)
         {
             enteringQueue = tab == "queue" && _tab != "queue";
-            if (tab != "queue") _queueReveal = null;
             _panel = null;
             _panelReturnItem = null;
             _tab = _kind = tab; _value = tab == "library" ? _libraryFilter : tab == "search" ? _query : "";
             _history.Clear();
         }
-        LoadPage(refresh: false);
-        if (enteringQueue)
-        {
-            lock (_gate)
-            {
-                // Queue is locally owned and available synchronously. No deferred
-                // request is issued later if entry has no playing occurrence.
-                _focusRequest = CreateFocusRequest().EnterGroup("music.navigation.header");
-                var current = _service.State.Current;
-                var entry = _browse.Items.FirstOrDefault(entry => ReferenceEquals(entry.Item, current));
-                _queueReveal = entry is null ? null : CreateFocusRequest().RevealCollection(_browse.Collection, _browse.ScrollId,
-                    _browse.Collection.FocusTarget(_browse.ScrollId, entry.Key, entry.Index));
-            }
-            Invalidate();
-        }
+        LoadPage(refresh: false, enterPlaying: enteringQueue);
     }
 
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
@@ -306,6 +305,22 @@ public sealed partial class StandaloneMusicWidget : Widget
         var id = action.ActionId;
         if (_musicExport?.Action(action) == true) return ValueTask.CompletedTask;
         if (action.Phase == ControllerEventPhase.Repeated && id is not ("player.seek" or "player.volume")) return ValueTask.CompletedTask;
+        if (Operations.IsBusy("music.disconnect") &&
+            (id is "signin" or "signin.cancel" or "disconnect" || id.StartsWith("player.", StringComparison.Ordinal) ||
+             id.StartsWith("dock.play.", StringComparison.Ordinal))) return ValueTask.CompletedTask;
+        if (id.StartsWith("dock.play.", StringComparison.Ordinal))
+        {
+            lock (_gate)
+            {
+                var state = _service.State;
+                if (!_dockSelection.IsCancellationRequested && _dockSelection == _playerPin.SelectionCancellationToken &&
+                    _dockQueue is { } queue && ReferenceEquals(state.Queue, queue) &&
+                    id.Split('.') is [_, _, var generation, var position] && long.TryParse(generation, out var revision) &&
+                    revision == _dockGeneration && int.TryParse(position, out var index) && Upcoming(state).Contains(index))
+                    RunPlayback(token => _service.SelectQueueItemAsync(queue, index, token));
+            }
+            return ValueTask.CompletedTask;
+        }
         if (id == "setup.waveform")
             return _panel == "setup" ? SaveMusicPreferencesAsync(toggleWaveform: true, cancellationToken) : ValueTask.CompletedTask;
         if (id.StartsWith("notifications.", StringComparison.Ordinal)) { NotificationSettingAction(action); return ValueTask.CompletedTask; }
@@ -409,11 +424,24 @@ public sealed partial class StandaloneMusicWidget : Widget
                 { if (context.IsCurrent) SetStatus("Could not cancel sign-in. Close the browser window to finish."); }
             }, WidgetOperationLifetime.Widget);
         }
-        else if (id == "disconnect") RunPlayback(async token =>
+        else if (id == "disconnect" && !Operations.IsBusy("music.auth"))
         {
-            await _service.DisconnectAsync(token);
-            ResetAccountPages();
-        });
+            // A track selection can supersede another selection, never an
+            // account change. Retire commands admitted for the outgoing queue.
+            Operations.RunSingleFlight("music.disconnect", async context =>
+            {
+                Operations.Cancel("music.selection");
+                Operations.Cancel("music.transport");
+                Operations.Cancel("music.queue");
+                try
+                {
+                    await _service.DisconnectAsync(context.CancellationToken);
+                    if (context.IsCurrent) { ResetAccountPages(); SetStatus(""); }
+                }
+                catch (Exception error) when (error is IOException or OperationCanceledException)
+                { if (context.IsCurrent) SetStatus("Could not disconnect. Try again in Setup."); }
+            }, WidgetOperationLifetime.Widget);
+        }
         else if (id.StartsWith("player.", StringComparison.Ordinal))
         {
             var command = id[7..];
@@ -438,7 +466,7 @@ public sealed partial class StandaloneMusicWidget : Widget
         token.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (!IsActive || !ReferenceEquals(_browse, owner) || !ReferenceEquals(owner.Query.Entries, query.Entries) ||
+            if (!IsActive || Operations.IsBusy("music.disconnect") || !ReferenceEquals(_browse, owner) || !ReferenceEquals(owner.Query.Entries, query.Entries) ||
                 action.Phase != ControllerEventPhase.Pressed) return ValueTask.CompletedTask;
             var id = action.ActionId;
             var index = entry.Index;

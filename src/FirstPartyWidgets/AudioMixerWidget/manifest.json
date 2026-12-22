@@ -4,7 +4,7 @@
   "publisher": "widgetrail.firstparty",
   "name": "Audio Mixer",
   "pinningSupported": true,
-  "version": "0.1.13",
+  "version": "0.1.14",
   "hostApi": {
     "minimum": "1.0",
     "maximumMajor": 1

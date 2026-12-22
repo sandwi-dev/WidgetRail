@@ -970,7 +970,7 @@ public sealed partial class SettingsWidget : Widget
         SettingsPreferenceMutation mutation,
         CancellationToken cancellationToken)
     {
-        if (mutation.IsScale)
+        if (mutation.IsScale || mutation.IsLayout)
         {
             await ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
             OverlayDisplayContext currentDisplay;

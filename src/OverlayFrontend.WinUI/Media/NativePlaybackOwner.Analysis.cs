@@ -22,6 +22,10 @@ internal sealed partial class NativePlaybackOwner
 #endif
         private CancellationTokenSource? analysis;
         internal DrawingDefinition? Envelope { get; private set; }
+        private byte[]? analyzedLevels;
+        private DrawingDefinition? contours;
+        internal DrawingDefinition? Contours => analyzedLevels is null ? null :
+            contours ??= AudioEnvelope.Contours(analyzedLevels);
         internal bool FlatAudio { get; private set; }
         private bool attemptedAnalysis;
 
@@ -102,6 +106,7 @@ internal sealed partial class NativePlaybackOwner
                     if (levels is null) return;
                     Envelope = AudioEnvelope.Create(levels);
                     FlatAudio = Envelope == null;
+                    if (!FlatAudio) analyzedLevels = levels;
                     foreach (var view in views.Keys.ToArray())
                         if (view.IsLoaded && view.CurrentPlaybackView) view.NativeControlsChanged?.Invoke(view);
                 })) job.Dispose();

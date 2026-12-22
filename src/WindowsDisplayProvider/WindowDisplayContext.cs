@@ -19,6 +19,14 @@ public sealed record WindowDisplayContext(string Id, string Name, IReadOnlyList<
         { return Unavailable; }
     }
 
+    [SupportedOSPlatform("windows")]
+    public static WindowDisplayContext ReadMonitor(nint monitor)
+    {
+        try { return WindowsDisplayNative.ReadMonitorContext(monitor); }
+        catch (Exception error) when (error is Win32Exception or WidgetRail.PlatformBroker.BrokerException or IOException or UnauthorizedAccessException)
+        { return Unavailable; }
+    }
+
     internal static WindowDisplayContext FromTargets(IEnumerable<(string Path, string Name)> source)
     {
         var targets = source.Select(value => (Path: value.Path.ToUpperInvariant(), value.Name))
@@ -37,9 +45,11 @@ public sealed record WindowDisplayContext(string Id, string Name, IReadOnlyList<
 [SupportedOSPlatform("windows")]
 internal sealed unsafe partial class WindowsDisplayNative
 {
-    internal static WindowDisplayContext ReadWindowContext(nint window)
+    internal static WindowDisplayContext ReadWindowContext(nint window) =>
+        ReadMonitorContext(MonitorFromWindow(window, 2));
+
+    internal static WindowDisplayContext ReadMonitorContext(nint monitor)
     {
-        var monitor = MonitorFromWindow(window, 2);
         var info = new MonitorInfo { Size = (uint)sizeof(MonitorInfo) };
         if (monitor == 0 || GetMonitorInfoW(monitor, &info) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
         var device = ReadString(info.Device, 32);

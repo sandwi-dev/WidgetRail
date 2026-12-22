@@ -20,6 +20,7 @@ internal sealed partial class WidgetIndexedCollectionView
     private bool viewportRevealQueued;
     private bool scrollOnly;
     private double? revealPendingOffset;
+    private bool recheckedDirectionalOffset;
     private bool revealRequested;
     private bool preserveEntryViewport;
     private IndexedCollectionFocusTarget? lastDirectionalAnchor;
@@ -328,6 +329,7 @@ internal sealed partial class WidgetIndexedCollectionView
     {
         pendingIndex = target;
         revealPendingOffset = null;
+        recheckedDirectionalOffset = false;
         RetainHeldNavigationTarget(target);
         pendingDirection = direction;
         QueueNavigation();
@@ -452,6 +454,15 @@ internal sealed partial class WidgetIndexedCollectionView
     private void FinishNavigation(object? sender, object args)
     {
         if(disposed || pendingIndex is null || view is null)return;
+        // WinUI can accept ChangeView and then supersede it with the old
+        // poster's focus reveal as a menu closes. Reconcile the same retained
+        // target once after arrange. CompleteNavigation rechecks the lease,
+        // input ownership and actual bounds before issuing any new request.
+        if (AnchorDirectionalMove && revealPendingOffset.HasValue && !recheckedDirectionalOffset)
+        {
+            recheckedDirectionalOffset = true;
+            revealPendingOffset = null;
+        }
         // Real rows can displace a loading-estimate target out of realization.
         // Reissue that same retained target only when native geometry changed,
         // never on an unchanged frame or by accumulating future navigation.

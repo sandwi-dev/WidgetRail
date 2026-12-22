@@ -29,6 +29,35 @@ internal sealed partial class FocusPolicyValidationPage
             await Until(()=>FocusId()=="Widget.second");
             Check(true,"Two consecutive publications preserve the exact pending native focus target");
 
+            step="focused row promotion";
+            await Prepare();publicationPromoted=true;Apply();
+            await Settle();
+            Check(FocusId()=="Widget.second","Delayed fallback focus cannot replace the promoted row");
+
+            // Some WinUI versions leave focus empty on removal. Recreate the other
+            // observed outcome deterministically with a live control during Apply.
+            foreach (var extraUpdate in new[] { false, true })
+            {
+                step=extraUpdate ? "fallback with another publication" : "delayed fallback notification";
+                await Prepare();
+                var header=Descendants(presenter).OfType<Control>().Single(control=>AutomationProperties.GetAutomationId(control)=="Widget.header");
+                var third=Descendants(presenter).OfType<Control>().Single(control=>AutomationProperties.GetAutomationId(control)=="Widget.third");
+                var token=third.RegisterPropertyChangedCallback(Control.IsEnabledProperty,(_,_)=>header.Focus(FocusState.Programmatic));
+                try { disableThird=true;publicationPromoted=true;Apply(); }
+                finally { third.UnregisterPropertyChangedCallback(Control.IsEnabledProperty,token);disableThird=false; }
+                Check(FocusId()=="Widget.header" && presenter.PendingNativeRestoreForValidation=="second",
+                    "A live sibling temporarily owns focus after promotion: "+step);
+                if (extraUpdate) Apply();
+                await Settle();
+                Check(FocusId()=="Widget.second","The promoted row supersedes temporary focus: "+step);
+            }
+
+            step="new choice after promotion";
+            await Prepare();publicationPromoted=true;Apply();
+            Check(presenter.FocusHostTarget("third"),"The user can select a sibling after promotion");
+            Apply();await Settle();
+            Check(FocusId()=="Widget.third","A later explicit choice takes precedence over promotion");
+
             step="partial subtree reparent";
             await Prepare(partial:true);Reparent();Apply();
             await Until(()=>FocusId()=="Widget.second");
@@ -151,7 +180,7 @@ internal sealed partial class FocusPolicyValidationPage
         }
         async Task Prepare(bool partial=false)
         {
-            ++owner;publicationScroll=false;publicationRetired=false;publicationPartial=partial;publicationHeaderDisabled=false;publicationScope="page";ready=true;request=0;exactTarget=null;
+            ++owner;publicationPromoted=false;publicationScroll=false;publicationRetired=false;publicationPartial=partial;publicationHeaderDisabled=false;publicationScope="page";ready=true;request=0;exactTarget=null;
             Apply();await Until(()=>FocusId()=="Widget.header");
             await Until(()=>presenter.FocusHostTarget("second"));
             Check(FocusId()=="Widget.second","Scenario starts with an actual native second control: "+step);

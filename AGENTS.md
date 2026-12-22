@@ -40,6 +40,25 @@ acceptance checks. If required work remains, keep the goal open, report the
 specific gaps and continue authorized work unless paused or genuinely blocked.
 Never use a summary to override the checklist.
 
+## Run targeted mutation tests when feasible
+
+For bug fixes and changes to important behavior, run mutation tests whenever
+feasible. Start with a passing test on the intended build. For a regression,
+also run the same scenario against the previous implementation or temporarily
+revert only the fix in an isolated copy. Verify it fails for the reported reason.
+
+Introduce small, realistic faults one at a time, such as removing a guard,
+changing a boundary or accepting a stale result. Use existing tooling or a
+temporary source edit. A build failure, unrelated timeout or interrupted run
+does not count as detecting a fault. Investigate surviving mutations, strengthen
+tests for meaningful gaps, then rerun the unmodified build and the mutations.
+
+Keep experiments isolated from user data, running installations and concurrent
+edits. Never ship a mutation. Record the baseline, faults tried, results and
+remaining gaps. Distinguish an injected failure from a live reproduction.
+If mutation testing is impractical, explain the specific constraint and run
+the strongest available alternative.
+
 ## Explain each reported issue in the final response
 
 Treat the final response as the user's first look at the work. For every issue

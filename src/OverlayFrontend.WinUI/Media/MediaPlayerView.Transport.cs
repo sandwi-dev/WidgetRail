@@ -30,6 +30,20 @@ internal sealed partial class MediaPlayerView
         if (chrome.Visibility == MediaControlVisibility.Always && active && IsVideo) videoChrome.Enter();
     }
 
+    internal long? CuePosition(NativeMediaBinding binding)
+    {
+        if (!HasNativeTrack || !NativeSeekable || binding.CueTarget(NativePositionMilliseconds) is not { } target ||
+            target >= Duration * 1000) return null;
+        return target;
+    }
+
+    internal void SeekCue(NativeMediaBinding binding)
+    {
+        if (!input || player == null || Track?.AcceptsCommand != true || CuePosition(binding) is not { } target) return;
+        player.PlaybackSession.Position = TimeSpan.FromMilliseconds(target);
+        Refresh();
+    }
+
     internal void StepTimeline(bool forward)
     {
         if (!NativeSeekable) return;

@@ -97,8 +97,10 @@ internal static partial class NativeContextProbeInput
         // uncoalesced motion so this fixture tests the production drag route.
         var input = new NativeInput { Data = new() { Mouse = new()
         {
-            X = (int)(((long)point.X - left) * 65536 / width),
-            Y = (int)(((long)point.Y - top) * 65536 / height),
+            // Aim at the middle of each pixel. Truncating its left/top edge
+            // can target the pixel just outside a secondary monitor.
+            X = (int)((((long)point.X - left) * 65536 + 32768) / width),
+            Y = (int)((((long)point.Y - top) * 65536 + 32768) / height),
             Flags = 0x0001 | 0x2000 | 0x4000 | 0x8000,
         } } };
         if (SendInput(1, &input, sizeof(NativeInput)) != 1) throw new InvalidOperationException("Native modal pointer motion failed.");

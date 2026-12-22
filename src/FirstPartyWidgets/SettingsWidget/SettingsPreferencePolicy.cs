@@ -50,6 +50,7 @@ internal readonly record struct SettingsPreferenceMutation(
     OverlayPosition? Position = null,
     bool RailAtTop = false)
 {
+    public bool IsLayout => Kind is SettingsPreferenceKind.PositionChoice or SettingsPreferenceKind.RailPositionChoice;
     public bool IsScale => Kind is SettingsPreferenceKind.TextDecrease or SettingsPreferenceKind.TextIncrease
         or SettingsPreferenceKind.InterfaceDecrease or SettingsPreferenceKind.InterfaceIncrease;
 
@@ -57,6 +58,12 @@ internal readonly record struct SettingsPreferenceMutation(
     {
         if (Kind == SettingsPreferenceKind.RestoreCaptureConfirmations)
             return current with { CaptureConfirmations = current.CaptureConfirmations.Reset() };
+        if (IsLayout && DisplayId is not null)
+        {
+            var changedLayout = Apply(DisplayLayout.ApplyTo(current.Appearance, DisplayId));
+            return current with { Appearance = DisplayLayout.Save(current.Appearance, DisplayId,
+                changedLayout.OverlayPosition, changedLayout.RailAtTop) };
+        }
         if (!IsScale || DisplayId is null)
             return current with { Appearance = Apply(current.Appearance) };
         var scale = DisplayScalePolicy.Resolve(current.Appearance, DisplayId);
@@ -213,6 +220,7 @@ internal readonly record struct SettingsPreferenceMutation(
 /// </summary>
 internal static class SettingsPreferencePolicy
 {
+    internal const string LayoutDisplaySeparator = ".on.";
     internal const double ScaleStep = 0.05;
     internal const double OpacityStep = 0.05;
 
@@ -220,6 +228,13 @@ internal static class SettingsPreferencePolicy
     {
         string? displayId = null;
         var separator = actionId.IndexOf('@');
+        var layoutSeparator = actionId.IndexOf(LayoutDisplaySeparator, StringComparison.Ordinal);
+        if (layoutSeparator >= 0 && separator < 0)
+        {
+            displayId = actionId[(layoutSeparator + LayoutDisplaySeparator.Length)..];
+            actionId = actionId[..layoutSeparator];
+            if (!DisplayScalePolicy.IsValidId(displayId)) { mutation = default; return false; }
+        }
         if (separator >= 0)
         {
             displayId = actionId[(separator + 1)..];
@@ -304,7 +319,7 @@ internal static class SettingsPreferencePolicy
         };
         if (displayId is not null)
         {
-            if (!mutation.IsScale || mutation.SuccessStatus is null) { mutation = default; return false; }
+            if (!(layoutSeparator >= 0 ? mutation.IsLayout : mutation.IsScale) || mutation.SuccessStatus is null) { mutation = default; return false; }
             mutation = mutation with { DisplayId = displayId };
         }
         return mutation.SuccessStatus is not null;

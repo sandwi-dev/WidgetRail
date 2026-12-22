@@ -27,6 +27,7 @@ public sealed partial class CaptureLibraryWidget : Widget
     public CaptureLibraryWidget()
     {
         model = CreateModel(new State());
+        refreshNotice = CreateToastSlot();
         feedback = CreateNotificationPublisher("capture-library.feedback", "capture-result", debounce: TimeSpan.Zero);
         InitializeRecordingChoices();
         galleryNavigation = CreateNavigatorWithOptions("capture-library.navigation", GalleryRoute.Gallery, new WidgetNavigatorOptions<GalleryRoute>
@@ -114,15 +115,7 @@ public sealed partial class CaptureLibraryWidget : Widget
             case "capture-library.photo": Capture(WindowCaptureKind.Screenshot); break;
             case "capture-library.video": Capture(WindowCaptureKind.Video); break;
             case "capture-library.refresh":
-                Work(async token =>
-                {
-                    await HostServices.CaptureLibrary.RefreshAsync(cancellationToken: token);
-                    await RefreshAsync(token);
-                    // A new subscription reconciles on acknowledgement. Replacing a
-                    // healthy one here would immediately repeat the explicit read.
-                    if (!Operations.IsBusy(LibraryWatch)) WatchLibrary();
-                    if (!Operations.IsBusy(ReplayWatch)) WatchReplay();
-                });
+                if (!state.Detail && !state.Settings && !showSources) RefreshFromMenu();
                 break;
             case "capture-library.back":
                 Work(async token =>
@@ -261,6 +254,7 @@ public sealed partial class CaptureLibraryWidget : Widget
         else
         {
             items.AddRange(GalleryControls(state));
+            if (!showSources && !showContexts && refreshNotice.Current is { } notice) items.Add(notice);
             initial = state.LibraryAccessRequired ? "capture-library.allow" : "capture-library.photo";
         }
         ContainerElement root = UI.Stack("capture-library.page", items.ToArray());
@@ -351,7 +345,7 @@ public sealed partial class CaptureLibraryWidget : Widget
         (media.ContentType == "image/png" ? "Screenshot" : $"{media.DurationSeconds:0.#}-second clip") + $" · {media.Width} × {media.Height} · {StorageSize(media.ByteLength)}";
     private static string Explain(string code) => code switch
     {
-        "capture_library_source_overlap" => "This folder overlaps an existing capture-folder connection. Manage it from the widget or integration that connected it.",
+        "capture_library_source_overlap" => "This folder overlaps an existing connection. Open Capture folders and choose Repair connection for an earlier installation.",
         "capture_library_source_limit" => "The maximum number of connected folders has been reached. Disconnect an unused folder first.",
         "capture_library_source_unavailable" => "The capture folder is unavailable. Check that it still exists and can be opened.",
         "capture_library_read_only_source" => "This capture belongs to another application. You can remove its library entry while keeping the original.",

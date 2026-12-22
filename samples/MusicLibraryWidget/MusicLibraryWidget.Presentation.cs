@@ -88,10 +88,10 @@ public sealed partial class MusicLibraryWidget
                 [
                     // Keep space for both metadata lines at 150% text and the
                     // full seek and transport hit targets, even at minimum size.
-                    Pin(moves,"music.compact", "Compact player", 432, 224),
-                    Pin(moves,"music.cover", "Album artwork", 368, 448),
-                    Pin(moves,"music.upcoming", "Up next", 408, 356),
-                    Pin(moves,"music.lyrics", "Lyrics", 400, 364)
+                    PlayerPanel(compactLayout, moves),
+                    Pin("music.cover", "Now playing", PinHints(368,448), moves),
+                    PlayerPanel(upNextLayout, moves),
+                    Pin("music.lyrics", "Lyrics", PinHints(400,364), moves)
                 ]
             };
             if (settingsOpen)
@@ -773,11 +773,7 @@ public sealed partial class MusicLibraryWidget
         {
             children.Add(Progress("main", player));
             children.Add(Transport("main", player, true, moves));
-            children.Add(player != null
-                ? UI.Row("main.volume", player.Mute("main.mute").Classes("action"),
-                    player.Volume("main.gain").RequireControllerActivation().Classes("stretch")).Classes("volume")
-                : UI.Row("main.volume", UI.Icon(WidgetGlyph.Volume, "waiting.volume", "Volume unavailable").Classes("waiting-icon"),
-                    UI.Spacer("waiting.level").Classes("waiting-level","stretch")).Classes("volume"));
+            children.Add(VolumeRow("main", player));
         }
         else if (retryHold != null)
             children.Add(UI.Text(retryHold, "playback.wait").Classes("waiting-retry"));
@@ -847,14 +843,15 @@ public sealed partial class MusicLibraryWidget
         if (player != null)
         {
             var viewport = player.Classes("viewport");
-            // The invisible audio viewport can still measure nonzero in a
-            // vertical stack and clip the seek focus ring. Share one grid cell.
-            return UI.Grid(prefix + ".progress", [], [], viewport, Timeline(prefix, player))
+            // The host turns the viewport into a non-interactive, transparent
+            // status slot for custom audio. Paint it last so a loading error
+            // covers the track instead of colliding with the waveform and time.
+            return UI.Grid(prefix + ".progress", [], [], Timeline(prefix, player), viewport)
                 .Classes(prefix == "main" ? "main-progress" : "progress");
         }
         if (pendingFile == null)
-            return UI.Text(retryHold ?? (CanRetryHere ? playbackProblem!.Summary :
-                "Choose a source in Music Library."), prefix + ".unavailable").Classes("hint","progress");
+            return UI.Stack(prefix + ".progress", UI.Text(retryHold ?? (CanRetryHere ? playbackProblem!.Summary :
+                "Choose a source in Music Library."), prefix + ".unavailable").Classes("hint","preparing")).Classes("progress");
         var main = prefix == "main";
         var status = !main ? "Loading song…" : preparing == null ? "Finding this song…" : "Preparing on " + preparing + "…";
         return UI.Row(prefix + ".progress", UI.LoadingIndicator(main ? "opening.song" : prefix + ".spinner"),
@@ -875,7 +872,9 @@ public sealed partial class MusicLibraryWidget
                 .Classes(remaining ? "remaining" : "played", "stream-ribbon");
             return compact ? element.AddClasses("short-band") : element;
         }
-        var seek = UI.Grid(prefix + ".wave", [], [],
+        var seek = prefix != "main" && !library.Preferences.WaveformInPins
+            ? (WidgetElement)slider.Classes("stretch")
+            : UI.Grid(prefix + ".wave", [], [],
                 Band(false).AlignInGrid(vertical: GridCellAlignment.Center),
                 Band(true).AlignInGrid(vertical: GridCellAlignment.Center),
                 slider.Classes("scrub")).Classes("wave", "stretch");
@@ -892,6 +891,13 @@ public sealed partial class MusicLibraryWidget
 
     private bool CanRetryHere => retryHold == null && retry && !reviewMatches && CanAttempt(library.Current);
 
+    private static WidgetElement VolumeRow(string prefix, MediaPlayerElement? player) =>
+        player != null
+            ? UI.Row(prefix + ".volume", player.Mute(prefix + ".mute").Classes("action"),
+                player.Volume(prefix + ".gain").RequireControllerActivation().Classes("stretch")).Classes("volume")
+            : UI.Row(prefix + ".volume", UI.Icon(WidgetGlyph.Volume, prefix + ".waiting.volume", "Volume unavailable").Classes("waiting-icon"),
+                UI.Spacer(prefix + ".waiting.level").Classes("waiting-level","stretch")).Classes("volume");
+
     private WidgetElement Transport(string prefix, MediaPlayerElement? player, bool extended, Destinations moves)
     {
         var previous = UI.IconButton(WidgetGlyph.Previous, "previous", prefix + ".prev", "Previous song")
@@ -899,9 +905,10 @@ public sealed partial class MusicLibraryWidget
         var next = UI.IconButton(WidgetGlyph.Next, "next", prefix + ".next", "Next song")
             .Disabled(moves.Next == null).Classes("transport-button");
         WidgetElement play = player != null ? player.PlayPause(prefix + ".play").FocusUp(prefix + ".seek").Classes("play") :
-            CanRetryHere ? UI.IconButton(WidgetGlyph.Refresh, "play.current", prefix + ".retry", "Retry song").Classes("play") :
-            UI.IconButton(WidgetGlyph.Play, "play.current", prefix + ".waiting",
-                pendingFile != null ? "Loading song" : "Playback unavailable").Disabled(true).Classes("play");
+            // Preserve the native focus slot, but bind the retry to the failed attempt.
+            CanRetryHere ? UI.IconButton(WidgetGlyph.Refresh, "pin.retry." + revision, prefix + ".play", "Retry song").Classes("play") :
+            pendingFile != null ? UI.IconButton(WidgetGlyph.Play, "play.current", prefix + ".play", "Loading song").Busy().Classes("play") :
+            UI.IconButton(WidgetGlyph.Play, "play.current", prefix + ".waiting", "Playback unavailable").Disabled(true).Classes("play");
         return extended ? UI.Row(prefix + ".controls",
             UI.IconButton(WidgetGlyph.Shuffle, "shuffle", prefix + ".shuffle", "Shuffle", size: IconButtonSize.Small)
                 .Selected(library.Shuffled).Classes("action"),
@@ -910,51 +917,6 @@ public sealed partial class MusicLibraryWidget
                 "repeat", prefix + ".repeat", "Repeat " + library.Repeat.ToString().ToLowerInvariant(), size: IconButtonSize.Small)
                 .Selected(library.Repeat != RepeatMode.Off).Classes("action")).Classes("controls") :
             UI.Row(prefix + ".controls", previous, play, next).Classes("controls");
-    }
-
-    private PinnedPresentationLayout Pin(Destinations moves, string id, string label, int width, int height)
-    {
-        var player = loaded == null ? null : Player(id + ".player");
-        var song = library.Current!;
-        List<WidgetElement> parts = [];
-        if (id == "music.cover") parts.Add(Sleeve(id + ".art", song, player).AddClasses("pin-art"));
-        var title = UI.Text(song.Tags.Title, id + ".title").Classes("pin-title");
-        parts.Add(player != null && library.Preferences.VisualizeAudio
-            ? UI.Row(id+".heading.row",
-                UI.AudioVisualizer(player,id+".levels", new(Count:6, Width:30, Height:18, FallbackOpacity:0))
-                    .Classes("pin-levels"), title.AddClasses("stretch")).Classes("filters")
-            : title);
-        if (id == "music.upcoming")
-        {
-            parts.Add(UI.Text("Up next", id + ".heading").Classes("label"));
-            var upcoming = library.Queue.Skip(library.Index + 1).Take(3).ToArray();
-            List<WidgetElement> preview = [];
-            for (int i = 0; i < upcoming.Length; i++)
-            {
-                var item = library.Songs[upcoming[i].RecordingId];
-                preview.Add(UI.Text(Visible(item) ? item.Tags.Title : "Unavailable track", id + ".song" + i).Classes("credit"));
-            }
-            if (upcoming.Length == 0) preview.Add(UI.Text("End of queue", id + ".end").Classes("hint"));
-            parts.Add(UI.Stack(id + ".preview", preview.ToArray()).Classes("queue-preview"));
-        }
-        else if (id == "music.lyrics")
-        {
-            var lyrics = lists[Page.Lyrics];
-            if (player != null && loaded?.Lyrics.Cues is { Length: > 0 } cues)
-                parts.Add(player.TimedText(id + ".current", cues, "♪").Classes("current-line"));
-            parts.Add(lyrics.Items.Count > 0 ? UI.CollectionList(id + ".lines", lyrics, 46, "Lyrics").Classes("list") :
-                UI.Text("No lyrics for this song", id + ".empty").Classes("list", "hint"));
-        }
-        else parts.Add(UI.Text(song.Tags.Credit, id + ".artist").Classes("credit"));
-        parts.Add(Progress(id, player));
-        parts.Add(Transport(id, player, false, moves));
-        return WidgetView.PinnedLayout(id, label, new()
-        {
-            Appearance = WidgetSurfaceAppearance.DesktopAcrylic, Mode = WidgetSurfaceMode.Compact,
-            PreferredWidth = width, PreferredHeight = height, MinimumWidth = 320, MinimumHeight = height
-        }, UI.Stack(id + ".root", parts.ToArray()).Classes("pin"), initialFocusId:
-            player != null ? id + ".play" : CanRetryHere ? id + ".retry" :
-            moves.Next != null ? id + ".next" : moves.Previous != null ? id + ".prev" : null);
     }
 
     // Split the spectrum around the cover, leaving the image and buttons

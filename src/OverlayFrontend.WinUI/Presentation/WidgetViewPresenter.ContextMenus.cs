@@ -34,6 +34,7 @@ internal sealed partial class WidgetViewPresenter
     {
         if (args.Handled) return;
         var keyboard = !args.TryGetPosition(sender, out _);
+        TraceFocus(keyboard ? "context-request-no-point" : "context-request-pointer");
         if (OpenNativeContextMenu(args.OriginalSource as DependencyObject, keyboard)) args.Handled = true;
     }
     private void NativeContextKeyDown(object sender, KeyRoutedEventArgs args)
@@ -58,6 +59,14 @@ internal sealed partial class WidgetViewPresenter
             textEntryPopup is not null || selectPopup is not null) return false;
         if (contextPopup is not null) return true; // Shift+F10 can also produce ContextRequested.
         var source = keyboard ? FocusManager.GetFocusedElement(XamlRoot) as DependencyObject : originalSource;
+        // A direct context request on a toolbar menu opens its own commands.
+        // Never redirect a pointer request from another control to the toolbar.
+        if (FindBinding(source) is { Element: WidgetValueButton { IsCommandMenu: true } } menu &&
+            ContextOwnerAvailable(menu) && declarations[menu.Identity.Id].Node is { ContextMenuButton: ControllerButton.Menu } node)
+        {
+            if (HasAvailableActions(node)) OpenSelect(menu.Identity, menu.Token);
+            return true;
+        }
         var target = NativeContextTarget(source);
         // Keyboard context on an ordinary focused control may use the same
         // unambiguous scoped Menu owner used by the controller. Pointer requests
@@ -66,6 +75,7 @@ internal sealed partial class WidgetViewPresenter
             Element: not WidgetIndexedCollectionView } fallback && ContextOwnerAvailable(fallback))
             target = FindContextTarget(ControllerButton.Menu);
         if (target is null || target.Node.IsCommandMenu == true) return false;
+        TraceFocus($"context-native owner={target.Node.Kind} indexed={target.Row is not null} declared={target.Node.ContextMenuButton}");
         if (!HasAvailableActions(target.Node)) return true;
         IDisposable? retention = null;
         if (target.Row is { } row)
@@ -113,6 +123,7 @@ internal sealed partial class WidgetViewPresenter
     {
         if (!presentationInputEnabled) return false;
         if (FindContextTarget(trigger) is not { } target) return false;
+        TraceFocus($"context-button {trigger} owner={target.Node.Kind} indexed={target.Row is not null} declared={target.Node.ContextMenuButton}");
         if (target.Node.IsCommandMenu == true)
         {
             OpenSelect(target.Owner.Identity, target.Owner.Token, fromShortcut: true);

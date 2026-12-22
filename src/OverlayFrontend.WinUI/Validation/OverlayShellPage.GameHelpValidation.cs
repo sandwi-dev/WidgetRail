@@ -35,6 +35,14 @@ internal sealed partial class OverlayShellPage
             {
                 if (startup is not null) await startup;
                 await Until(() => activeWidget == "game-help" && interactive && foreground && Has("help.composer"));
+                if (transcriptOnly && Environment.GetCommandLineArgs().Contains("--gallery-image"))
+                {
+                    await Until(() => Has("help.starter.0") && MainFocusEnabled);
+                    await SaveGalleryImageAsync(path);
+                    Check(Has("help.starter.0") && !Has("help.message.2"), "Captured starter topics before any question");
+                    await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { passed = true, checks }));
+                    return;
+                }
                 if (transcriptOnly)
                 {
                     await Act("starter.0", "help.starter.0");

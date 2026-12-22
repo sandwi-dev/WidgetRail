@@ -123,6 +123,8 @@ public sealed record AppearanceSettings
     public OverlayPosition OverlayPosition { get; init; } = OverlayPosition.Center;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RailAtTop { get; init; }
+    public IReadOnlyDictionary<string, DisplayLayout> DisplayLayouts { get; init; } =
+        new Dictionary<string, DisplayLayout>(StringComparer.Ordinal);
 
     /// <summary>Global host-owned override; Widget preserves each declaration.</summary>
     public WidgetSurfaceAppearanceOverride WidgetSurfaceAppearance { get; init; } =
@@ -370,6 +372,10 @@ public static class PlatformSettingsValidator
             AppearanceSettings.MaximumInterfaceScale, "$.appearance.interfaceScale");
         Range(appearance.TextScale, AppearanceSettings.MinimumTextScale,
             AppearanceSettings.MaximumTextScale, "$.appearance.textScale");
+        if (appearance.DisplayLayouts is null || appearance.DisplayLayouts.Count > DisplayScalePolicy.MaximumDisplays ||
+            appearance.DisplayLayouts.Any(pair => !DisplayScalePolicy.IsValidId(pair.Key) ||
+                pair.Value is null || !Enum.IsDefined(pair.Value.Alignment)))
+            Add("$.appearance.displayLayouts", "invalid_display_layouts", "Invalid display layout.");
         if (appearance.DisplayScales is null || appearance.DisplayScales.Count > DisplayScalePolicy.MaximumDisplays)
             Add("$.appearance.displayScales", "invalid_display_scales", "Display sizes must be a bounded map.");
         else foreach (var pair in appearance.DisplayScales)

@@ -11,11 +11,10 @@ is the default and the startup fallback if your choice is unavailable. Closing
 and reopening the overlay resumes the widget you were using. A new choice in
 Settings takes effect the next time WidgetRail starts.
 
-Choose the overlay position and use **Start WidgetRail when I sign in** to manage
-startup from an installed copy. WidgetRail starts quietly; your opening shortcut
+Use **Start WidgetRail when I sign in** under **Startup** to manage startup
+from an installed copy. WidgetRail starts quietly; your opening shortcut
 shows the overlay. If Windows has disabled the registered entry, enable it in
-**Windows Settings → Apps → Startup**. The General startup switch is restored
-after preview.37; on that release, use the installer or Windows Startup Apps.
+**Windows Settings → Apps → Startup**. See [Startup troubleshooting](troubleshooting.md#widgetrail-no-longer-starts-when-i-sign-in).
 
 ## Appearance
 
@@ -104,14 +103,22 @@ menu dismissal remain immediate.
 
 ## Arrange your tray
 
-In **Settings → Appearance**, find **Rail and dock**. Set **Rail and dock position**
-to **Bottom** (default) or **Top**. Both use the same screen edge. The guide stays between the rail and the widget.
-Widgets resize away from the rail. New pins and notification banners prefer
-the opposite right corner. Existing pin positions are kept.
+In preview.51, open **Settings → Appearance → Layout** on the display you
+want to customize. **Overlay alignment** sets Left, Center (default) or Right.
+**Rail and dock edge** sets Bottom (default) or Top for both surfaces.
+The line under **Layout** names the display and tells you when it uses the
+last saved layout. Changes apply only to that display. Opening a widget
+from the desktop dock uses that display’s layout from the first frame.
+With the overlay closed, banners follow the foreground app’s display.
 
-Choose **Settings → General → Horizontal alignment** for Left, Center (default)
-or Right. Left and Right keep the outside edge fixed during resizing and align
-the guide to the same side. Your saved widget order stays the same.
+On preview.50, use **Settings → General → Horizontal alignment** and
+**Settings → Appearance → Rail and dock → Rail and dock position**.
+These settings apply across displays in that release.
+
+The guide stays between the rail and widget. Widgets resize away from the rail.
+Left and Right keep the outer edge fixed during resizing and align the guide
+to the same side. New pins and notifications prefer the opposite right corner.
+Existing pin positions and widget order stay the same.
 Directional input stays inside the widget at either edge. Press B at the root
 to open the radial chooser.
 
@@ -130,6 +137,12 @@ only**. The dock stays on its current display through a press or an open
 menu. On stacked displays, pause for about 0.4 seconds within the first
 24 pixels of the shared edge at 100% display scaling (30 pixels at 125%).
 Moving straight across continues to the next screen.
+
+In preview.51, a fullscreen game or video on one display leaves the dock
+available on other displays. Use **Follow pointer** to reach it there.
+The dock stays hidden during Windows presentation mode or when a game
+captures the mouse or confines the pointer away from that display.
+
 Hover leaves your app in front. Click a widget to open it in the overlay. Move away to hide the
 dock. Click a group to see its members, then click a name to open that widget.
 
@@ -207,7 +220,7 @@ The dock opens above a bottom taskbar or below a top taskbar. It respects
 space reserved by other desktop toolbars. With Windows auto-hide, the dock
 leaves room for the taskbar and stays put while you move into the dock.
 Secondary taskbar detection depends on what Windows reports. If another
-auto-hide dock owns the edge, change **Rail and dock position** or
+auto-hide dock owns the edge, change the rail and dock edge or
 turn on **Keyboard access** in Desktop dock.
 Ctrl+Alt+F8 requests focus, the arrow keys select a tile, Enter opens
 it and Escape dismisses the dock. The shortcut is optional and subject to
@@ -307,7 +320,10 @@ returns to the selected widget and restores it into view.
 
 - **Install** opens the overlay file chooser for a `.wrwidget` package. Use the controller, keyboard or mouse to choose a file and review its permissions before installation. Fresh installs start enabled and ask for permissions when features need them.
 - **Update:** use **Catalogue → Updates** for catalogue add-ons, or **Update from file** in widget details for a local package. Updates preserve enabled/disabled and stopped state, permissions and saved data; new permissions are not granted automatically.
-- **Permission cleanup** runs automatically for the profile's widget catalogue. WidgetRail keeps permissions for installed versions, including disabled widgets and rollback copies. When preparing a package, and on startup if the permission store is near its limit, WidgetRail can remove grants for older builds that are gone. It keeps denials. Reinstalling a retired build may ask you for permission again.
+- **Publisher review** applies to each widget ID. Verify a new publisher’s
+  root fingerprint independently. If the key changes unexpectedly, keep the
+  installed version and check with the publisher. Uninstalling does not reset
+  the trusted key. See [Security and trust](../maintainers/security-and-trust.md).
 - **Revert:** disable the widget, open **Technical details**, and choose **Revert to previous version**. Ordinary updates keep one backup and clean older versions automatically. Use the normal update action to return to the newer version.
 - **Uninstall:** remove an optional widget from its details, including one preinstalled by Production. If it is enabled, confirm **Disable and uninstall**. Its host-owned saved state, configuration and browser data are removed as part of that confirmation.
 - **Clear local data:** reset the selected widget's saved state, configuration and browser data, then restart it. This includes website sign-ins, bookmarks/history and profile-specific extension settings. Downloads, externally owned provider data and separately stored integration credentials are kept.

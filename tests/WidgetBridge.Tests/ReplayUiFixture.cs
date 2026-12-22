@@ -97,7 +97,38 @@ internal static class ReplayUiFixture
             },
             workerDiagnosticRoot: Path.Combine(settingsRoot, "worker-diagnostics"));
         authority = server;
+        if (File.Exists(Path.Combine(settingsRoot, "month-spacing-recording.marker")))
+            await SimulateRecordingAsync(replay, new(capture.PackageId, capture.PublisherId, capture.InstanceId));
         await server.RunAsync(TimeSpan.FromSeconds(30), default);
+    }
+
+    // Complete the entire start handshake before the UI can connect. Only synthetic
+    // status reaches the gallery. There is no backend, native window or recording.
+    private static async Task SimulateRecordingAsync(CaptureReplayService replay, BrokerWidgetIdentity actor)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        var initial = await replay.PollHostAsync(token: token);
+        if (initial.Command != null || replay.Owner != actor || !initial.Status.Settings.Enabled || initial.Status.Settings.AutoStart)
+            throw new InvalidOperationException("Unexpected synthetic replay settings.");
+        var starting = replay.StartAsync(replay, actor, token);
+        var command = (await replay.PollHostAsync(token: token)).Command;
+        if (command is not { Kind: HostReplayCommandKind.Start, Automatic: false, SessionId: { } sessionId } ||
+            command.Approvals.Applications.Count != 0 ||
+            !await replay.CompleteHostAsync(new(command.Id, CaptureReplayOutcome.Accepted)
+            {
+                SessionId = sessionId, ApplicationName = "Fixture game", ApplicationIdentity = new string('a', 64),
+                Target = new("123", 456, "789", "FixtureWindow"),
+                Resolved = new(command.Settings.Recording with
+                {
+                    Selection = null,
+                    Encoding = new(CaptureVideoCodec.H264, CaptureVideoPixelFormat.Yuv4208, CaptureVideoRateControl.ConstantBitrate)
+                }, new(new string('a', 32), "Fixture GPU", new string('b', 32)), 1280, 720)
+            }, token) || (await starting).Outcome != CaptureReplayOutcome.Accepted)
+            throw new InvalidOperationException("Could not seed a synthetic replay session.");
+        var work = await replay.PollHostAsync(new(sessionId, CaptureReplayPhase.Recording, 30, 1024, 0), token);
+        if (work.Command != null || work.Status.Phase != CaptureReplayPhase.Recording)
+            throw new InvalidOperationException("Synthetic recording must not issue work to the frontend.");
     }
 
     internal sealed class ApprovalProbe : Widget

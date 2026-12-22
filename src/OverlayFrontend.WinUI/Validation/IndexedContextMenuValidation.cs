@@ -40,11 +40,32 @@ internal static class IndexedContextMenuValidation
             presenter.SetPresentationInputEnabled(true);
             await Until(() => badge.IsShown);
             Check(!await presenter.HandleControllerButtonAsync(ControllerButton.View), "unbound indexed input returns false from exact displayed declaration");
+            var guide = presenter.CaptureControllerGuide();
+            Check(guide.Any(h => h.Button == ControllerButton.Menu && h.Label == "More") &&
+                guide.Any(h => h.Button == ControllerButton.X && h.Label == "Options"),
+                "Scope menu is distinct from the focused poster options");
+            Check(await presenter.HandleControllerButtonAsync(ControllerButton.Menu), "Scoped Menu consumed");
+            await Until(() => FocusId() == "Widget.toolbar.Context.more");
+            // These are explicit event orders. Neither proves that the device
+            // emits more than one event for a physical button.
+            var toolbarCalls = Calls();
+            Check(await presenter.HandleControllerButtonAsync(ControllerButton.X) &&
+                await presenter.HandleControllerButtonAsync(ControllerButton.Menu, ControllerEventPhase.Released) &&
+                await presenter.HandleControllerButtonAsync(ControllerButton.X, ControllerEventPhase.Released) &&
+                FocusId() == "Widget.toolbar.Context.more" && Calls() == toolbarCalls,
+                "Menu first: subsequent X and releases stay with the toolbar popup");
+            await presenter.HandleControllerButtonAsync(ControllerButton.B);
+            await Until(() => FocusId() == "Widget.items.Item.75" &&
+                VisualTreeHelper.GetOpenPopupsForXamlRoot(presenter.XamlRoot).Count == 0);
             // SendInput exercises native desktop pointer/keyboard routing
             // through WinUI events; this is not physical controller evidence.
             var nativeBefore = Calls();
-            var clickedIndex = Enumerable.Range(65, 22).First(index => index != 75 &&
+            // RightClickAsync clicks the center. An edge sliver is visible to
+            // reading navigation but its center can be outside the viewport.
+            var clickedIndex = Enumerable.Range(65, 22).OrderBy(index => Math.Abs(index - 75)).First(index => index != 75 &&
                 view.ContainerFromIndex(index) is SelectorItem candidate && WidgetReadingScrollFocus.IsVisible(candidate, scroll) &&
+                WidgetScrollViewport.ContentBounds(scroll).Contains(candidate.TransformToVisual(scroll)
+                    .TransformPoint(new(candidate.ActualWidth / 2, candidate.ActualHeight / 2))) &&
                 view.Items[index] is IndexedItem<WidgetIndexedRow> { Value.Lease.IsCurrent: true });
             var clicked = (SelectorItem)view.ContainerFromIndex(clickedIndex);
             var clickedRow = ((IndexedItem<WidgetIndexedRow>)view.Items[clickedIndex]).Value!;
@@ -59,6 +80,14 @@ internal static class IndexedContextMenuValidation
                 NativeContextProbeInput.Keyboard(shiftF10);
                 await Until(() => presenter.HasTransientControl && FocusId().StartsWith("Widget." + clickedRow.Item.Root.Id + ".Context.", StringComparison.Ordinal));
                 Check(Calls() == nativeBefore, (shiftF10 ? "Shift+F10" : "Apps key") + " opens exact indexed row without activation");
+                if (!shiftF10)
+                {
+                    var nativeFocus = FocusId();
+                    Check(await presenter.HandleControllerButtonAsync(ControllerButton.Menu) &&
+                        await presenter.HandleControllerButtonAsync(ControllerButton.Menu, ControllerEventPhase.Released) &&
+                        FocusId() == nativeFocus && Calls() == nativeBefore,
+                        "Apps key first: Menu and its release stay with the focused game popup");
+                }
                 presenter.DismissTransientControl();
                 await Until(() => ReferenceEquals(FocusManager.GetFocusedElement(presenter.XamlRoot), clicked));
             }
@@ -78,6 +107,12 @@ internal static class IndexedContextMenuValidation
             await Until(() => !badge.IsShown);
             Check(true, "indexed context badge clears while popup owns focus");
             Check(FocusId().EndsWith(".Context.context-play", StringComparison.Ordinal), "deep row menu opens using authored X instead of collection shortcut");
+            var rowFocus = FocusId();
+            Check(await presenter.HandleControllerButtonAsync(ControllerButton.Menu) &&
+                await presenter.HandleControllerButtonAsync(ControllerButton.Menu, ControllerEventPhase.Released) &&
+                await presenter.HandleControllerButtonAsync(ControllerButton.X, ControllerEventPhase.Released) &&
+                FocusId() == rowFocus && Calls() == before,
+                "X first: Menu and releases stay with the indexed popup");
             presenter.MoveFocus(FocusNavigationDirection.Down);
             Check(FocusId().EndsWith(".Context.context-remove", StringComparison.Ordinal), "indexed menu skips disabled option");
             await presenter.HandleControllerButtonAsync(ControllerButton.Y);

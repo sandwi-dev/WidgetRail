@@ -18,13 +18,14 @@ public sealed partial class MainWindow
         foregroundReturnTarget = candidate;
     }
 
-    private void ReturnForegroundBeforeHide()
+    private bool ReturnForegroundBeforeHide()
     {
         var target = foregroundReturnTarget;
         foregroundReturnTarget = null;
-        if (target is null) return;
+        if (target is null) return false;
         var native = new WindowsTaskWindowActivation(message => input?.TraceInput(message));
         var accepted = native.TryReturnForeground(target);
         input?.TraceForegroundState($"Ordinary close foreground return accepted={accepted} target={target.Handle}");
+        return accepted;
     }
 }

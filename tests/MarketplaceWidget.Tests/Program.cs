@@ -771,6 +771,12 @@ static async Task Intent()
     var request=WidgetIntentRequest.Create(WidgetIntentContracts.Marketplace,JsonSerializer.SerializeToElement(new{}));
     Check(await f.Widget.OnIntentAsync(request)==WidgetIntentResult.Accepted && Node(f,"marketplace.description") is null,"Intent retained stale details page");
     Check(await f.Widget.OnIntentAsync(request with { SchemaDigest=new string('0',64) })==WidgetIntentResult.Rejected,"Conflicting contract accepted");
+    var entry=f.Snapshot.Items.First();
+    var listing=WidgetIntentRequest.Create(WidgetIntentContracts.MarketplaceListing,
+        JsonSerializer.SerializeToElement(new {packageId=entry.Id}));
+    Check(await f.Widget.OnIntentAsync(listing)==WidgetIntentResult.Accepted &&
+        Node(f,"marketplace.title")?.Text == entry.Name, "Listing intent did not select the original integration");
+    Check(!f.Commands.Any(command=>command.Action.StartsWith("install",StringComparison.Ordinal)), "Listing installed a package");
 }
 static Task Package()
 {
@@ -778,7 +784,8 @@ static Task Package()
     Check(WidgetManifestValidator.Validate(manifest).Count==0,"Manifest invalid");
     Check(manifest.Name == "WidgetRail Catalogue" && manifest.Id == "widgetrail.firstparty.marketplace", "Display rename changed the package identity");
     Check(manifest.Permissions.Count==0 && manifest.OptionalPermissions.Count==0,"Widget attempts to self-declare management authority");
-    Check(manifest.Intents!.Handles.Single().Id==WidgetIntentContracts.OpenMarketplace,"Marketplace handler missing");
+    Check(manifest.Intents!.Handles.Any(handler => handler.Id==WidgetIntentContracts.OpenMarketplace) &&
+        manifest.Intents.Handles.Any(handler => handler.Id==WidgetIntentContracts.OpenMarketplaceListing), "Marketplace handler missing");
     var style=WrssParser.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"fixture/default.wrss")),"default.wrss");
     Check(style.IsValid,"Marketplace WRSS invalid");
     var compiled=WrssThemeCompiler.Compile([style.Document]);

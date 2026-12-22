@@ -29,6 +29,7 @@ internal sealed partial class OverlayShellPage
     private NotificationCard? notificationCard => notificationBannerState.Visible.FirstOrDefault() is { } top &&
         bannerViews.TryGetValue(top, out var view) ? view.Card : null;
     private int bannerWidth, renderedBannerCount;
+    private double bannerTextScale;
     private long bannerRenderRevision = -1;
     private bool renderingBanners, bannerAtTopRail;
 
@@ -68,20 +69,37 @@ internal sealed partial class OverlayShellPage
             if (state.Visible.Count == 0 && state.Waiting.Count == 0) { HideNotificationBanner(); return; }
             notificationBanner ??= CreateNotificationBanner();
             var now = Environment.TickCount64;
-            var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow((nint)hostWindow);
-            if (OverlayDisplayArea.Resolve(id, id)?.WorkArea is not { } area)
+            // The hidden overlay HWND still sits on its previous monitor. Resolve
+            // the foreground once for both measuring and placing the whole stack.
+            var overlay = Microsoft.UI.Win32Interop.GetWindowIdFromWindow((nint)hostWindow);
+            var app = visible || retainingExitPresentation ? 0 : DesktopDockEdge.GetForegroundWindow();
+            var external = app != 0 && app != (nint)hostWindow && app != DesktopDockEdge.GetShellWindow();
+            var display = OverlayDisplayArea.Resolve(external ? Microsoft.UI.Win32Interop.GetWindowIdFromWindow(app) : overlay, overlay);
+            if (display is null)
             {
                 state.Expire(now);
                 notificationBanner.Hide();
                 notificationBannerTimer!.Start();
                 return;
             }
-            notificationBanner.InterfaceScale = Appearance.InterfaceScale;
-            var scale = (XamlRoot?.RasterizationScale ?? 1) * Appearance.InterfaceScale;
+            var area = display.WorkArea;
+            var workArea = new PinnedBounds(area.X, area.Y, area.Width, area.Height);
+            var appearance = Appearance;
+            var dpi = XamlRoot?.RasterizationScale ?? 1;
+            if (external)
+            {
+                dpi = PinnedDisplayAreas.MonitorScale(Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(display.DisplayId));
+                if (HasDisplayPreferences && DisplayKey?.Invoke(display) is { } key)
+                    appearance = WidgetRail.PlatformSettings.DisplayLayout.ApplyTo(AppearanceForDisplay(key), key);
+            }
+            notificationBanner.InterfaceScale = appearance.InterfaceScale;
+            var scale = dpi * appearance.InterfaceScale;
             const double overlap = 2 * NotificationBannerChrome.ShadowGutter - 8;
             var width = Math.Min((int)Math.Round((420 + 2 * NotificationBannerChrome.ShadowGutter) * scale), Math.Max(1, area.Width - 32));
             var logicalWidth = width / scale;
-            if (bannerWidth != width || bannerStack.Width != logicalWidth) RefreshNotificationBannerAppearance();
+            if (bannerWidth != width || bannerStack.Width != logicalWidth || bannerAtTopRail != appearance.RailAtTop ||
+                bannerTextScale != appearance.TextScale) RefreshNotificationBannerAppearance();
+            bannerTextScale = appearance.TextScale;
             bannerWidth = width;
             bannerStack.Width = logicalWidth;
 
@@ -92,12 +110,12 @@ internal sealed partial class OverlayShellPage
                 var entry = slot.Entry;
                 if (view.Revision != entry.ContentRevision || view.Id != entry.Id || view.Additional != slot.Additional)
                 {
-                    var palette = ShellChromePalette.Resolve(ShellPalette, Appearance);
+                    var palette = ShellChromePalette.Resolve(ShellPalette, appearance);
                     var opacity = notificationCenter.Preferences.Category(entry.Widget, entry.Content?.CategoryId ?? WidgetNotificationContract.DefaultCategoryId).Opacity
                         ?? entry.Content?.BackgroundOpacityPercent ?? 100;
-                    view.Chrome.Apply(palette, opacity, Appearance.Transparency == PlatformSettings.TransparencyPreference.Reduced, Appearance.AcrylicEffects);
+                    view.Chrome.Apply(palette, opacity, appearance.Transparency == PlatformSettings.TransparencyPreference.Reduced, appearance.AcrylicEffects);
                     view.Card.ApplyBannerPalette(palette);
-                    view.Card.Update(entry, catalogItems.FirstOrDefault(widget => widget.Id == entry.Widget), Appearance.TextScale);
+                    view.Card.Update(entry, catalogItems.FirstOrDefault(widget => widget.Id == entry.Widget), appearance.TextScale);
                     view.Card.SetAdditionalCount(slot.Additional);
                     view.Chrome.Width = logicalWidth;
                     view.Chrome.Measure(new(logicalWidth, double.PositiveInfinity));
@@ -110,7 +128,7 @@ internal sealed partial class OverlayShellPage
             }
             double StackHeight() => state.Visible.Sum(slot => Measure(slot).Height) - Math.Max(0, state.Visible.Count - 1) * overlap;
             state.Advance(now, entry => entry.Available && ReferenceEquals(notificationCenter.Inbox.Find(entry.Id), entry) && NotificationBannerEligible(entry),
-                slot => FindNotificationPlacement(width, (int)Math.Ceiling(scale * (StackHeight() + Measure(slot).Height -
+                slot => FindNotificationPlacement(workArea, appearance.RailAtTop, width, (int)Math.Ceiling(scale * (StackHeight() + Measure(slot).Height -
                     (state.Visible.Count == 0 ? 0 : overlap)))) is not null);
             foreach (var slot in bannerViews.Keys.Where(slot => !state.Visible.Contains(slot) && !state.Waiting.Contains(slot)).ToArray())
             {
@@ -123,7 +141,7 @@ internal sealed partial class OverlayShellPage
             PinnedBounds? placement = null;
             while (displayCount > 0)
             {
-                placement = FindNotificationPlacement(width, (int)Math.Ceiling(stackHeight * scale));
+                placement = FindNotificationPlacement(workArea, appearance.RailAtTop, width, (int)Math.Ceiling(stackHeight * scale));
                 if (placement.HasValue) break;
                 stackHeight -= Measure(state.Visible[--displayCount]).Height - overlap;
             }
@@ -136,9 +154,9 @@ internal sealed partial class OverlayShellPage
             }
             if (bannerRenderRevision != state.Revision || renderedBannerCount != displayCount)
             {
-                var fromBottom = Appearance.RailAtTop;
+                var fromBottom = appearance.RailAtTop;
                 var offset = 0d;
-                var motion = WidgetMotionOptions.From(Appearance, systemUi.AnimationsEnabled);
+                var motion = WidgetMotionOptions.From(appearance, systemUi.AnimationsEnabled);
                 for (var i = 0; i < state.Visible.Count; i++)
                 {
                     var view = Measure(state.Visible[i]);
@@ -169,7 +187,7 @@ internal sealed partial class OverlayShellPage
                 renderedBannerCount = displayCount;
                 bannerRenderRevision = state.Revision;
             }
-            bannerAtTopRail = Appearance.RailAtTop;
+            bannerAtTopRail = appearance.RailAtTop;
             if (notificationBanner.Bounds != placement!.Value) notificationBanner.Place(placement.Value);
             if (!notificationBanner.IsVisible) notificationBanner.Show();
             for (var i = 0; i < displayCount; i++)
@@ -184,21 +202,19 @@ internal sealed partial class OverlayShellPage
         finally { renderingBanners = false; }
     }
 
-    private PinnedBounds? FindNotificationPlacement(int width, int height)
+    private PinnedBounds? FindNotificationPlacement(PinnedBounds workArea, bool railAtTop, int width, int height)
     {
 #if ENABLE_WIDGET_VALIDATION
         if (height > validationBannerHeightLimit) return null;
 #endif
-        var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow((nint)hostWindow);
-        if (OverlayDisplayArea.Resolve(id, id)?.WorkArea is not { } area) return null;
         var obstacles = new List<PinnedBounds>();
         foreach(var pin in pins)if(pin.Window.IsVisible)obstacles.Add(pin.Window.Bounds);
         if(pinAdjustmentToolbar?.Window.IsVisible==true)obstacles.Add(pinAdjustmentToolbar.Window.Bounds);
-        var workArea = new PinnedBounds(area.X, area.Y, area.Width, area.Height);
-        PinnedBounds? previous = notificationBanner?.IsVisible == true && bannerAtTopRail == Appearance.RailAtTop
+        PinnedBounds? previous = notificationBanner?.IsVisible == true && bannerAtTopRail == railAtTop
             ? notificationBanner.Bounds : null;
         if (visible || retainingExitPresentation)
         {
+            var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow((nint)hostWindow);
             var origin = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(id).Position;
             var dpi = XamlRoot?.RasterizationScale ?? 1;
             void Avoid(FrameworkElement element, PinnedSurface? pin = null)
@@ -226,13 +242,13 @@ internal sealed partial class OverlayShellPage
             Avoid(WidgetSurface);
             if (obstacles.Count > controls)
             {
-                if (NotificationPlacement.Choose(workArea, width, height, obstacles, previous, Appearance.RailAtTop) is { } clear) return clear;
+                if (NotificationPlacement.Choose(workArea, width, height, obstacles, previous, railAtTop) is { } clear) return clear;
                 obstacles.RemoveAt(controls);
             }
         }
         // Let the caller reduce the stack or queue the banner instead of
         // covering a pin, menu, guide or rail when all positions are occupied.
-        return NotificationPlacement.Choose(workArea, width, height, obstacles, previous, Appearance.RailAtTop);
+        return NotificationPlacement.Choose(workArea, width, height, obstacles, previous, railAtTop);
     }
     private PinnedWidgetWindow CreateNotificationBanner()
     {

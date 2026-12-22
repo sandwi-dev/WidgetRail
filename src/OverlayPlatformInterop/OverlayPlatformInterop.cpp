@@ -1186,6 +1186,8 @@ WidgetRailOverlayPlatformReadController(
         }
         const auto structSize = frame->structSize;
         const auto abiVersion = frame->abiVersion;
+        if (reading.rebaseInput)
+            handle->controllerTracker.Reset();
         *frame = handle->controllerTracker.Update(
             connected, state, nowMilliseconds, !reading.queuedInput);
         frame->structSize = structSize;

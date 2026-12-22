@@ -66,6 +66,13 @@ public sealed class ControllerGuideModelTests
         Assert.AreEqual("Options", hints.Single().Label);
     }
     [TestMethod]
+    public void SeparateContextButtonsHaveDistinctGuideLabels()
+    {
+        var hints = ControllerGuideModel.Resolve([], new HashSet<ControllerButton> { ControllerButton.Menu, ControllerButton.X }, false);
+        Assert.AreEqual("Options", hints.Single(item => item.Button == ControllerButton.X).Label);
+        Assert.AreEqual("More", hints.Single(item => item.Button == ControllerButton.Menu).Label);
+    }
+    [TestMethod]
     public void UnavailableContextMenuBlocksUnrelatedShortcut()
     {
         Assert.IsEmpty(ControllerGuideModel.Resolve([Node("root", ControllerButton.X, "Refresh")],

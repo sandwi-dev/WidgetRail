@@ -130,19 +130,24 @@ internal sealed partial class DesktopDockEdge(nint handle, RectInt32 screen, boo
             clip.Right < screen.X + screen.Width || clip.Bottom < screen.Y + screen.Height) return false;
         var threadInfo = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
         if (GetGUIThreadInfo(0, ref threadInfo) == 0 || threadInfo.Capture != 0 || (threadInfo.Flags & 0x1E) != 0) return false;
-        if (SHQueryUserNotificationState(out var state) != 0 || state is 1 or 2 or 3 or 4 or 7) return false;
-        return AllowsWindow(foreground, screen);
+        return SHQueryUserNotificationState(out var state) == 0 && AllowsWindow(foreground, screen, state);
     }
 
     // The future foreground can be checked while WidgetRail still owns input.
     // Never use the overlay's own fullscreen rectangle or transient mouse state
     // to decide which closing animation should run.
-    internal static bool AllowsWindow(nint foreground, RectInt32 screen)
+    internal static bool AllowsWindow(nint foreground, RectInt32 screen,
+        DesktopDockLayout.NotificationState notificationState = DesktopDockLayout.NotificationState.AcceptsNotifications)
     {
-        if (foreground == GetShellWindow() || IsZoomed(foreground) != 0) return true;
-        return GetWindowRect(foreground, out var rect) != 0 &&
-            (rect.Left > screen.X || rect.Top > screen.Y ||
-             rect.Right < screen.X + screen.Width || rect.Bottom < screen.Y + screen.Height);
+        var target = new DesktopDockLayout.Screen(screen.X, screen.Y, screen.Width, screen.Height);
+        if (GetWindowRect(foreground, out var rect) == 0) return false;
+        bool maximized = IsZoomed(foreground) != 0;
+        if (!maximized && rect.Left < screen.X && rect.Top < screen.Y)
+        {
+            const int styleIndex = -16;
+            maximized = target.MatchesMaximizedFrame(rect.Screen, (uint)GetWindowLongPtrW(foreground, styleIndex));
+        }
+        return target.AllowsDock(notificationState, rect.Screen, maximized, foreground == GetShellWindow());
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -158,13 +163,13 @@ internal sealed partial class DesktopDockEdge(nint handle, RectInt32 screen, boo
     [LibraryImport("shell32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial nint SHAppBarMessage(uint operation, ref AppBar data);
     [LibraryImport("shell32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial int SHQueryUserNotificationState(out int state);
+    private static partial int SHQueryUserNotificationState(out DesktopDockLayout.NotificationState state);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int GetClipCursor(out Rect area);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial short GetAsyncKeyState(int key);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial nint GetShellWindow();
+    internal static partial nint GetShellWindow();
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial nint FindWindowExW(nint parent, nint after, string windowClass, string? title);
@@ -174,6 +179,8 @@ internal sealed partial class DesktopDockEdge(nint handle, RectInt32 screen, boo
     private static partial int IsWindowVisible(nint hwnd);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int IsZoomed(nint hwnd);
+    [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint GetWindowLongPtrW(nint hwnd, int index);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int GetWindowRect(nint hwnd, out Rect rect);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

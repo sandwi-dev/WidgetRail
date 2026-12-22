@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$FrontendDirectory,
     [Parameter(Mandatory)][string]$TestBridgeDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('Debug','Release')][string]$Configuration='Release'
+    [ValidateSet('Debug','Release')][string]$Configuration='Release',
+    [switch]$SignedMixer
 )
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
@@ -21,7 +22,9 @@ $controlPath="$output/control.json"
 $requests="$output/requests.jsonl"
 @{ReleaseRoot=[IO.Path]::GetFullPath($ReleaseRoot);ProfileRoot="$output/profile";PackagesDirectory=[IO.Path]::GetFullPath($PackagesDirectory);
   ControlPath=$controlPath;RequestLog=$requests}|ConvertTo-Json|Set-Content "$output/installation/runtime/Bridge/catalogue-native-fixture.json"
-@{InitialWidgetId='marketplace';SettingsRoot="$output/profile";InstalledCatalogRoot="$output/profile/widgets";
+$catalogFolder=if($SignedMixer){'signed-widgets'}else{'widgets'}
+$startWidget=if($SignedMixer){'settings'}else{'marketplace'}
+@{InitialWidgetId=$startWidget;SettingsRoot="$output/profile";InstalledCatalogRoot="$output/profile/$catalogFolder";
   InstallationRoot="$output/installation";SwitchDiagnosticsPath="$output/switches.log"}|ConvertTo-Json|Set-Content "$output/shell.json"
 $script:appPid=0
 $checks=[Collections.Generic.List[string]]::new()
@@ -67,7 +70,7 @@ function Ready([string]$Id,[string]$Name=''){
 function Invoke([string]$Id){$null=Ready $Id;$null=Ui @('invoke',$Id)}
 function Check([bool]$Condition,[string]$Message){if(!$Condition){throw $Message};$checks.Add($Message);Write-Host "PASS $Message"}
 function Catalog {
-    $path="$output/profile/widgets/catalog-state.json"
+    $path="$output/profile/$catalogFolder/catalog-state.json"
     if(Test-Path -LiteralPath $path){return Get-Content -LiteralPath $path -Raw|ConvertFrom-Json}
     return @{widgets=@()}
 }
@@ -94,6 +97,103 @@ function Pixels([string]$Id,[string]$Name){
         Check ($opaque -gt 100 -and $colors.Count -gt 8) "$Name contains rendered pixels, not only UIA bounds"
     }finally{$bitmap.Dispose()}
 }
+function Test-SignedMixer {
+    # Run with a release-policy test bridge and untouched archives. The test
+    # transport supplies the original versions and never contacts GitHub.
+    function Start-MixerShell {
+        $app=Start-Process -FilePath (Join-Path $FrontendDirectory 'OverlayFrontend.WinUI.exe') -WorkingDirectory $FrontendDirectory -PassThru -WindowStyle Hidden `
+            -ArgumentList @('--show','--shell-no-controller','--validation-platform-activation',"--shell-config=`"$output/shell.json`"")
+        $script:appPid=$app.Id
+        $until=[datetime]::UtcNow.AddSeconds(20)
+        do{
+            Start-Sleep -Milliseconds 200
+            $app.Refresh()
+        }until($app.HasExited -or $app.MainWindowHandle -ne 0 -or [datetime]::UtcNow -ge $until)
+        if($app.HasExited){throw 'The test host exited at startup'}
+        $null=Ready 'Overlay.Widget.marketplace'
+    }
+    function Get-MixerLevels {
+        $rows=(Ui @('inspect','--interactive')).windows.elements |
+            Where-Object automationId -Like 'Widget.audio.session.*.controls'
+        $values=@{}
+        foreach($row in $rows){
+            $slider=(Ui @('inspect',$row.automationId)).windows.elements.children | Where-Object type -eq 'Slider'
+            if($slider.name -match '^Test (game|music) volume,'){
+                $key=$Matches[1]
+                $values[$key]=(Ui @('get-property',$slider.automationId)).properties.HelpText
+                $values[$key+'Slider']=$slider.automationId
+            }
+        }
+        $values.output=(Ui @('get-property','Widget.audio.master.volume.slider')).properties.HelpText
+        $values.mic=(Ui @('get-property','Widget.audio.input.volume.slider')).properties.HelpText
+        return $values
+    }
+    $consent="$output/profile/consent/consent-v1.json"
+    $policy=([xml](Get-Content "$repo/eng/WidgetRailRelease.props" -Raw)).Project.PropertyGroup.WidgetRailOfficialPublisherFingerprint
+    Start-MixerShell
+    Invoke 'Overlay.Widget.marketplace'
+    Invoke $audioCard
+    $null=Ready 'Widget.marketplace.primary' 'Download for review'
+    Invoke 'Widget.marketplace.primary'
+    $null=Ready 'Widget.marketplace.primary' 'Review installation'
+    Invoke 'Widget.marketplace.primary'
+    Invoke 'Widget.marketplace.review.cancel'
+    Check (@((Catalog).widgets).Count -eq 0) 'Cancel leaves the Bare catalogue empty'
+    Invoke 'Widget.marketplace.primary'
+    Invoke 'Widget.marketplace.review.install'
+    $null=Ready "Overlay.Widget.$audio"
+    $catalogState=Catalog
+    Check ($catalogState.widgets.Count -eq 1 -and $catalogState.widgets[0].id -eq $audio -and
+        $catalogState.widgets[0].enabled -and $catalogState.signerPins.$audio -ceq $policy) 'Installed only Audio Mixer with its official publisher pin'
+    Invoke "Overlay.Widget.$audio"
+    $null=Ready 'Widget.audio.retry' 'Review mixer access'
+    Invoke 'Widget.audio.retry'
+    Invoke 'Host.Choice.Secondary'
+    $null=Ready 'Widget.audio.retry' 'Review mixer access'
+    $denied=(Get-Content -LiteralPath $consent -Raw|ConvertFrom-Json).entries | Where-Object packageId -eq $audio
+    Check ($denied.Count -gt 0 -and !($denied | Where-Object decision -ne 'deny')) 'Denial leaves access off and allows review'
+    Invoke 'Widget.audio.retry'
+    Invoke 'Host.Choice.Primary'
+    $null=Ready 'Widget.audio.master.volume.slider'
+    # With device controls present, the application sliders can be below the fold.
+    $null=Ui @('scroll','Widget.audio.root','--to','bottom')
+    $before=Get-MixerLevels
+    Check ($before.game -eq '80%' -and $before.music -eq '35%' -and $before.output -eq '50%' -and
+        $before.mic -eq '50%') 'Two independent audio sessions, master output and microphone are visible'
+    # A stationary pointer is intentionally guarded after keyboard/automation entry.
+    # Approach the game slider from another row, even on consecutive runs.
+    $null=Ui @('hover',$before.musicSlider)
+    $null=Ui @('hover',$before.gameSlider)
+    $target=Ready $before.gameSlider
+    $viewport=Ready 'Widget.audio.root'
+    Check ($target.y -ge $viewport.y -and $target.y+$target.height -le $viewport.y+$viewport.height) 'Game slider is fully in view'
+    $click=Ui @('click',$before.gameSlider)
+    $null=Ready $before.gameSlider
+    Focus $before.gameSlider
+    $changed=Get-MixerLevels
+    Invoke 'Overlay.Widget.settings'
+    Invoke "Overlay.Widget.$audio"
+    $null=Ready 'Widget.audio.master.volume.slider'
+    $after=Get-MixerLevels
+    @{before=$before;click=$click;changed=$changed;reopened=$after}|ConvertTo-Json -Depth 4|Set-Content "$output/levels.json"
+    foreach($reading in $changed,$after){
+        Check ($reading.game -eq '50%' -and $reading.music -eq $before.music -and $reading.output -eq $before.output -and
+            $reading.mic -eq $before.mic) "Game alone changed to 50% (game $($reading.game), music $($reading.music), output $($reading.output), mic $($reading.mic))"
+    }
+    $granted=(Get-Content -LiteralPath $consent -Raw|ConvertFrom-Json).entries | Where-Object packageId -eq $audio
+    Check (!($granted | Where-Object decision -ne 'grant') -and
+        !(Compare-Object $denied.capabilityId $granted.capabilityId)) 'Approval grants only the reviewed mixer capabilities'
+    $hash=(Get-FileHash -LiteralPath $consent).Hash
+    & (Join-Path $PSScriptRoot 'Close-WinUiTestShell.ps1') -AppPid $script:appPid
+    Wait-Process -Id $script:appPid -Timeout 15 -ErrorAction SilentlyContinue
+    if(Get-Process -Id $script:appPid -ErrorAction SilentlyContinue){throw 'The first host is still running'}
+    $script:appPid=0
+    Start-MixerShell
+    Invoke "Overlay.Widget.$audio"
+    $null=Ready 'Widget.audio.master.volume.slider'
+    Check ((Get-FileHash -LiteralPath $consent).Hash -eq $hash) 'Restart opens the installed mixer without requesting access again'
+    Check (@(Get-Content $requests | ConvertFrom-Json | Where-Object path -like "*/$audio-*.wrwidget").Count -eq 1) 'One archive download including cancelled review and restart'
+}
 function Reopen([string]$Id,[string]$Name,[int]$HiddenMilliseconds=500){
     $tree=Ui @('inspect','--interactive');$close=@($tree.windows.elements|Where-Object name -like 'Guide button*')
     if($close.Count -ne 1){throw 'Expected one semantic Guide Close action'}
@@ -106,6 +206,11 @@ function Reopen([string]$Id,[string]$Name,[int]$HiddenMilliseconds=500){
 }
 Control
 try{
+    if($SignedMixer){
+        Test-SignedMixer
+        @{passed=$true;checks=@($checks);scope='Signed Bare catalogue with simulated release feed and OS audio'}|ConvertTo-Json -Depth 5|Set-Content "$output/result.json"
+        return
+    }
     $script:appPid=(Launch).ProcessId
     Pixels 'Widget.marketplace.tab.browse' 'initial'
     Invoke $pmCard;Invoke 'Widget.marketplace.primary';$null=Ready 'Widget.marketplace.primary' 'Review installation';Invoke 'Widget.marketplace.primary'
@@ -160,7 +265,8 @@ try{
     throw
 }finally{
     if($script:appPid -and ($process=Get-Process -Id $script:appPid -ErrorAction SilentlyContinue)){
-        $null=$process.CloseMainWindow()
+        if($SignedMixer){& (Join-Path $PSScriptRoot 'Close-WinUiTestShell.ps1') -AppPid $process.Id}
+        else{$null=$process.CloseMainWindow()}
         if(!$process.WaitForExit(15000)){Write-Warning "Fixture PID $script:appPid did not finish cleanup; it was not force killed."}
     }
 }

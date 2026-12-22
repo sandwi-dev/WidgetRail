@@ -105,7 +105,7 @@ internal sealed partial class OverlayShellPage
             shellContext = (popup, popup.Child.IsBrowsing, popup.Child.HasDialog);
         }
         var dockOwner = shell is null && !interactive && !RadialOpen ? FocusedTrayWidget() : null;
-        trayGuide.DockTitle = dockOwner is null ? null : dock.FolderFor(dockOwner.Id)?.Name ?? dockOwner.Name;
+        var dockTitle = dockOwner is null ? null : dock.FolderFor(dockOwner.Id)?.Name ?? dockOwner.Name;
         if (shell is not null)
         {
             WaitForGuideLayout(null);
@@ -122,7 +122,7 @@ internal sealed partial class OverlayShellPage
         if (!interactive && !RadialOpen && FocusedTrayWidget() is { } focused && dock.FolderFor(focused.Id) is { } group)
         {
             var grouped = host.Select(h => h.Button == ControllerButton.A ? h with { Label = "Open group" } : h).ToArray();
-            trayGuide.Present(("folder", group.Name), true, [], grouped);
+            trayGuide.Present(("folder", group.Name), true, [], grouped, dockTitle: dockTitle);
             return;
         }
         var committed = !retired && visible && !switching && activeWidget == requestedWidget && surface is not null &&
@@ -141,7 +141,7 @@ internal sealed partial class OverlayShellPage
         // meaning. Input routing changes immediately; all guide pixels publish
         // together so old widget hints never mix with new navigation hints.
         if (IntroductionRunning) actions = actions.Where(hint => hint.Button is not (ControllerButton.X or ControllerButton.B)).ToArray();
-        trayGuide.Present((surface, activeWidget, interactive, RadialOpen, interactive ? surface?.ControllerGuideContext : null, IntroductionRunning, introduction.Step), ready || IntroductionRunning, actions, IntroductionGuide(host));
+        trayGuide.Present((surface, activeWidget, interactive, RadialOpen, interactive ? surface?.ControllerGuideContext : null, IntroductionRunning, introduction.Step), ready || IntroductionRunning, actions, IntroductionGuide(host), dockTitle: dockTitle);
     }
 
     private void WaitForGuideLayout(WidgetViewPresenter? presenter)

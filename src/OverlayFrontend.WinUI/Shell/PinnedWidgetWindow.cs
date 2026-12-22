@@ -157,7 +157,12 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
         DemandAlive();
         if (bounds.Width <= 0 || bounds.Height <= 0) throw new ArgumentOutOfRangeException(nameof(bounds));
         var size = window.Size;
-        if (size.Width != bounds.Width || size.Height != bounds.Height)
+        if (layer == PeerWindowLayer.Notification)
+        {
+            OverlayDisplayArea.Place(window, new(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+            SizeIsland();
+        }
+        else if (size.Width != bounds.Width || size.Height != bounds.Height)
         {
             window.MoveAndResize(new(bounds.X, bounds.Y, bounds.Width, bounds.Height));
             SizeIsland();
@@ -206,9 +211,19 @@ internal sealed partial class PinnedWidgetWindow : IDisposable
     private bool nonActivatingInput;
     internal void SetNonActivatingInput() => SetInputMode(false, true, keepForeground: true);
 
+    internal void ActivateForPopup()
+    {
+        DemandAlive();
+        PassiveWindowActivation.End(Handle);
+        try { HwndExtensions.SetForegroundWindow(Handle); }
+        finally { if (nonActivatingInput && !disposed) PassiveWindowActivation.Begin(Handle); }
+    }
+
     private void SetInputMode(bool enabled, bool desktop, bool keepForeground = false)
     {
         DemandAlive();
+        if (keepForeground) PassiveWindowActivation.Begin(Handle);
+        else if (nonActivatingInput) PassiveWindowActivation.End(Handle);
         nonActivatingInput = keepForeground;
         var acceptsPointer = enabled || desktop;
         if (acceptsPointer) SetPointerActivation(null);

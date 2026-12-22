@@ -67,9 +67,159 @@ internal sealed partial class IndexedWidgetValidationPage
             Check(FocusIndex() == index, "controller navigation reaches deep row " + index);
             await SettleViewport();
         }
-        try
+        async Task CheckQueue(int index)
         {
-            await Until(() => Collection()?.Id == "music.scroll.home" && Shown("Artists") && View()?.Items.Count == 100, "home loaded");
+            // The same recording also occurs at index 1. A wrong key, a second
+            // header-focus request or a late animation reset must fail here.
+            var visits = Environment.GetCommandLineArgs().Contains("--queue-pointer") ? 3 : 2;
+            for (var visit = 0; visit < visits; ++visit)
+            {
+                if (visit == 0) await presenter.HandleControllerButtonAsync(ControllerButton.LeftTrigger);
+                else if (visit == 2)
+                {
+                    var tab = Nodes(Snapshot().Root).Single(n => n.ActionId == "tab.queue");
+                    var button = Descendants(presenter).OfType<Control>().First(control =>
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(control) == "Widget." + tab.Id);
+                    await NativeContextProbeInput.LeftClickAsync(button, new(button.ActualWidth / 2, button.ActualHeight / 2));
+                }
+                else
+                {
+                    await Until(() => Nodes(Snapshot().Root).Any(n => n.ActionId == "tab.queue" &&
+                        presenter.FocusHostTarget(n.Id)), "queue tab focus");
+                    await presenter.HandleControllerButtonAsync(ControllerButton.A);
+                }
+                await Until(() => Collection()?.Id == "music.scroll.queue" && View()?.Items.Count == 180 &&
+                    FocusIndex() == index, "queue occurrence focus");
+                await SettleViewport();
+                var row = (FrameworkElement)View()!.ContainerFromIndex(index);
+                var scroll = Scroll();
+                var clip = Presentation.WidgetScrollViewport.ContentBounds(scroll);
+                var bounds = row.TransformToVisual(scroll).TransformBounds(new(0, 0, row.ActualWidth, row.ActualHeight));
+                observations.Add(new { phase = "queue", visit, index, top = RowY(index), height = row.ActualHeight,
+                    viewport = scroll.ViewportHeight, scroll.VerticalOffset, scroll.ScrollableHeight,
+                    clipTop = clip.Top, clipBottom = clip.Bottom, rowTop = bounds.Top, rowBottom = bounds.Bottom });
+                await Shell.OverlayShellPage.CaptureSettingsListAsync(presenter, output + "." + visit + ".png");
+                Check(FocusIndex() == index && bounds.Top >= clip.Top - 1 && bounds.Bottom <= clip.Bottom + 1,
+                    "queue occurrence fully visible and focused after layout on visit " + visit);
+                presenter.MoveFocus(FocusNavigationDirection.Up);
+                await Until(() => FocusIndex() == index - 1, "neighbor after entry");
+                await SettleViewport();
+                Check(FocusIndex() == index - 1, "manual movement wins over the previous entry request");
+                if (visit + 1 == visits)
+                {
+                    // Browse away until the current row is offscreen. A transport
+                    // action publishes a new current song and then a progress tick.
+                    for (int n = 2; n <= 8; n++)
+                    {
+                        presenter.MoveFocus(FocusNavigationDirection.Up);
+                        await Until(() => FocusIndex() == index - n, "manual browsing");
+                    }
+                    await SettleViewport();
+                    var offset = Scroll().VerticalOffset;
+                    int next = index == 179 ? index - 1 : index + 1;
+                    await presenter.HandleControllerButtonAsync(index == 179 ? ControllerButton.LeftBumper : ControllerButton.RightBumper);
+                    await Until(() => Nodes(Snapshot().Root).Any(n => n.Id.EndsWith(".title", StringComparison.Ordinal) &&
+                        n.Text == "Song " + next), "changed current song");
+                    await Until(() => Nodes(Snapshot().Root).Any(n => n.Text == "0:02"), "playback progress after replacement");
+                    await SettleViewport();
+                    Check(FocusIndex() == index - 8 && Math.Abs(offset - Scroll().VerticalOffset) < 1,
+                        "transport and progress updates respect the user's offscreen queue position");
+                }
+                if (visit + 1 < visits)
+                {
+                    await presenter.HandleControllerButtonAsync(ControllerButton.RightTrigger);
+                    await Until(() => Collection()?.Id == "music.scroll.home" && View()?.Items.Count == 100,
+                        "home between queue visits");
+                    await SettleViewport();
+                }
+            }
+        }
+        async Task CheckQueueChanges()
+        {
+            var live = session!;
+            var queue = "music.scroll.queue";
+            var home = "music.scroll.home";
+            async Task Enter(ControllerButton button, string id)
+            {
+                var handled = await presenter.HandleControllerButtonAsync(button);
+                observations.Add(new { phase = "press", button, handled, focus = FocusIndex(),
+                    rendered = presenter.CurrentBinding?.View.Sequence, latest = Snapshot().Sequence });
+                await Until(() => Collection()?.Id == id &&
+                    presenter.CurrentBinding?.Frame.Authority == live.GetState("indexed-owned")?.LastGood?.Authority,
+                    "displayed section " + id);
+                // A user can see the new tab after it reaches the presenter.
+                // Do not wait for its animation or requested focus to finish.
+                var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Tick(object? sender, object args) => frame.TrySetResult();
+                CompositionTarget.Rendering += Tick;
+                try { await frame.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
+                finally { CompositionTarget.Rendering -= Tick; }
+            }
+            // A new queue invalidates the old deferred focus even if its index
+            // is valid in both generations.
+            await Enter(ControllerButton.LeftTrigger, queue);
+            var entry = Snapshot().FocusGroupEntryRequest?.IndexedItem;
+            observations.Add(new { phase = "enter", entry, focus = FocusIndex() });
+            Check(entry?.Index == 120, "started queue entry with original playing occurrence");
+            var displayed = live.GetState("indexed-owned")!.LastGood!;
+            var nextButton = Nodes(displayed.Snapshot.Root).First(n => n.ActionId == "player.next");
+            await live.SendActionAsync(displayed.Authority, new("player.next", nextButton.Id,
+                InputScopeId:displayed.Authority.ActiveInputScopeId), lifetime.Token);
+            await Until(() => Collection()?.Id == queue && View()?.Items.Count == 179 &&
+                Shown("Song 121"), "playing song changed during queue entry");
+            observations.Add(new { phase = "replacement", entry = Snapshot().FocusGroupEntryRequest?.IndexedItem,
+                focus = FocusIndex() });
+            await SettleViewport();
+            Check(Snapshot().FocusGroupEntryRequest?.IndexedItem is null,
+                "edited queue retired the superseded entry target");
+            await Enter(ControllerButton.RightTrigger, home);
+            await Enter(ControllerButton.LeftTrigger, queue);
+            await Until(() => FocusIndex() == 58, "shuffled occurrence");
+            await SettleViewport();
+            Check(FocusIndex() == 58 && Snapshot().FocusGroupEntryRequest?.IndexedItem?.Index == 58,
+                "reentry focuses the current shuffled occurrence");
+            for (int i = 1; i <= 6; ++i)
+            {
+                presenter.MoveFocus(FocusNavigationDirection.Down);
+                await Until(() => FocusIndex() == 58 + i, "manual navigation before hiding");
+            }
+            await SettleViewport();
+            var before = Scroll().VerticalOffset;
+            var request = Snapshot().FocusGroupEntryRequest?.RequestId;
+            presenter.SetAutomaticFocusEnabled(false);
+            presenter.SetPresentationInputEnabled(false);
+            await presenter.SetPresentationActiveAsync(false);
+            await live.SetLifecycleAsync(live.GetTarget("indexed-owned"), WidgetRail.WidgetSdk.WidgetLifecycleState.Background, lifetime.Token);
+            await live.EstablishPresentationAsync(live.GetTarget("indexed-owned"), WidgetRail.WidgetSdk.WidgetLifecycleState.Interactive, lifetime.Token);
+            await presenter.SetPresentationActiveAsync(true);
+            presenter.SetPresentationInputEnabled(true);
+            presenter.SetAutomaticFocusEnabled(true);
+            await SettleViewport();
+            Check(FocusIndex() == 64 && Math.Abs(Scroll().VerticalOffset - before) < 1 &&
+                Snapshot().FocusGroupEntryRequest?.RequestId == request,
+                $"reopen respects manual focus and offset (index={FocusIndex()}, y={Scroll().VerticalOffset:F1}, prior={before:F1})");
+            // Change tabs without waiting for transitions to settle.
+            await Enter(ControllerButton.RightTrigger, home);
+            await Enter(ControllerButton.LeftTrigger, queue);
+            await Enter(ControllerButton.RightTrigger, home);
+            await Until(() => View()?.Items.Count == 100, "last section available");
+            await SettleViewport();
+            Check(Collection()?.Id == home && Shown("Artists"), "no late queue takeover on Home");
+            await Enter(ControllerButton.LeftTrigger, queue);
+            await Until(() => FocusIndex() == 58, "return after rapid navigation");
+            await presenter.HandleControllerButtonAsync(ControllerButton.LeftBumper);
+            await Until(() => Shown("Your next songs appear here"), "queue cleared");
+            Check(Snapshot().FocusGroupEntryRequest?.IndexedItem is null,
+                "clearing the queue discards the playing-row request");
+            await Enter(ControllerButton.RightTrigger, home);
+            await presenter.HandleControllerButtonAsync(ControllerButton.LeftTrigger);
+            await Until(() => Shown("Your next songs appear here"), "empty queue reentry");
+            await Enter(ControllerButton.RightTrigger, home);
+            await Until(() => Shown("Artists"), "Home after empty queue");
+            Check(Collection()?.Id == home, "empty queue remains navigable");
+        }
+        async Task CheckBrowse()
+        {
             await FocusRow(60);
             var homeQuery = Collection()!.IndexedCollection;
             var homeOffset = Scroll().VerticalOffset;
@@ -134,6 +284,13 @@ internal sealed partial class IndexedWidgetValidationPage
             await SettleViewport();
             observations.Add(new { phase = "recreated-return", beforeY = recreationY, afterY = RowY(60) });
             Check(Math.Abs(RowY(60) - recreationY) < 2, "return after native recreation preserves the opener's screen position");
+        }
+        try
+        {
+            await Until(() => Collection()?.Id == "music.scroll.home" && Shown("Artists") && View()?.Items.Count == 100, "home loaded");
+            if (mode is "queue" or "queue-last") await CheckQueue(mode == "queue" ? 120 : 179);
+            else if (mode == "queue-changing") await CheckQueueChanges();
+            else await CheckBrowse();
         }
         catch (Exception exception) { error = exception; }
         await File.WriteAllTextAsync(output, System.Text.Json.JsonSerializer.Serialize(new { mode, passed = error is null && failures.Count == 0, checks, failures, observations, trace = traces.ToArray(), error = error?.ToString() }));

@@ -41,6 +41,7 @@ struct ControllerIsolationHostReading final {
     LocalControllerProgress progress{LocalControllerProgress::Disabled};
     std::uint32_t remainingInputStates{};
     bool queuedInput{};
+    bool rebaseInput{};
     bool dualSense{};
 };
 

@@ -19,8 +19,33 @@ internal static class PlaybackScrubber
     private static readonly DrawingElement CompactLead = Ribbon("lead",
         [4, 7, 3, 10, 5, 13, 3, 6, 9, 3, 11, 7, 4], .46);
 
-    // Decorative track for a host-owned stream with no decoded amplitude data.
-    internal static DrawingDefinition StreamRibbon => CompactBass.Drawing;
+    // Two unfilled, periodic curves provide immediate motion while the native
+    // timeline awaits local analysis. Each cycle joins with a flat tangent.
+    internal static readonly DrawingDefinition StreamRibbon = new(160, 32,
+        [Curve("bass", [0, -5, 11, -12, 8, -3, 0, 9, -8, 4, 0], 1.8, .94),
+         Curve("lead", [0, 7, -6, 4, -10, 6, -5, 8, -7, 0], 1.25, .68)])
+        { Stretch = DrawingStretch.Fill, FixedStroke = true };
+
+    internal static DrawingDefinition LiveCurves(long revision) => StreamRibbon with
+    {
+        Layers = [StreamRibbon.Layers[0] with { Audio = new(AudioSignal.Bass, AudioProperty.ScaleY, .35, 1.12) },
+                  StreamRibbon.Layers[1] with { Audio = new(AudioSignal.Treble, AudioProperty.ScaleY, .48, 1.25) }],
+        RailPlaybackRevision = revision,
+        AudioSmoothingMilliseconds = 75, AudioFallbackOpacity = .68
+    };
+
+    private static DrawingLayer Curve(string id, int[] values, double weight, double opacity)
+    {
+        var steps = values.Length - 1;
+        var path = new List<DrawingCommand> { new(DrawingVerb.Move, 0, 16) };
+        for (int i = 1; i <= 2 * steps; i++)
+        {
+            double control = 160d * (i - .5) / steps;
+            var y = 16 + values[i % steps];
+            path.Add(new(DrawingVerb.Cubic, 160d * i / steps, y, control, 16 + values[(i - 1) % steps], control, y));
+        }
+        return new(id, DrawingShape.Path, Stroke: DrawingPaint.Foreground, StrokeWidth: weight, Opacity: opacity, Commands: path);
+    }
 
     internal static WidgetElement Decorate(ScrubberElement scrubber, bool playing, bool compact = false)
     {

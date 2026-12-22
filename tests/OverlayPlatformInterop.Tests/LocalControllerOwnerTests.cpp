@@ -5,6 +5,7 @@
 #include "../../src/OverlayPlatformInterop/DualSenseHidReader.h"
 #include "../../src/OverlayPlatformInterop/ControllerDesktopOutput.h"
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -73,10 +74,10 @@ struct Source final : SelectedControllerSource {
         std::scoped_lock lock(mutex);
         value = {timestamp, GetTickCount64(), state, connected}; return connected;
     }
-    bool Publish(ControllerReaderEventKind kind, GamepadState value = {}) {
+    bool Publish(ControllerReaderEventKind kind, GamepadState value = {}, ULONGLONG lag = 0) {
         std::scoped_lock lock(mutex); state = value; ++timestamp;
         if (kind == ControllerReaderEventKind::Disconnected) connected = false;
-        return ingress && ingress->Publish(kind, timestamp, GetTickCount64(), value,
+        return ingress && ingress->Publish(kind, timestamp, GetTickCount64() - lag, value,
             kind != ControllerReaderEventKind::Disconnected);
     }
     void PauseNextProducer() { ingress->PauseNextProducerForTest(); }
@@ -94,7 +95,7 @@ struct Output final : ControllerIsolationOutput {
     std::mutex mutex;
     GamepadState last{};
     int reports{};
-    std::atomic_int chords{};
+    std::atomic_int chords{}, nonNeutral{};
     std::atomic_int removals{};
     std::atomic_int opens{};
     bool failOpen{};
@@ -109,6 +110,7 @@ struct Output final : ControllerIsolationOutput {
         std::scoped_lock lock(mutex);
         if ((value.buttons & 0x30) == 0x30) ++chords;
         last = value;
+        if (value != GamepadState{}) ++nonNeutral;
         ++reports;
         return true;
     }
@@ -316,6 +318,50 @@ void OwnerTransitions(const std::filesystem::path& root) {
     Check(!output.queries.expired(), "controller worker did not retain its query runtime through reconnect");
     owner.Stop(); Check(output.removals == 1 && source.stopped > 0, "actual owner shutdown retires source and exact target once");
     Check(output.queriesReleasedBeforeRemoval, "virtual unplug raced the final query lease");
+}
+
+void HeldKeyboardInputAcrossStall(const std::filesystem::path& root) {
+    using Event = ControllerReaderEventKind;
+    Effects effects; Source source; Output output;
+    ControllerIsolationHostSession owner(Dependencies(root / L"held-keyboard" / L"local-session.v1",
+        effects, &source, output));
+    std::wstring error;
+    Check(owner.Start(true, error, nullptr, nullptr, true) &&
+          owner.progress() == LocalControllerProgress::Contained,
+          "keyboard starts with virtual output contained");
+    owner.SetViewMenuShortcut(true);
+    const GamepadState select{0x1000}, chord{0x30};
+    Check(source.Publish(Event::Reading, select), "keyboard A button seen");
+    ControllerIsolationHostReading frame;
+    Check(Until([&] { return owner.Poll(frame, error) && frame.state == select; }) &&
+          output.nonNeutral == 0, "controller A visible only to the keyboard");
+    Check(source.Publish(Event::GuidePressed, {}, 200) &&
+          source.Publish(Event::Reading, chord, 200), "delayed Guide and chord");
+    Check(Until([&] { return owner.Poll(frame, error) && frame.rebaseInput; }) &&
+          !frame.queuedInput && frame.state == GamepadState{}, "stall rebases overlay to a neutral sample");
+    std::uint64_t guide{};
+    bool consumed{};
+    Check(owner.PollGuide(guide, error) && !guide && !owner.PollViewMenuShortcut(consumed),
+          "no synthetic Guide or chord across an expired interval");
+    Check(source.Publish(Event::Reading, select) && source.Publish(Event::Reading, {}) &&
+          source.Publish(Event::Reading, select) && source.Publish(Event::Reading, {}),
+          "hold until neutral then tap a fresh letter");
+    int presses{};
+    Check(Until([&] {
+        if (!owner.Poll(frame, error) || !frame.queuedInput) return false;
+        if (frame.state == select) ++presses;
+        return frame.state == GamepadState{} && frame.remainingInputStates == 0;
+    }) && presses == 1 && output.nonNeutral == 0, "only fresh A gets delivered once, game never receives a button");
+    Check(source.Publish(Event::Reading, select), "hold A across keyboard exit");
+    owner.CloseOverlay();
+    Check(Until([&] { return owner.progress() == LocalControllerProgress::AwaitingNeutral; }) &&
+          source.Publish(Event::Reading, {}) &&
+          Until([&] { return owner.progress() == LocalControllerProgress::Playing; }) &&
+          output.nonNeutral == 0 && output.opens == 1 && output.removals == 0,
+          "keyboard exit consumes the held A, retains one virtual pad");
+    Check(source.Publish(Event::Reading, select) && Until([&] { return output.Is(select); }),
+          "game receives a fresh A after keyboard exit");
+    owner.Stop();
 }
 
 void VisibleStartupAndHeldDisconnect(const std::filesystem::path& root) {
@@ -713,6 +759,47 @@ struct FakeDesktop {
     }
     static bool Down(int) { return false; }
 };
+void DesktopMapAcrossStall() {
+    // Route real mapping logic through a recording sink. No system input.
+    struct DesktopSink final : VirtualOutputEffects {
+        ControllerButtonMap map;
+        ControllerDesktopOutput<FakeDesktop> desktop;
+        bool Submit(const GamepadState& input) noexcept override {
+            desktop.Observe(map, input);
+            return true;
+        }
+        bool SubmitNeutral() noexcept override { desktop.Release(); return true; }
+        void RemoveOwnedTarget() noexcept override { desktop.Release(); }
+    } sink;
+    sink.map.outputs[12] = sink.map.outputs[14] = 0;
+    sink.map.desktop[12] = 1;
+    sink.map.desktop[14] = 0x143;
+    sink.map.left = 1;
+    auto& events = FakeDesktop::events;
+    events.clear();
+    const RoutingAuthority authority{1, 1, 1, 1};
+    const SelectedDeviceIdentity device{1, {1}, {2}, L"container", L"device", 1, 1};
+    ControllerIsolationCore core{sink};
+    const GamepadState active{0x5000, 0, 0, 32000};
+    Check(sink.map.valid() && core.BeginSession(authority, device, {authority, 1, 1, 1, 1, {}, true}, 1)
+        == CommandResult::Applied, "desktop recovery uses an isolated mapping sink");
+    Check(core.EnqueueReading({authority, 1, 2, 2, 2, active, true}) == ReadingAdmission::Accepted &&
+        core.Drain(2) == CommandResult::Applied && events.size() == 5 &&
+        events.back().mi.dwFlags == MOUSEEVENTF_LEFTDOWN, "one mapped shortcut and drag start");
+    Check(core.EnqueueReading({authority, 1, 3, 3, 3, active, true}) == ReadingAdmission::Accepted &&
+        core.RecoverExpiredBatch({authority, 1, 3, 3, 130, active, true}, 130) == CommandResult::Applied &&
+        events.size() == 5, "unchanged held controls do not repeat the chord or break the drag");
+    Check(core.EnqueueReading({authority, 1, 4, 4, 131, {}, true}) == ReadingAdmission::Accepted &&
+        core.RecoverExpiredBatch({authority, 1, 4, 4, 250, {}, true}, 250) == CommandResult::Waiting &&
+        events.size() == 6 && events.back().mi.dwFlags == MOUSEEVENTF_LEFTUP &&
+        !sink.desktop.Tick(260), "stale release frees the drag and stops pointer motion without another input event");
+    Check(core.ObserveCurrent(authority, {authority, 1, 4, 4, 270, {}, true}, 270) == CommandResult::Resumed &&
+        core.EnqueueReading({authority, 1, 5, 5, 271, active, true}) == ReadingAdmission::Accepted &&
+        core.Drain(271) == CommandResult::Applied && events.size() == 11 &&
+        core.StopSession(authority) == CommandResult::Applied && events.size() == 12 &&
+        events.back().mi.dwFlags == MOUSEEVENTF_LEFTUP,
+        "fresh mapped action runs once and a final stop leaves no active drag");
+}
 void DesktopMap() {
     ControllerButtonMap map;
     map.left = 1; map.right = 2;
@@ -899,6 +986,88 @@ void BusyStartup(const std::filesystem::path& root) {
           "real edge overflow retires the target and identifies the UI queue");
     owner.Stop();
 }
+// Block the same calls as an OS delay, with no real devices or desktop changes.
+void DelayedOwnerCalls(const std::filesystem::path& root) {
+    Effects effects; Source source; Output output;
+    auto deps = Dependencies(root / L"owner-delay" / L"local-session.v1", effects, &source, output);
+    enum class Block { None, Guide, Desktop };
+    static std::atomic<Block> delay{Block::None};
+    static std::atomic_bool entered{}, queued{};
+    static const auto stall = [](Block call) noexcept {
+        if (!delay.compare_exchange_strong(call, Block::None)) return;
+        entered = true;
+        (void)Until([] { return queued.load(); });
+        Sleep(160);
+    };
+    deps.pollGuideCompatibility = [](void*) noexcept -> std::uint8_t { stall(Block::Guide); return 0; };
+    deps.otherDesktop = []() noexcept { stall(Block::Desktop); return false; };
+    ControllerIsolationHostSession owner(deps);
+    std::wstring message;
+    Check(owner.Start(true, message) && owner.PrepareOverlay(message), "start contained timing fixture");
+
+    auto field = [&](const wchar_t* key) {
+        const auto offset = message.find(key);
+        Check(offset != std::wstring::npos, "missing routing delay field");
+        return std::stoull(message.substr(offset + std::wstring_view(key).size()));
+    };
+    for (const auto call : {Block::Guide, Block::Desktop}) {
+        entered = false;
+        queued = false;
+        delay = call;
+        Check(Until([] { return entered.load(); }), "enter simulated blocking call");
+        Check(source.Publish(ControllerReaderEventKind::Reading, GamepadState{0x1000}) &&
+            source.Publish(ControllerReaderEventKind::Reading), "queue a confirmation tap during the blocking call");
+        queued = true;
+        bool rebased{}, leaked{};
+        Check(Until([&] {
+            ControllerIsolationHostReading value;
+            if (!owner.Poll(value, message) || value.state.buttons || value.queuedInput) leaked = true;
+            rebased |= value.rebaseInput;
+            return message.find(L"resynchronized") != std::wstring::npos;
+        }), "owner reports an expired batch without reattachment");
+        Check(!leaked && rebased && output.Is({}) && output.opens == 1 && !output.removals && source.prepared == 1 &&
+            field(L"depth=") == 2 && field(L"ageMs=") > 100, "one target survives both delayed reports");
+        const auto probe = field(L"desktopProbeMs=");
+        const auto poll = field(L"guidePollMs=");
+        Check(call == Block::Guide ? poll > 100 && probe <= 100 : probe > 100 && poll <= 100,
+            "diagnostics must distinguish a delayed desktop check from an earlier Guide stall");
+        Check(source.Publish(ControllerReaderEventKind::Reading, GamepadState{0x1000}) &&
+            source.Publish(ControllerReaderEventKind::Reading), "fresh tap after recovery");
+        int presses{};
+        Check(Until([&] {
+            ControllerIsolationHostReading value;
+            if (!owner.Poll(value, message) || !value.queuedInput) return false;
+            if (value.state.buttons) ++presses;
+            return !value.state.buttons && presses > 0;
+        }) && presses == 1 && output.Is({}), "exactly one fresh confirmation reaches the overlay");
+    }
+    // A stalled resample must still fail closed and report the failing
+    // drain, even after the two successful recoveries above.
+    const auto unixMs = [] {
+        using namespace std::chrono;
+        return static_cast<ULONGLONG>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
+    };
+    const auto before = unixMs();
+    source.sampleEntered = false;
+    source.blockSample = true;
+    const bool started = source.Publish(ControllerReaderEventKind::Reading, {}, 200) &&
+        Until([&] { return source.sampleEntered.load(); });
+    if (started) Sleep(160);
+    source.blockSample = false;
+    Check(started, "owner attempted to verify expired input");
+    Check(Until([&] {
+        ControllerIsolationHostReading value;
+        return !owner.Poll(value, message) && message.find(L"stage=drain-core") != std::wstring::npos;
+    }), "stalled verification must interrupt routing");
+    Check(field(L" depth=") == 1 && field(L" ageMs=") >= 200 && field(L" pumpMs=") > 100 &&
+        output.opens == 1 && output.removals == 1 && output.nonNeutral == 0,
+        "fault identifies the stalled pump and retires the only target");
+    const auto tickUtc = field(L" tickUtcMs=");
+    Check(tickUtc + 32 >= before && tickUtc + 100 < unixMs(),
+        "UTC correlation describes the tick before the stall, not the later fault notification");
+    owner.Stop();
+}
+
 void DesktopHandoff(const std::filesystem::path& root, bool sony, std::uint32_t outputKind = 1) {
     Effects effects; Source source; Output output;
     auto deps = Dependencies(root / (sony ? L"handoff-ds" : L"handoff-x") / L"local-session.v1", effects, &source, output);
@@ -1006,6 +1175,12 @@ void GameplayMap(const std::filesystem::path& root, bool sony) {
     Check(publish(0x2000) && sent(0x2000), "original B");
     Check(owner.SetGameplayMap(map) && sent(0), "map change neutralizes the held button");
     Check(publish(0) && playing() && publish(0x2000) && sent(0x80), "remap after physical release");
+    const auto mappedReports = output.nonNeutral.load();
+    Check(source.Publish(ControllerReaderEventKind::Reading, {}, 200) && sent(0) && playing() &&
+        output.nonNeutral == mappedReports && output.opens == 1 && output.removals == 0 &&
+        effects.writes == 1 && source.prepared == 1, "stale mapped release leaves one unchanged hidden device and output");
+    Check(publish(0x2000) && sent(0x80) && output.nonNeutral == mappedReports + 1,
+        "first fresh B is mapped exactly once after recovery");
     Check(publish(0) && sent(0), "button released");
     bool consumed{};
     Check(publish(0x2030) && sent(0x80) && owner.PollViewMenuShortcut(consumed) && consumed,
@@ -1044,15 +1219,34 @@ void SelectedShortcutEdges(const std::filesystem::path& root, bool sony) {
         return Until([&] { return output.Is(GamepadState{bits}); });
     };
     const auto take = [&] { return owner.PollViewMenuShortcut(held); };
+    // An unchanged hold at recovery remains routed. The next unrelated
+    // button must not fabricate a release of View or Menu.
+    const auto stall = [&](std::uint16_t buttons) {
+        Check(source.Publish(ControllerReaderEventKind::Reading, GamepadState{buttons}, 200) &&
+            Until([&] {
+                ControllerIsolationHostReading reading;
+                return owner.Poll(reading, error) && reading.rebaseInput;
+            }), "selected reader crossed an expired interval without detaching");
+    };
     Check(publish(0x30) && forwarded(0x30) && !take(), "Guide scheme leaves the other chord available to games");
+    stall(0x30);
+    Check(publish(0x1030) && forwarded(0x1030) && !take() && !held,
+        "Guide scheme preserves held View and Menu after stale input");
+    Check(publish(0x30) && forwarded(0x30), "release only the unrelated face button");
     owner.SetViewMenuShortcut(true);
     Check(publish(0x10) && forwarded(0x10) && publish(0x30) && forwarded(0x30) && !take(),
         "held buttons cannot open the overlay on a scheme change");
     Check(publish(0) && forwarded(0) && publish(0x20) && forwarded(0x20),
         "standalone View is immediate after release");
+    stall(0x20);
+    Check(publish(0x1020) && forwarded(0x1020) && !take() && !held,
+        "unchanged standalone View does not become a consumed shortcut after recovery");
+    Check(publish(0) && forwarded(0) && publish(0x20) && forwarded(0x20),
+        "release rearms shortcut after recovery");
     const auto previous = output.chords.load();
     Check(publish(0x1030) && forwarded(0x1000) && take() && held && !take() && held,
         "a chord toggles once, preserving an unrelated face button");
+    stall(0x1030);
     Check(publish(0x10) && forwarded(0) && !take() && held,
         "a half-released shortcut stays consumed");
     Check(publish(0) && publish(0x30) && publish(0) && publish(0x2000) && forwarded(0x2000) &&
@@ -1228,14 +1422,15 @@ int main(int argc, char** argv) {
           SelectedShortcutEdges(root, false); SelectedShortcutEdges(root, true);
         }
         if (group != "--lifecycle") {
-          DesktopMap(); GameplayMap(root, false); GameplayMap(root, true);
+          DesktopMap(); DesktopMapAcrossStall(); GameplayMap(root, false); GameplayMap(root, true);
           SwitchController(root, false); SwitchController(root, true);
           BusyStartup(root); DesktopHandoff(root, false); DesktopHandoff(root, true);
           DesktopHandoff(root, true, 2); DesktopHandoff(root, true, 3);
         }
         if (group != "--mapping") {
+          DelayedOwnerCalls(root);
           PowerCycle(root); PreferredController(root); ReplacedTargetDuringDisconnect(root); OutputLoss(root); RefuseChangedReconnectJournal(root); ParserAndRecovery(root); SetupCleanup(root); OwnerTransitions(root);
-          PendingTransitionsAreSingleFlight(root); DualSenseDiscoveryRequiresLiveInput(); DualSenseLossWaitsForOriginal(root); AutomaticSelectionLifetime(root); VisibleStartupAndHeldDisconnect(root); CompositeGamepadCleanup(root);
+          PendingTransitionsAreSingleFlight(root); DualSenseDiscoveryRequiresLiveInput(); DualSenseLossWaitsForOriginal(root); AutomaticSelectionLifetime(root); HeldKeyboardInputAcrossStall(root); VisibleStartupAndHeldDisconnect(root); CompositeGamepadCleanup(root);
         }
     }
     catch (const std::exception& error) { std::cerr << "FAILED: " << error.what() << "\nRetained: " << root << '\n'; return 1; }

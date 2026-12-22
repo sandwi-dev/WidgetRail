@@ -96,8 +96,12 @@ keeps the same column where possible. The game summary follows focus.
 | Right stick movement | Scroll the focused list or panel |
 | Y | Play or install the focused game. On the game's Achievements tab, sync that game when supported |
 | X | Open the focused game’s quick actions |
-| Menu | Page options: Settings, Categories, Hidden games, and Playnite connection |
+| Menu | Open **More** for Settings, Categories, Hidden games and Playnite connection |
 | B | Close details or a nested page; from Home/Library, return to the tray |
+
+With a mouse, click **More** at the top right for library commands.
+Right-click a game for that game’s actions. With a keyboard, use **Shift + F10**
+on a focused poster to open its actions.
 
 Use the **Home** and **Library** navigation tabs to switch between peer destinations.
 Each keeps its own game focus, filters, and scroll position. Home retains the last

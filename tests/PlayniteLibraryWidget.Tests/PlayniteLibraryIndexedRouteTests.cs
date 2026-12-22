@@ -8,6 +8,56 @@ namespace WidgetRail.Tests.PlayniteLibrary;
 public sealed partial class PlayniteLibraryTests
 {
     [TestMethod]
+    public async Task IndexedPostersKeepGameOptionsSeparateFromMoreAcrossNavigationAndFiltering()
+    {
+        var provider = new FakeHost(120);
+        var widget = Create(provider);
+        await Interactive(widget);
+        try
+        {
+            await Ready(widget, provider);
+            using var host = WidgetTestHost.CreateIndexedCollectionHost(widget, "poster-context");
+            await CheckPoster(PlayniteLibraryPresentation.HomeRailId, 80);
+            await widget.OnActionAsync(new(PlayniteLibraryActions.BrowseOpen, "home"));
+            await widget.WhenLibraryIdleAsync();
+            host.PublishSnapshot();
+            await CheckPoster(PlayniteLibraryPresentation.ScrollId, 80);
+            using var old = await host.AcquireAsync(PlayniteLibraryPresentation.ScrollId, 80, 1);
+            await widget.OnActionAsync(new(PlayniteLibraryActions.SearchCommit, "playnite-library.search") { CommittedText = "00002" });
+            await widget.WhenLibraryIdleAsync();
+            host.PublishSnapshot();
+            var stale = old.Range.Items.Single();
+            Assert.IsNull(old.RouteAction(stale.Key, ControllerButton.A,
+                contextActionOwnerId: stale.Root.Id, contextActionId: PlayniteLibraryActions.Favorite));
+            Assert.AreEqual("saved-00002", BrowseItems(widget).Single().Value.SavedId);
+            await CheckPoster(PlayniteLibraryPresentation.ScrollId, 0);
+            Assert.AreEqual(0, provider.Launches.Count);
+
+            async Task CheckPoster(string list, int index)
+            {
+                var menu = Nodes(host.CurrentSnapshot.Root).Single(n => n.ContextMenuButton == ControllerButton.Menu);
+                Assert.AreEqual("playnite-library.library.menu", menu.Id);
+                Assert.IsTrue(menu.IsCommandMenu == true && menu.IsFocusable);
+                Assert.AreEqual("More", menu.Text);
+                CollectionAssert.AreEqual(new[] { "Settings", "Categories", "Hidden games", "Playnite connection" },
+                    menu.SelectOptions.Select(a => a.Label).ToArray());
+                Assert.IsTrue(menu.SelectOptions.Single(a => a.Id == "hidden").IsDisabled);
+                // Posters aren't children of the ordinary page snapshot. Inspect
+                // a retained occurrence from the actual running widget.
+                using var lease = await host.AcquireAsync(list, index, 1);
+                var poster = lease.Range.Items.Single().Root;
+                Assert.AreEqual(PlayniteLibraryActions.DetailsOpen, poster.ActionId);
+                Assert.AreEqual(ControllerButton.X, poster.ContextMenuButton);
+                Assert.IsTrue(poster.ContextActions.Any(a => a.ActionId == PlayniteLibraryActions.Favorite));
+                Assert.IsFalse(Nodes(poster).Any(n => n.ContextMenuButton == ControllerButton.Menu));
+                Assert.IsTrue(poster.Shortcuts.Any(s => s.Button == ControllerButton.Y &&
+                    s.ActionId == PlayniteLibraryActions.QuickPlay));
+            }
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+
+    [TestMethod]
     public async Task PlayniteCatalogEventsRefreshOnlyTheVisibleCollectionAndKeepOccurrenceIdentity()
     {
         var provider = new FakeHost(20);

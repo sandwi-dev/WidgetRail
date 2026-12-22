@@ -29,7 +29,7 @@ internal sealed partial class FocusPolicyValidationPage : Page
     private bool groupNeighbor;
     private bool passive;
     private bool publicationScroll, publicationRetired, publicationPartial;
-    private bool publicationHeaderDisabled;
+    private bool publicationHeaderDisabled, publicationPromoted;
     private string publicationScope = "page";
     private readonly Button outside = new() { Content = "Host tray" };
 
@@ -97,6 +97,8 @@ internal sealed partial class FocusPolicyValidationPage : Page
                     Children = (ViewNode[])[new() { Id = "third", Kind = ViewNodeKind.Button, Text = "Third", ActionId = "third",
                         IsDisabled = disableThird, VisibleWhen = hideThird ? ResponsiveVisibility.ExpandedOnly : ResponsiveVisibility.Always }] },
             ] : [] };
+        if (publicationPromoted && ready)
+            row = row with { Children = (ViewNode[])[row.Children[1], row.Children[0], row.Children[2]] };
         var groupContainer = publicationPartial ? new ViewNode { Id = "partial-subtree",
             Kind = publicationScroll ? ViewNodeKind.Scroll : ViewNodeKind.Stack,
             ScrollAxis = publicationScroll ? ScrollAxis.Vertical : null, Children = (ViewNode[])[row] } : row;

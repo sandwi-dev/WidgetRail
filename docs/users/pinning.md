@@ -96,8 +96,11 @@ button considers only YouTube pins: one opens directly, several show a chooser,
 and none shows “This widget has no open pins.” It never selects a Discord pin.
 Passive pins still offer movement, opacity and unpinning, but not Interact.
 
-Each layout remembers its monitor, position, size and opacity. If another pin
-occupies its saved position, the opening pin moves to an available location.
+A new pin prefers the display where you opened the overlay if it has enough
+room. Each layout remembers its monitor, position, size and opacity. If the
+saved display is unavailable, WidgetRail tries the primary display.
+If another pin occupies its saved position, the opening pin moves to an
+available location.
 If the monitor has no free rectangle large enough, placement minimizes overlap.
 The saved position stays intact until you explicitly save a move/resize.
 Saving opacity preserves the preferred position. Discord screen shares use

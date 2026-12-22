@@ -83,6 +83,54 @@ ControllerIsolationCore Started(
     return core;
 }
 
+void ExpiredRecoveryRequiresExactAuthority() {
+    FakeOutput output;
+    const auto authority = Authority();
+    const auto device = Device();
+    auto core = Started(output, authority, device);
+    const auto queued = Reading(authority, device, 2, 10, GamepadState{0x1000});
+    Check(core.EnqueueReading(queued) == ReadingAdmission::Accepted,
+          "admit delayed gameplay input");
+    const auto fresh = Reading(authority, device, 3, 111);
+    auto disconnected = fresh;
+    disconnected.connected = false;
+    for (const auto& sample : {Reading(Authority(2), device, 3, 111),
+             Reading(authority, Device(2), 3, 111), disconnected,
+             Reading(authority, device, 1, 111), Reading(authority, device, 2, 111),
+             Reading(authority, device, 3, 112)}) {
+        Check(core.RecoverExpiredBatch(sample, 111) == CommandResult::RejectedState &&
+              core.queuedReadings() == 1 && output.submitted.size() == 1,
+              "invalid device, authority, order, state or clock cannot discard the barrier");
+    }
+    Check(core.RecoverExpiredBatch(Reading(authority, device, 3, 110), 110) == CommandResult::RejectedState &&
+          core.queuedReadings() == 1, "a report exactly 100 ms old is still valid");
+    Check(core.RecoverExpiredBatch(fresh, 111) == CommandResult::Applied &&
+          core.queuedReadings() == 0 && output.submitted.size() == 1 && !output.removals,
+          "a verified 101 ms late tap can be discarded without changing ownership");
+}
+
+void NeutralDwellNeedsFreshEvidenceAtBothEnds() {
+    const auto authority = Authority();
+    const auto device = Device();
+    for (const bool expiredAtClose : {false, true}) {
+        FakeOutput output;
+        auto core = Started(output, authority, device);
+        Check(core.EnterOverlay(authority, 10) == CommandResult::Applied, "open overlay for cached sample test");
+        Check(core.CloseOverlay(authority, Reading(authority, device, 2, expiredAtClose ? 49 : 70), 10, 150) ==
+            CommandResult::Waiting, "captured release enters neutral containment");
+        const auto result = core.ObserveCurrent(authority, expiredAtClose ? Reading(authority, device, 3, 170)
+            : Reading(authority, device, 2, 70), 170);
+        if (expiredAtClose) {
+            Check(result == CommandResult::Waiting && core.ObserveCurrent(authority,
+                Reading(authority, device, 3, 170), 190) == CommandResult::Resumed,
+                "an already expired release cannot start the dwell before a fresh sample");
+        } else {
+            Check(result == CommandResult::Resumed,
+                "the inclusive 100 ms evidence boundary permits a complete neutral dwell");
+        }
+    }
+}
+
 void ExactAuthorityAndOrderedGameplay() {
     FakeOutput output;
     const auto authority = Authority();
@@ -492,6 +540,8 @@ void LocalOwnerDesiredModeRetainsReopenAndFaultAuthority() {
 } // namespace
 
 int main() {
+    ExpiredRecoveryRequiresExactAuthority();
+    NeutralDwellNeedsFreshEvidenceAtBothEnds();
     ExactAuthorityAndOrderedGameplay();
     InvalidBudgetsFailBeforeTargetOwnership();
     QueueBoundsNeverReplayStaleInput();

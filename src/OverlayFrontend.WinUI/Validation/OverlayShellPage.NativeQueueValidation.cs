@@ -16,6 +16,34 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class OverlayShellPage
 {
+    private static async Task<long> ObserveMotionAsync(DependencyObject root, Stopwatch reveal)
+    {
+        static Presentation.WidgetDrawing? Drawing(DependencyObject parent)
+        {
+            if (parent is Presentation.WidgetDrawing { IsLoaded:true, ActualWidth:>0, ActualHeight:>0 } item)
+                return item;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); ++i)
+                if (Drawing(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+            return null;
+        }
+        byte[]? baseline = null;
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+        while (reveal.ElapsedMilliseconds < 4000)
+        {
+            if (Drawing(root) is { } wave)
+            {
+                await bitmap.RenderAsync(wave);
+                var frame = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions
+                    .ToArray(await bitmap.GetPixelsAsync());
+                if (baseline != null && frame.Length == baseline.Length && !frame.SequenceEqual(baseline))
+                    return reveal.ElapsedMilliseconds;
+                if (frame.Any(pixel => pixel != 0)) baseline = frame;
+            }
+            await Task.Delay(20);
+        }
+        return -1;
+    }
+
     private async Task PrepareNativeReadableValidationAsync(string path)
     {
         if (!Environment.GetCommandLineArgs().Contains("--native-readable")) return;
@@ -66,6 +94,74 @@ internal sealed partial class OverlayShellPage
         }
         await CaptureSettingsListAsync(region,path+"."+stage+".png");
         throw new InvalidOperationException("No decoded cover on " + stage);
+    }
+
+    // Only for a synthetic isolated queue. Exercise actual native controls and
+    // confirm each worker acknowledgement in both the panel and main snapshot.
+    private async Task CheckMusicDockActionsAsync(Presentation.WidgetViewPresenter view, MediaPlayer decoder,
+        Func<string, Func<bool>, Task> wait)
+    {
+        const string prefix = "music.compact.";
+        var clock = decoder.PlaybackSession;
+        bool CurrentPanel() => !visible && desktopPanel?.Presenter == view && view.CurrentBinding?.IsCurrent == true &&
+            nativePlayback?.ValidationTrack("widgetrail.samples.music-library")?.Player == decoder &&
+            MediaPlayerView.ResidentPlayers == 1;
+        static ViewNode? Find(ViewNode node, string id)
+        {
+            if (node.Id == id) return node;
+            foreach (var child in node.Children)
+                if (Find(child, id) is { } found) return found;
+            return null;
+        }
+        Control? Part(string id) => view.PlayerControlForValidation(prefix + id);
+        async Task Hit(string id)
+        {
+            await wait("panel-ready-" + id, () => CurrentPanel() && Part(id) is Button { IsEnabled:true, IsLoaded:true });
+            ((IInvokeProvider)new ButtonAutomationPeer((Button)Part(id)!).GetPattern(PatternInterface.Invoke)).Invoke();
+        }
+        async Task Toggle(string id, string main, bool selected, WidgetGlyph? glyph = null)
+        {
+            bool Matches(ViewNode? node) => node != null && (node.IsSelected == true) == selected &&
+                (glyph == null || node.Glyph == glyph);
+            await Hit(id);
+            await wait($"panel-{id}-{selected}-{glyph}", () =>
+                CurrentPanel() && view.CurrentBinding is { } current &&
+                Matches(Find(current.View.Root, prefix + id)) && Matches(Find(current.Frame.Snapshot.Root, main)));
+        }
+        async Task SetValue(string id, double target)
+        {
+            await wait("panel-slider-" + id, () => CurrentPanel() && Part(id) is Slider { IsEnabled:true });
+            var slider = (Slider)Part(id)!;
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(slider);
+            ((IRangeValueProvider)peer.GetPattern(PatternInterface.RangeValue)).SetValue(target);
+            await wait($"panel-{id}-{target}", () => CurrentPanel() &&
+                Part(id) is Slider current && Math.Abs(current.Value - target) < .6 &&
+                Math.Abs((id == "gain" ? decoder.Volume : clock.Position.TotalSeconds / clock.NaturalDuration.TotalSeconds) * 100 - target) < .6);
+        }
+        if (clock.PlaybackState != MediaPlaybackState.Paused || !decoder.IsMuted)
+            throw new InvalidOperationException("Dock actions require a paused, muted fixture.");
+        var starred = Find(view.CurrentBinding!.View.Root, prefix + "star")?.IsSelected == true;
+        await Toggle("star", "heart", !starred);
+        await Toggle("star", "heart", starred);
+        await Toggle("shuffle", "main.shuffle", true);
+        await Toggle("shuffle", "main.shuffle", false);
+        await Toggle("repeat", "main.repeat", true, WidgetGlyph.Repeat);
+        await Toggle("repeat", "main.repeat", true, WidgetGlyph.RepeatOne);
+        await Toggle("repeat", "main.repeat", false, WidgetGlyph.Repeat);
+        await Hit("play");
+        await wait("panel-play", () => CurrentPanel() && decoder.IsMuted && clock.PlaybackState == MediaPlaybackState.Playing);
+        await Hit("play");
+        await wait("panel-pause", () => CurrentPanel() && decoder.IsMuted && clock.PlaybackState == MediaPlaybackState.Paused);
+        await SetValue("seek", 40);
+        // Changing the player's gain clears mute by design. Only do this while
+        // paused and restore mute before any further playback, even on failure.
+        try
+        {
+            await SetValue("gain", 20);
+            if (!decoder.IsMuted) await Hit("mute");
+            await wait("panel-muted", () => CurrentPanel() && decoder.IsMuted && clock.PlaybackState == MediaPlaybackState.Paused);
+        }
+        finally { decoder.IsMuted = true; }
     }
 
     // Dedicated isolated fixture with three short local recordings. Exercise
@@ -223,21 +319,21 @@ internal sealed partial class OverlayShellPage
                     Log("PASS");
                     return;
                 }
+                // Untagged imports intentionally publish a generic system title.
+                // Verify the widget's own title and actual local transport instead.
+                static string? RecordingName(ViewNode parent)
+                {
+                    if (parent.Id=="song.name") return parent.Text;
+                    foreach (var child in parent.Children)
+                        if (RecordingName(child) is { } label) return label;
+                    return null;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--native-saved-queue"))
                 {
                     // Continue the 253-song --listening-fixture from its saved
                     // duplicate. Only the first three recordings have audio.
                     ControllerTestProfile(path);
                     await Click("continue");
-                    // Untagged imports intentionally publish a generic system title.
-                    // Verify the widget's own title and actual local transport instead.
-                    static string? RecordingName(ViewNode parent)
-                    {
-                        if (parent.Id=="song.name") return parent.Text;
-                        foreach (var child in parent.Children)
-                            if (RecordingName(child) is { } label) return label;
-                        return null;
-                    }
                     bool Local(string title) => Current() is { Ready:true, Player:{ } decoder } t &&
                         t.Definition.Source.Kind == MediaPlayerSourceKind.LocalFile &&
                         owner!.Session.GetState(id)?.LastGood?.Snapshot.Root is { } snapshot && RecordingName(snapshot)==title &&
@@ -275,16 +371,184 @@ internal sealed partial class OverlayShellPage
                 if (Environment.GetCommandLineArgs().Contains("--native-envelope"))
                 {
                     ControllerTestProfile(path);
+                    // Observe this player's whole lifetime, like WindowsMediaNativeAdapter.
+                    // A new manager acquired during Pause can retain the previous state.
+                    var reopenObserver = Environment.GetCommandLineArgs().Contains("--native-pin-reopen") &&
+                        Environment.GetCommandLineArgs().Contains("--native-player-system")
+                        ? await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
+                        : null;
                     await Wait("resume",()=>surface?.PlayerControlForValidation("continue") is { IsLoaded:true });
                     await Click("continue");
                     await Wait("native-ready",()=>Current()?.Player is { } playback && Current()!.Ready);
                     var retainedTrack = Current()!;
                     var decoder = retainedTrack.Player!;
                     decoder.IsMuted = true;
+                    if (Environment.GetCommandLineArgs().Contains("--mixed-cache-replay"))
+                    {
+                        await Wait("cached-archive", () => decoder.PlaybackSession.PlaybackState == MediaPlaybackState.Playing &&
+                            decoder.PlaybackSession.Position > TimeSpan.FromMilliseconds(500));
+                        if (retainedTrack.Definition.Source.Kind != MediaPlayerSourceKind.LocalFile ||
+                            retainedTrack.Definition.Source.Location?.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) != true ||
+                            RecordingName(owner!.Session.GetState(id)!.LastGood!.Snapshot.Root) != "DS_20216")
+                            throw new InvalidOperationException("Online selection did not survive a cold offline restart");
+                        decoder.Pause();
+                        await Click("main.prev");
+                        await Wait("cached-edition", () => Current() is { Ready:true } previous && previous != retainedTrack &&
+                            previous.Definition.Source.Kind == MediaPlayerSourceKind.LocalFile &&
+                            RecordingName(owner!.Session.GetState(id)!.LastGood!.Snapshot.Root) == "Silver (Live)" &&
+                            MediaPlayerView.ResidentPlayers == 1);
+                        await CurrentSongMenu("stop");
+                        await Wait("stopped", () => Current() == null && MediaPlayerView.ResidentPlayers == 0);
+                        Log("PASS");
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--native-mixed-import"))
+                    {
+                        // The imported WAV is followed by two positions for one
+                        // cached song, then the live edition. Advance via MediaEnded.
+                        var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+                        NativePlaybackOwner.Track? prior = null;
+                        string? studio = null;
+                        var shortFlac = Environment.GetCommandLineArgs().Contains("--native-subsecond-flac");
+                        foreach (var (slot, name) in new[] { "First Light", "Silver", "Silver", "Silver (Live)" }.Index())
+                        {
+                            await Wait("mixed-" + slot, () => Current() is { Ready:true } next && next != prior &&
+                                next.Player?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing);
+                            var playing = Current()!;
+                            var source = playing.Definition.Source;
+                            var title = playing.Definition.SystemTitle;
+                            if (title != (slot == 0 ? name : "Music Library") ||
+                                owner!.Session.GetState(id)?.LastGood?.Snapshot.Root is not { } snapshot || RecordingName(snapshot) != name ||
+                                source.Kind != MediaPlayerSourceKind.LocalFile || source.Location == null ||
+                                !source.Location.EndsWith(slot == 0 ? ".wav" : ".flac", StringComparison.OrdinalIgnoreCase) ||
+                                MediaPlayerView.ResidentPlayers != 1 || prior != null && playing.Definition.Revision <= prior.Definition.Revision)
+                                throw new InvalidOperationException("Wrong recording, source or decoder at position " + slot);
+                            if (slot == 1) studio = source.Location;
+                            if (slot == 2 && source.Location != studio || slot == 3 && source.Location == studio)
+                                throw new InvalidOperationException("Cached occurrence crossed editions");
+                            playing.Player!.Volume = 0;
+                            playing.Player.IsMuted = false;
+                            var clock = playing.Player.PlaybackSession;
+                            Log($"mixed-publication {slot} duration={clock.NaturalDuration.TotalSeconds} offset={clock.Position.TotalSeconds}");
+                            // Windows reports zero duration for a valid subsecond FLAC.
+                            // Check actual playback and explicitly require an empty timeline in that case.
+                            var unreported = shortFlac && slot > 0 && clock.NaturalDuration == TimeSpan.Zero;
+                            await PublishedPlayerAsync(manager, "mixed " + slot, title, expectUnknownDuration: unreported);
+                            if (playing != Current()) throw new InvalidOperationException("Session publication missed playback");
+                            prior = playing;
+                            if (slot < 3 && clock.CanSeek && clock.NaturalDuration > TimeSpan.FromSeconds(3))
+                                clock.Position = clock.NaturalDuration - TimeSpan.FromSeconds(1);
+                        }
+                        prior!.Player!.Pause();
+                        await PublishedPlayerAsync(manager, "mixed pause", prior.Definition.SystemTitle, false,
+                            expectUnknownDuration: shortFlac && prior.Player.PlaybackSession.NaturalDuration == TimeSpan.Zero);
+                        if (Environment.GetCommandLineArgs().Contains("--mixed-archive"))
+                        {
+                            await Click("main.next");
+                            await Wait("playing", () => Current() is { Ready: true } current && current != prior &&
+                                current.Player?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing);
+                            var remote = Current()!;
+                            remote.Player!.Volume = 0;
+                            remote.Player.IsMuted = false;
+                            if (remote.Definition.Source is not { IsPublicMedia:true, Kind:MediaPlayerSourceKind.WebUrl } ||
+                                owner!.Session.GetState(id)?.LastGood?.Snapshot.Root is not { } view ||
+                                RecordingName(view) != "DS_20216" || MediaPlayerView.ResidentPlayers != 1)
+                                throw new InvalidOperationException("Missing selected public stream on imported occurrence");
+                            await PublishedPlayerAsync(manager, "remote", remote.Definition.SystemTitle!);
+                            await Wait("remote-audio", () => remote.Player.PlaybackSession.Position.TotalSeconds > 1);
+                            remote.Player.Pause();
+                            await PublishedPlayerAsync(manager, "remote pause", remote.Definition.SystemTitle!, false);
+                            await Click("main.prev");
+                            await Wait("return-to-cache", () => Current() is { Ready:true } back &&
+                                back.Definition.Source == prior.Definition.Source && MediaPlayerView.ResidentPlayers == 1);
+                        }
+                        await CurrentSongMenu("stop");
+                        await Wait("stopped", () => Current() == null && MediaPlayerView.ResidentPlayers == 0);
+                        await PublishedPlayerAsync(manager, "mixed stop", null);
+                        Log("PASS");
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--native-rapid-pause"))
+                    {
+                        if (!Environment.GetCommandLineArgs().Contains("--native-player-system"))
+                            throw new InvalidOperationException("Missing isolated Windows session marker");
+                        var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+                        var failures = 0;
+                        foreach (var delay in new[] { 0, 10, 25, 100, 0, 10, 25, 100, 0, 10, 25, 100 })
+                        {
+                            if (Current() == null)
+                            {
+                                await Click("continue");
+                                await Wait("restarted", () => Current() is { Ready: true, Player: not null });
+                            }
+                            var active = Current()!;
+                            var native = active.Player!;
+                            native.Volume = 0;
+                            native.IsMuted = false;
+                            native.Play();
+                            var title = active.Definition.SystemTitle ?? throw new InvalidOperationException("Missing session title");
+                            await PublishedPlayerAsync(manager, "initial play", title);
+                            if (delay > 0) await Task.Delay(delay);
+                            native.Pause();
+                            await Wait("pause-request", () => native.PlaybackSession.PlaybackState == MediaPlaybackState.Paused);
+                            try
+                            {
+                                await PublishedPlayerAsync(manager, "initial pause", title, false);
+                                Log($"pause-ok delay={delay} local={native.SystemMediaTransportControls.PlaybackStatus}");
+                            }
+                            catch (InvalidOperationException e) when (e.Message.StartsWith("Expected Windows session"))
+                            {
+                                failures++;
+                                Log($"pause-error delay={delay} local={native.SystemMediaTransportControls.PlaybackStatus} {e.Message}");
+                            }
+                            await CurrentSongMenu("stop");
+                            await Wait("released", () => Current() == null && MediaPlayerView.ResidentPlayers == 0);
+                            await PublishedPlayerAsync(manager, "stopped", null);
+                        }
+                        if (failures > 0) throw new InvalidOperationException($"Windows missed {failures} pauses");
+                        Log("PASS");
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--native-pin-recovery") ||
+                        Environment.GetCommandLineArgs().Contains("--native-rail-variants") ||
+                        Environment.GetCommandLineArgs().Contains("--native-scrubber") ||
+                        Environment.GetCommandLineArgs().Contains("--native-signal-reveals") ||
+                        Environment.GetCommandLineArgs().Contains("--native-pin-order") ||
+                        Environment.GetCommandLineArgs().Contains("--native-pin-skip") ||
+                        Environment.GetCommandLineArgs().Contains("--native-panel-pointer"))
+                    {
+                        if (Environment.GetCommandLineArgs().Contains("--native-pin-recovery"))
+                            await VerifyPinRecoveryAsync(id, path, retainedTrack, Wait, Log);
+                        else if (Environment.GetCommandLineArgs().Contains("--native-rail-variants"))
+                            await VerifyRailVariantsAsync(id, path, retainedTrack, Wait, Log);
+                        else if (Environment.GetCommandLineArgs().Contains("--native-scrubber"))
+                            await VerifyScrubberAsync(id, path, retainedTrack, Wait, Log);
+                        else if (Environment.GetCommandLineArgs().Contains("--native-signal-reveals"))
+                            await VerifySignalRevealsAsync(path, id, retainedTrack, Wait, Log);
+                        else if (Environment.GetCommandLineArgs().Contains("--native-panel-pointer"))
+                            await VerifyMusicDockPointerAsync(id, retainedTrack, Wait, Log);
+                        else if (Environment.GetCommandLineArgs().Contains("--native-pin-skip"))
+                            await VerifyFullPlayerChangesAsync(id, path, retainedTrack, Wait, Log);
+                        else
+                            await VerifyQueuePinAsync(id, path, retainedTrack, Wait, Log);
+                        await CurrentSongMenu("stop");
+                        await Wait("stopped", () => Current() == null && MediaPlayerView.ResidentPlayers == 0);
+                        Log("PASS");
+                        return;
+                    }
+                    if (Environment.GetCommandLineArgs().Contains("--native-pin-reopen"))
+                    {
+                        await VerifyReopenedPlayerAsync(id, path, retainedTrack, reopenObserver, Wait, Log);
+                        await CurrentSongMenu("stop");
+                        await Wait("stopped", () => Current() == null && MediaPlayerView.ResidentPlayers == 0);
+                        await PublishedPlayerAsync(reopenObserver, "disposed", null, false);
+                        Log("PASS");
+                        return;
+                    }
                     bool Measured(Presentation.WidgetViewPresenter presenter, string prefix="main") =>
                         presenter.PlayerControlForValidation(prefix+".played") is Presentation.WidgetDrawing played &&
                         presenter.PlayerControlForValidation(prefix+".rest") is Presentation.WidgetDrawing remaining &&
-                        played.ShowsEnvelope(retainedTrack.Envelope) && remaining.ShowsEnvelope(retainedTrack.Envelope);
+                        played.ShowsEnvelope(retainedTrack.Contours) && remaining.ShowsEnvelope(retainedTrack.Contours);
                     if (Environment.GetCommandLineArgs().Contains("--native-short-envelope")) decoder.Pause();
                     await Wait("measured-main",()=>
                     {
@@ -295,6 +559,13 @@ internal sealed partial class OverlayShellPage
                                 $"error={retainedTrack.AnalysisFailure} same={retainedTrack==Current()}");
                         return Measured(surface!);
                     });
+                    if (Environment.GetCommandLineArgs().Contains("--gallery-image"))
+                    {
+                        await Click("tab.Now");
+                        await Wait("queue", () => surface?.PlayerControlForValidation("save.queue") != null);
+                        await SaveGalleryImageAsync(path);
+                        await Click("tab.Home");
+                    }
                     bool checkSignals = Environment.GetCommandLineArgs().Contains("--native-signals");
                     if (checkSignals)
                     {
@@ -304,11 +575,124 @@ internal sealed partial class OverlayShellPage
                     decoder.Pause();
                     await Wait("stationary",()=>decoder.PlaybackSession.PlaybackState==MediaPlaybackState.Paused &&
                         (!checkSignals || !retainedTrack.UpdatingSignals));
+                    async Task CheckPanel(Presentation.WidgetViewPresenter panel, string layout, bool flyout)
+                    {
+                        var file = path + "." + layout + (flyout ? ".dock" : "");
+                        if (!Environment.GetCommandLineArgs().Contains("--native-panel-sizes"))
+                        {
+                            await CaptureSettingsListAsync(panel, file + ".png");
+                            return;
+                        }
+                        var background = (Panel)panel.Content;
+                        var previous = background.Background;
+                        var width = panel.Width;
+                        var alignment = panel.HorizontalAlignment;
+                        var palette = ShellChromePalette.Resolve(ShellPalette, Appearance);
+                        background.Background = ShellChromePalette.Brush(palette.Surface with { A = 255 });
+                        try
+                        {
+                            var preferred = (layout, flyout) switch
+                            {
+                                ("music.compact", true) => 360, ("music.compact", false) => 432,
+                                ("music.cover", _) => 368, ("music.upcoming", false) => 408, _ => 400
+                            };
+                            foreach (var (variant, size, scale) in new[] { ("preferred", preferred, 1d),
+                                ("minimum", 320, 1d), ("larger", preferred, 1.25) })
+                            {
+                                panel.HorizontalAlignment = HorizontalAlignment.Left;
+                                panel.Width = size;
+                                Presentation.NativeTextScaleScope.Set(panel, scale);
+                                await Task.Delay(240);
+                                if (!Measured(panel, layout) || panel.ActualWidth < size - 1 || panel.ActualHeight < 80)
+                                    throw new InvalidOperationException("Lost player in " + layout + " " + variant);
+                                await CaptureSettingsListAsync(panel, file + "." + variant + ".png");
+                                Log($"panel {layout} dock={flyout} {variant} {panel.ActualWidth:F1} x {panel.ActualHeight:F1}");
+                                if (layout != "music.upcoming") continue;
+                                var list = Validation.WidgetStylesValidationPage.PanelChildren(panel).OfType<ScrollViewer>().MaxBy(s => s.ScrollableHeight);
+                                if (list == null || list.ScrollableHeight < 1) throw new InvalidOperationException("No scrolling queue");
+                                list.ChangeView(null, list.ScrollableHeight, null, true);
+                                await Wait("queue-end-" + variant, () => Math.Abs(list.VerticalOffset - list.ScrollableHeight) < 2);
+                                list.ChangeView(null, 0, null, true);
+                            }
+                        }
+                        finally
+                        {
+                            panel.HorizontalAlignment = alignment;
+                            panel.Width = width;
+                            Presentation.NativeTextScaleScope.Set(panel, Appearance.TextScale);
+                            background.Background = previous;
+                        }
+                    }
                     foreach (var layout in new[] { "music.compact","music.cover","music.upcoming","music.lyrics" })
                     {
                         await PinAsync(id,layout);
                         await Wait("measured-"+layout,()=>pinned?.Presenter is { IsLoaded:true } view && Measured(view,layout) &&
                             (!checkSignals || retainedTrack.Analyzing && view.PlayerControlForValidation(layout+".levels") != null));
+                        await CheckPanel(pinned!.Presenter!, layout, false);
+                        if (Environment.GetCommandLineArgs().Contains("--native-cue-buttons") && layout == "music.lyrics")
+                        {
+                            var original = new NativeMediaBinding("a", NativeMediaRole.NextCue)
+                            {
+                                Cues = (NativeTextCue[])[new(0, "Opening"), new(5000, "Second")]
+                            };
+                            var copy = original with { Cues = (NativeTextCue[])[new(0, "Opening"), new(5000, "Second")] };
+                            if (!Presentation.WidgetViewPresenter.SameNativeCommand(original, copy) ||
+                                Presentation.WidgetViewPresenter.SameNativeCommand(original, copy with { PlayerId = "b" }) ||
+                                Presentation.WidgetViewPresenter.SameNativeCommand(original, copy with { Role = NativeMediaRole.PreviousCue }) ||
+                                Presentation.WidgetViewPresenter.SameNativeCommand(original, copy with { Cues = (NativeTextCue[])[new(1, "Opening"), new(5000, "Second")] }) ||
+                                Presentation.WidgetViewPresenter.SameNativeCommand(original, copy with { Cues = (NativeTextCue[])[new(0, "Changed"), new(5000, "Second")] }))
+                                throw new InvalidOperationException("Cue identity changed during command admission");
+                            await EnterPinnedAsync();
+                            await Wait("lyrics-focused", () => PinnedInputActive && retainedTrack.Mounted?.PinViewport == true);
+                            var view = pinned!.Presenter!;
+                            // Resume can restore a saved position from an earlier fixture run.
+                            // Start inside cue one so the next timestamp is deterministic.
+                            var session = decoder.PlaybackSession;
+                            view.FocusTracePhasesOnly = true;
+                            view.FocusTrace = phase =>
+                            {
+                                if (phase.StartsWith("native-", StringComparison.Ordinal))
+                                    Log($"{phase} snapshot={view.CurrentBinding?.Frame.Authority.SnapshotSequence} position={session.Position.TotalSeconds:F4}");
+                            };
+                            Log($"lyrics restored={session.Position.TotalSeconds:F3}s");
+                            session.Position = TimeSpan.FromSeconds(1);
+                            await Wait("lyrics-first-cue", () => session.PlaybackState == MediaPlaybackState.Paused &&
+                                Math.Abs(session.Position.TotalSeconds - 1) < .15 &&
+                                view.PlayerControlForValidation(layout + ".earlier")?.IsEnabled == false);
+                            async Task SeekLine(string name, double seconds)
+                            {
+                                await Wait(name + "-ready", () => view.PlayerControlForValidation(layout + "." + name)
+                                    is { IsEnabled:true, IsLoaded:true });
+                                var button = view.PlayerControlForValidation(layout + "." + name)!;
+                                if (!button.Focus(FocusState.Keyboard)) throw new InvalidOperationException(name + " unavailable");
+                                await Wait(name + "-focused", () => ReferenceEquals(FocusManager.GetFocusedElement(button.XamlRoot), button) &&
+                                    view.CurrentBinding?.IsCurrent == true && retainedTrack.Mounted?.AcceptsPlaybackInput == true);
+                                await RouteButtonAsync(ControllerButton.A, ControllerEventPhase.Pressed);
+                                await RouteButtonAsync(ControllerButton.A, ControllerEventPhase.Released);
+                                Log($"cue {name} position={session.Position.TotalSeconds:F3}s focus={button.FocusState}");
+                                try
+                                {
+                                    await Wait(name + "-seek", () => decoder.PlaybackSession.PlaybackState == MediaPlaybackState.Paused &&
+                                        Math.Abs(decoder.PlaybackSession.Position.TotalSeconds - seconds) < .15);
+                                }
+                                finally
+                                {
+                                    Log($"cue {name} settled={session.Position.TotalSeconds:F4} current={view.CurrentBinding?.IsCurrent} " +
+                                        $"snapshot={view.CurrentBinding?.Frame.Authority.SnapshotSequence} focus={button.FocusState}");
+                                }
+                            }
+                            for (var pass = 0; pass < 3; ++pass)
+                            {
+                                await SeekLine("later", 5);
+                                await SeekLine("earlier", 0);
+                            }
+                            view.FocusTrace = null;
+                            await Wait("lyrics-start", () => view.PlayerControlForValidation(layout + ".earlier")?.IsEnabled == false);
+                            if (Current() != retainedTrack || decoder != retainedTrack.Player)
+                                throw new InvalidOperationException("Seeking replaced the player");
+                            ((MainWindow)App.Window!).ShowOverlay();
+                            await Wait("lyrics-restored", () => visible && foreground && retainedTrack.Mounted?.PinViewport == false);
+                        }
                         await UnpinAsync(save:false);
                         await Wait("released-"+layout,()=>retainedTrack.VisiblePeakBands==2 && Measured(surface!));
                     }
@@ -324,12 +708,23 @@ internal sealed partial class OverlayShellPage
                         peer.Show();
                         int before = retainedTrack.SignalFrames;
                         decoder.Play();
+                        await Wait("dock-playing",()=>decoder.PlaybackSession.PlaybackState==MediaPlaybackState.Playing);
+                        var reveal = Stopwatch.StartNew();
                         dock.SetShown(true);
                         try
                         {
+                            await Wait("dock-demand",()=>retainedTrack.Analyzing);
+                            long demandMs = reveal.ElapsedMilliseconds;
+                            var firstMotion = ObserveMotionAsync(dock.Panel, reveal);
+                            await Wait("dock-first-sample",()=>retainedTrack.SignalFrames > before);
+                            var firstSignalMs = reveal.ElapsedMilliseconds;
+                            var movement = await firstMotion;
+                            Log($"dock demand={demandMs}ms first clock-valid sample={firstSignalMs}ms first changed waveform={movement}ms");
+                            if (movement < 0) throw new InvalidOperationException("Dock waveform remained static");
                             await Wait("dock-signal",()=>!visible && retainedTrack.VisiblePeakBands==0 &&
                                 retainedTrack.SignalFrames > before + 10 && retainedTrack.UpdatingSignals);
                             Log($"dock frames={retainedTrack.SignalFrames-before} gaps={retainedTrack.SignalGaps}");
+                            await CaptureSettingsListAsync(dock.Panel, path + ".strip.png");
                         }
                         finally { dock.SetShown(false); }
                         await Wait("dock-signal-hidden",()=>!retainedTrack.Analyzing && !retainedTrack.UpdatingSignals);
@@ -357,6 +752,9 @@ internal sealed partial class OverlayShellPage
                                 if (decoder.PlaybackSession.PlaybackState!=MediaPlaybackState.Paused ||
                                     retainedTrack.Mounted?.PinViewport!=true)
                                     throw new InvalidOperationException("Playback changed on opening "+layout);
+                                await CheckPanel(desktopPanel!.Presenter!, layout, true);
+                                if (layout == "music.compact" && Environment.GetCommandLineArgs().Contains("--native-dock-actions"))
+                                    await CheckMusicDockActionsAsync(desktopPanel.Presenter!, decoder, Wait);
                             }
                             finally { dismiss(); }
                             await Wait("flyout-hidden-"+layout,()=>desktopPanel==null && retainedTrack.VisiblePeakBands==0);
@@ -364,6 +762,66 @@ internal sealed partial class OverlayShellPage
                     }
                     ((MainWindow)App.Window!).ShowOverlay();
                     await Wait("restored",()=>visible && Measured(surface!));
+                    // Check the exact paused seek position before the rail test resumes playback.
+                    if (Environment.GetCommandLineArgs().Contains("--native-dock-actions"))
+                        await Wait("panel-main-consistent", () => surface!.PlayerControlForValidation("main.gain") is Slider gain &&
+                            Math.Abs(gain.Value - 20) < .6 && surface.PlayerControlForValidation("main.seek") is Slider seek &&
+                            Math.Abs(seek.Value - 40) < .6 && decoder.IsMuted && decoder.PlaybackSession.PlaybackState == MediaPlaybackState.Paused);
+                    if (Environment.GetCommandLineArgs().Contains("--native-rail-motion"))
+                    {
+                        decoder.Play();
+                        await Wait("rail-playing", () => decoder.PlaybackSession.PlaybackState == MediaPlaybackState.Playing);
+                        await SelectAsync("settings", true);
+                        WidgetCatalogItemContent? Tile() => statusTiles.FirstOrDefault(tile =>
+                            tile.IsLoaded && tile.Descriptor?.Id == id && tile.RailSignalTrack == retainedTrack);
+                        await Wait("rail-only", () => activeWidget == "settings" && !switching && visible &&
+                            Tile() != null && retainedTrack.VisiblePeakBands == 0 && retainedTrack.Analyzing);
+                        var sample = retainedTrack.SignalFrames;
+                        var changed = await ObserveMotionAsync(Tile()!, Stopwatch.StartNew());
+                        if (changed < 0) throw new InvalidOperationException("Overlay rail waveform remained static");
+                        await Wait("rail-samples", () => retainedTrack.SignalFrames > sample + 10);
+                        Log($"overlay rail changed={changed}ms, frames={retainedTrack.SignalFrames - sample}");
+                        var appearance = savedAppearance;
+                        var rail = dock;
+                        try
+                        {
+                            foreach (var mode in new[] { "reduced", "contrast", "static" })
+                            {
+                                savedAppearance = mode switch
+                                {
+                                    "reduced" => appearance with { Motion = MotionPreference.Reduced },
+                                    "contrast" => appearance with { Contrast = ContrastPreference.High },
+                                    _ => appearance
+                                };
+                                dock = rail with { LiveIcons = mode != "static" };
+                                ApplyEffectiveAppearance();
+                                QueueWidgetStatusRefresh();
+                                await Wait(mode + "-retired", () => !statusRefreshQueued &&
+                                    !retainedTrack.Analyzing && !retainedTrack.UpdatingSignals);
+                                int start = retainedTrack.SignalFrames;
+                                await Task.Delay(250);
+                                if (retainedTrack.SignalFrames != start ||
+                                    decoder.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+                                    throw new InvalidOperationException(mode + " signal suppression interrupted playback or leaked work");
+                                dock = rail;
+                                savedAppearance = appearance;
+                                ApplyEffectiveAppearance();
+                                QueueWidgetStatusRefresh();
+                                await Wait(mode + "-restored", () => retainedTrack.SignalFrames > start + 3);
+                            }
+                        }
+                        finally
+                        {
+                            dock = rail;
+                            savedAppearance = appearance;
+                            ApplyEffectiveAppearance();
+                            QueueWidgetStatusRefresh();
+                        }
+                        decoder.Pause();
+                        await Wait("rail-paused", () => !retainedTrack.UpdatingSignals);
+                        await SelectAsync(id, true);
+                        await Wait("return-to-player", () => !switching && Measured(surface!) && Current() == retainedTrack);
+                    }
                     if (checkSignals)
                     {
                         int before = retainedTrack.SignalFrames;

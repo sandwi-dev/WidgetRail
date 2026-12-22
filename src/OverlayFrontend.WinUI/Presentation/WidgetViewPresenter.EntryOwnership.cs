@@ -63,9 +63,14 @@ internal sealed partial class WidgetViewPresenter
         // navigated. That is not a new pointer, directional or UIA focus choice.
         // Use the existing intended entry while native GettingFocus can redirect
         // the recovery, instead of allowing a fallback to overwrite scope memory.
+        // A programmatic return to the initial control can report no input
+        // device when no physical key preceded it. Require the exact dialog,
+        // worker and presenter below before redirecting that recovery.
+        var defaultRecovery = args.InputDevice == FocusInputDeviceKind.None && args.FocusState == FocusState.Programmatic &&
+            effectiveView?.InitialFocusId is { } initial && FindBinding(args.NewFocusedElement)?.Identity.Id == initial;
         if (disposed || applying || presentationOnly || !presentationActive || !presentationInputEnabled || !automaticFocusEnabled || HasTransientControl ||
             !needsEntry || pendingGroupEntry is not null || pendingEntryRestore is not { } entry || args.Direction != FocusNavigationDirection.None ||
-            args.InputDevice != FocusInputDeviceKind.Keyboard || args.FocusState == FocusState.Pointer ||
+            (args.InputDevice != FocusInputDeviceKind.Keyboard && !defaultRecovery) || args.FocusState == FocusState.Pointer ||
             !WidgetTextEntryDialog.SharesCompletedFocusOrigin(args.OldFocusedElement, entry.NativeFallback, this) ||
             EntryTarget() is not { Element: Control { IsEnabled: true } target } binding ||
             target is WidgetIndexedCollectionView || ReferenceEquals(args.NewFocusedElement, target)) return false;

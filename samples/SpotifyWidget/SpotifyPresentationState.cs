@@ -62,6 +62,7 @@ internal sealed record SpotifyPresentationState(
     internal string? PlaybackAccount { get; init; }
     internal bool WaveformInPins { get; init; } = true;
     internal bool RecheckTrayToggle { get; init; }
+    internal (long Lifetime, long Query) UpNextTarget { get; init; }
     internal IndexedCollectionElement? IndexedQueue { get; init; }
     internal FocusGroupEntryRequest? CollectionEntry { get; init; }
 }

@@ -1,108 +1,128 @@
 # Security and trust
 
-WidgetRail separates widget UI from the native host and brokers specific Windows
-operations. It also supports explicitly approved full-trust applications.
-These are different execution models; an installable package is not necessarily
-sandboxed or trustworthy.
+Before installing WidgetRail, verify the installer download. When adding a
+widget, check its publisher and the access it requests. A signed widget can
+still request full access to your Windows account.
 
-This describes implemented boundaries, not an independent security certification.
-See [Release readiness](release-checklist.md) for remaining distribution gates.
+## Before installing WidgetRail
+
+The standard and Bare Windows installers for preview.50 are unsigned.
+Windows may show a [SmartScreen warning](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+Follow [Verify your download](../users/getting-started.md#verify-your-download)
+for the exact edition and release. Stop if the checksum is missing or differs.
+A matching SHA-256 confirms that you have the bytes listed in the checksum
+file. Anyone able to replace both files could also change that checksum.
+
+The host, bridge and Windows providers run with desktop-user authority.
+Package checks rely on that installed code. They cannot protect you from
+a modified host or another process that already controls your Windows account.
+
+## Who can publish an update?
+
+Starting with preview.50, the official builds require signed widget packages.
+Both editions include Settings and WidgetRail Catalogue as host components.
+The standard installer also supplies nine optional widgets. Being bundled
+does not grant those widgets access to Windows services.
+
+| When | What to expect |
+|---|---|
+| Installing an official widget | The IDs `widgetrail` and `widgetrail.*` require the publisher root built into the release. A matching display name is insufficient. |
+| Installing a community widget for the first time | Compare its root fingerprint with one obtained independently from the publisher. Approve it in Catalogue or Settings, or use [the CLI review flow](../developers/widget-signing.md). Each package ID requires its own decision. |
+| Updating | The catalogue checks the pinned root, package identity, publisher and execution trust. New permissions still require consent. Full Windows access requires separate approval. |
+| Removing and reinstalling | The catalogue remembers the trusted root and accepted signing generation for that ID. Uninstalling cannot authorize a replacement publisher. |
+
+If a key differs, keep the installed version and contact the original
+publisher. Do not delete catalogue state to clear the warning.
+
+A publisher can authorize a release key for a specific widget. Rotation can
+change that key while preserving the root. Recovery takes effect when the
+catalogue accepts a newer signed generation that excludes older ones. There
+is no remote revocation feed. A retained version must still pass selection
+checks. Reverting code does not roll back saved data.
+
+See [package verification and rollback](../reference/widget-packaging.md),
+[signer checks](../../src/WidgetCatalog/WidgetCatalog.Signing.cs) and
+[release preparation](release-checklist.md). Widget signatures establish
+control of a key. They do not certify code quality, website content or
+the safety of an external service.
 
 ## Execution models
 
 | Component | Authority |
 |---|---|
-| Native overlay and managed bridge/providers | Trusted desktop processes own rendering, windows, controller policy and Windows APIs |
-| Sandboxed widget worker | Host-created AppContainer with constrained process lifetime and authenticated IPC |
-| Full-trust application widget | Ordinary current-user Windows access after explicit approval; not constrained to SDK permissions |
-| Settings worker | Trusted host administration path; not a community-widget permission model |
+| Managed widget (`dotnet-worker`) | The generic worker loads the package assembly inside an AppContainer. |
+| Native widget (`native-worker-v1`) | The package executable runs in an AppContainer with the same sandbox requirements. |
+| Full-access application (`full-trust-application-v1`) | The approved application runs with the Windows user’s access. Music Library and Media Player are examples. |
+| Settings | The host supplies a trusted administration path. An installed manifest cannot request that launch policy. |
 
-The host does not load community widget assemblies into its native rendering
-process. Sandboxed widgets send bounded declarative data rather than native
-window handles, arbitrary drawing commands or executable styles.
+Compilation with Native AOT does not determine access. The
+[runtime declaration](../reference/widget-packaging.md#worker-runtimes)
+and the host’s launch policy do. The rendering process does not load
+community widget assemblies. Sandboxed launch requires the designated
+AppContainer, Job Object restrictions and authenticated local communication.
+Isolation failure stops launch. There is no desktop-token fallback.
 
-Full-trust packages can access resources available to the Windows user. Their
-UI can use the shared SDK, but the UI contract does not turn the application's
-code into a sandboxed process. They can also use shared host capabilities through
-the authenticated application bootstrap; declaration, consent, lifecycle and
-resource ownership still apply to those calls. Revocation does not restrict their
-independent Windows APIs or recall data already read by the application.
+**Full Windows access** lets an application use files, the network and other
+Windows APIs independently of WidgetRail. Its calls through WidgetRail still
+face the broker’s checks. Denying an SDK permission cannot prevent independent
+Windows API calls or recall information the application has already read.
+Approve these packages only if you trust them as desktop applications.
 
-## Sandboxed widgets and capabilities
+## Permissions and content
 
-The host creates the worker with its selected identity and isolation setup,
-restricts its process lifetime with a Job Object, and authenticates local IPC.
-Failure to establish the required isolation prevents sandboxed launch; there
-is no implicit desktop-token fallback for that package type.
+A manifest declaration makes a capability eligible for review. For a brokered
+operation the host checks worker identity, declarations, current consent,
+lifecycle and request data. A specific user gesture can authorize a supported
+operation in a particular context. It cannot confer general background control.
+See [capabilities](../reference/capabilities.md) and
+[requesting permissions](../reference/widget-permissions.md).
 
-Broker operations check the authenticated identity, declared capability,
-stored consent, lifecycle and payload. Reads and control operations have
-different lifecycle rules. Some exact host-authorized dashboard operations
-have their own bounded gesture authority; this is not a generic exemption.
-See [Capabilities](../reference/capabilities.md).
+The host validates snapshots, styles and drawing data against bounded schemas.
+WRSS supplies styling data. Package icons support a restricted SVG subset.
+[Window previews](../reference/window-previews.md) require permission and use
+opaque identities. Widgets do not receive the preview pixels.
 
-Built-in widgets require permission review too. Power, window management,
-audio and network control are not granted merely because a widget is bundled.
-Private widget state is a distinct package-scoped host service; it is not a
-general filesystem capability.
+[Hosted web sessions](../reference/widget-web-browser.md) have navigation,
+resource and lifetime policies. The [native media player](../reference/widget-media-player.md)
+uses a separate host playback path. A package signature covers packaged
+content, not a future stream, website or add-on response.
 
-## Declarative content
+## What survives an update?
 
-Manifests, snapshots and commands have strict schemas and size/depth limits.
-WRSS is an allowlisted data format rather than executable CSS or JavaScript.
-General artwork uses bounded host-owned decoding/cache paths.
+Official builds use `%LOCALAPPDATA%\WidgetRail\signed-widgets`. Development
+builds without the release fingerprint default to `widgets`. The
+[build policy](../../src/WidgetProtocol/WidgetPackagePolicy.cs) controls signature
+enforcement. Selecting another catalogue directory does not switch policies.
 
-Package SVG icons **are supported**, through declared static assets normalized
-to a restricted subset. This does not allow arbitrary SVG documents or native
-drawing code. Window previews use host-owned opaque window identities and a
-separate permission; they do not expose pixel-reading APIs to the widget.
+- **Upgrading from preview.49 or earlier.** The signed catalogue starts fresh.
+  Install missing widgets and review permissions, shortcuts and pins. Keep the
+  old catalogue until you have verified the replacements. See the
+  [upgrade and cleanup instructions](../releases/0.1.0-preview.50.md#upgrading-from-preview49-or-earlier).
+- **Updating a signed widget.** The [installed identity](../../src/WidgetCatalog/InstalledWidgetAuthority.cs)
+  uses the package ID and verified publisher root. Compatible settings and
+  permission decisions can survive an update. Running requests and file
+  access still belong to the specific worker and build.
+- **Updating unsigned development packages.** Changing content changes the
+  publisher authority used for [companion secrets](../reference/community-companion-services.md#secret-identity-and-persistence).
+  Reusing the same publisher label does not restore that access.
+- **Removing a widget.** Confirmed package removal clears host-managed widget
+  data. Separately stored service credentials, downloaded files and data owned
+  by full-access applications may remain. Use the integration’s sign-out or
+  data-removal controls first. This also explains why some account sessions
+  can survive the signed catalogue change.
 
-Embedded web media uses explicit host-owned sessions, navigation/resource
-policies and lifetime management. It is separate from standard declarative UI.
+Development builds can [prune obsolete unsigned grants](../../src/WidgetCatalog/WidgetCatalog.ConsentMaintenance.cs)
+in their own default catalogue. A signed build cannot infer which development
+versions are still installed, so it leaves those decisions alone.
 
-## Package identity is not publisher authentication
+Keep tokens and credential-bearing add-on links out of public configuration,
+screenshots and logs. [Private widget state](../reference/private-widget-state.md)
+is for settings. Use the appropriate credential service for secrets.
+Review diagnostic archives before sharing them.
 
-The package pipeline validates archive paths, file identity, resource limits
-and content digests. Installed versions are retained as exact package versions.
-HTTPS acquisition and expected hashes can pin bytes.
+## Reporting a concern
 
-An unsigned package's publisher name is still a claim. A digest does not prove
-who wrote the package or that its behavior is benign. Signed packages
-bind verified content to a public key. The host must separately check
-that key against the package owner. The [delegated format](../reference/widget-packaging.md)
-pins the publisher root and accepts package-specific release keys. Recovery
-takes effect on acceptance of a signed update. There is no remote revocation
-feed or automatic root replacement. Full-trust approval and capability consent
-remain separate.
-The [widget signing plan](widget-signing-plan.md) covers the preview
-cutover, isolation and remaining release gates.
-
-Only run code from a source you trust. Verify expected hashes through an
-independent authenticated source. Do not describe the current package system
-as a vetted marketplace.
-
-## State, credentials and diagnostics
-
-Public configuration is not a secret store. Provider authentication uses its
-designated private storage; widget authors should use the appropriate typed
-credential/companion service instead of writing tokens into config or URLs.
-See [Companion services](../reference/community-companion-services.md) and
-[Private state](../reference/private-widget-state.md).
-
-Settings includes per-widget local-data management. Uninstalling a widget and
-clearing its data are distinct actions. Optional caches should fail as misses
-rather than crash the widget; they do not replace a credential store.
-
-Logs and diagnostic archives can contain user information. Review them before
-sharing. Do not commit runtime profiles or report credentials in public issues.
-
-## Supported claims and remaining work
-
-The code has focused isolation, validation, lifecycle and capability tests.
-That evidence is not a blanket claim of safety for arbitrary untrusted
-applications, driver combinations or game processes.
-
-Before a binary release, verify the exact artifact on clean supported systems,
-review dependency and runtime redistribution, define signing/support policy,
-and establish private vulnerability reporting. See [SECURITY.md](../../SECURITY.md)
-and the [release checklist](release-checklist.md).
+Follow [SECURITY.md](../../SECURITY.md) for private reporting options. The
+[release checklist](release-checklist.md) covers distribution checks. This
+document describes implemented controls and their limits. It does not certify
+third-party packages, drivers or game compatibility.

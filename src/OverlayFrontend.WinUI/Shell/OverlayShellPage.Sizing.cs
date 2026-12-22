@@ -28,6 +28,18 @@ internal sealed partial class OverlayShellPage
         UpdateDiagnostics();
     }
 
+    internal bool HasDisplayPreferences => HasDisplayLayouts || savedAppearance.DisplayScales.Count != 0;
+    internal Func<Microsoft.UI.Windowing.DisplayArea, string?>? DisplayKey { get; set; }
+
+    internal void PrepareOpeningDisplay(string? key)
+    {
+        // Invalidate a late broker reply before measuring the transfer destination.
+        ++displayVersion;
+        if (key is null || activeDisplayId == key) return;
+        activeDisplayId = key;
+        ApplyEffectiveAppearance();
+    }
+
     internal async Task SetDisplayAsync(WindowDisplayContext context)
     {
         if (retired || owner is null) return;
@@ -52,8 +64,9 @@ internal sealed partial class OverlayShellPage
     private void ApplyEffectiveAppearance()
     {
         var previousEdge = Appearance.RailAtTop;
-        Appearance = AppearanceForDisplay(activeDisplayId);
-        if (previousEdge != Appearance.RailAtTop && shellViewport.Width > 0)
+        var previousAlignment = Appearance.OverlayPosition;
+        Appearance = DisplayLayout.ApplyTo(AppearanceForDisplay(activeDisplayId), activeDisplayId);
+        if ((previousEdge != Appearance.RailAtTop || previousAlignment != Appearance.OverlayPosition) && shellViewport.Width > 0)
         {
             ConfigureProductionViewport(shellViewport);
             UpdateDockLens();

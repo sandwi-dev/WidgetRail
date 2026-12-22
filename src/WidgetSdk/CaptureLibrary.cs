@@ -95,15 +95,25 @@ public sealed partial class WidgetCaptureLibraryService
     }
 
     /// <summary>Lists library-wide folder facets without granting source management or path access. Counts honor other filters.</summary>
-    public async ValueTask<CaptureLibraryFolders> FoldersAsync(CaptureLibraryQuery query, string? revision = null, CancellationToken cancellationToken = default)
+    public ValueTask<CaptureLibraryFolders> FoldersAsync(CaptureLibraryQuery query, string? revision = null, CancellationToken cancellationToken = default) =>
+        FoldersCoreAsync(query, revision, false, cancellationToken);
+
+    /// <summary>Unfiltered folder availability and visible, missing and hidden counts. No absolute paths or manager rights.</summary>
+    public ValueTask<CaptureLibraryFolders> FolderInventoryAsync(CancellationToken cancellationToken = default) =>
+        FoldersCoreAsync(new(), null, true, cancellationToken);
+
+    private async ValueTask<CaptureLibraryFolders> FoldersCoreAsync(CaptureLibraryQuery query, string? revision, bool inventory, CancellationToken cancellationToken)
     {
         if (query?.IsWellFormed() != true || revision is not null && !CaptureLibraryLimits.ValidRevision(revision))
             throw new ArgumentException("Invalid capture folder query.");
-        var result = await client.InvokeAsync(WidgetCaptureLibraryCapabilities.Folders, new(query, revision), cancellationToken).ConfigureAwait(false);
+        var result = await client.InvokeAsync(WidgetCaptureLibraryCapabilities.Folders, new(query, revision) { IncludeInventory = inventory }, cancellationToken).ConfigureAwait(false);
         if (result?.Items is null || result.Items.Count > CaptureLibrarySourceLimits.MaximumSources + 1 ||
             !CaptureLibraryLimits.ValidRevision(result.Revision) || revision is not null && result.Revision != revision ||
             result.Items.Any(item => item is null || item.SourceId is null || item.SourceId.Length > 0 && !CaptureLimits.ValidToken(item.SourceId) ||
-                string.IsNullOrWhiteSpace(item.Label) || !CaptureLibraryLimits.ValidText(item.Label, 240) || item.Count < 0) ||
+                string.IsNullOrWhiteSpace(item.Label) || !CaptureLibraryLimits.ValidText(item.Label, 240) || item.Count < 0 ||
+                item.Summary is { } info && (info.Unavailable < 0 || info.Unavailable > item.Count ||
+                    info.Hidden < 0 || !CaptureLibraryLimits.ValidText(info.PackageId, 256) ||
+                    info.ManagerName is not null && !CaptureLibraryLimits.ValidText(info.ManagerName, 256))) ||
             result.Items.Select(item => item.SourceId).Distinct(StringComparer.Ordinal).Count() != result.Items.Count) throw Malformed();
         return result with { Items = result.Items.ToArray() };
     }

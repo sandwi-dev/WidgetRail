@@ -59,7 +59,7 @@
 .monogram { font-size: 30px; font-weight: 600; color: var(--text); max-lines: 1; text-align: center; }
 .album-cover, .album-disc { width: 118px; height: 118px; corner-radius: 9px; overflow: clip; }
 .album-name { width: 100%; text-align: start; font-size: 14px; font-weight: 600; color: var(--text); max-lines: 1; text-overflow: ellipsis; }
-.player { width: 288px; height: 100%; min-height: 0; padding: 10px 14px; gap: 5px; background: alpha(var(--accent), .065); corner-radius: 16px; }
+.player { width: 288px; height: 100%; min-height: 0; padding: 7px 14px; gap: 4px; background: alpha(var(--accent), .065); corner-radius: 16px; }
 .song { font-size: 20px; line-height: 1.18; max-lines: 2; overflow-wrap: anywhere; }
 .song-line { min-height: 72px; }
 .song-credit { font-size: 15px; }
@@ -68,7 +68,7 @@
 .source-caption { width: 100%; text-align: center; font-weight: 600; font-size: 13px; color: var(--text-muted); }
 .main-progress { width: 100%; min-width: 0; min-height: 64px; justify: center; }
 .main-timeline { width: 100%; min-width: 0; gap: 0; }
-.main-wave { width: 100%; height: 44px; min-height: 44px; }
+.main-wave { width: 100%; height: 52px; min-height: 52px; }
 .main-times { width: 100%; align: center; min-height: 18px; gap: 0; }
 .end-time { text-align: end; }
 .playing-mark { height: 16px; width: 16px; color: var(--accent); }
@@ -78,7 +78,8 @@
 .player-more { width: 118px; min-width: 0; padding: 6px 9px; }
 .intro { align: center; justify: center; gap: 14px; }
 .sleeve, .pin-art { width: 100%; height: 166px; color: var(--accent); corner-radius: 14px; overflow: clip; }
-.pin-art { height: 212px; }
+.pin-cover { width: 100%; justify: center; }
+.pin-art { height: 152px; width: 152px; }
 .progress { width: 100%; min-width: 0; height: 52px; min-height: 52px; max-height: 52px; justify: center; gap: 0; }
 .waiting-progress { gap: 8px; }
 .preparing { max-lines: 2; }
@@ -93,7 +94,14 @@
 .time { font-size: 12px; min-width: 38px; max-lines: 1; }
 .time-row { gap: 5px; min-height: 52px; }
 .wave { height: 52px; }
-.stream-ribbon { animation: roll infinite; }
+@motion roll {
+    duration: 1900ms;
+    easing: linear;
+    0% { shift-x: 0%; }
+    100% { shift-x: -100%; }
+}
+.stream-ribbon, .rail-signal { animation: roll infinite; }
+.rail-signal.rail-mini-wave { background: alpha(var(--surface), .80); color: var(--text); }
 .played, .remaining { width: 100%; height: 28px; }
 .short-band { height: 20px; }
 .played { color: var(--accent); }
@@ -104,8 +112,19 @@
 .action, .transport-button { padding: 8px; width: 42px; height: 42px; corner-radius: 21px; background: transparent; }
 .transport-button { font-size: 19px; }
 .transport-button:disabled { color: var(--text-subdued, var(--text-muted)); }
-.queue-preview { min-height: 106px; width: 100%; gap: 5px; }
+.queue-preview, .queue-flyout { width: 100%; min-height: 0; padding: 4px 10px 4px 4px; gap: 4px; }
+.queue-preview { flex-grow: 1; }
+.queue-flyout { max-height: 260px; }
+.player-flyout { width: 100%; min-width: 0px; gap: 6px; padding: 4px; }
+.pin-header { min-height: 48px; gap: 8px; }
+.pin-thumbnail { width: 52px; height: 52px; corner-radius: 8px; color: var(--accent); overflow: clip; }
+.entry.pin-queue-row, .filters.pin-queue-row { min-height: 56px; width: 100%; padding: 5px 8px; }
+.entry.pin-queue-row { context-menu-button: visible; }
+.lyric-stage.pin-stage { gap: 6px; }
+.lyric-neighbor.pin-neighbor { min-height: 28px; max-lines: 1; font-size: 15px; }
+.lyric-active.pin-current { min-height: 40px; max-lines: 2; font-size: 20px; }
 .pin { padding: 10px 16px; gap: 5px; justify: center; }
+.pin.pin-short-queue { gap: 3px; padding: 6px 12px; }
 .pin-title, .rail-title { max-lines: 1; font-weight: 600; font-size: 17px; color: var(--text); text-overflow: ellipsis; }
 .wrail-modal.music-settings { width: 540px; height: auto; }
 .save-trigger { width: 182px; min-width: 0; }

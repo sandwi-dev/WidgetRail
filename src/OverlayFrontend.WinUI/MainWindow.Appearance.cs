@@ -20,6 +20,7 @@ public sealed partial class MainWindow
         // Only the widget surface owns a panel fill; production has no outer card.
         page.InitializeShellChrome();
         desktopBackdrop = new(); desktopBackdrop.DismissRequested += HideOverlay;
+        desktopBackdrop.BoundsInvalidated += RefreshShellAppearance;
         page.SurfaceAppearanceChanged += RefreshShellAppearance;
         page.AppearanceLoaded += settings => { RefreshShellAppearance(); RefreshOverlayMotionPolicy(); _ = page.RefreshShellPaletteAsync(); };
         page.BridgeReady += () => _ = page.RefreshShellPaletteAsync();

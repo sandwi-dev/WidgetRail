@@ -158,13 +158,15 @@ internal sealed partial class OverlayMouseValidationPage : Page
         if (ClientToScreen(owner, ref point) == 0 || SetCursorPos(point.X, point.Y) == 0) throw new InvalidOperationException("Cannot position probe mouse");
         MoveBy(1);
     }
-    internal static uint Pixel(FrameworkElement target)
+    internal static uint Pixel(FrameworkElement target) => Pixel(target, out _);
+    internal static uint Pixel(FrameworkElement target, out nint hitWindow)
     {
         var bounds = target.TransformToVisual(null).TransformBounds(new(0, 0, target.ActualWidth, target.ActualHeight));
         var scale = target.XamlRoot.RasterizationScale;
         var point = new Point { X = (int)((bounds.X + bounds.Width / 2) * scale), Y = (int)((bounds.Y + bounds.Height / 2) * scale) };
         var owner = Microsoft.UI.Win32Interop.GetWindowFromWindowId(target.XamlRoot.ContentIslandEnvironment.AppWindowId);
         if (ClientToScreen(owner, ref point) == 0) throw new InvalidOperationException("Cannot locate paint probe");
+        hitWindow = GetAncestor(WindowFromPoint(point), 2);
         var dc = GetDC(0);
         if (dc == 0) throw new InvalidOperationException("Cannot sample desktop paint");
         try { return GetPixel(dc, point.X, point.Y); }
@@ -208,6 +210,7 @@ internal sealed partial class OverlayMouseValidationPage : Page
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial int GetCursorInfo(ref CursorInfo info);
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static unsafe partial uint SendInput(uint count, NativeInput* inputs, int size);
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial nint WindowFromPoint(Point point);
+    [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial nint GetAncestor(nint window, uint flags);
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static unsafe partial int GetClassNameW(nint window, char* name, int count);
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial nint GetDC(nint window);
     [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static partial int ReleaseDC(nint window, nint dc);

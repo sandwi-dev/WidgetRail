@@ -1007,20 +1007,16 @@ internal static partial class PlayniteLibraryPresentation
             .AddClasses("playnite-library-tabs");
     }
 
-    private static ContainerElement LibraryNavigation(
+    private static SelectElement LibraryNavigation(
         PlayniteLibraryPresentationState state,
-        bool renderActionsEnabled)
-    {
-        var hint = UI.ControllerHint(ControllerButton.Menu, "More", "playnite-library.library.menu");
-        return (hint with { Children = hint.Children.Select(child =>
-                child.AddClasses("playnite-library-nav-hint")).ToArray() })
-            .ContextMenu(ControllerButton.Menu,
-                new(PlayniteLibraryWidget.SettingsOpen, "Settings", IsDisabled: !renderActionsEnabled),
-                new(PlayniteLibraryActions.CategoriesOpen, "Categories", IsDisabled: !renderActionsEnabled),
-                new(PlayniteLibraryActions.HiddenOpen, "Hidden games",
-                    IsDisabled: !renderActionsEnabled || state.Organization.ExcludedSavedIds.Count == 0),
-                new(PlayniteLibraryWidget.PlayniteOpenActionId, "Playnite connection", IsDisabled: !renderActionsEnabled));
-    }
+        bool renderActionsEnabled) =>
+        UI.CommandMenu("More", [
+            new("settings", "Settings", PlayniteLibraryWidget.SettingsOpen, IsDisabled: !renderActionsEnabled),
+            new("categories", "Categories", PlayniteLibraryActions.CategoriesOpen, IsDisabled: !renderActionsEnabled),
+            new("hidden", "Hidden games", PlayniteLibraryActions.HiddenOpen,
+                IsDisabled: !renderActionsEnabled || state.Organization.ExcludedSavedIds.Count == 0),
+            new("connection", "Playnite connection", PlayniteLibraryWidget.PlayniteOpenActionId, IsDisabled: !renderActionsEnabled)
+        ], "playnite-library.library.menu") with { UseMenuShortcut = true };
 
     private static ActionSurfaceElement RevealPosterFallback(ActionSurfaceElement tile) => tile with
     {

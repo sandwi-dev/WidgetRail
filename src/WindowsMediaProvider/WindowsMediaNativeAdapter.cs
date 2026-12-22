@@ -251,12 +251,18 @@ internal sealed class WindowsMediaNativeAdapter : IWindowsMediaNativeAdapter
     internal static string FriendlyAppName(string? sourceAppUserModelId)
     {
         if (string.IsNullOrWhiteSpace(sourceAppUserModelId)) return "Media app";
+        // Chromium app IDs can contain a page path and the local profile name.
+        // Recognize the browser before treating the ID as an executable path.
+        if (sourceAppUserModelId.StartsWith("Chrome.", StringComparison.OrdinalIgnoreCase)) return "Google Chrome";
+        if (sourceAppUserModelId.StartsWith("MSEdge.", StringComparison.OrdinalIgnoreCase)) return "Microsoft Edge";
         var candidate = sourceAppUserModelId;
         var bang = candidate.LastIndexOf('!');
         if (bang >= 0 && bang + 1 < candidate.Length) candidate = candidate[(bang + 1)..];
         candidate = Path.GetFileNameWithoutExtension(candidate);
         return candidate.ToLowerInvariant() switch
         {
+            "chrome" => "Google Chrome",
+            "msedge" => "Microsoft Edge",
             "msedgewebview2" => "Browser audio",
             "app" => "Media player",
             _ => Sanitize(candidate, "Media app")

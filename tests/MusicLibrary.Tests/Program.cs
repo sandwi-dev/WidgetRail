@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using WidgetRail.Samples.MusicLibrary;
+using WidgetRail.Shared;
 using WidgetRail.Samples.Shared;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
@@ -23,6 +24,9 @@ try
         Console.WriteLine("PASS manifest and WRSS");
     }
     else Console.WriteLine("PASS native WRSS (manifest validation requires the managed test run)");
+    if (args.Contains("--panel-recovery")) { await PanelRecovery.RunAsync(root.CreateSubdirectory("recovery").FullName); return; }
+    if (args.Contains("--late-cover-check")) { await OfflineDuringCoverDelay(); return; }
+    if (args.Contains("--upcoming-preparation")) { await Ahead(); return; }
     if (args.Contains("--quality-cache")) { await NetworkQualityReplay(); await Ahead(); return; }
     if (args.Contains("--online-favorite")) { await ConnectedMusic(); return; }
     if (args.Contains("--search-art")) { await RestrictedSearchArtwork(); return; }
@@ -66,7 +70,73 @@ try
     if (args.Contains("--source-availability")) { await SourceAvailability(); await CollectionJourneys(); return; }
     if (args.Contains("--provider-contracts")) { await ProviderContracts(); await AlbumSiblingPlayback(); return; }
     if (args.Contains("--lyric-picker")) { await LyricPicker(); return; }
+    if (args.Contains("--lyric-pin")) { await LyricPin(); return; }
     if (args.Contains("--picked-cover")) { await Picker(true); return; }
+#if RENDERER_FIXTURES
+    if (args is ["--export-panels" or "--export-queue-states", var output])
+    {
+        var directory = Directory.CreateDirectory(Path.GetFullPath(output)).FullName;
+        var media = Directory.CreateDirectory(Path.Combine(directory, "media")).FullName;
+        var names = WidgetRail.Tests.RendererFixtureExporter.SampleTracks;
+        var first = Wave(media, names[0]);
+        using (var pcm = new BinaryWriter(File.OpenWrite(first)))
+        {
+            const int samples = 8000 * 60;
+            pcm.BaseStream.Position = 4;
+            pcm.Write(samples * 2 + 36);
+            pcm.BaseStream.Position = 40;
+            pcm.Write(samples * 2);
+            for (int i = 0; i < samples; i++)
+                pcm.Write((short)(Math.Sin(i / 8d) * (4000 + 3800 * Math.Cos(i / 3000d))));
+        }
+        await File.WriteAllLinesAsync(Path.ChangeExtension(first, ".lrc"),
+            ["[00:00.00]After the rain", "[00:05.00]All the lights come on", "[00:11.00]Reflections on the road", "[00:16.00]Carry us home"]);
+        foreach (var title in names.Skip(1)) Wave(media, title);
+        var files = await LocalMusic.ScanAsync(media, default);
+        var source = new Library();
+        var tracks = files.Files.Select((f,index) => f with { Tags = f.Tags with
+        {
+            Title = Path.GetFileNameWithoutExtension(f.Path)!, Artist = "Midnight Orchestra", Album = "Tidal Lines",
+            Tagged = true, DurationMs = f.Path == first ? 60000 : 172000 + index * 6000
+        }}).ToArray();
+        source.Import(tracks);
+        var ordered = tracks.OrderBy(i => i.Path != first).Select(i =>
+            source.Songs.Values.Single(t => t.Files.Contains(i)).Id).ToArray();
+        var transitions = args[0] == "--export-queue-states";
+        var queue = Enumerable.Range(0, transitions ? 51 : ordered.Length)
+            .Select(i => Occurrence.Create(ordered[i % ordered.Length])).ToArray();
+        foreach (var count in transitions ? new[] { 50, 11, 10, 3, 1, 0 } : new[] { ordered.Length - 1 })
+            await ExportQueue(count, transitions ? Path.Combine(directory, count.ToString()) : directory);
+        return;
+
+        async Task ExportQueue(int count, string destination)
+        {
+            source.ReplaceQueue(queue.Take(count + 1), 0);
+            var storage = root.CreateSubdirectory("export-" + count).FullName;
+            await new LibraryStore(storage).SaveAsync(LibraryData.Snapshot(source),default);
+            var player = await Create(storage);
+            try
+            {
+                await Act(player, "play.current");
+                await Wait(() => Player(player) != null);
+                var current = Snapshot(player);
+                var wrss = WidgetRail.Tests.RendererFixtureExporter.CompileTheme(styles,"default.wrss");
+                foreach (var pin in current.PinnedLayouts)
+                    WidgetRail.Tests.RendererFixtureExporter.WritePlayer(destination, pin.Id + "-pin", current, pin.Id, wrss);
+                foreach (var layout in new[] { "music.compact", "music.upcoming" })
+                {
+                    Check(await player.OnControllerInputAsync(new(ControllerButton.View, ControllerEventPhase.Pressed,
+                        ControllerInputContext.PinnedLayoutSelection, SnapshotSequence:1)
+                        { PinnedLayoutId=layout, IsPinnedLayoutSelected=true, IsDockPanel=true }), "Dock selection declined");
+                    WidgetRail.Tests.RendererFixtureExporter.WritePlayer(destination, layout + "-dock", Snapshot(player), layout, wrss);
+                }
+            }
+            finally { await WidgetTestHost.DestroyAsync(player); }
+        }
+    }
+#endif
+    if (args.Contains("--early-skip")) { await EarlySkip(); return; }
+    if (args.Contains("--panels")) { await PlayerPanels(); return; }
     if (args.Contains("--local-lyrics")) { TimedLyrics(); await Local(); await LyricPicker(); return; }
     if (args.Contains("--cover-format")) { await EmbeddedCovers(); await CacheIntegrity(); return; }
     if (args.Contains("--cache-presets"))
@@ -138,6 +208,20 @@ try
         await ImportedDiscovery(location);
         return;
     }
+    if (args is ["--mixed-native-fixture", var destination, ..] &&
+        (args.Length is 2 or 3 || args.Length == 4 && args[3] == "--with-archive"))
+    {
+        if (!Path.IsPathFullyQualified(destination) || Path.Exists(destination))
+            throw new IOException("Supply a new absolute directory for the native playback fixture.");
+        var archive = args.Length == 4
+            ? (await ArchiveMusic.Default.FilesAsync("What_Child_Is_This_piano", default))
+                .Single(file => file.Archive?.Path == "DS_20216.mp3")
+            : null;
+        await MixedPlaybackJourney(Directory.CreateDirectory(destination),
+            args.Length >= 3 ? File.ReadAllBytes(args[2]) : null, archive);
+        return;
+    }
+    if (args.Contains("--mixed-playback")) { await MixedPlaybackJourney(); return; }
     if (args.Contains("--imported-discovery")) { await ImportedDiscovery(); return; }
     if (args.Contains("--cover-pressure")) { await MixedCoverPressure(); return; }
     await VerifiedCodeReplay();
@@ -155,6 +239,7 @@ try
     if(args.Contains("--ahead")) return;
     await DecoderAlternatives();
     await FailedQueueStep();
+    await PanelRecovery.RunAsync(root.CreateSubdirectory("recovery").FullName);
     if(args.Contains("--failed-step")) { await QueueSelection(); return; }
     await AddonPlayback(false);
     if (args.Contains("--parallel")) return;
@@ -166,6 +251,7 @@ try
     await MatchReview();
     if (args.Contains("--review-match")) return;
     await PlaybackCooldown();
+    await OfflineDuringCoverDelay();
     await NetworkQualityReplay();
     await MetadataThrottle();
     await PassiveCoverRetry();
@@ -198,6 +284,7 @@ try
     await InvalidReplyRetry();
     await ConnectedMusic();
     await ImportedDiscovery();
+    await MixedPlaybackJourney();
     await LinkedPlaylistActions();
     await Transfer();
     await CollectionJourneys();
@@ -205,6 +292,7 @@ try
     TimedLyrics();
     await Local();
     await LyricPicker();
+    await LyricPin();
     await Providers();
     await CloudResume();
     await TorBoxProviderTests.Run();
@@ -219,6 +307,7 @@ try
     await Ambiguous();
     await Exports();
     await Suggestions();
+    await PlayerPanels();
     await QueueSelection();
     await Large();
     if (args.Contains("--timeout")) await Timeout();
@@ -2405,6 +2494,72 @@ async Task ImportEnrichment()
     Console.WriteLine("PASS opt-in import enriches one new recording once across duplicate playlist positions and reimport");
 }
 
+async Task OfflineDuringCoverDelay()
+{
+    await CheckTiming("before-search");
+    await CheckTiming("before-image");
+    await CheckTiming("online");
+
+    async Task CheckTiming(string stage)
+    {
+        var db = root.CreateSubdirectory("cover-delay-" + stage).FullName;
+        var addon = new MusicAddon(Guid.NewGuid().ToString("N"), "library", "Library", "https://fixture.example",
+            [], ["search", "stream"], []);
+        new MusicSourceStore(db).Save([..MusicAddon.Defaults(false),addon]);
+        var state = new Library { Preferences = new(ArtworkMiB:32,OfflineMiB:256,Disabled:["musicbrainz"]) };
+        var tags = new Tags("Song", "Test Artist", "Album", DurationMs:180000);
+        var link = TrackLink.From(new AddonTrack(addon, "song", tags, null, null), true);
+        var track = new Recording(Guid.NewGuid().ToString("N"), tags, []) { Link = link };
+        state.Add(track);
+        state.ReplaceQueue([Occurrence.Create(track.Id)], 0);
+        await new LibraryStore(db).SaveAsync(LibraryData.Snapshot(state), default);
+        var bytes = File.ReadAllBytes(Wave(db, "fixture"));
+        var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var widget = WidgetTestHost.Attach(new MusicLibraryWidget(db)
+        {
+            Eclipse = new() { Get = async (uri, ct) =>
+            {
+                calls.Enqueue(uri.AbsolutePath);
+                if (uri.AbsolutePath == "/cover") return FixtureCover();
+                if (uri.AbsolutePath != "/search") throw new IOException("Unexpected fixture endpoint");
+                started.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return """{"tracks":[{"id":"song","title":"Song","artist":"Test Artist","album":"Album","durationMs":180000,"artworkURL":"https://image.example/cover"}]}"""u8.ToArray();
+            }}
+        }, new WidgetTestHostServicesBuilder().Build());
+        try
+        {
+            await WidgetTestHost.InitializeAsync(widget);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await Wait(() => Nodes(Snapshot(widget).Root).All(n => n.Id != "opening"));
+            if (stage != "before-search") await started.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            if (stage == "online")
+            {
+                release.SetResult();
+                await Wait(() => calls.Count >= 2);
+                Check(calls.SequenceEqual(["/search", "/cover"]), "Available online cover lost");
+                return;
+            }
+            var key = OfflineAudio.Key(OfflineAudio.Scope(addon, null), link.Key, "");
+            widget.Audio.Download = async (_,output,_,token) => await output.WriteAsync(bytes,token);
+            var local = await widget.Audio.StoreAsync(key, new Uri("https://fixture.example/song"),
+                widget.Audio.Generation, (_,_) => {}, default);
+            var expectedRequests = stage == "before-search" ? 0 : 1;
+            Check(local != null && calls.Count == expectedRequests, "Fixture missed its cache window");
+            await Act(widget, "play.current");
+            await Wait(() => Player(widget) != null);
+            Check(Player(widget)?.Source.Kind == MediaPlayerSourceKind.LocalFile, "Playback was not served from cache");
+            release.SetResult();
+            await Task.Delay(650);
+            Check(calls.Count == expectedRequests, "Stale demand contacted a provider after cached playback: " + string.Join(", ", calls));
+        }
+        finally { release.TrySetResult(); await WidgetTestHost.DestroyAsync(widget); }
+    }
+    Console.WriteLine("PASS no provider lookup when the selected song finishes caching during the cover delay");
+}
+
 async Task NetworkQualityReplay()
 {
     if (!OperatingSystem.IsWindows()) return;
@@ -2493,7 +2648,7 @@ async Task NetworkQualityReplay()
         {
             await Act(widget,"play.current");
             await Wait(()=>Nodes(Snapshot(widget).Root).Any(n=>n.Id=="continue" && n.Text=="Retry"));
-            Check(requests.Count==i+2 && requests.Last()=="/stream/recording?quality=high","Retry did not use High exactly once");
+            Check(requests.Count==i+2 && requests.Last()=="/stream/recording?quality=high",$"High attempt {i+1} made unexpected fixture requests: {string.Join(", ", requests)}");
         }
         await Quality("cell",0);
         await Warm(wave,"Restoring the original quality after delivery failure");
@@ -2895,7 +3050,7 @@ async Task QueueNextActions()
 
 async Task Ahead()
 {
-    foreach (var mode in new[]{ "skip","ended","remove","paused","disabled","clear","promotion","repeat","quality","network-switch","inactive-quality","shuffle","blocked","fallback","expiry","seek","play-next" })
+    foreach (var mode in new[]{ "skip","ended","remove","paused","disabled","clear","promotion","repeat","quality","network-switch","inactive-quality","shuffle","blocked","fallback","expiry","seek","play-next","pin-remove","panel-next","panel-dismiss" })
     {
         var folder=root.CreateSubdirectory("next-"+mode).FullName;
         bool mobile = false;
@@ -3020,6 +3175,48 @@ async Task Ahead()
                 release.TrySetResult();
                 await At(180000,NativePlaybackState.Ended);
                 Check(calls.SequenceEqual(["A","B","B"]) && Player(widget)!=null,"Expired preparation was not renewed");
+                continue;
+            }
+            if (mode is "pin-remove" or "panel-next" or "panel-dismiss")
+            {
+                var isDock = mode != "pin-remove";
+                var select = new ControllerInputEvent(ControllerButton.View, ControllerEventPhase.Pressed,
+                    ControllerInputContext.PinnedLayoutSelection, SnapshotSequence: 1)
+                    { IsPinnedLayoutSelected = true, PinnedLayoutId = "music.upcoming", IsDockPanel = isDock };
+                Check(await widget.OnControllerInputAsync(select), "Up next selection declined");
+                ViewNode[] Upcoming() => Nodes(Snapshot(widget).PinnedLayouts.Single(p => p.Id == "music.upcoming").Root!)
+                    .Where(n => n.ActionId?.StartsWith("pin.play.") == true).ToArray();
+                var rows = Upcoming();
+                Check(rows.Length == 2 && calls.SequenceEqual(["A", "B"]) && !cancelled.Task.IsCompleted,
+                    "Opening the preview interfered with pending preparation");
+                var currentId = rows[0].ActionId!["pin.play.".Length..];
+                var laterId = rows[1].ActionId!["pin.play.".Length..];
+                if (mode == "panel-dismiss")
+                {
+                    Check(await widget.OnControllerInputAsync(select with
+                    {
+                        IsPinnedLayoutSelected = false, PinnedLayoutId = null, IsDockPanel = false
+                    }), "Dock dismissal declined");
+                    release.TrySetResult();
+                    await At(180000, NativePlaybackState.Ended);
+                    Check(calls.SequenceEqual(["A", "B"]) && grants == 2 && !cancelled.Task.IsCompleted &&
+                        Nodes(Snapshot(widget).Root).Any(n => n.Id == "song.name" && n.Text == "B"),
+                        "Dismissal lost or duplicated the pending neighbor");
+                }
+                else
+                {
+                    await Act(widget, isDock ? "pin.next." + laterId : "pin.remove." + currentId);
+                    await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    await Wait(() => calls.Count >= 3);
+                    Check(Upcoming().First().Id == rows[1].Id && calls.SequenceEqual(["A", "B", "C"]) &&
+                        Player(widget)?.Revision == first, "Preview edit did not replace exactly the pending neighbor");
+                    if (!isDock) await Act(widget, "pin.play." + currentId);
+                    Check(Player(widget)?.Revision == first, "A stale preview gesture restarted the removed neighbor");
+                    await At(180000, NativePlaybackState.Ended);
+                    Check(Nodes(Snapshot(widget).Root).Any(n => n.Id == "song.name" && n.Text == "C") &&
+                        calls.Count == 3 && grants == 2, "Automatic advance did not reuse the new neighbor");
+                }
+                Console.WriteLine("PASS one-ahead " + mode);
                 continue;
             }
             if(mode=="play-next")
@@ -4356,6 +4553,270 @@ async Task PrepareOfflineJourney(string db, Playlist list)
     Console.WriteLine("PASS 253-song import, non-first playback, Play next, three downloads, restart and offline navigation");
 }
 
+async Task MixedPlaybackJourney(DirectoryInfo? native = null, byte[]? generatedAudio = null, MusicFile? archive = null)
+{
+    if (!OperatingSystem.IsWindows()) return;
+    var staging = native ?? root;
+    var wav = Wave(staging.CreateSubdirectory("mixed-audio").FullName, "Local");
+    // Embed actual RIFF INFO tags so the import can match it without relying on its filename.
+    using (var writer = new BinaryWriter(File.OpenWrite(wav)))
+    {
+        var file = writer.BaseStream;
+        file.Position = file.Length;
+        writer.Write("LIST"u8);
+        long length = file.Position;
+        writer.Write(0);
+        writer.Write("INFO"u8);
+        foreach (var (field, text) in new[] { ("INAM","First Light"), ("IART","Orchestra"), ("IPRD","Dawn") })
+        {
+            writer.Write(Encoding.ASCII.GetBytes(field));
+            writer.Write(text.Length);
+            writer.Write(Encoding.ASCII.GetBytes(text));
+            if ((text.Length & 1) != 0) writer.Write((byte)0);
+        }
+        file.Position = length;
+        writer.Write((int)(file.Length - length - 4));
+        file.Position = 4;
+        writer.Write((int)file.Length - 8);
+    }
+    // One second of silence encoded by Windows MediaTranscoder. A fixture with
+    // a real stream lets the offline store identify the format from the bytes.
+    byte[] flac = Convert.FromBase64String("ZkxhQwAAACIQABAAAAALAAANCsRA8AAArD+hd0vIgLfGewGVp1NRCKqMAwAAEgAAAAAAAAAAAAAAAAAAAAAQAIQAACggAAAAcmVmZXJlbmNlIGxpYkZMQUMgMS41LjAgMjAyNTAyMTEAAAAA//jJCACVAAAAIb3/+MkIAZIAAABNxf/4yQgCmwAAAPlN//jJCAOcAAAAlTX/+MkIBIkAAAAQWP/4yQgFjgAAAHwg//jJCAaHAAAAyKj/+MkIB4AAAACk0P/4yQgIrQAAAEJ3//jJCAmqAAAALg//+HkICgw+oAAAAOfU");
+    Check(AudioTags.Decode(flac, "test", false).Tags is { Format: "FLAC", DurationMs: >= 990 and <= 1000 },
+        "Missing fixture audio");
+    // The real decoder needs enough time to publish its session before the
+    // track ends. Use a generated 75-second test FLAC for the native scenario.
+    if (generatedAudio != null)
+    {
+        Check(AudioTags.Decode(generatedAudio, "fixture", false).Tags is { Format: "FLAC", DurationMs: >= 74999 and <= 75000 },
+            "Expected the generated 75-second FLAC");
+        flac = generatedAudio;
+    }
+    int lengthMs = generatedAudio is null ? 1000 : 75000;
+    foreach (var provider in new[] { MusicTransfer.Spotify, MusicTransfer.YouTube })
+    {
+        var directory = staging.CreateSubdirectory("mixed-" + provider).FullName;
+        var store = new LibraryStore(directory);
+        Check((await store.ReadAsync(null, default)).Songs.Count == 0, "Expected an empty library");
+        var studio = new TransferTrack("studio", "Silver", "Orchestra", "Dawn", lengthMs);
+        TransferTrack[] songs = [new("local", "First Light", "Orchestra", "Dawn", 1000), studio, studio,
+            new("live", "Silver (Live)", "Orchestra", "Dawn", lengthMs), new("sparse", "Unknown Session"),
+            ..Enumerable.Range(5,249).Select(i => new TransferTrack("track" + i, "Title " + i, "Singer", "Set " + i / 10, 180000))];
+        if (archive != null)
+        {
+            songs[5] = songs[4];
+            songs[4] = new("archive", archive.Tags.Title, archive.Tags.Artist, archive.Tags.Album, 96000);
+        }
+        var transfer = new MusicTransfer("fixture", "collection", "Collected", songs).Encode();
+        var grant = new WidgetFileReference(Guid.NewGuid().ToString("N"), "collection-00.gz",
+            "application/vnd.widgetrail.music+gzip", transfer.Length, long.MaxValue);
+        var files = new WidgetTestHostServicesBuilder()
+            .WithHandler(WidgetFileCapabilities.Accept, (_,_) => ValueTask.FromResult(new WidgetFileSelection([grant])))
+            .WithHandler(WidgetFileCapabilities.Get, (_,_) => ValueTask.FromResult(grant))
+            .WithHandler(WidgetFileCapabilities.Read, (r,_) => ValueTask.FromResult(new WidgetFileReadChunk(
+                r.Offset, transfer.AsSpan((int)r.Offset,r.Count).ToArray(), r.Offset+r.Count==transfer.Length)));
+        var streams = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        int releases = 0, grants = 0, downloads = 0, requests = 0;
+        bool offline = false;
+        files.WithHandler(WidgetFileCapabilities.Release, (_,_) =>
+        {
+            Interlocked.Increment(ref releases);
+            return ValueTask.FromResult(new WidgetCapabilityAcknowledgement(true));
+        });
+        Task<ReadOnlyMemory<byte>> Reply(Uri uri, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref requests);
+            if (offline) throw new IOException("Unexpected lookup after restart");
+            var live = Uri.UnescapeDataString(uri.Query).Contains("Silver (Live)", StringComparison.Ordinal);
+            string result = uri.AbsolutePath switch
+            {
+                "/manifest.json" => """{"id":"mixed","name":"Test audio","resources":["resolve","stream"]}""",
+                "/resolve" when live => $$$"""{"item":{"id":"live","title":"Silver (Live)","artist":"Orchestra","album":"Dawn","durationMs":{{{lengthMs}}}}}""",
+                "/resolve" => $$$"""{"item":{"id":"studio","title":"Silver","artist":"Orchestra","album":"Dawn","durationMs":{{{lengthMs}}}}}""",
+                "/stream/studio" or "/stream/live" => """{"url":"https://delivery.invalid/file.flac"}""",
+                _ => throw new IOException("Unexpected endpoint")
+            };
+            if (uri.AbsolutePath.StartsWith("/stream/",StringComparison.Ordinal)) streams.Enqueue(uri.AbsolutePath);
+            return Task.FromResult<ReadOnlyMemory<byte>>(Encoding.UTF8.GetBytes(result));
+        }
+        async Task<MusicLibraryWidget> Open()
+        {
+            var app = WidgetTestHost.Attach(new MusicLibraryWidget(directory)
+            {
+                Eclipse = new() { Get = Reply },
+                PrepareStream = (_,_) =>
+                {
+                    Interlocked.Increment(ref grants);
+                    return ValueTask.FromResult(new MediaPlayerSource(MediaPlayerSourceKind.StreamReference, Guid.NewGuid().ToString("N")));
+                }
+            }, files.Build());
+            app.Audio.Download = async (_, output, progress, token) =>
+            {
+                Interlocked.Increment(ref downloads);
+                await output.WriteAsync(flac, token);
+                progress(flac.Length, flac.Length);
+            };
+            await WidgetTestHost.InitializeAsync(app);
+            await WidgetTestHost.SetLifecycleStateAsync(app, WidgetLifecycleState.Interactive);
+            await Wait(() => Nodes(Snapshot(app).Root).All(n => n.Id != "opening"));
+            return app;
+        }
+        var widget = await Open();
+        ViewNode? Node(string id) => Nodes(Snapshot(widget).Root).SingleOrDefault(n => n.Id == id);
+        async Task<MediaPlayerDefinition> Expect(string title, MediaPlayerSourceKind kind)
+        {
+            await Wait(() => Node("song.name")?.Text == title && Player(widget) != null);
+            var active = Player(widget)!;
+            Check(active.Source.Kind == kind, $"{title} used {active.Source.Kind} instead of {kind}");
+            var pin = Snapshot(widget).PinnedLayouts.Single(p => p.Id == "music.cover");
+            Check(Nodes(pin.Root!).Any(n => n.Id == "music.cover.art" && n.Drawing != null), "Missing artwork fallback");
+            return active;
+        }
+        async Task ConfirmSave(MediaPlayerDefinition active, int count)
+        {
+            Check(downloads == count - 1, "Storage started before playback");
+            await widget.OnNativePlaybackAsync(new("music.main", active.Revision, NativePlaybackState.Playing, 100, lengthMs));
+            await Wait(() => widget.Audio.Bytes == count * flac.Length);
+            await widget.OnNativePlaybackAsync(new("music.main", active.Revision, NativePlaybackState.Paused, 350, lengthMs));
+        }
+        async Task Handoff(MediaPlayerDefinition active, bool favorite)
+        {
+            int before = requests;
+            foreach (var (layout,dock) in new[] { ("music.compact",true), ("music.cover",false),
+                ("music.upcoming",true), ("music.compact",false) })
+            {
+                var input = new ControllerInputEvent(ControllerButton.View,ControllerEventPhase.Pressed,
+                    ControllerInputContext.PinnedLayoutSelection,SnapshotSequence:Snapshot(widget).Sequence)
+                    { IsPinnedLayoutSelected=true, PinnedLayoutId=layout, IsDockPanel=dock };
+                Check(await widget.OnControllerInputAsync(input), "Panel activation " + layout);
+                var frame = Snapshot(widget);
+                var panel = frame.PinnedLayouts.Single(p => p.Id == layout);
+                Check((panel.Dock?.Active == true) == dock && Nodes(panel.Root!).Single(n => n.MediaPlayer != null)
+                    .MediaPlayer == active, "Panel lost the active player " + layout);
+                if (favorite && layout == "music.compact" && dock)
+                {
+                    Check(await widget.OnControllerInputAsync(new(ControllerButton.A,ControllerEventPhase.Pressed,
+                        ControllerInputContext.PinnedSurface, layout+".star", ActiveInputScopeId: panel.ActiveInputScopeId,
+                        SnapshotSequence: frame.Sequence) { PinnedLayoutId=layout }), "Failed to star stream");
+                    await WidgetTestHost.WaitForActionsAsync(widget);
+                }
+                if (layout == "music.cover")
+                    Check((Nodes(panel.Root!).Single(n => n.Id == "music.cover.star").IsSelected == true) == favorite,
+                        "Different edition inherited the favorite or pin lost it");
+                Check(await widget.OnControllerInputAsync(input with { IsPinnedLayoutSelected=false, IsDockPanel=false }),
+                    "Panel release " + layout);
+            }
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+            await widget.OnNativePlaybackAsync(new("music.main", active.Revision, NativePlaybackState.Playing, 400, lengthMs));
+            await widget.OnNativePlaybackAsync(new("music.main", active.Revision, NativePlaybackState.Paused, 450, lengthMs));
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            Check(Player(widget) == active && requests == before, "Handoff or pause/resume re-resolved a song");
+        }
+        string? studioPath;
+        try
+        {
+            await Act(widget,"import",wav);
+            await Wait(() => Rows(widget) == 1);
+            await Act(widget,"add");
+            var request = WidgetIntentRequest.Create(WidgetIntentContracts.AddressedFiles,
+                MusicTransfer.Address(provider,Guid.NewGuid().ToString("N")), WidgetIntentPresentation.OpenWidget);
+            Check(await widget.OnIntentAsync(request) == WidgetIntentResult.InteractionRequired &&
+                releases == 1 && Rows(widget) == songs.Length, "Review lost a grant or position");
+            await Act(widget,"save.import");
+            Check(Rows(widget) == songs.Length && Player(widget) == null && requests == 0, "Import resolved audio");
+            await Act(widget,"settings");
+            if (archive != null) await Act(widget,"streaming");
+            await Act(widget,"connect","https://fixture.invalid/manifest.json");
+            await Wait(() => Node("approve") != null);
+            await Act(widget,Node("approve")!.ActionId!);
+            await Act(widget,"source.ahead");
+            await Act(widget,"prefs.storage");
+            await Act(widget,"audio.256");
+            await Act(widget,"settings.close");
+            await Row(widget,0);
+            var local = await Expect("First Light", MediaPlayerSourceKind.LocalFile);
+            Check(local.Source.Location == wav && streams.IsEmpty && requests == 1, "Lost the local match or fetched a remote copy");
+            await Act(widget,"next");
+            var remote = await Expect("Silver", MediaPlayerSourceKind.StreamReference);
+            await ConfirmSave(remote,1);
+            await Handoff(remote,true);
+            Check(requests == 3 && Node("heart")?.IsSelected == true, "Unexpected resolution or stream star missing");
+            var host = WidgetTestHost.CreatePinnedLayoutHost(widget,"library.test");
+            Check(await host.SelectAsync("music.upcoming"), "Open queue pin");
+            var next = Nodes((await host.ReplaceSnapshotAsync()).PinnedLayouts.Single(p => p.Id == "music.upcoming").Root!)
+                .First(n => n.ActionId?.StartsWith("pin.play.", StringComparison.Ordinal) == true);
+            Check(await host.RouteActionAsync(ControllerButton.A, next.Id), "Second occurrence was unavailable");
+            await WidgetTestHost.WaitForActionsAsync(widget);
+            Check(await host.RevokeAsync(), "Release queue pin after selecting the duplicate");
+            var duplicate = await Expect("Silver", MediaPlayerSourceKind.LocalFile);
+            studioPath = duplicate.Source.Location;
+            Check(studioPath?.EndsWith(".flac") == true && File.ReadAllBytes(studioPath).SequenceEqual(flac) &&
+                duplicate.Revision > remote.Revision && streams.Count == 1 && grants == 1 && requests == 3, "Duplicate refetched or used the wrong audio");
+            await widget.OnNativePlaybackAsync(new("music.main",remote.Revision,NativePlaybackState.Ended,1000,1000));
+            Check(Player(widget)?.Revision == duplicate.Revision, "Stale stream completion advanced the cached song");
+            await Act(widget,"next");
+            await ConfirmSave(await Expect("Silver (Live)", MediaPlayerSourceKind.StreamReference),2);
+            Check(streams.SequenceEqual(["/stream/studio","/stream/live"]) && grants == 2 && downloads == 2 && requests == 5,
+                "Alternate version collided with the studio recording");
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+        var saved = await store.ReadAsync(null, default);
+        var list = saved.Playlists.Single();
+        Check(saved.Songs.Count == 253 && saved.Queue.Count == 254 && saved.Queue[1].Id != saved.Queue[2].Id &&
+            saved.Queue.Select(q => q.RecordingId).SequenceEqual(list.Entries) && list.Entries[1] == list.Entries[2] &&
+            list.Entries[2] != list.Entries[3] && saved.Index == 3 && saved.Favorites.SetEquals([list.Entries[1]]) &&
+            saved.Songs[list.Entries[archive == null ? 4 : 5]].Tags is
+                { Title:"Unknown Session", Artist:"", Album:"", DurationMs:0, HasArt:false }, "Playlist or sparse metadata corrupted");
+        if (archive != null)
+        {
+            // Equivalent to accepting the Archive recording in the source picker.
+            Check(saved.Streaming, "Archive toggle was not persisted");
+            saved.Import([archive]);
+            saved.SelectSource(list.Entries[4], archive.Id);
+            Check(saved.Selected(saved.Songs[list.Entries[4]]) == archive, "Imported recording lost the chosen source");
+            await store.SaveAsync(LibraryData.Snapshot(saved), default);
+        }
+        offline = true;
+        var before = requests;
+        widget = await Open();
+        try
+        {
+            Check(Player(widget) == null, "Restart autoplay");
+            await Act(widget,"play.current");
+            var live = await Expect("Silver (Live)", MediaPlayerSourceKind.LocalFile);
+            Check(live.Source.Location != studioPath && live.Options.StartPositionMilliseconds == 350,
+                "Cached alternate version lost position or reused the studio file");
+            await Handoff(live,false);
+            for (int i=0; i<2; ++i)
+            {
+                await Act(widget,"previous");
+                var next = await Expect("Silver", MediaPlayerSourceKind.LocalFile);
+                Check(next.Source.Location == studioPath, "Lost duplicate cache identity");
+            }
+            await Act(widget,"previous");
+            Check((await Expect("First Light", MediaPlayerSourceKind.LocalFile)).Source.Location == wav &&
+                requests == before && grants == 2 && downloads == 2, "Offline traversal contacted a provider");
+            // Keep the local WAV selected for a real Windows player to resume.
+            // The normal regression also checks the subsequent missing track.
+            if (native != null)
+            {
+                Console.WriteLine($"Native fixture ready for {provider}, WAV followed by three cached positions");
+                continue;
+            }
+            await Act(widget, "tab.Now");
+            await Row(widget, 4);
+            await Wait(() => Node("song.name")?.Text == "Unknown Session" &&
+                Node("continue")?.Text is "Review matches" or "Find a source");
+            Check(Player(widget) == null && requests == before && grants == 2 && downloads == 2,
+                "Sparse entry borrowed a cached edition or requested an unidentified stream");
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+        Console.WriteLine($"PASS {provider} from empty: local WAV, 254 playlist entries, 253 recordings, " +
+            $"{before} mock requests, {grants} grants, {downloads} FLAC saves, cold replay and local return with zero requests");
+    }
+}
+
 async Task ImportedDiscovery(string? fixture=null)
 {
     if (!OperatingSystem.IsWindows()) return;
@@ -5664,14 +6125,16 @@ async Task Local()
         var activeIcon = activity.Last(item=>item.LocalAudio && item.Icon != null).Icon!;
         static int Signals(ViewNode? root,long revision) => root == null ? 0 : Nodes(root).Count(n=>
             n.Drawing is {UsesAudio:true} d && d.RailPlaybackRevision==revision);
-        Check(activeIcon.IsValid() && Signals(activeIcon.Root,loaded.Revision)==0 &&
+        Check(activeIcon.IsValid() && Signals(activeIcon.Root,loaded.Revision)==1 &&
             Signals(activeIcon.WideRoot,loaded.Revision)==1 && Signals(activeIcon.TallRoot,loaded.Revision)==1 &&
             view.PinnedLayouts.All(p=>Nodes(p.Root!).Any(n=>n.Drawing?.UsesAudio==true)) &&
             Nodes(view.Root).Any(n=>n.Id=="main.spectrum" && n.Drawing?.UsesAudio==true),
-            "Keep compact artwork static and bind expanded layouts to their playback revision");
+            "Bind compact and expanded waveforms to their playback revision");
         Console.WriteLine($"Host waveform snapshot {SnapshotJson.Serialize(view).Length} bytes");
         static void CheckSeekRoute(ViewNode root, string prefix)
         {
+            var status = Nodes(root).Single(n => n.Id == prefix+".progress");
+            Check(status.Children.Last().MediaPlayer != null, "Native playback errors must paint above the timeline");
             var seek = Nodes(root).Single(n => n.Id == prefix+".seek");
             var play = Nodes(root).Single(n => n.Id == prefix+".play");
             var bands = Nodes(root).Where(n=>n.Drawing?.SliderTrack?.SliderId==seek.Id).ToArray();
@@ -5692,10 +6155,15 @@ async Task Local()
         using (var host = WidgetTestHost.CreateIndexedCollectionHost(widget, "library.test"))
         {
             using var main = await host.AcquireAsync("music.list.Lyrics", 499, 1);
-            using var pin = await host.AcquireAsync("music.lyrics.lines", 499, 1, "music.lyrics");
+            var timedPin = Snapshot(widget).PinnedLayouts.Single(pin => pin.Id == "music.lyrics");
+            Check(!Nodes(timedPin.Root!).Any(n=>n.IndexedCollection != null), "Timed pin duplicates reading view");
+            await Act(widget,"pin.lyrics."+loaded.Revision);
+            using var pinHost = WidgetTestHost.CreateIndexedCollectionHost(widget, "library.test");
+            using var pin = await pinHost.AcquireAsync("music.lyrics.lines", 499, 1, "music.lyrics");
             Check(main.Range.Items.Single().Key == pin.Range.Items.Single().Key &&
                 Nodes(pin.Range.Items.Single().Root).Any(node => node.Text == "Line 500"), "Pinned lyrics");
             Check(!Nodes(Snapshot(widget).Root).Any(n=>n.Id=="lyrics.current"), "Reading mode repeated the active line");
+            await Act(widget,"pin.lyrics."+loaded.Revision);
             await Act(widget,"lyrics.sync");
             var timed = Snapshot(widget);
             var roundTrip = SnapshotJson.Deserialize(SnapshotJson.Serialize(timed));
@@ -5889,6 +6357,109 @@ async Task Catalog()
     Console.WriteLine("PASS technical metadata, conservative matching, account boundary and duplicate queue");
 }
 
+async Task LyricPin()
+{
+    const string layout = "music.lyrics";
+    var folder = root.CreateSubdirectory("lyric-pin").FullName;
+    var first = Wave(folder, "A");
+    var plain = Wave(folder, "B");
+    Wave(folder, "C");
+    await File.WriteAllLinesAsync(Path.ChangeExtension(first, ".lrc"),
+        ["[00:00.10]Morning", "[00:00.10]Mañana", "[00:00.45]Light", "[00:00.45]Luz", "[00:00.85]End"]);
+    await File.WriteAllLinesAsync(Path.ChangeExtension(plain, ".lrc"), ["Verse", "Second line"]);
+    var state = root.CreateSubdirectory("lyric-pin-state").FullName;
+    var library = new Library();
+    library.Import((await LocalMusic.ScanAsync(folder,default)).Files);
+    library.ReplaceQueue(library.Songs.Values.OrderBy(s => s.Files[0].Path)
+        .Select(song => Occurrence.Create(song.Id)), 0);
+    await new LibraryStore(state).SaveAsync(LibraryData.Snapshot(library), default);
+    var widget = await Create(state);
+    try
+    {
+        await Act(widget, "play.current");
+        await Wait(() => Player(widget) != null);
+        var track = Player(widget)!;
+        await widget.OnNativePlaybackAsync(new("music.main", track.Revision, NativePlaybackState.Paused, 510, 1000));
+        await Act(widget, "tab.Now");
+        await Act(widget, "lyrics");
+        var pin = WidgetTestHost.CreatePinnedLayoutHost(widget, "library.test");
+        Check(await pin.SelectAsync(layout), "Select lyrics pin");
+        async Task<ViewNode[]> Read()
+        {
+            var snapshot = await pin.ReplaceSnapshotAsync();
+            var rendered = snapshot.PinnedLayouts.Single(p => p.Id == layout);
+            Check(rendered.InitialFocusId == "music.lyrics.play" &&
+                rendered.Surface is { PreferredWidth:400, PreferredHeight:364, MinimumWidth:320, MinimumHeight:364 },
+                "Lyric pin identity, focus or dimensions changed");
+            var nodes = Nodes(rendered.Root!).ToArray();
+            Check(nodes.Count(n => n.MediaPlayer != null) == 1 && nodes.Any(n => n.Id == "music.lyrics.seek") &&
+                nodes.Any(n => n.Id == "music.lyrics.play"), "Lyrics displaced playback controls");
+            return nodes;
+        }
+        async Task Toggle(bool reading)
+        {
+            await Read();
+            Check(await pin.RouteActionAsync(ControllerButton.A, "music.lyrics.mode"), "Activate lyric mode");
+            await Wait(() => Nodes(Snapshot(widget).PinnedLayouts.Single(p => p.Id == layout).Root!)
+                .Any(n => n.Id == (reading ? "music.lyrics.lines" : "music.lyrics.current")));
+        }
+        var initial = await Read();
+        var oldToggle = initial.Single(n => n.Id == "music.lyrics.mode").ActionId!;
+        var current = initial.Single(n => n.Id == "music.lyrics.current").PlaybackBinding!;
+        Check(current.TextAt(0) == null && current.TextAt(510) == "Light  ·  Luz" &&
+            current.TextAt(870) == "End" && current.TextAt(110) == "Morning  ·  Mañana" &&
+            initial.Single(n => n.Id == "music.lyrics.before").PlaybackBinding?.TextAt(510) == "Morning  ·  Mañana" &&
+            initial.Single(n => n.Id == "music.lyrics.after").PlaybackBinding?.TextAt(510) == "End",
+            "Translated cue order, adjacent lines or rewind lost");
+        Check(initial.Single(n => n.Id == "music.lyrics.earlier").PlaybackBinding?.CueTarget(510) == 100 &&
+            initial.Single(n => n.Id == "music.lyrics.later").PlaybackBinding?.CueTarget(510) == 850,
+            "Translation must share the same cue and seek target");
+        await Toggle(true);
+        var manual = await Read();
+        Check(manual.All(n => n.PlaybackBinding?.Role != NativeMediaRole.TimedText) &&
+            manual.Single(n => n.Id == "music.lyrics.lines").IndexedCollection?.Count == 5 &&
+            Nodes(pin.CurrentSnapshot.Root).Any(n => n.Id == "lyrics.current"),
+            "Pin reading mode duplicated current text or changed the main player");
+        using (var rows = WidgetTestHost.CreateIndexedCollectionHost(widget, "library.test"))
+        {
+            using var range = await rows.AcquireAsync("music.lyrics.lines", 0, 5, layout);
+            Check(range.Range.Items.SelectMany(item => Nodes(item.Root)).Where(n => n.Kind == ViewNodeKind.Text)
+                .Select(n => n.Text).SequenceEqual(["Morning","Mañana","Light","Luz","End"]),
+                "Manual reading lost an original or translation");
+        }
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
+        await widget.OnNativePlaybackAsync(new("music.main", track.Revision, NativePlaybackState.Paused, 120, 1000));
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        Check((await Read()).Any(n => n.Id == "music.lyrics.lines") && Player(widget)!.Revision == track.Revision,
+            "Hiding the main surface lost pin reading mode or restarted playback");
+        await Toggle(false);
+        await Toggle(true);
+        await Read();
+        Check(await pin.RevokeAsync() && await pin.RestoreAsync(layout) &&
+            (await Read()).Any(n => n.Id == "music.lyrics.current"), "Stale reading state survived pin replacement");
+        Check(await pin.RouteActionAsync(ControllerButton.RightBumper, "music.lyrics.play"), "Next from lyric pin");
+        await Wait(() => Player(widget)?.Revision > track.Revision);
+        var second = Player(widget)!;
+        var text = await Read();
+        Check(text.Single(n => n.Id == "music.lyrics.lines").IndexedCollection?.Count == 2 &&
+            text.All(n => n.Id is not ("music.lyrics.mode" or "music.lyrics.earlier" or "music.lyrics.later") &&
+                n.PlaybackBinding?.Role != NativeMediaRole.TimedText), "Untimed lyrics invented time or retained old cues");
+        await Act(widget, oldToggle);
+        Check((await Read()).Any(n => n.Id == "music.lyrics.lines") && Player(widget)!.Revision == second.Revision,
+            "Old lyric action affected the new song");
+        await Read();
+        Check(await pin.RouteActionAsync(ControllerButton.RightBumper, "music.lyrics.seek"), "Next after plain lyrics");
+        await Wait(() => Player(widget)?.Revision > second.Revision);
+        var absent = await Read();
+        Check(absent.Any(n => n.Id == "music.lyrics.empty") && absent.All(n => n.IndexedCollection == null &&
+            n.PlaybackBinding?.Role is not (NativeMediaRole.PreviousCue or NativeMediaRole.NextCue or NativeMediaRole.TimedText)),
+            "Missing lyrics leaked rows or stale cue commands");
+        Check(await pin.RevokeAsync(), "Release lyrics pin");
+    }
+    finally { await WidgetTestHost.DestroyAsync(widget); }
+    Console.WriteLine("PASS lyric pin selection, translations, reading, follow, pause, rewind, lifecycle, plain and absent song changes");
+}
+
 async Task LyricPicker()
 {
     var folder = root.CreateSubdirectory("lyrics-choice").FullName;
@@ -5938,6 +6509,17 @@ async Task LyricPicker()
         await Act(widget,"lyrics.file");
         await Wait(Ready);
         Check(HasLyrics(), "Picker did not honor the decoder duration");
+        ViewNode[] LyricsPin() => Nodes(Snapshot(widget).PinnedLayouts.Single(p=>p.Id=="music.lyrics").Root!).ToArray();
+        var previousMode = LyricsPin().Single(n=>n.Id=="music.lyrics.mode").ActionId!;
+        await Act(widget, previousMode);
+        Check(LyricsPin().Any(n=>n.Id=="music.lyrics.lines"),"Manual lyrics missing before replacement");
+        bytes = Encoding.UTF8.GetBytes("[00:00.20]Alternate opening\n[00:03.20]Alternate end");
+        file = Grant();
+        await Act(widget,"lyrics.file");
+        await Wait(Ready);
+        Check(HasLyrics() && LyricsPin().Any(n => n.Id == "music.lyrics.current" &&
+            n.PlaybackBinding?.TextAt(3500) == "Alternate end") && Player(widget)?.Revision == revision,
+            "The pin stayed in manual mode after replacing the lyric sheet on the same track");
         await widget.OnNativePlaybackAsync(new("music.main",revision,NativePlaybackState.Paused,3500,4000));
         await Act(widget,"lyrics.follow");
         Check(Snapshot(widget).FocusGroupEntryRequest?.IndexedItem?.Index == 1,
@@ -5964,7 +6546,7 @@ async Task LyricPicker()
         await Wait(()=>Player(widget)?.Revision>revision);
         finish.TrySetResult();
         await Wait(()=>released.Contains(file.Id));
-        Check(released.Distinct().Count()==3 && !HasLyrics() &&
+        Check(released.Distinct().Count()==4 && !HasLyrics() &&
             !Nodes(Snapshot(widget).PinnedLayouts.Single(p=>p.Id=="music.lyrics").Root!)
                 .Any(n=>n.PlaybackBinding?.Role==NativeMediaRole.TimedText),
             "Old file selection followed a newer song or leaked a grant");
@@ -6093,7 +6675,8 @@ async Task Matched()
 async Task Delayed()
 {
     var provider = new Cloud { Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-    var widget = await Create(root.CreateSubdirectory("delayed").FullName, provider);
+    var reports = new System.Collections.Concurrent.ConcurrentQueue<WidgetActivity>();
+    var widget = await Create(root.CreateSubdirectory("delayed").FullName, provider, reports.Enqueue);
     try
     {
         await Act(widget, "sync");
@@ -6108,9 +6691,14 @@ async Task Delayed()
             "Late resolver overrode skip");
         var interrupted = Player(widget)!;
         await Observe(widget, interrupted.Revision, NativePlaybackState.Playing, 250);
+        await Wait(() => reports.Any(item => item.LocalAudio && item.Icon != null));
         var late = provider.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var pending = Observe(widget, interrupted.Revision, NativePlaybackState.Failed, 300);
         await Wait(() => provider.Resolves == 3);
+        await Wait(() => reports.LastOrDefault()?.Icon?.AccessibleName.EndsWith("Loading…") == true);
+        var preparing = reports.Last().Icon!;
+        Check(preparing.IsValid() && !Nodes(preparing.ToSnapshot().Root.DefaultFocusPresentation!)
+            .Any(node => node.Drawing?.UsesAudio == true), "Loading leaked the previous waveform");
         await Act(widget, "tab.Search");
         Check(Nodes(Snapshot(widget).Root).Any(n=>n.Id=="tab.Search" && n.IsSelected==true),
             "Renewal blocked navigation");
@@ -6323,6 +6911,190 @@ async Task Suggestions()
     Console.WriteLine("PASS offline artist suggestions and separate per-recording resume after restart");
 }
 
+async Task PlayerPanels()
+{
+    var levels = new byte[AudioEnvelope.WindowCount];
+    Check(AudioEnvelope.Contours(levels) is null && AudioEnvelope.Contours(levels.AsSpan(1)) is null,
+        "Silence and malformed peaks use native progress");
+    Array.Fill(levels, (byte)204);
+    Check(AudioEnvelope.Contours(levels) is null, "Constant amplitude does not become a rectangle");
+    foreach (var baseline in new byte[]{ 3, 200 })
+    {
+        Array.Fill(levels, baseline);
+        levels[117] = (byte)(baseline + 47);
+        var shape = AudioEnvelope.Contours(levels)!;
+        Check(shape.IsWellFormed() && shape.FixedStroke && shape.Layers.Count == 2 &&
+            shape.Layers.All(l => l.Fill is null && l.Stroke != null && l.Commands?.Count == levels.Length &&
+                l.Commands[117].X == 234 && Math.Abs(l.Commands[117].Y-16) == 13 &&
+                Math.Abs(l.Commands[116].Y-16) == 1),
+            "Both contours keep the transient at the measured time on quiet and loud passages");
+    }
+    var music = root.CreateSubdirectory("panels").FullName;
+    var file = (await LocalMusic.ScanAsync(Wave(music, "Repeat"),default)).Files.Single();
+    // Long metadata must not drop the entire report, including the compact waveform.
+    // Place a surrogate pair across the visual truncation boundary.
+    var longTitle = new string('a', 94) + "\U0001F3B5 extended edition";
+    var artist = new string('b', 96) + " orchestra";
+    var railState = root.CreateSubdirectory("long-rail").FullName;
+    var tracks = new Library();
+    tracks.Import([file with { Tags = file.Tags with { Title = longTitle, Artist = artist } }]);
+    tracks.ReplaceQueue([Occurrence.Create(tracks.Songs.Keys.Single())], 0);
+    await new LibraryStore(railState).SaveAsync(LibraryData.Snapshot(tracks), default);
+    var reports = new System.Collections.Concurrent.ConcurrentQueue<WidgetActivity>();
+    var rail = await Create(railState, report: reports.Enqueue);
+    try
+    {
+        await Act(rail, "play.current");
+        await Wait(() => Player(rail) != null);
+        var revision = Player(rail)!.Revision;
+        await rail.OnNativePlaybackAsync(new("music.main", revision, NativePlaybackState.Playing, 0, 180000));
+        await Wait(() => reports.Any(item => item.LocalAudio && item.Icon != null));
+        var icon = reports.Last(item => item.LocalAudio && item.Icon != null).Icon!;
+        Check(icon.IsValid() && icon.AccessibleName == longTitle + " · " + artist &&
+            Nodes(icon.WideRoot!).Single(n => n.Id == "rail.name").Text == new string('a', 94) + "…" &&
+            Nodes(icon.TallRoot!).Single(n => n.Id == "dock.credit").Text == new string('b', 95) + "…" &&
+            Nodes(icon.Root).Any(n => n.Drawing?.RailPlaybackRevision == revision),
+            "Long titles and credits must keep the spoken detail and current rail signal");
+    }
+    finally { await WidgetTestHost.DestroyAsync(rail); }
+    foreach (int ahead in new[] { 0, 1, 3, 10, 11, Library.QueueLimit - 1 })
+    {
+        var state = root.CreateSubdirectory("panel-state-" + ahead).FullName;
+        var library = new Library();
+        library.Import([file]);
+        library.ReplaceQueue(Enumerable.Repeat(library.Songs.Keys.Single(), ahead + 1).Select(Occurrence.Create),0);
+        await new LibraryStore(state).SaveAsync(LibraryData.Snapshot(library),default);
+        var widget = await Create(state);
+        try
+        {
+            await Act(widget,"play.current");
+            await Wait(() => Player(widget) != null);
+            var original = Player(widget)!;
+            var watch = Stopwatch.StartNew();
+            var idle = Snapshot(widget);
+            var pin = idle.PinnedLayouts.Single(p => p.Id == "music.upcoming");
+            ViewNode[] Upcoming(ViewSnapshot view) => Nodes(view.PinnedLayouts.Single(p=>p.Id=="music.upcoming").Root!)
+                .Where(n=>n.ActionId?.StartsWith("pin.play.")==true).ToArray();
+            Check(Upcoming(idle).Length == Math.Min(ahead,10) && pin.Dock?.Active == false, "Wrong pinned preview length");
+            async Task<ViewSnapshot> Select(string id)
+            {
+                var input = new ControllerInputEvent(ControllerButton.View, ControllerEventPhase.Pressed,
+                    ControllerInputContext.PinnedLayoutSelection,SnapshotSequence:1)
+                    { IsPinnedLayoutSelected=true, PinnedLayoutId=id, IsDockPanel=true };
+                Check(await widget.OnControllerInputAsync(input),"Dock selection declined");
+                var view = Snapshot(widget);
+                Check(view.PinnedLayouts.Single(p => p.Id == id).Dock?.Active == true, "Dock body was not published");
+                return view;
+            }
+            var player = await Select("music.compact");
+            var body = player.PinnedLayouts.Single(p=>p.Id=="music.compact").Root!;
+            Check(Nodes(body).Any(n=>n.Id=="music.compact.gain") && Nodes(body).Any(n=>n.Id=="music.compact.shuffle")
+                && Nodes(body).Any(n=>n.Id=="music.compact.star") && Nodes(body).Single(n=>n.MediaPlayer!=null).MediaPlayer==original,
+                "Playback flyout did not keep its controls or decoder");
+            if (ahead == 0)
+            {
+                Check(Nodes(body).Single(n => n.Id == "music.compact.prev").IsDisabled == true &&
+                    Nodes(body).Single(n => n.Id == "music.compact.next").IsDisabled == true,
+                    "A single song must not offer unavailable neighbors");
+            }
+            var queue = await Select("music.upcoming");
+            var rows=Upcoming(queue);
+            Check(rows.Length==Math.Min(10,ahead) && rows.Select(n=>n.Id).Distinct().Count()==rows.Length,
+                "Wrong dock preview length or duplicate identity");
+            watch.Stop();
+            Console.WriteLine($"Queue {ahead+1}, two panel selections including snapshot validation {watch.ElapsedMilliseconds} ms, {SnapshotJson.Serialize(queue).Length} bytes");
+            if (ahead == 10)
+            {
+                var ordered = rows.Select(row => row.Id).ToArray();
+                await Act(widget,"shuffle");
+                var shuffled = Upcoming(Snapshot(widget)).Select(row => row.Id).ToArray();
+                Check(shuffled.Length == 10 && ordered.ToHashSet().SetEquals(shuffled),
+                    "Shuffle lost or duplicated an upcoming occurrence");
+                await Act(widget,"shuffle");
+                Check(Upcoming(Snapshot(widget)).Select(row => row.Id).SequenceEqual(ordered),
+                    "Disabling shuffle did not restore preview order");
+            }
+            if(ahead==11)
+            {
+                var stale = rows[3].ActionId!;
+                await Select("music.compact");
+                await Act(widget, stale);
+                Check(Upcoming(Snapshot(widget)).First().Id == rows[0].Id, "Retired Up next panel changed the song");
+                rows=Upcoming(await Select("music.upcoming"));
+                await Act(widget, stale);
+                Check(Upcoming(Snapshot(widget)).First().Id == rows[0].Id, "Previous Up next selection survived reopening");
+                var target=library.Queue[10].Id;
+                Check(rows[9].Id=="upcoming."+target,"Wrong duplicate at preview boundary");
+                await Act(widget,rows[9].ActionId!);
+                await Wait(()=>Player(widget)?.Revision > original.Revision);
+                Check(Upcoming(Snapshot(widget)).Single().Id=="upcoming."+library.Queue[11].Id,"Row eleven did not advance");
+                var current=Player(widget)!;
+                await Act(widget,rows[0].ActionId!);
+                Check(Player(widget)==current,"Stale row restarted playback");
+                await Act(widget,"pin.star."+target);
+                Check(Nodes(Snapshot(widget).PinnedLayouts.Single(p=>p.Id=="music.cover").Root!).Single(n=>n.Id=="music.cover.star").IsSelected==true,
+                    "Star not shared between panels");
+                await Act(widget,"repeat");
+                Check(Upcoming(Snapshot(widget)).Length==10,"Wrap did not fill preview");
+                var beforeMove = Upcoming(Snapshot(widget)).Single(row => row.Id == "upcoming." + library.Queue[3].Id);
+                var priorRemove = beforeMove.ContextActions.Single(item => item.ActionId.StartsWith("pin.remove.")).ActionId;
+                await Act(widget, beforeMove.ContextActions.Single(item => item.ActionId.StartsWith("pin.next.")).ActionId);
+                var promoted = Upcoming(Snapshot(widget))[0];
+                Check(promoted.Id==beforeMove.Id,"Play next selected wrong occurrence");
+                await Act(widget, priorRemove);
+                Check(Upcoming(Snapshot(widget))[0].Id==promoted.Id,"Stale menu removed a reordered song");
+                var result = Snapshot(widget);
+                Check(Nodes(result.PinnedLayouts.Single(pin => pin.Id == "music.upcoming").Root!).Any(n=>n.Id=="queue.feedback") &&
+                    Nodes(result.Root).All(n=>n.Id!="queue.feedback"), "Play next toast escaped its scope");
+                await Act(widget, promoted.ContextActions.Single(item => item.ActionId.StartsWith("pin.remove.")).ActionId);
+                Check(Upcoming(Snapshot(widget)).All(n=>n.Id!="upcoming."+library.Queue[3].Id),"Removed row persisted");
+                await Act(widget,"repeat");
+                Check(Upcoming(Snapshot(widget)).Single().Id == "upcoming." + library.Queue[11].Id && Player(widget)==current,
+                    "Repeat one should keep the manual neighbor without wrapping or switching playback");
+                await Act(widget,"settings");
+                await Act(widget,"source.waveform");
+                await Act(widget,"settings.close");
+                var plain=Snapshot(widget);
+                Check(plain.PinnedLayouts.All(layout=>!Nodes(layout.Root!).Any(n=>n.Drawing?.SliderTrack!=null)) &&
+                    Nodes(plain.Root).Any(n=>n.Drawing?.SliderTrack!=null),"Pin waveform setting affected main player");
+            }
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+    {
+        var state = root.CreateSubdirectory("panel-no-source").FullName;
+        var library = new Library();
+        library.Import([file]);
+        var current = Occurrence.Create(library.Songs.Keys.Single());
+        var missing = new Recording(Guid.NewGuid().ToString("N"), new Tags("No source","Artist","Release"), []);
+        library.Add(missing);
+        var entry = Occurrence.Create(missing.Id);
+        library.ReplaceQueue([current, entry], 0);
+        await new LibraryStore(state).SaveAsync(LibraryData.Snapshot(library),default);
+        var widget = await Create(state);
+        try
+        {
+            await Act(widget, "play.current");
+            await Wait(() => Player(widget) != null);
+            var playing = Player(widget)!;
+            Check(await widget.OnControllerInputAsync(new ControllerInputEvent(ControllerButton.View, ControllerEventPhase.Pressed,
+                ControllerInputContext.PinnedLayoutSelection, SnapshotSequence: 1)
+                { IsPinnedLayoutSelected = true, PinnedLayoutId = "music.upcoming" }), "Up next pin selection declined");
+            var panel = Snapshot(widget).PinnedLayouts.Single(p => p.Id == "music.upcoming").Root!;
+            var remove = Nodes(panel).Single(n => n.Id == "upcoming." + entry.Id + ".remove").ActionId!;
+            Check(remove.StartsWith("pin.remove.") && !Nodes(panel).Any(n => n.ActionId?.StartsWith("pin.play.") == true),
+                "Missing source row has the wrong commands");
+            await Act(widget,remove.Replace("pin.remove.", "pin.play."));
+            await Act(widget,remove);
+            Check(Player(widget) == playing && Nodes(Snapshot(widget).PinnedLayouts.Single(p =>
+                p.Id == "music.upcoming").Root!).Any(n => n.Id == "music.upcoming.end"),
+                "Missing source must be removable without interrupting playback");
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+    Console.WriteLine("PASS bounded player pin and dock controls, duplicate, wrap, stale selection, missing source and shared preferences");
+}
+
 async Task QueueSelection()
 {
     var folder = root.CreateSubdirectory("queue-playback").FullName;
@@ -6393,6 +7165,83 @@ async Task QueueSelection()
     Console.WriteLine("PASS normalized quiet waveform, native tab state, duplicate queue reveal and stopped selection");
 }
 
+async Task EarlySkip()
+{
+    var local = await Create(root.CreateSubdirectory("first-failure").FullName);
+    try
+    {
+        var folder = root.CreateSubdirectory("one-local-song").FullName;
+        Wave(folder, "First");
+        await Act(local, "import", folder);
+        await Wait(() => Rows(local) > 0);
+        await Act(local, "tab.Library");
+        await Row(local, 0);
+        await Wait(() => Player(local) != null);
+        var original = Player(local)!;
+        Check(Snapshot(local).PinnedLayouts.Count == 4, "No player before first decoder event");
+        await Observe(local, original.Revision, NativePlaybackState.Failed);
+        var failed = Snapshot(local);
+        Check(failed.PinnedLayouts.Count == 4 && failed.PinnedLayouts.All(pin =>
+            pin.InitialFocusId == pin.Id + ".play" &&
+            Nodes(pin.Root!).Any(n => n.Text == "Couldn’t play this local file.") &&
+            Nodes(pin.Root!).Any(n => n.Id == pin.InitialFocusId && n.Glyph == WidgetGlyph.Refresh &&
+                n.ActionId?.StartsWith("pin.retry.") == true)),
+            "First decoder failure withdrew an already published pin");
+        var retryCommand = Nodes(failed.PinnedLayouts[0].Root!).Single(n => n.Glyph == WidgetGlyph.Refresh).ActionId!;
+        await Act(local, retryCommand);
+        await Wait(() => Player(local) is { } retry && retry.Revision > original.Revision);
+        await Observe(local, original.Revision, NativePlaybackState.Failed);
+        Check(Player(local)?.Source.Location == original.Source.Location, "Stale failure replaced the retry");
+        await Observe(local, Player(local)!.Revision, NativePlaybackState.Failed);
+        await Act(local, retryCommand);
+        Check(Player(local) == null && Snapshot(local).PinnedLayouts.Count == 4 && Snapshot(local).PinnedLayouts.All(pin =>
+            Nodes(pin.Root!).Any(n => n.Glyph == WidgetGlyph.Refresh && n.ActionId != retryCommand)),
+            "Old Retry targeted a different failed attempt");
+        await Act(local, "stop");
+        Check(Snapshot(local).PinnedLayouts.Count == 0, "Stop kept a failed session alive");
+    }
+    finally { await WidgetTestHost.DestroyAsync(local); }
+    var cloud = new Cloud();
+    var widget = await Create(root.CreateSubdirectory("early-skip").FullName, cloud);
+    try
+    {
+        await Act(widget, "sync");
+        await Wait(() => Rows(widget) > 0);
+        await Act(widget, "tab.Library");
+        await Row(widget, 0);
+        await Wait(() => Player(widget) != null);
+        var first = Player(widget)!.Revision;
+        Check(Snapshot(widget).PinnedLayouts.Count == 4, "No player before skip");
+        // A user can change songs as soon as the transport appears, before
+        // the asynchronous first Playing / Paused report reaches the widget.
+        cloud.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Act(widget, "next");
+        await Wait(() => cloud.Resolves >= 2);
+        await Observe(widget, first, NativePlaybackState.Playing);
+        var loading = Snapshot(widget);
+        Check(loading.PinnedLayouts.Count == 4, "Early skip retired the pins");
+        foreach (var pin in loading.PinnedLayouts)
+        {
+            var nodes = Nodes(pin.Root!).ToArray();
+            Check(nodes.All(n => n.MediaPlayer == null && n.PlaybackBinding == null), "Stale playback binding");
+            Check(nodes.Any(n => n.Id == pin.Id + ".play" && n.IsBusy == true && n.IsDisabled != true),
+                "Loading replaced the focused play action in " + pin.Id);
+            if (pin.Id == "music.cover")
+                Check(nodes.Any(n => n.Id == "music.cover.volume"), "Volume row collapsed on skip");
+        }
+        cloud.Hold.SetResult(new(MediaPlayerSourceKind.StreamReference, Cloud.Reference));
+        await Wait(() => Player(widget)?.Revision > first);
+        Check(Snapshot(widget).PinnedLayouts.All(pin => Nodes(pin.Root!).Any(n =>
+            n.Id == pin.Id + ".play" && n.PlaybackBinding != null && n.IsBusy != true)), "Play binding did not return");
+        Console.WriteLine("PASS early skip keeps four layouts, stable play focus target and volume space without stale bindings");
+    }
+    finally
+    {
+        cloud.Hold?.TrySetCanceled();
+        await WidgetTestHost.DestroyAsync(widget);
+    }
+}
+
 async Task Timeout()
 {
     var cloud = new Cloud();
@@ -6413,7 +7262,7 @@ async Task Timeout()
         Check(Player(widget) == null && Nodes(timedOut.Root).Any(n => n.Text?.Contains("timed out") == true && n.Text.Contains("TorBox")) &&
             timedOut.PinnedLayouts.Count == 4 && timedOut.PinnedLayouts.All(p =>
                 Nodes(p.Root!).Any(n => n.Id == p.Id+".unavailable" && n.Text?.Contains("TorBox")==true) &&
-                Nodes(p.Root!).Any(n => n.Id == p.Id+".retry") &&
+                Nodes(p.Root!).Any(n => n.Id == p.Id+".play" && n.Glyph == WidgetGlyph.Refresh) &&
                 Nodes(p.Root!).All(n => n.MediaPlayer==null && n.PlaybackBinding==null)),
             "Hidden stream timeout lost the source, exposed stale controls or failed to offer retry");
         cloud.Hold.SetResult(new(MediaPlayerSourceKind.StreamReference, Cloud.Reference));

@@ -15,6 +15,7 @@
     <ProjectReference Include="../../src/RemoteMediaTransport/RemoteMediaTransport.csproj" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <ProjectReference Include="../../src/WidgetSdk/WidgetSdk.csproj" />
+    <Compile Include="../Shared/PlaybackRailIcon.cs" Link="PlaybackRailIcon.cs" />
     <Compile Include="../Shared/PlaybackScrubber.cs" Link="PlaybackScrubber.cs" />
     <Compile Include="../Shared/AudioTags.cs" Link="AudioTags.cs" />
     <Compile Include="../Shared/MusicTransfer.cs" Link="MusicTransfer.cs" />

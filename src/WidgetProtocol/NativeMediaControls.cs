@@ -15,7 +15,7 @@ public sealed record MediaPlayerChrome(MediaControlLayout Layout = MediaControlL
     internal bool Valid => Enum.IsDefined(Layout) && Enum.IsDefined(Fit) && Enum.IsDefined(Visibility);
 }
 
-public enum NativeMediaRole { PlayPause, Mute, Timeline, Volume, Position, Duration, DrawingMotion, Back10, Forward10, VideoOverlay, TimedText, AudioEnvelope }
+public enum NativeMediaRole { PlayPause, Mute, Timeline, Volume, Position, Duration, DrawingMotion, Back10, Forward10, VideoOverlay, TimedText, AudioEnvelope, PreviousCue, NextCue }
 
 /// <summary>Plain text shown from the given playback position until the next cue.</summary>
 public sealed record NativeTextCue(long StartMilliseconds, string Text);
@@ -48,6 +48,21 @@ public sealed record NativeMediaBinding(string PlayerId, NativeMediaRole Role, W
     public string? TextAt(long positionMilliseconds)
     {
         if (Cues is not { } cues) return null;
+        int next = NextIndex(cues, positionMilliseconds);
+        return next == 0 ? null : cues[next - 1].Text;
+    }
+
+    /// <summary>Navigate relative to the active cue. Do not wrap at either boundary.</summary>
+    public long? CueTarget(long positionMilliseconds)
+    {
+        if (Cues is not { } cues || Role is not (NativeMediaRole.PreviousCue or NativeMediaRole.NextCue)) return null;
+        int next = NextIndex(cues, positionMilliseconds);
+        int index = Role == NativeMediaRole.PreviousCue ? next - 2 : next;
+        return (uint)index < (uint)cues.Count ? cues[index].StartMilliseconds : null;
+    }
+
+    private static int NextIndex(IReadOnlyList<NativeTextCue> cues, long positionMilliseconds)
+    {
         int left = 0, right = cues.Count;
         while (left < right)
         {
@@ -55,11 +70,11 @@ public sealed record NativeMediaBinding(string PlayerId, NativeMediaRole Role, W
             if (cues[middle].StartMilliseconds <= positionMilliseconds) left = middle + 1;
             else right = middle;
         }
-        return left == 0 ? null : cues[left - 1].Text;
+        return left;
     }
 
     internal bool Valid(ViewNode node) =>
-        (Role == NativeMediaRole.TimedText || Cues == null) &&
+        (Role is NativeMediaRole.TimedText or NativeMediaRole.PreviousCue or NativeMediaRole.NextCue || Cues == null) &&
         AlternateIcon?.Catalog == null && (AlternateIcon == null || node.Kind == ViewNodeKind.Button) &&
         !string.IsNullOrEmpty(PlayerId) && PlayerId.Length <= ProtocolValidationIdentifierContext.MaximumIdentifierLength &&
         node.Intent == null && node.Disclosure == null && node.Shortcuts is { Count: 0 } &&
@@ -73,6 +88,8 @@ public sealed record NativeMediaBinding(string PlayerId, NativeMediaRole Role, W
                 node.ActionId == null && AlternateGlyph == null && node.ValueChangedActionId == "native.transport",
             NativeMediaRole.AudioEnvelope => node.Kind == ViewNodeKind.Drawing && node.Drawing?.SliderTrack != null && AlternateGlyph == null,
             NativeMediaRole.DrawingMotion => node.Kind == ViewNodeKind.Drawing && AlternateGlyph == null,
+            NativeMediaRole.PreviousCue or NativeMediaRole.NextCue => node.Kind == ViewNodeKind.Button &&
+                node.ActionId == "native.transport" && AlternateGlyph == null && AlternateIcon == null && ValidCues(),
             NativeMediaRole.Back10 or NativeMediaRole.Forward10 => node.Kind == ViewNodeKind.Button &&
                 node.ActionId == "native.transport" && AlternateGlyph == null && AlternateIcon == null,
             NativeMediaRole.VideoOverlay => node.Kind == ViewNodeKind.Grid && node.GridLayout != null && AlternateGlyph == null,

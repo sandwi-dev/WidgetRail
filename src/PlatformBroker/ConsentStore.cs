@@ -93,6 +93,11 @@ public sealed class ConsentStore
         CancellationToken cancellationToken = default) =>
         WriteDecisionsAsync(identity, capabilityIds, decision, onlyMissing: false, cancellationToken);
 
+    // A host review may approve previously undecided permissions but never override a denial.
+    internal Task<ConsentDocument> GrantReviewedMissingAsync(BrokerWidgetIdentity identity,
+        IReadOnlyCollection<string> capabilityIds, CancellationToken token) =>
+        WriteDecisionsAsync(identity, capabilityIds, ConsentDecision.Grant, onlyMissing: true, token);
+
     // The Bridge calls this only after admitting a sealed first-party bundled
     // package. Defaulting is atomic with user decisions in every store instance.
     internal Task<ConsentDocument> EnsureDefaultGrantsAsync(

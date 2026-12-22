@@ -33,7 +33,25 @@ internal static class SettingsNavigationFixture
     {
         var paths = new PlatformSettingsPaths(root);
         return new(new PlatformSettingsStore(paths), new ThemeCatalog(paths), new WidgetRail.WidgetCatalog.WidgetCatalog(Path.Combine(root, "widgets")),
-            new ConsentStore(Path.Combine(root, "consent")), new SlowDiagnostics(), bundledWidgetRoot: Path.Combine(root, "bundled"));
+            new ConsentStore(Path.Combine(root, "consent")), new SlowDiagnostics(), bundledWidgetRoot: Path.Combine(root, "bundled"),
+            startup: new StartupRegistration(new StartupStore(root), root));
+    }
+
+    // Exercise the installed-copy policy without consulting or writing the Windows registry.
+    private sealed class StartupStore(string root) : IStartupRegistrationStore
+    {
+        private string? command;
+        public string ReadInstallRoot() => root;
+        public string? ReadCommand() => command;
+        public byte[]? ReadApproval() => File.Exists(Path.Combine(root, "fixture-startup-disabled"))
+            ? new byte[12] { 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } : null;
+
+        public void ChangeOwnedCommand(string value, bool enabled)
+        {
+            var expected = $"\"{Path.Combine(root, "OverlayFrontend.WinUI.exe")}\" --hidden";
+            if (value != expected) throw new InvalidOperationException("Unexpected startup command.");
+            command = enabled ? value : null;
+        }
     }
     internal static async Task ThroughPipes()
     {

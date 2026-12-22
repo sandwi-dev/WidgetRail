@@ -135,6 +135,7 @@ internal sealed partial class WidgetViewPresenter
         private IDisposable? signal;
         internal bool Running => target != null && !paused;
 #if ENABLE_WIDGET_VALIDATION
+        internal bool DrivenForValidation => driven;
         internal string Diagnostics => $"{visibility.Diagnostics}, paused={paused}, running={Running}";
 #endif
 

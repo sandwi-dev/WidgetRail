@@ -4,6 +4,7 @@ namespace WidgetRail.WidgetSdk;
 
 public static class WidgetCaptureLibrarySourceCapabilities
 {
+    public static WidgetCapabilityOperation<CaptureSourceReviewRequest, CaptureSourceReviewResult> Review { get; } = new(WidgetCaptureLibraryCapabilities.ManagePermission, "capture-library.review-source");
     public static WidgetCapabilityOperation<CaptureLibraryChooseSourceRequest, CaptureLibrarySourceChoice> Choose { get; } = new(WidgetCaptureLibraryCapabilities.ManagePermission, "capture-library.choose-source");
     public static WidgetCapabilityOperation<WidgetCapabilityQuery, CaptureLibrarySources> List { get; } = new(WidgetCaptureLibraryCapabilities.ReadPermission, "capture-library.sources");
     public static WidgetCapabilityOperation<CaptureLibrarySourceReference, WidgetCapabilityAcknowledgement> Remove { get; } = new(WidgetCaptureLibraryCapabilities.ManagePermission, "capture-library.remove-source");
@@ -14,6 +15,15 @@ public static class WidgetCaptureLibrarySourceCapabilities
 
 public sealed partial class WidgetCaptureLibraryService
 {
+    /// <summary>Open host review for repair, disconnect or cleanup of a linked folder.</summary>
+    public async ValueTask<CaptureSourceReviewResult> ReviewSourceAsync(string sourceId, string action, CancellationToken cancellationToken = default)
+    {
+        DemandId(sourceId);
+        if (action is not ("repair" or "disconnect" or "cleanup")) throw new ArgumentException("Invalid review action.", nameof(action));
+        var result = await client.InvokeAsync(WidgetCaptureLibrarySourceCapabilities.Review, new(sourceId, action), cancellationToken).ConfigureAwait(false);
+        return result is { Removed: >= 0, Skipped: >= 0, Failed: >= 0 } ? result : throw Malformed();
+    }
+
     /// <summary>Ask the user to link a folder read-only. Cancellation returns null. The chosen path is returned for provider configuration, not file-access authority.</summary>
     public async ValueTask<CaptureLibrarySource?> ChooseSourceAsync(string label, CancellationToken cancellationToken = default)
     {

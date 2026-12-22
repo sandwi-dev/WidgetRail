@@ -15,9 +15,12 @@ frame/projection binding. Passive mode deliberately does not set IsEnabled, sinc
 that would restyle otherwise-enabled widget content. Opacity clamps to 30–100%.
 
 `PinnedPlacementPolicy` stores DIPs and relative work-area anchors. It resolves the
-saved monitor when available, otherwise the primary/first valid monitor, constrains
-placement to the work area and honors supplied content limits. Invalid data falls
-back; displays too small for the minimum surface are rejected. Placement does not
+saved monitor when available. With no valid saved placement, a new pin
+prefers the overlay display when its work area can fit the minimum size.
+The fallback is the primary monitor or the first valid monitor. The
+[placement policy](../../src/OverlayFrontend.WinUI/Shell/PinnedPlacement.cs)
+constrains bounds to the work area and rejects a monitor too small for the
+minimum surface. Placement does not
 persist physical focus ownership. `PinnedPreferencesStore` bounds JSON reads,
 validates identities and finite values, isolates the explicit settings profile and
 uses atomic latest-request writes. Main/native legacy files are not modified.

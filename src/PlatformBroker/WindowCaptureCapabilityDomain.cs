@@ -122,6 +122,8 @@ internal sealed class WindowCaptureCapabilityDomain(BrokerWidgetIdentity identit
                 case "capture-library.sources":
                     BrokerCapabilityDomains.DemandEmptyPayload(payload);
                     return BrokerJson.ToElement(await library.SourcesAsync(identity, token).ConfigureAwait(false));
+                case "capture-library.review-source":
+                    return BrokerJson.ToElement(await library.ReviewSourceAsync(identity, BrokerJson.ParsePayload<CaptureSourceReviewRequest>(payload), token).ConfigureAwait(false));
                 case "capture-library.choose-source":
                     var sourceRequest = BrokerJson.ParsePayload<CaptureLibraryChooseSourceRequest>(payload);
                     if (!CaptureLibrarySourceLimits.ValidLabel(sourceRequest.Label) || sourceRequest.KnownLocation is { } location && !Enum.IsDefined(location))

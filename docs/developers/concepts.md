@@ -63,7 +63,10 @@ on every render or using a list index when items can move. See
 
 A `.wrwidget` file contains a widget's manifest, compiled code, styles, and assets.
 The **manifest** names the widget and describes its version, runtime, and requested
-permissions. Users install and enable that package through Settings.
+permissions. Official builds require [signed packages](widget-signing.md).
+Users can install a listed package from Catalogue or review a local file in
+Settings. New interactive installs start enabled. Users approve full Windows
+access separately for [application widgets](../reference/application-widgets.md).
 
 Sandboxed widgets request supported **capabilities** to use Windows services.
 For example, the widget asks the host for audio devices instead of opening a

@@ -12,6 +12,23 @@ internal static class MediaPlayerPresentationTests
         var snapshot = new WidgetView(UI.Stack("main-root", player), "main")
             { PinnedLayouts = [pin] }.CreateSnapshot("persistent.fixture", 1);
         Check(snapshot.ProtocolVersion == 157);
+        NativeTextCue[] chapters = [new(100, "Intro"), new(700, "Second"), new(900, "Last")];
+        var cueView = new WidgetView(UI.Stack("cueRoot", player,
+            player.CueButton("earlier", "Previous", chapters, false),
+            player.CueButton("later", "Next", chapters, true))).CreateSnapshot("chapters", 2);
+        Check(cueView.ProtocolVersion == ProtocolConstants.MediaCueNavigationVersion);
+        Check(ViewSnapshotValidator.Validate(cueView with { ProtocolVersion = 164 }).Any(e => e.Code == "feature_requires_version"));
+        var serialized = SnapshotJson.Deserialize(SnapshotJson.Serialize(cueView));
+        Check(ViewSnapshotValidator.Validate(serialized).Count == 0);
+        var previousCue = serialized.Root.Children[1].PlaybackBinding!;
+        var nextCue = serialized.Root.Children[2].PlaybackBinding!;
+        Check(previousCue.CueTarget(0) == null && nextCue.CueTarget(0) == 100);
+        Check(previousCue.CueTarget(699) == null && nextCue.CueTarget(699) == 700);
+        Check(previousCue.CueTarget(700) == 100 && nextCue.CueTarget(700) == 900);
+        Check(previousCue.CueTarget(1000) == 700 && nextCue.CueTarget(1000) == null);
+        var malformed = serialized.Root.Children[2] with { PlaybackBinding = nextCue with { Cues = [chapters[1],chapters[0]] } };
+        Check(ViewSnapshotValidator.Validate(serialized with { Root = serialized.Root with { Children = [serialized.Root.Children[0], malformed] } })
+            .Any(e => e.Code == "invalid_media_binding"));
         var reactive = UI.PersistentMediaPlayer(source, "feature", options:new() { EnableAudioSignals=true });
         foreach (var kind in Enum.GetValues<AudioVisualizerKind>())
         {

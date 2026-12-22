@@ -90,9 +90,22 @@ public sealed record CaptureLibraryApplicationsRequest(CaptureLibraryQuery Query
 /// <summary>An empty name means a capture has no known source application.</summary>
 public sealed record CaptureLibraryApplication(string Name, int Count);
 public sealed record CaptureLibraryApplications(IReadOnlyList<CaptureLibraryApplication> Items, bool HasMore);
-public sealed record CaptureLibraryFoldersRequest(CaptureLibraryQuery Query, string? Revision = null);
+public sealed record CaptureLibraryFoldersRequest(CaptureLibraryQuery Query, string? Revision = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeInventory { get; init; }
+}
 /// <summary>Read-only library facet. Empty ID means WidgetRail-owned captures. Label is presentation data, never file authority.</summary>
-public sealed record CaptureLibraryFolder(string SourceId, string Label, int Count);
+public sealed record CaptureLibraryFolder(string SourceId, string Label, int Count)
+{
+    // Included only for an unfiltered inventory request. Paths and authority remain owner-scoped.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CaptureFolderSummary? Summary { get; init; }
+}
+public sealed record CaptureFolderSummary(string PackageId, bool Legacy, bool Reachable, int Unavailable, int Hidden)
+{
+    public string? ManagerName { get; init; }
+}
 public sealed record CaptureLibraryFolders(IReadOnlyList<CaptureLibraryFolder> Items, string Revision);
 public sealed record CaptureLibraryGroupsRequest(CaptureLibraryQuery Query, string? Revision = null);
 /// <summary>Local-calendar month key (yyyy-MM), or older/newer for a bounded remainder. Labels belong to the widget.</summary>

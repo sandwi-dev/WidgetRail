@@ -109,19 +109,20 @@ public sealed partial class MainWindow
         CompleteOverlayHide(restoreForeground: true);
     }
 
-    private void CompleteOverlayHide(bool restoreForeground = false)
+    private bool CompleteOverlayHide(bool restoreForeground = false)
     {
         mouseSession?.End();
         // A passive pin remains a visible HWND and can still own foreground.
         // Ordinary close returns activation before Hide can consume our grant.
         // Explicit task/browser/capture handoffs own their destination instead.
-        if (restoreForeground) ReturnForegroundBeforeHide();
-        else foregroundReturnTarget = null;
+        var accepted = restoreForeground && ReturnForegroundBeforeHide();
+        if (!restoreForeground) foregroundReturnTarget = null;
         AppWindow.Hide();
         if (RootFrame.Content is OverlayShellPage { DesktopDockEnabled: true } hiddenPage)
             hiddenPage.PrepareDesktopEntrance(true);
         EndForegroundBackground();
         (RootFrame.Content as OverlayShellPage)?.CompleteExitPresentation();
+        return accepted;
     }
 
     private void RetireOverlayMotion()

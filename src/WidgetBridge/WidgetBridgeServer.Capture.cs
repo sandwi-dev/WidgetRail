@@ -89,7 +89,16 @@ public sealed partial class WidgetBridgeServer
                 var sourceResult = BridgeJson.FromElement<BridgeCaptureCopyDestination>(request.Payload);
                 var sourcePending = CaptureLibrarySourceRequests.Pending;
                 var sourceAllowed = sourcePending?.Id == sourceResult.Id && await CaptureAllowedAsync(sourcePending.Widget, token, PlatformCapabilities.CaptureLibraryManageV1).ConfigureAwait(false);
-                CaptureLibrarySourceRequests.Complete(sourceResult.Id, sourceAllowed ? sourceResult.Destination : null);
+                if (sourceAllowed && sourcePending?.Review is { } sourceReview && sourceResult.Decision is { } sourceDecision)
+                {
+                    var caller = sourcePending.Widget;
+                    sourceAllowed = (sourceReview.Action == "repair") == (sourceDecision.Recipient is not null) &&
+                        sourceDecision.Selected is { Length: <= 64 } &&
+                        CaptureLibrarySourceRequests.Decide(sourceResult.Id, new(sourceDecision.Recipient?.Identity, sourceDecision.Selected,
+                            cancellation => SourceDecisionAllowedAsync(caller, sourceDecision.Recipient, cancellation)));
+                    if (!sourceAllowed) CaptureLibrarySourceRequests.Complete(sourceResult.Id, null);
+                }
+                else CaptureLibrarySourceRequests.Complete(sourceResult.Id, sourceAllowed ? sourceResult.Destination : null);
                 await ReplyAsync(request.Type, request.RequestId, new BridgeCaptureCurrent(sourceAllowed), token).ConfigureAwait(false);
                 break;
             case BridgeMessageTypes.CheckCaptureSource:
@@ -97,7 +106,11 @@ public sealed partial class WidgetBridgeServer
                 var sourceChoosing = CaptureLibrarySourceRequests.Pending;
                 var sourceCurrent = sourceChoosing?.Id == sourceCheck.RequestId && await CaptureAllowedAsync(sourceChoosing.Widget, token, PlatformCapabilities.CaptureLibraryManageV1).ConfigureAwait(false);
                 if (!sourceCurrent && sourceChoosing?.Id == sourceCheck.RequestId) CaptureLibrarySourceRequests.Complete(sourceCheck.RequestId, null);
-                await ReplyAsync(request.Type, request.RequestId, new BridgeCaptureCurrent(sourceCurrent), token).ConfigureAwait(false);
+                await ReplyAsync(request.Type, request.RequestId, new BridgeCaptureCurrent(sourceCurrent)
+                {
+                    Recipients = sourceCurrent && sourceCheck.IncludeSourceRecipients && sourceChoosing?.Review is { Action: "repair" }
+                        ? await SourceRecipientsAsync(token).ConfigureAwait(false) : null
+                }, token).ConfigureAwait(false);
                 break;
             case BridgeMessageTypes.CompleteCaptureCopy:
                 var copyResult = BridgeJson.FromElement<BridgeCaptureCopyDestination>(request.Payload);

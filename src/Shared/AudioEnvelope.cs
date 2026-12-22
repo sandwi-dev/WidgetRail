@@ -2,7 +2,7 @@ using WidgetRail.WidgetProtocol;
 
 namespace WidgetRail.Shared;
 
-/// <summary>One filled, time-aligned outline, clipped by the existing native slider.
+/// <summary>Time-aligned contours or a filled outline, clipped by the existing native slider.
 /// A constant or silent recording is better represented by the stock seek bar.</summary>
 internal static class AudioEnvelope
 {
@@ -13,6 +13,33 @@ internal static class AudioEnvelope
     internal static DrawingDefinition? Create(ReadOnlySpan<byte> levels)
     {
         return levels.Length == WindowCount ? Outline(levels) : null;
+    }
+
+    // An unfilled track should remain legible on dense recordings. Draw
+    // upper and lower contours at the sample times, preserving local dynamics.
+    internal static DrawingDefinition? Contours(ReadOnlySpan<byte> levels)
+    {
+        if (levels.Length != WindowCount) return null;
+        int low = 255, high = 0;
+        foreach (byte sample in levels) { low = Math.Min(low, sample); high = Math.Max(high, sample); }
+        if (high < 4 || high - low < Math.Max(3, high / 10)) return null;
+        var upper = new List<DrawingCommand>(WindowCount);
+        var lower = new List<DrawingCommand>(WindowCount);
+        double previous = 0;
+        for (int i = 0; i < WindowCount; i++)
+        {
+            double radius = 1 + 12d * (levels[i] - low) / (high - low);
+            var x = i * 2;
+            upper.Add(i == 0 ? new(DrawingVerb.Move, 0, 16 - radius) :
+                new(DrawingVerb.Cubic, x, 16 - radius, x-1, 16 - previous, x-1, 16 - radius));
+            lower.Add(i == 0 ? new(DrawingVerb.Move, 0, 16 + radius) :
+                new(DrawingVerb.Cubic, x, 16 + radius, x-1, 16 + previous, x-1, 16 + radius));
+            previous = radius;
+        }
+        return new((WindowCount - 1) * 2, 32,
+            (DrawingLayer[])[new("upper", DrawingShape.Path, Stroke: DrawingPaint.Foreground, StrokeWidth: 1.45, Commands: upper),
+             new("lower", DrawingShape.Path, Stroke: DrawingPaint.Foreground, StrokeWidth: 1.45, Commands: lower)])
+            { Stretch = DrawingStretch.Fill, FixedStroke = true };
     }
 
     // Pin-sized views share the same analysis. Pool into equally spaced time

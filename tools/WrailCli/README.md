@@ -3,6 +3,9 @@
 For an end-to-end walkthrough, see the repository
 [widget quickstart](../../docs/developers/widget-quickstart.md). For package and trust
 limitations, see [publishing and installation](../../docs/developers/publishing-and-installation.md).
+Official builds require signed widget packages. See [Sign and verify a widget](../../docs/developers/widget-signing.md)
+for `wrail key`, `pack --sign`, `verify` and first-install publisher approval.
+The unsigned pack/install example below assumes a development build.
 Global-theme authors should use [theme packaging and
 distribution](../../docs/developers/theme-packaging.md).
 
@@ -126,14 +129,15 @@ wrail launcher-theme remove dev.example.deep-space 1.0.0
   enforces typed bounded properties, and blocks scripts, expressions, URLs,
   file paths, import escapes, and malformed rules. Safe clamping is reported as
   a warning; syntax, security, and type errors fail validation.
-- `dev` is the local unsigned edit/build/run loop. It accepts a widget source
+- Use a development CLI and host for the local unsigned `dev` loop.
+  It accepts a widget source
   directory, one `.csproj`, a prebuilt package directory, or one
   `.wrwidget`. Source projects are validated, built in a child `dotnet`
   process with a 120-second default timeout, staged as a catalog-valid package,
   installed into a session-only catalog, and opened by the unpackaged WinUI overlay.
-  The overlay routes the package through the same generic `WidgetWorkerHost`,
-  package-specific AppContainer, capability broker, lifecycle, and renderer
-  used by installed community widgets; `wrail` never loads the widget assembly.
+  Managed sandbox projects run through `WidgetWorkerHost` in a package-specific
+  AppContainer. See [worker runtimes](../../docs/reference/widget-packaging.md#worker-runtimes)
+  for native and full-access packages. The CLI never loads the widget assembly.
   `--host` selects an explicit `OverlayFrontend.WinUI.exe` path;
   `--installation-root` supplies its complete runtime payload (required when
   using a separately built debug frontend). Without `--host`, the frontend is
@@ -221,9 +225,10 @@ wrail launcher-theme remove dev.example.deep-space 1.0.0
   `<id>/<version>` directories are immutable; installing the same version again
   is an error.
 - `list`, `enable`, and `disable` inspect or update persistent catalog state.
-  `--catalog <root>` overrides the default
-  `%LOCALAPPDATA%\\WidgetRail\\widgets` location for every catalog
-  command.
+  Official builds default to `%LOCALAPPDATA%\WidgetRail\signed-widgets`.
+  Development builds without a configured release key use
+  `%LOCALAPPDATA%\WidgetRail\widgets`. The `--catalog <root>` option changes
+  the directory without changing signature enforcement.
 - `uninstall <widget-id>` requires the widget to be disabled, atomically
   retires the package ID from discovery, removes all of its immutable versions,
   removes/reindexes its catalog-state entry, and retires that catalog's

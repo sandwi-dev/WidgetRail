@@ -6,25 +6,35 @@ let audio = null, generation = 0, trackId = '', volume = .5, failed = false;
 const send = message => chrome.webview.postMessage(message);
 // A visible host animation leases four normalized values. Never route playback
 // through Web Audio: failure or teardown of the side stream cannot mute the song.
-let demand = null, meter = null;
+let demand = null, meter = null, trackWaits = 0, analysisFailed = false;
 function stopMeter() {
   const m = meter;
   if (!m) return;
   meter = null;
   clearInterval(m.timer);
+  // Release the last measured pose when playback continues without a meter.
+  if (demand && m.timer != null) send({widgetRailMotion:demand,values:null});
   m.stream?.getTracks().forEach(track => track.stop());
   m.context?.close().catch(()=>{});
 }
 async function updateMeter() {
   const a = audio;
-  if (!demand || !a || !a.crossOrigin || failed || a.paused || a.ended ||
+  if (!demand || analysisFailed || !a || !a.crossOrigin || failed || a.paused || a.ended ||
       a.muted || a.volume === 0 || a.readyState < 3) { stopMeter(); return; }
   if (meter?.audio === a) return;
   stopMeter();
   const m = meter = {audio:a};
   try {
     m.stream = a.captureStream();
-    if (!m.stream.getAudioTracks().length) throw Error();
+    // A ready element may expose the captured audio track a little later.
+    // Keep the current demand until the next player event, without polling
+    // or replacing the playing element. Bound retries per track and lease.
+    if (!m.stream.getAudioTracks().length) {
+      if (++trackWaits >= 4) throw Error();
+      stopMeter();
+      return;
+    }
+    trackWaits = 0;
     const ctx = m.context = new AudioContext();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
@@ -68,12 +78,15 @@ async function updateMeter() {
     sample();
     m.timer = setInterval(sample,40);
   } catch {
-    if (meter === m) { stopMeter(); send({widgetRailMotion:demand,values:null}); demand = null; }
+    // Failure belongs to this source, not to the visible host subscription.
+    if (meter === m) { analysisFailed = true; stopMeter(); }
   }
 }
 chrome.webview.addEventListener('message', ({data}) => {
   if (!data || !Object.hasOwn(data,'widgetRailMotion')) return;
   const token = data.widgetRailMotion;
+  trackWaits = 0;
+  analysisFailed = false;
   demand = typeof token === 'string' && /^[a-f0-9]{32}$/.test(token) ? token : null;
   updateMeter();
 });
@@ -104,6 +117,8 @@ function state(error = null) {
 function load(p, analyze = p.analyze !== false) {
   if (p.generation < generation) return;
   stopMeter();
+  trackWaits = 0;
+  analysisFailed = false;
   const previous = audio; audio = null;
   if (previous) { previous.pause(); previous.removeAttribute('src'); previous.load(); }
   generation = p.generation; trackId = p.trackId; volume = p.volume; failed = false;

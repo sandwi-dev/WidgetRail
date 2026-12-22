@@ -7,7 +7,9 @@ Quit and Restart WidgetRail buttons.
 - Sleep acts immediately and keeps applications open.
 - Shut down and Restart show a confirmation with Cancel initially focused.
   B cancels; closing the overlay discards the confirmation.
-- Unavailable options are disabled. Check again refreshes availability without polling.
+- Choose **Allow access** if the widget cannot read power options. After
+  approval, **Refresh** checks availability without polling. Other read failures
+  offer **Try again**. Unavailable operations stay disabled.
 - Errors use themed, timed toasts. Failed commands are never retried automatically.
 
 Its capabilities require explicit consent; preinstallation grants no access.

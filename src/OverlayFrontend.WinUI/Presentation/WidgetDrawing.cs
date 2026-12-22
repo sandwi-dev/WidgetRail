@@ -170,7 +170,10 @@ internal sealed partial class WidgetDrawing : UserControl
             Repaint();
         }
         fallback = value;
-        if (envelope != null) value = envelope;
+        // Match the author's outline vs filled fallback without a second decode.
+        if (envelope != null)
+            value = value.FixedStroke && value.Layers.All(layer => layer.Fill is null && layer.Stroke != null)
+                ? audioTrack?.Contours ?? envelope : envelope;
         pending = value;
         if (drawing == value) { pending = null; timer?.Stop(); return; }
         Schedule();

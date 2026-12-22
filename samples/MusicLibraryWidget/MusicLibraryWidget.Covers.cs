@@ -69,8 +69,14 @@ public sealed partial class MusicLibraryWidget
                 AddonTrack? result;
                 TrackLink? verified = null;
                 bool searched = false;
+                // A download can finish during the debounce, while waiting for
+                // another lookup, or between search and the image request.
+                bool NeedsNetwork() => context.IsCurrent && IsActive && signature == coverDemand &&
+                    epoch == artwork.Generation && library.Songs.TryGetValue(song.Id, out var live) &&
+                    !SavedLocally(live) && StoredCover(live) == null;
                 lock (gate)
                 {
+                    if (!NeedsNetwork()) return;
                     if (playbackCover is { Result: { } lookup } handoff && handoff.Generation == epoch &&
                         lookup.Until > Environment.TickCount64 && lookup.Provider == service.Key &&
                         lookup.Recording == RecordingDetails.Revision(song))
@@ -116,6 +122,10 @@ public sealed partial class MusicLibraryWidget
                     // A catalogue hit is not proof that the cover is available.
                     // Use the same bounded retry as a failed lookup. Publishing a
                     // broken handle would make the presenter request it again.
+                    lock (gate)
+                    {
+                        if (!NeedsNetwork()) return;
+                    }
                     var encoded = await Eclipse.ReadCoverAsync(url,token).ConfigureAwait(false);
                     if (encoded == null) result = null;
                     else if (encoded.MayStore) persisted = await artwork.PutAsync(result.Provider.Key,encoded.Image,epoch,token).ConfigureAwait(false);

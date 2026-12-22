@@ -1,4 +1,5 @@
 using WidgetRail.RemoteMediaTransport;
+using WidgetRail.Samples.Shared;
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
 
@@ -221,6 +222,9 @@ public sealed partial class MusicLibraryWidget
         var ahead = renew == null ? TakeUpcoming(target, track, choices) : null;
         // Reset decoder ownership without publishing a transient End of queue.
         // A direct replacement can hand off artwork as one live-icon update.
+        // The first decoder report can arrive after a user has already
+        // skipped. Keep the published queue surfaces through that handoff.
+        if (loaded != null && recovery == null) queueStarted = true;
         ReleasePlayback(ahead != null);
         pendingWalk = walk;
         library.CurrentId = target.Id;
@@ -493,6 +497,9 @@ public sealed partial class MusicLibraryWidget
                     }
                     break;
                 case NativePlaybackState.Failed:
+                    // The active decoder already has published surfaces, even if
+                    // it failed before reporting its first Playing or Paused event.
+                    queueStarted = true;
                     if (playingOfflineKey!=null) Audio.Invalidate(playingOfflineKey);
                     var resume = playback.PositionMilliseconds > 0 ? playback.PositionMilliseconds : EstimatedPosition();
                     var walk = pendingWalk;
@@ -504,7 +511,9 @@ public sealed partial class MusicLibraryWidget
                     {
                         library.RememberPosition(resume);
                         ReleasePlayback();
-                        playbackProblem = new($"Playback stopped for {ShortName(active.File.Origin)}.", "Retry this file or choose another source.")
+                        var summary = active.File.SourceKey == "local" ? "Couldn’t play this local file." :
+                            $"Playback from {ShortName(active.File.Origin)} stopped.";
+                        playbackProblem = new(summary, "Retry this file or choose another source.")
                             { FailedItem = active.File.Stream?.Key };
                         if (walk != null) resolving = AdvanceAsync(current,walk,native:true,failed:true);
                         else PublishIcon();
@@ -564,23 +573,30 @@ public sealed partial class MusicLibraryWidget
             var caption = unavailable ? "Unavailable" : loading ? "Loading…" : active ? track.Credit : "Paused";
             WidgetElement icon = handle != null ? UI.Artwork(new(handle), "rail.cover", "Album cover") :
                 UI.Icon(Mark, "rail.symbol", active ? "Playing" : caption);
-            var label = WidgetPlayerTimeline.Label(track.Title + " · " + caption);
+            if (active && !loading && !unavailable && audioRevision > 0)
+                icon = UI.Grid("rail.mini", [GridTrack.Star(),GridTrack.Pixel(12)], [GridTrack.Star()],
+                    icon.InGrid(rowSpan:2),
+                    UI.Drawing(PlaybackScrubber.LiveCurves(audioRevision),"rail.mini.wave").Classes("rail-signal","rail-mini-wave").InGrid(1));
+            // One overlong line invalidates every variant, including the compact waveform.
+            var name = PlaybackRailIcon.Line(track.Title, "Unknown track", 246);
+            var detail = PlaybackRailIcon.Line(caption, "", 246);
+            var label = detail.Length == 0 ? name : name + " · " + detail;
+            var titleLine = PlaybackRailIcon.Line(name, "Unknown track");
+            var creditLine = PlaybackRailIcon.Line(track.Credit, "");
             WidgetElement Lines(string prefix, bool tall)
             {
                 var rows = new List<GridTrackDefinition> { GridTrack.Pixel(20) };
-                var lines = new List<WidgetElement> { UI.Text(track.Title, prefix+".name").Classes("rail-title") };
-                if (tall && !string.IsNullOrWhiteSpace(track.Credit))
+                var lines = new List<WidgetElement> { UI.Text(titleLine, prefix+".name").Classes("rail-title") };
+                if (tall && creditLine.Length != 0)
                 {
                     rows.Add(GridTrack.Pixel(17));
-                    lines.Add(UI.Text(track.Credit, prefix+".credit").Classes("rail-credit").InGrid(1));
+                    lines.Add(UI.Text(creditLine, prefix+".credit").Classes("rail-credit").InGrid(1));
                 }
                 var last = rows.Count;
                 rows.Add(GridTrack.Star());
                 if (active && !loading && !unavailable && audioRevision > 0)
-                    lines.Add(UI.RailAudioVisualizer(audioRevision, prefix+".signal",
-                        new(AudioVisualizerKind.Waveform, Count:16, Width:128, Height:18, SmoothingMilliseconds:55,
-                            FallbackOpacity:0)).Classes("rail-signal").InGrid(last));
-                else lines.Add(UI.Text(caption, prefix+".status").Classes("rail-credit").InGrid(last));
+                    lines.Add(UI.Drawing(PlaybackScrubber.LiveCurves(audioRevision),prefix+".signal").Classes("rail-signal").InGrid(last));
+                else lines.Add(UI.Text(PlaybackRailIcon.Line(detail, ""), prefix+".status").Classes("rail-credit").InGrid(last));
                 return UI.Grid(prefix+".lines", rows.ToArray(), [GridTrack.Star()], lines.ToArray()).Classes("rail-lines");
             }
             await rail.SetDockIconAsync(icon, Lines("rail", false), Lines("dock", true),

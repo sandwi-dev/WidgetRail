@@ -13,7 +13,7 @@
    queue rows. The host still owns the pinned surface, layout selection, focus,
    rendering, and LT/RT cycling. */
 .spotify-pinned-root {
-  width: 100vw;
+  width: 100%;
   min-width: 0px;
   min-height: 0px;
   gap: 10px;
@@ -39,6 +39,10 @@
   padding: 8px 10px;
   flex-grow: 1;
 }
+.spotify-artwork-frame.spotify-queue-art,
+.spotify-artwork.spotify-compact-artwork.spotify-queue-art,
+.spotify-artwork-placeholder.spotify-compact-artwork-placeholder.spotify-queue-art { width: 64px; height: 64px; }
+.spotify-artwork-placeholder.spotify-compact-artwork-placeholder.spotify-queue-art { padding: 16px; }
 .spotify-pinned-queue {
   width: 100%;
   min-width: 240px;
@@ -53,6 +57,7 @@
 }
 .spotify-pinned-next-row { width: 100%; min-width: 0px; }
 .spotify-pinned-queue-scroll {
+  padding: 4px 10px 4px 4px;
   width: 100%;
   min-width: 0px;
   min-height: 0px;
@@ -60,6 +65,8 @@
   gap: 8px;
   overflow: clip;
 }
+
+.spotify-dock-queue-scroll { max-height: 312px; }
 
 .spotify-header { width: 100%; min-width: 0px; }
 .spotify-full-logo { width: 117px; height: 32px; }

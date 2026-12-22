@@ -615,6 +615,28 @@ int main(int argc, char** argv) {
     Check(!frame.recoveryChordPressed,
           "the held recovery chord cannot retrigger");
 
+    state.buttons = XINPUT_GAMEPAD_START;
+    frame = tracker.Update(true, state, 630);
+    Check(frame.releasedButtons == XINPUT_GAMEPAD_BACK && !frame.pressedButtons,
+          "releasing View from the opening chord does not synthesize a Menu press");
+    state.buttons = XINPUT_GAMEPAD_X;
+    frame = tracker.Update(true, state, 640);
+    Check(frame.pressedButtons == 0x4000 && frame.releasedButtons == 0x0010,
+          "Menu up and X down survive the same frame as independent edges");
+    state.buttons = XINPUT_GAMEPAD_START;
+    frame = tracker.Update(true, state, 650);
+    Check(frame.pressedButtons == 0x0010 && frame.releasedButtons == 0x4000 && !frame.recoveryChordPressed,
+          "X up and Menu down cannot reopen X or trigger the recovery chord");
+    state.buttons = 0;
+    (void)tracker.Update(true, state, 660);
+    state.buttons = XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_X;
+    frame = tracker.Update(true, state, 670);
+    Check(frame.pressedButtons == 0x4010 && !frame.recoveryChordPressed,
+          "Menu and X pressed together retain both edges without becoming View plus Menu");
+    frame = tracker.Update(true, state, 680);
+    Check(!frame.pressedButtons && !frame.releasedButtons,
+          "holding Menu and X does not retrigger either context menu");
+
     WidgetRailOverlayPlatformPlacementInput placementInput;
     placementInput.workLeft = -1'920;
     placementInput.workTop = 0;

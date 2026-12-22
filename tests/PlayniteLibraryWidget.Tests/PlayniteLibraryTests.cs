@@ -390,7 +390,7 @@ public sealed partial class PlayniteLibraryTests
                 .Select(node => node.ActionId).ToArray());
         Assert.AreEqual(PlayniteLibraryPresentation.HomeRailId, snapshot.InitialFocusId);
         Assert.IsFalse(PageNodes(widget, snapshot.Root).Single(node => node.Id == "playnite-library.library.menu")
-            .ContextActions.Any(action => action.ActionId == PlayniteLibraryActions.Refresh));
+            .SelectOptions.Any(action => action.ActionId == PlayniteLibraryActions.Refresh));
         await Background(widget);
     }
 
@@ -1132,7 +1132,7 @@ public sealed partial class PlayniteLibraryTests
                 phase + " must preserve current hidden presentation metadata.");
             var menu = nodes.Single(node => node.Id == "playnite-library.library.menu");
             Assert.IsFalse(nodes.Single(node => node.ActionId == PlayniteLibraryActions.BrowseOpen && node.Id != "playnite-library.home.view-library").IsDisabled == true);
-            Assert.IsFalse(menu.ContextActions.Single(action =>
+            Assert.IsFalse(menu.SelectOptions.Single(action =>
                 action.ActionId == "playnite-library.hidden.open").IsDisabled);
         }
 

@@ -209,9 +209,9 @@ internal static partial class SettingsPresentation
 
         WidgetElement categories = UI.VerticalScroll("settings.categories",
             UI.ResponsiveGrid("settings.category-grid", 250, 2,
-                Card("General", hostFeatures.StartupRegistration ? "Startup, position, and navigation" : "Position and navigation",
+                Card("General", hostFeatures.StartupRegistration ? "Home widget, capture confirmations and startup" : "Home widget and capture confirmations",
                     "open.overlay", "category.overlay", "overlay", WidgetGlyph.Fullscreen),
-                Card("Appearance", "Theme, size, backdrop, and animations", "open.appearance", "category.appearance", "appearance", WidgetGlyph.Settings),
+                Card("Appearance", "Theme, layout, dock, size and animations", "open.appearance", "category.appearance", "appearance", WidgetGlyph.Settings),
                 Card("Accessibility", "Text, contrast, and motion", "open.accessibility", "category.accessibility", "accessibility", WidgetGlyph.Check),
                 Card("Controllers", hostFeatures.ExclusiveControllerControl ? "Input, shortcuts, and exclusive control" : "Controller shortcuts",
                     "open.controllers", "category.controllers", "controllers", WidgetGlyph.Connection),
@@ -235,7 +235,7 @@ internal static partial class SettingsPresentation
         ThemeCatalogSnapshot themes, bool busy, OverlayDisplayContext? display)
     {
         var scale = DisplayScalePolicy.Resolve(settings.Appearance, display?.Id);
-        var appearance = settings.Appearance with { InterfaceScale = scale.InterfaceScale };
+        var appearance = DisplayLayout.ApplyTo(settings.Appearance, display?.Id) with { InterfaceScale = scale.InterfaceScale };
         var selected = themes.Themes.FirstOrDefault(entry => entry.IsValid &&
             entry.Descriptor.Id == appearance.ThemeId && entry.CatalogVersion == appearance.ThemeVersion);
         return View(header, PageScope("appearance.page",
@@ -244,7 +244,7 @@ internal static partial class SettingsPresentation
             Field("Theme", (UI.Button((selected?.Descriptor.Name ?? "Unavailable") + "  ›", "open.themes", "appearance.theme") with { AccessibilityLabel = "Theme: " + (selected?.Descriptor.Name ?? "Unavailable") }).Busy(busy).Classes("setting-row")),
             DisplayHint(display),
             Field("Interface size", LinkStepper(UI.Stepper("Interface size", Percent(scale.InterfaceScale),
-                ScaleAction("interface.decrease", display), ScaleAction("interface.increase", display), "interface.stepper",
+                DisplayAction("interface.decrease", display), DisplayAction("interface.increase", display), "interface.stepper",
                 scale.InterfaceScale > AppearanceSettings.MinimumInterfaceScale, scale.InterfaceScale < AppearanceSettings.MaximumInterfaceScale, showLabel: false),
                 null, null, busy || string.IsNullOrEmpty(display?.Id))),
             Field("Backdrop darkness", LinkStepper(UI.Stepper("Backdrop darkness", Percent(appearance.BackdropOpacity), "opacity.decrease", "opacity.increase", "opacity.stepper",
@@ -252,12 +252,23 @@ internal static partial class SettingsPresentation
             Field("Acrylic effects", UI.Switch("Acrylic effects", appearance.AcrylicEffects,
                 "acrylic-effects.toggle", "appearance.acrylic-effects", isDisabled: false, showLabel: false).Busy(busy),
                 "Disable background blur to reduce graphics work."),
+            UI.Text("Layout", "appearance.layout.heading").Classes("section-heading"),
+            UI.Text(string.IsNullOrEmpty(display?.Id) ? "Display unavailable." :
+                settings.Appearance.DisplayLayouts.ContainsKey(display.Id) ? $"Layout saved for {display.Name}." :
+                settings.Appearance.DisplayLayouts.Count == 0 ? $"Changes apply only to {display.Name}." :
+                $"Using the last saved layout. Changes apply only to {display.Name}.",
+                "appearance.layout.display").Classes("page-help"),
+            Field("Overlay alignment", (UI.Select("Overlay alignment", [
+                new("center", "Center", LayoutAction("position.choose.center", display), IsSelected: appearance.OverlayPosition == OverlayPosition.Center),
+                new("left", "Left", LayoutAction("position.choose.left", display), IsSelected: appearance.OverlayPosition == OverlayPosition.BottomLeft),
+                new("right", "Right", LayoutAction("position.choose.right", display), IsSelected: appearance.OverlayPosition == OverlayPosition.BottomRight)
+            ], "overlay.position").Busy(busy).Disabled(string.IsNullOrEmpty(display?.Id)) with { ShowLabel = false }), "Align widgets, the rail and the controller guide on this display."),
+            Field("Rail and dock edge", (UI.Select("Rail and dock edge", [
+                new("bottom", "Bottom", LayoutAction("rail.position.bottom", display), IsSelected: !appearance.RailAtTop),
+                new("top", "Top", LayoutAction("rail.position.top", display), IsSelected: appearance.RailAtTop)
+            ], "appearance.rail-position").Busy(busy).Disabled(string.IsNullOrEmpty(display?.Id)) with { ShowLabel = false }),
+                "Choose the edge for the overlay rail and desktop dock on this display."),
             UI.Text("Rail and dock", "appearance.rail-dock.heading").Classes("section-heading"),
-            Field("Rail and dock position", (UI.Select("Rail and dock position", [
-                new("bottom", "Bottom", "rail.position.bottom", IsSelected: !appearance.RailAtTop),
-                new("top", "Top", "rail.position.top", IsSelected: appearance.RailAtTop)
-            ], "appearance.rail-position").Busy(busy) with { ShowLabel = false }),
-                "Choose which screen edge both surfaces use."),
             Field("Appearance", UI.Button("Customize…", "appearance.dock.edit", "appearance.dock").Busy(busy).Classes("setting-row") with { AccessibilityLabel = "Customize rail and dock appearance" },
                 "Customize icons, spacing, magnification and background."),
             Field("Desktop dock (preview)", UI.Button("Configure…", "appearance.desktop-dock.edit", "appearance.desktop-dock").Busy(busy).Classes("setting-row") with { AccessibilityLabel = "Configure desktop dock" },
@@ -325,8 +336,8 @@ internal static partial class SettingsPresentation
             UI.Text("Accessibility", "accessibility.heading").Classes("page-heading"),
             UI.Text("Text", "accessibility.text.heading").Classes("section-heading"),
             DisplayHint(display),
-            Field("Text size", LinkStepper(UI.Stepper("Text size", Percent(scale.TextScale), ScaleAction("text.decrease", display),
-                ScaleAction("text.increase", display), "text.stepper", scale.TextScale > AppearanceSettings.MinimumTextScale,
+            Field("Text size", LinkStepper(UI.Stepper("Text size", Percent(scale.TextScale), DisplayAction("text.decrease", display),
+                DisplayAction("text.increase", display), "text.stepper", scale.TextScale > AppearanceSettings.MinimumTextScale,
                 scale.TextScale < AppearanceSettings.MaximumTextScale, showLabel: false), null, null, busy || string.IsNullOrEmpty(display?.Id)), "For proportional sizing, use Interface size in Appearance."),
             Field("Bold text", UI.Switch("Bold text", appearance.BoldText, "bold-text.toggle", "bold-text.toggle", isDisabled: false, showLabel: false).Busy(busy)),
             UI.Text("Visibility and motion", "accessibility.visibility.heading").Classes("section-heading"),
@@ -348,7 +359,11 @@ internal static partial class SettingsPresentation
     private static WidgetView RenderVisualAccessibility(StackElement header, PlatformSettingsDocument settings, bool busy) =>
         RenderAccessibility(header, settings, busy, null);
 
-    private static string ScaleAction(string action, OverlayDisplayContext? display) =>
+    // Select options require stable identifiers. The bridge supplies a 64-character display key.
+    private static string LayoutAction(string action, OverlayDisplayContext? display) =>
+        action + SettingsPreferencePolicy.LayoutDisplaySeparator + (display?.Id ?? string.Empty);
+
+    private static string DisplayAction(string action, OverlayDisplayContext? display) =>
         action + "@" + (display?.Id ?? string.Empty);
 
     private static WidgetElement DisplayHint(OverlayDisplayContext? display) =>
@@ -366,11 +381,6 @@ internal static partial class SettingsPresentation
             Field("Home widget", UI.Button(settings.HomeWidgetId == PlatformSettingsDocument.DefaultHomeWidgetId ? "Settings" : "Change widget…",
                 "overlay.home-widget.choose", "overlay.home-widget").Busy(busy),
                 "Choose which widget opens when WidgetRail starts. Reopening the overlay resumes your current widget."),
-            Field("Horizontal alignment", (UI.Select("Horizontal alignment", [
-                new("center", "Center", "position.choose.center", IsSelected: appearance.OverlayPosition == OverlayPosition.Center),
-                new("left", "Left", "position.choose.left", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomLeft),
-                new("right", "Right", "position.choose.right", IsSelected: appearance.OverlayPosition == OverlayPosition.BottomRight)
-            ], "overlay.position").Busy(busy) with { ShowLabel = false }), "Choose where widgets align as they resize. Change the rail and dock position in Appearance."),
             UI.Text("Captures", "overlay.capture.heading").Classes("section-heading"),
             Field("Capture confirmations", UI.Button("Restore capture confirmations", "capture-confirmations.restore", "overlay.capture.restore")
                 .Busy(busy).Disabled(settings.CaptureConfirmations.Widgets.Count == 0),
@@ -380,7 +390,7 @@ internal static partial class SettingsPresentation
                 Field("Start WidgetRail when I sign in", UI.Switch("Start WidgetRail when I sign in", startup?.Registered == true,
                     "startup.toggle", "overlay.startup", isDisabled: false, showLabel: false).Busy(busy).Disabled(startup?.CanChange != true), "Status — " + (startup?.Message ?? "Startup settings unavailable."))
             } : []
-        ]), "overlay.position", "overlay.page");
+        ]), "overlay.home-widget", "overlay.page");
     }
 
     private static readonly string ProductVersion = System.Reflection.CustomAttributeExtensions

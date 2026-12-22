@@ -11,6 +11,7 @@ internal static class NativeArtworkStream
 {
 #if ENABLE_WIDGET_VALIDATION
     internal static Func<Uri, byte[]>? ValidationPublicImage { get; set; }
+    internal static Func<Uri, byte[]>? ValidationWidgetImage { get; set; }
 #endif
     internal static async Task<IRandomAccessStream> OpenAsync(Uri uri, CancellationToken token, bool publicMedia = false)
     {
@@ -26,6 +27,9 @@ internal static class NativeArtworkStream
             return NativeArtworkDecoder.OpenMemory(content.Bytes);
         }
         if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidDataException("Artwork requires an HTTPS source.");
+#if ENABLE_WIDGET_VALIDATION
+        if (ValidationWidgetImage is { } widgetFixture) return NativeArtworkDecoder.OpenMemory(widgetFixture(uri));
+#endif
         using var filter = new Windows.Web.Http.Filters.HttpBaseProtocolFilter { AllowUI = false };
         using var client = new Windows.Web.Http.HttpClient(filter);
         using var response = await client.GetAsync(uri, Windows.Web.Http.HttpCompletionOption.ResponseHeadersRead).AsTask(token).ConfigureAwait(false);

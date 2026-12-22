@@ -26,7 +26,7 @@ internal static class ControllerSettingsPresentation
         var toggle = SettingsPresentation.Field("Exclusive control", UI.Switch("Exclusive control", displayedOn,
                 "controllers.exclusive-control.toggle", "controllers.exclusive-control", isDisabled: false, showLabel: false)
             .Busy(state.Busy).Disabled(!canChange).AddClasses("setting-row"),
-            "Keep controller input in WidgetRail while the overlay is open. Turn this on if your game also reacts when you use the overlay.");
+            "WidgetRail hides your selected controller and gives games a virtual controller. While the overlay is open, your controls stay in WidgetRail.");
         var recovery = status.State == ControllerControlState.RecoveryRequired;
         var refresh = UI.Button(recovery ? "Restore controller access" : failed ? "Keep Exclusive control off" : "Check again",
                 recovery || failed ? "controllers.restore" : "refresh", "controllers.refresh")
@@ -38,7 +38,7 @@ internal static class ControllerSettingsPresentation
                 ? "Paused in Xbox mode. Returns automatically on the Windows desktop." : "Off",
             ControllerControlState.Starting => "Starting — release the controller controls",
             ControllerControlState.Stopping => "Turning off…",
-            ControllerControlState.Failed => "Exclusive control could not start. Normal controller input has been restored. Turn this on to try again.",
+            ControllerControlState.Failed => "Exclusive control is inactive. Normal controller input has been restored. Turn this on to try again.",
             ControllerControlState.Active => "Active",
             ControllerControlState.WaitingForController => preference.OpenShortcut == ControllerOpenShortcut.Guide
                 ? "Reconnect the same controller or press Guide / PS on another controller to switch."
@@ -77,11 +77,20 @@ internal static class ControllerSettingsPresentation
                 UI.Text("Input behavior", "controllers.input-heading").Classes("section-heading"),
                 SettingsPresentation.Field("Hold D-pad to scroll", UI.Switch("Hold D-pad to scroll", state.Settings.Controllers.HoldDpadToScroll,
                     "controllers.hold-scroll.toggle", "controllers.hold-scroll", isDisabled: false, showLabel: false).Busy(state.Busy), "Tap to move focus. Hold Up or Down to scroll, then release to focus a visible item.")]);
-            var controlLabel = recovery || unsupported ? "Needs attention" : displayedOn ? "On" : "Off";
+            var controlLabel = recovery || unsupported || failed ? "Needs attention" : status.State switch
+            {
+                ControllerControlState.Active => "Active",
+                ControllerControlState.Starting => "Starting",
+                ControllerControlState.Stopping => "Turning off",
+                ControllerControlState.WaitingForController => "Waiting for controller",
+                ControllerControlState.PausedForXboxMode when requested => "Paused in Xbox mode",
+                ControllerControlState.Unavailable => "Unavailable",
+                _ => "Off"
+            };
             if (features.ExclusiveControllerControl) navigation.AddRange([
                 SettingsPresentation.Field("Exclusive control", (UI.Button(controlLabel + "  ›",
                     "open.controller-help", "controllers.help") with { AccessibilityLabel = $"Exclusive control: {controlLabel}" }).Classes("setting-row"),
-                    "Manage controller isolation, driver status, and recovery.")]);
+                    "Keep overlay controls out of your game and apply Controller Mapper profiles.")]);
             // Draft mode can be remembered even without exclusive controller support.
             navigation.Add(SettingsPresentation.Field("Game keyboard", UI.Button("Reset saved modes…", "controllers.typing.reset", "controllers.typing")
                     .Busy(state.Busy).Classes("setting-row"), "Forget the typing mode for every app. To change one, right-click Game keyboard in Task Switcher or focus it and press X."));
@@ -109,18 +118,20 @@ internal static class ControllerSettingsPresentation
                 .. OutputFields(state, showPicker, route),
                 UI.Text("Required drivers", "controllers.drivers-heading").Classes("section-heading"),
                 Driver("HidHide", "controllers.hidhide", status.HidHideReady,
-                    "Keeps the physical controller from also reaching your game."),
+                    "Hides the physical controller from games.", "https://github.com/nefarius/HidHide/releases"),
                 showPicker && (route is ControllerOutputRoute.ViiperXbox360 or ControllerOutputRoute.ViiperDualSense ||
                     preference.Backend == ControllerBackend.Viiper || preference.Emulation == EmulatedController.DualSense)
                     ? Driver("VIIPER", "controllers.viiper", status.ViiperReady,
                         "Requires the local VIIPER helper and USBip driver.")
                     : Driver("ViGEmBus", "controllers.vigem", status.ViGEmBusReady,
-                        "Provides the virtual controller your game uses."),
+                        "Provides a virtual Xbox 360 controller. The upstream repository is archived.", "https://github.com/nefarius/ViGEmBus/releases"),
                 UI.Text(!status.InputReady ? "Windows controller support is unavailable. Check again before turning this on."
                     : unsupported && status.CanEnable ? "The drivers for ViGEmBus are ready."
                     : !canEnable ? "Exclusive control is unavailable until the required drivers are ready."
                     : "The required drivers are ready.", "controllers.requirements-help").Classes("page-help"),
                 UI.Text("Using exclusive control", "controllers.usage-heading").Classes("section-heading"),
+                UI.Text("Closing the overlay keeps Exclusive control on. Games use your Controller Mapper layout. You can still navigate WidgetRail and edit profiles with this off.",
+                    "controllers.mapping-help").Classes("page-help", "controllers-help"),
                 UI.Text("Turn this off if your controller stops working in a game or you notice unexpected input.",
                     "controllers.disable-help").Classes("page-help", "controllers-help"),
                 UI.Text("Known issue: a single controller press may register twice in Settings or the Windows app switcher. Turn Exclusive control off if this happens.",
@@ -175,10 +186,18 @@ internal static class ControllerSettingsPresentation
         ], "controllers.emulation").Busy(state.Busy) with { ShowLabel = false }, advice);
     }
 
-    private static WidgetElement Driver(string name, string id, bool ready, string help) =>
-        UI.Stack(id,
+    private static WidgetElement Driver(string name, string id, bool ready, string help, string? releases = null)
+    {
+        var items = new List<WidgetElement>
+        {
             UI.Text($"{name}: {(ready ? "Ready" : "Unavailable")}", id + ".status",
                 $"{name} driver {(ready ? "ready" : "unavailable")}"),
-            UI.Text(help, id + ".help", help).Classes("page-help"))
-        .Classes("controller-driver");
+            UI.Text(help, id + ".help", help).Classes("page-help")
+        };
+        if (releases is not null)
+            items.Add(UI.Button("View GitHub releases ↗", id + ".releases", id + ".releases")
+                .OpenIntent(WidgetIntentContracts.Web, WidgetIntentPayload.Web(releases))
+                .Classes("secondary-button") with { AccessibilityLabel = $"View {name} releases on GitHub" });
+        return UI.Stack(id, items.ToArray()).Classes("controller-driver");
+    }
 }

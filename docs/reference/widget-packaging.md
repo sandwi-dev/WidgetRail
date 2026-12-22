@@ -178,9 +178,11 @@ See [Package and share](../developers/publishing-and-installation.md).
 
 ## Runtime boundary
 
-An ordinary package uses the generic worker host in its mandatory sandbox. A
-manifest cannot request the trusted Settings worker's launch privileges or a
-desktop-token fallback. Full-access applications are a separately reviewed model.
+Both sandbox runtimes require AppContainer isolation. The generic worker loads
+a managed widget assembly. A native worker starts its package executable under
+the same isolation policy. A manifest cannot request the trusted Settings
+worker’s launch privileges or a desktop-token fallback. Full-access applications
+require separate review, even when signed by the same publisher.
 
 See [Security boundaries](../maintainers/security-and-trust.md) for details.
 The format and installation implementation live in

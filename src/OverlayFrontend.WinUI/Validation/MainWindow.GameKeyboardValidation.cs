@@ -9,6 +9,8 @@ namespace WidgetRail.OverlayFrontend.WinUI;
 
 public sealed partial class MainWindow
 {
+    private PinnedWidgetWindow? keyboardTestPeer;
+
     private async Task TestGameKeyboardAsync(OverlayShellPage page, string result)
     {
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -38,7 +40,16 @@ public sealed partial class MainWindow
                 await Task.Delay(i == 0 ? 2800 : 150);
                 if (stopGameKeyboard is null || !pump.IsForeground || received > 0)
                     throw new InvalidOperationException("Keyboard lost containment.");
-                backend.Activate();
+                if (i == 4)
+                {
+                    var peer = keyboardTestPeer!;
+                    var key = WidgetStylesValidationPage.PanelChildren(peer.Child!).OfType<Microsoft.UI.Xaml.Controls.Button>()
+                        .Single(button => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(button) == "Widget.TextEntry.Key.10");
+                    await NativeContextProbeInput.ClickWindowElementAsync(peer.Handle, key);
+                    if (Shell.DesktopDockEdge.GetForegroundWindow() != hwnd || edits.Count != 1 || edits[0].Text != "q")
+                        throw new InvalidOperationException("Pointer key stole foreground or delivered an incorrect edit");
+                }
+                else backend.Activate();
                 backend.Move(NavigationDirection.Right);
                 backend.Activate();
                 void Press(ushort mask)
