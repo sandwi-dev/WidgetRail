@@ -5,10 +5,10 @@ Open the overlay with a controller, keyboard or mouse.
 
 ## Choose an edition
 
-**[Download WidgetRail for Windows x64](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-0.1.0-preview.50-win-x64-setup.exe)**
+**[Download WidgetRail for Windows x64](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.51/WidgetRail-0.1.0-preview.51-win-x64-setup.exe)**
 
 The standard **Production** installer includes nine starter widgets, including
-Audio Mixer, Capture Library and Browser. Choose [Bare](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-Bare-0.1.0-preview.50-win-x64-setup.exe)
+Audio Mixer, Capture Library and Browser. Choose [Bare](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.51/WidgetRail-Bare-0.1.0-preview.51-win-x64-setup.exe)
 to start with Settings and WidgetRail Catalogue only. Install optional widgets
 in either edition through Catalogue. You do not need to download individual
 widget files from the [release page](https://github.com/sandwi-dev/WidgetRail/releases).
@@ -23,7 +23,7 @@ may warn that Windows does not recognize the app or its publisher. WidgetRail
 checks signatures on widget packages separately.
 
 1. Confirm you downloaded the installer from **github.com/sandwi-dev/WidgetRail**.
-   Open [SHA256SUMS.txt for preview.50](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/SHA256SUMS.txt).
+   Open [SHA256SUMS.txt for preview.51](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.51/SHA256SUMS.txt).
    For another version, use the file from that same release.
 2. In File Explorer, open the folder containing your installer. Type
    `powershell` in the address bar and press Enter.
@@ -33,13 +33,13 @@ checks signatures on widget packages separately.
    **Standard**
 
    ```powershell
-   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\WidgetRail-0.1.0-preview.50-win-x64-setup.exe').Hash
+   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\WidgetRail-0.1.0-preview.51-win-x64-setup.exe').Hash
    ```
 
    **Bare**
 
    ```powershell
-   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\WidgetRail-Bare-0.1.0-preview.50-win-x64-setup.exe').Hash
+   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\WidgetRail-Bare-0.1.0-preview.51-win-x64-setup.exe').Hash
    ```
 
 4. Compare all 64 characters with the entry for that exact filename. Uppercase
@@ -148,9 +148,7 @@ These choices are optional. WidgetRail does not change these Windows settings fo
    and can be enabled again later. Settings stays enabled.
 3. Open Settings on the display you want to customize. In **Appearance →
    Layout**, set **Overlay alignment** and **Rail and dock edge**. Each display
-   remembers its own layout. On preview.50, use **General → Horizontal alignment**
-   and **Appearance → Rail and dock → Rail and dock position**. Those settings
-   apply across displays in preview.50.
+   remembers its own layout.
 4. To use the desktop dock, go to **Settings → Appearance → Rail and dock**,
    choose **Configure…** beside **Desktop dock (preview)** and turn it on.
    Close the overlay and pause the pointer at the selected screen edge.

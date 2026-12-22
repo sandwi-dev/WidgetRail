@@ -10,7 +10,7 @@ save a replay with a mouse, keyboard or controller. The optional
 WidgetRail includes a set of native widgets. Install more from the Catalogue
 or [write a widget in C#](#build-a-widget).
 
-**[Download WidgetRail for Windows x64](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-0.1.0-preview.50-win-x64-setup.exe)** · [All releases](https://github.com/sandwi-dev/WidgetRail/releases) · [Quick start](#quick-start) · [Widget gallery](docs/users/widget-gallery.md) · [Documentation](docs/README.md)
+**[Download WidgetRail for Windows x64](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.51/WidgetRail-0.1.0-preview.51-win-x64-setup.exe)** · [All releases](https://github.com/sandwi-dev/WidgetRail/releases) · [Quick start](#quick-start) · [Widget gallery](docs/users/widget-gallery.md) · [Documentation](docs/README.md)
 
 The standard download includes nine starter widgets. The Windows installer is
 unsigned, so SmartScreen may display a warning. [Verify the download](docs/users/getting-started.md#verify-your-download) before running setup.
@@ -33,8 +33,8 @@ on **Win + G** and open WidgetRail with **Shift + F1**. If both respond to Guide
 
 WidgetRail is in preview for **Windows 10 (build 19041 or later) and Windows 11, x64**.
 
-Choose the [standard installer](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-0.1.0-preview.50-win-x64-setup.exe) for everyday use
-or [Bare](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.50/WidgetRail-Bare-0.1.0-preview.50-win-x64-setup.exe) to start with just Settings and Catalogue.
+Choose the [standard installer](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.51/WidgetRail-0.1.0-preview.51-win-x64-setup.exe) for everyday use
+or [Bare](https://github.com/sandwi-dev/WidgetRail/releases/download/v0.1.0-preview.51/WidgetRail-Bare-0.1.0-preview.51-win-x64-setup.exe) to start with just Settings and Catalogue.
 Run setup and open **WidgetRail** from Start. Add optional widgets in **Catalogue**.
 
 | Input | Open the overlay | Navigate |
