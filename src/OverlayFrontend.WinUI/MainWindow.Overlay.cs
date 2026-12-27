@@ -92,6 +92,7 @@ public sealed partial class MainWindow
             page.SetVisible(true, desktopWidget: desktopWidget, customizeDesktop: customizeDesktop);
         }
         AppWindow.Show();
+        Diagnostics.StartupTiming.Mark("window-shown");
         nativeBrowserDialog?.SetHostVisibility(true);
         Activate();
         if (desktopOrigin is { Visible: true } outgoing)

@@ -213,9 +213,15 @@ It is replaced on the next attempt. Do not run another MSI over an active update
 
 ## WidgetRail no longer starts when I sign in
 
-In the installed app, open **Settings → General → Startup** and turn on
-**Start WidgetRail when I sign in**. If the status says **Disabled in Windows**,
-enable WidgetRail under **Windows Settings → Apps → Startup**. Windows can
-disable an existing entry independently. Check the switch’s status for a
-conflicting entry or an unregistered copy. Sign-in starts WidgetRail quietly.
-Use your shortcut or the notification area icon to open the overlay.
+Check **Start WidgetRail when I sign in** under **Settings → General → Startup** in the installed copy. Choose
+**Standard** to start with Windows startup apps or **Early** to request a
+start at sign-in. With **Off**, open WidgetRail manually.
+
+If the status says **Disabled in Windows**, enable the Standard entry in
+**Windows Settings → Apps → Startup** or the Early task in **Task Scheduler
+Library**. The Early task name starts with **WidgetRail Startup**. Check the
+action points to your installed copy before enabling it. If the control is
+unavailable, check for a conflicting registration or an uninstalled copy.
+
+Both modes start quietly. If the icon appears but Guide is still unavailable,
+try the keyboard shortcut. The process can start before input is ready.

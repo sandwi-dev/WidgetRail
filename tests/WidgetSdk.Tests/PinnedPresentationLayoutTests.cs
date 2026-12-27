@@ -266,6 +266,8 @@ internal static class PinnedPresentationLayoutTests
              widget.Compact.SelectionCancellationToken.IsCancellationRequested,
             "An unselected handle exposed active demand.");
 
+        True(!await host.SelectDockAsync("compact") && host.SelectedLayoutId == null,
+            "A pin without a dock presentation was selected as a flyout.");
         True(await host.SelectAsync("compact"),
             "The public host did not select a current authored layout.");
         Equal("compact", host.SelectedLayoutId);

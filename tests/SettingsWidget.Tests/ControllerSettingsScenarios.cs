@@ -87,7 +87,7 @@ internal static class ControllerSettingsScenarios
             await widget.OnActionAsync(new("open.overlay", "test"));
             if (JsonSerializer.Serialize(widget.Render().CreateSnapshot("settings", 2)).Contains("overlay.startup"))
                 throw new Exception("Host-unavailable startup controls must not be exposed.");
-            await widget.OnActionAsync(new("startup.toggle", "overlay.startup"));
+            await widget.OnActionAsync(new("startup.early", "overlay.startup"));
         }
         finally
         {
@@ -98,8 +98,8 @@ internal static class ControllerSettingsScenarios
 
     private sealed class RejectStartupMutation : IStartupRegistration
     {
-        public StartupRegistrationStatus Read() => new(false, true, "Available");
-        public StartupRegistrationStatus SetEnabled(bool enabled) => throw new Exception("Unsupported startup action reached system settings.");
+        public StartupRegistrationStatus Read() => new(StartupMode.Off, true, "Available");
+        public StartupRegistrationStatus SetMode(StartupMode mode) => throw new Exception("Unsupported startup action reached system settings.");
     }
 
     public static async Task ReleaseRecovery()

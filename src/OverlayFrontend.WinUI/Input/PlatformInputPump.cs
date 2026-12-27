@@ -74,7 +74,12 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
             {
                 var shortcut = session.PollViewMenuShortcut();
                 shortcutConsumed = shortcut.Consumed;
-                if (shortcut.Pressed) { diagnostics.Write("View + Menu shortcut accepted"); ToggleRequested?.Invoke(); }
+                if (shortcut.Pressed)
+                {
+                    Diagnostics.StartupTiming.Mark("view-menu-accepted");
+                    diagnostics.Write("View + Menu shortcut accepted");
+                    ToggleRequested?.Invoke();
+                }
             }
             else if (session.PollLegacyGuide(Now) is { } signal) Handle(signal);
             UpdateGuidePolling();
@@ -256,6 +261,7 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
     {
         if (value.Kind == PlatformEventKind.GuideToggleRequested && !viewMenuShortcut)
         {
+            Diagnostics.StartupTiming.Mark("guide-accepted");
             RecordWindowState($"Guide accepted source={value.GuideSource} timestamp={value.TimestampMilliseconds}");
             ToggleRequested?.Invoke();
             RecordWindowState("Guide handler completed");
@@ -268,7 +274,11 @@ internal sealed partial class PlatformInputPump : IDisposable, IPlatformDispatch
             diagnostics.Write($"Exclusive control paused. Recovery required={controllerRecoveryBlocked}");
             ExclusiveControlPaused?.Invoke(controllerRecoveryBlocked);
         }
-        if (value.Kind == PlatformEventKind.ExclusiveControlActivated) ExclusiveControlActivated?.Invoke();
+        if (value.Kind == PlatformEventKind.ExclusiveControlActivated)
+        {
+            Diagnostics.StartupTiming.Mark("controller-state-Active");
+            ExclusiveControlActivated?.Invoke();
+        }
         if (value.Kind == PlatformEventKind.ControllerSwitchRequested)
             TryEnqueue(() => ControllerSwitchRequested?.Invoke(value.Value));
         if (value.Kind == PlatformEventKind.LegacyGuidePollingChanged) UpdateGuidePolling();

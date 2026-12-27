@@ -18,7 +18,9 @@
 | Event | WidgetRail pattern |
 | --- | --- |
 | A short acknowledgment such as Playing next or Saved | Create one `WidgetToastSlot` per independent scope using `CreateToastSlot()`. Show `UI.Toast` with a concise title and the affected item. Append the slot's current notice to a stable passive stack, row or grid. |
-| Pending work | Show progress in the affected region. Reserve its space. Keep unrelated controls and cancellation available. |
+| A control already displays the result (volume, mute, brightness) | Reflect the requested value immediately when it is safe to do so. Keep the last authoritative value separate. Reconcile after confirmation, restore the latest reading on rejection and skip routine success toasts. |
+| Pending work | Prefer a focusable `Busy(true)` state on the affected control, styled with `:busy` without changing geometry. For longer waits use an existing fixed-size region. Keep unrelated controls and cancellation available. Never insert a pending row into a stack or resize a content-sized flyout. |
+| A refused or unconfirmed change | Use a short error toast on the originating surface. Keep recovery reachable. Never resend an ambiguous external write to find out whether it succeeded. |
 | A choice, permission, data loss risk or recoverable error | Keep an explanation and the next action visible at the relevant control until resolved. Use inline recovery or a proportionate dialog. |
 | An event needing attention outside this view | Evaluate the notification API and user preferences. Avoid announcing the same operation twice. |
 

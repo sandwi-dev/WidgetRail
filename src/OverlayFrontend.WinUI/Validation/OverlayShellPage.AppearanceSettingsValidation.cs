@@ -201,30 +201,91 @@ internal sealed partial class OverlayShellPage
                     !catalogItems.Any(widget => widget.Id == "settings" && widget.InstanceId == "settings-navigation.fixture"))
                     throw new InvalidOperationException("Startup validation requires the in-memory registration fixture.");
 
-                async Task Expect(bool registered, string status)
+                async Task Expect(string mode, string status)
                 {
                     phase = "startup status " + status;
-                    await Wait(() => Ready(id) && Walk(surface!).OfType<TextBlock>()
-                        .Any(text => text.Text.StartsWith("Status — " + status, StringComparison.Ordinal)));
-                    // UI.Switch exposes an invokable button with a stateful accessible name.
-                    var state = registered ? "On" : "Off";
-                    var name = AutomationProperties.GetName(Find(id)!);
+                    try
+                    {
+                        await Wait(() => Ready(id) && surface!.OutgoingTransitionCount == 0 && Walk(surface!).OfType<TextBlock>()
+                            .Any(text => text.Text.StartsWith("Status — " + status, StringComparison.Ordinal)));
+                    }
+                    catch (TimeoutException ex)
+                    {
+                        var current = Node(surface?.CurrentBinding?.View.Root, id);
+                        var label = Walk(surface!).OfType<TextBlock>().FirstOrDefault(t => t.Text.StartsWith("Status"))?.Text;
+                        throw new TimeoutException($"Startup expected {status}, got {label}. Control={Find(id)?.GetType().Name} focus={MainFocusEnabled} ready={Ready(id)} disabled={current?.IsDisabled} busy={current?.IsBusy}.", ex);
+                    }
                     var node = Node(surface?.CurrentBinding?.View.Root, id);
-                    Check(node is not null && (node.IsSelected == true) == registered &&
-                        name.Contains($"Start WidgetRail when I sign in, {state}", StringComparison.Ordinal),
-                        $"General shows {status} with switch {state} (observed {name})");
+                    Check(node?.SelectOptions.SingleOrDefault(o => o.IsSelected)?.Id == mode &&
+                        node.SelectOptions.Count == 3, $"General shows {mode} and {status}");
+                }
+
+                async Task Pick(string option)
+                {
+                    // Page entry restores focus and scrolls to the initial row. Let
+                    // that native scroll settle before focusing a different row.
+                    await Task.Delay(450);
+                    var itemId = "Widget." + id + ".Option." + option;
+                    phase = "startup choice " + option;
+                    if (option == "standard")
+                    {
+                        await Wait(() => Ready(id) && !surface!.HasTransientControl);
+                        var selector = (Control)Find(id)!;
+                        Check(selector.Focus(FocusState.Keyboard), "Startup selector is keyboard focusable");
+                        selector.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                        await Wait(() =>
+                        {
+                            var bounds = selector.TransformToVisual(surface).TransformBounds(new(0, 0, selector.ActualWidth, selector.ActualHeight));
+                            return bounds.Top >= -1 && bounds.Bottom <= surface!.ActualHeight + 1 &&
+                                ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), selector);
+                        });
+                        async Task Press(ControllerButton button)
+                        {
+                            if (!await surface!.HandleControllerButtonAsync(button,
+                                origin: WidgetRail.WidgetSdk.ControllerInputOrigin.AccessibilityAutomation))
+                                throw new InvalidOperationException("Startup did not accept " + button);
+                        }
+                        await Task.Delay(250);
+                        await Press(ControllerButton.A);
+                        Check(surface!.HasTransientControl, "A opens the startup menu");
+                        phase = "open Early menu";
+                        await Wait(() => Popup("Widget." + id + ".Option.early") is { IsLoaded: true } early &&
+                            ReferenceEquals(FocusManager.GetFocusedElement(early.XamlRoot), early));
+                        phase = "navigate to Standard";
+                        surface.MoveFocus(FocusNavigationDirection.Up);
+                        await Wait(() => Popup(itemId) is { IsLoaded: true } item &&
+                            ReferenceEquals(FocusManager.GetFocusedElement(item.XamlRoot), item));
+                        await Press(ControllerButton.A);
+                    }
+                    else
+                    {
+                        await Invoke(id);
+                        await Wait(() => Popup(itemId) is { IsLoaded: true, IsEnabled: true });
+                        var item = (ToggleMenuFlyoutItem)Popup(itemId)!;
+                        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(item);
+                        ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
+                    }
+                    phase = "commit startup choice " + option;
+                    await Wait(() => Node(surface?.CurrentBinding?.View.Root, id) is { IsBusy: not true } node &&
+                        node.SelectOptions.Any(value => value.Id == option && value.IsSelected));
+                    await Wait(() => !surface!.HasTransientControl && Popup(itemId) == null);
                 }
 
                 await Invoke("category.overlay");
-                await Expect(false, "Off");
-                await Invoke(id);
-                await Expect(true, "On");
+                await Expect("off", "Off");
+                await Pick("early");
+                await Expect("early", "Early");
+                await Back("category.overlay");
+                await Invoke("category.overlay");
+                await Expect("early", "Early");
+                await Pick("standard");
+                await Expect("standard", "Standard");
                 await Back("category.overlay");
                 File.WriteAllText(Path.Combine(profile, "fixture-startup-disabled"), "");
                 await Invoke("category.overlay");
-                await Expect(true, "Disabled in Windows");
-                await Invoke(id);
-                await Expect(false, "Off");
+                await Expect("standard", "Disabled in Windows");
+                await Pick("off");
+                await Expect("off", "Off");
             }
 
             async Task VerifyLayoutGridAsync(bool restarted)

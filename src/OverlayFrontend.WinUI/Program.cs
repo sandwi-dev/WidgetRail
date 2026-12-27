@@ -11,7 +11,9 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        Diagnostics.StartupTiming.Mark("main");
         WinRT.ComWrappersSupport.InitializeComWrappers();
+        Diagnostics.StartupTiming.Mark("interop");
         ProcessLifecycle? lifetime = null;
         try
         {
@@ -46,10 +48,13 @@ internal static partial class Program
                         showExisting: !arguments.Contains("--hidden"));
                     if (election.Lease is null) return 0;
                     lifetime = new(election.Lease);
+                    Diagnostics.StartupTiming.Mark("profile-elected");
+                    if (options.Development == null) Diagnostics.StartupTiming.Attach(options.SettingsRoot);
                 }
             }
             Application.Start(parameter =>
             {
+                Diagnostics.StartupTiming.Mark("winui-dispatcher");
                 SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
                 // The elected profile and the shell must consume the same value,
                 // even if a diagnostic configuration file changes during startup.
@@ -75,7 +80,7 @@ internal static partial class Program
             System.Diagnostics.Trace.TraceError("WinUI process startup failed: {0}", error);
             return 1; // Fail closed: no window, input session or Bridge is created after a failed election.
         }
-        finally { lifetime?.Dispose(); }
+        finally { Diagnostics.StartupTiming.Close(); lifetime?.Dispose(); }
     }
     static partial void IsValidationLaunch(IReadOnlyList<string> arguments, ref bool fixture);
 }

@@ -54,7 +54,7 @@ internal sealed partial class PlatformInputPump
         Guard(() => session?.SetControllerSuspended(suspended));
     }
 
-    internal void InitializeControllerSettings(Func<Task<ControllerSettings>> load)
+    internal void InitializeControllerSettings(Func<Task<ControllerSettings>> load, Task<ControllerSettings>? initial = null)
     {
         if (loadControllerSettings != null) throw new InvalidOperationException("Controller startup settings already initialized.");
         loadControllerSettings = load;
@@ -64,16 +64,21 @@ internal sealed partial class PlatformInputPump
             if (xboxMonitor != null) diagnostics.Write($"Xbox mode monitoring active={xboxMonitor.Active}");
             RefreshXboxMode();
         }
-        controllerInitialization = LoadControllerSettingsAsync();
+        controllerInitialization = LoadControllerSettingsAsync(initial);
     }
 
-    private async Task LoadControllerSettingsAsync()
+    private async Task LoadControllerSettingsAsync(Task<ControllerSettings>? initial = null)
     {
         var version = ++preferenceVersion;
         try
         {
-            var preference = await loadControllerSettings!();
-            if (!closed && version == preferenceVersion) ApplyControllerControlPreference(preference);
+            var preference = await (initial ?? loadControllerSettings!());
+            if (!closed && version == preferenceVersion)
+            {
+                Diagnostics.StartupTiming.Mark("controller-configuring");
+                ApplyControllerControlPreference(preference);
+                Diagnostics.StartupTiming.Mark("controller-setup-returned");
+            }
         }
         catch (Exception error)
         {
@@ -162,6 +167,7 @@ internal sealed partial class PlatformInputPump
         controllerRecoveryBlocked = session.ControllerControlState == PlatformControllerControlState.RecoveryRequired;
         if (result is not null || wasRecoveryBlocked != controllerRecoveryBlocked)
         {
+            Diagnostics.StartupTiming.Mark($"controller-state-{session.ControllerControlState}");
             ResetControllerOwnership();
             diagnostics.Write($"Exclusive control requested={settings.ExclusiveControl} revision={settings.Revision} accepted={result} state={session.ControllerControlState} xboxPaused={controllerPreference.PausedForXboxMode}");
         }

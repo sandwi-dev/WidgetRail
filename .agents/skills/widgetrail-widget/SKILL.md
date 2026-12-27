@@ -11,7 +11,8 @@ Use [command guidance](references/development.md) for captured targets and share
 
 1. [Set up or identify a project](references/setup.md). Check the actual SDK before choosing APIs. The installed host, an external project and the current repository may be different versions.
 2. Pick only the relevant guides. Start with a working generated profile and make one behavior observable at a time.
-3. [Test and package](references/verify.md). Use typed scenario steps for edits. Trace an unresponsive button in an isolated preview. Check the [warning guide](references/development.md) for WR1001–WR1006. Distinguish real input from fakes.
+3. For interactive widgets, exercise a delayed command **while it is pending** on every supported surface. Check [stable feedback](references/regression-checks.md#feedback-and-surface-layout), then completion, refusal and recovery.
+4. [Test and package](references/verify.md). Use typed scenario steps for edits. Trace an unresponsive button in an isolated preview. Check the [warning guide](references/development.md) for WR1001–WR1006. Distinguish real input from fakes.
 
 | Author task | Start here |
 | --- | --- |

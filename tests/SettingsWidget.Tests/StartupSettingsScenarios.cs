@@ -15,20 +15,25 @@ internal static class StartupSettingsScenarios
         if (view.InitialFocusId != "overlay.home-widget") throw new Exception("Startup took initial focus.");
         var json = JsonSerializer.Serialize(view.CreateSnapshot("settings", 1));
         if (!json.Contains("Start WidgetRail when I sign in") || !json.Contains("Status")) throw new Exception("Startup control or status missing.");
-        await widget.OnActionAsync(new WidgetActionEvent("startup.toggle", "overlay.startup"));
-        if (!service.Status.Registered || service.Writes != 1) throw new Exception("Toggle did not use startup service.");
-        service.Status = new(true, false, "Access unavailable");
-        await widget.OnActionAsync(new WidgetActionEvent("startup.toggle", "overlay.startup"));
-        if (service.Writes != 1) throw new Exception("Unavailable startup mutated.");
+        foreach (var mode in new[] { StartupMode.Early, StartupMode.Standard, StartupMode.Off })
+        {
+            var option = mode.ToString().ToLowerInvariant();
+            if (!json.Contains("startup." + option)) throw new Exception("Missing mode " + option);
+            await widget.OnActionAsync(new WidgetActionEvent("startup." + option, "overlay.startup"));
+            if (service.Status.Mode != mode) throw new Exception("Wrong Windows startup mode");
+        }
+        service.Status = new(StartupMode.Early, false, "Access unavailable");
+        await widget.OnActionAsync(new WidgetActionEvent("startup.off", "wrong-owner"));
+        if (service.Writes != 3) throw new Exception("Wrong owner mutated startup.");
         await widget.OnActionAsync(new WidgetActionEvent("back", "test"));
         if (widget.CurrentPage != SettingsPage.Root) throw new Exception("Startup page trapped Back.");
     }
     private sealed class Startup : IStartupRegistration
     {
-        public StartupRegistrationStatus Status = new(false, true, "Off");
+        public StartupRegistrationStatus Status = new(StartupMode.Off, true, "Off");
         public int Writes;
         public StartupRegistrationStatus Read() => Status;
-        public StartupRegistrationStatus SetEnabled(bool enabled)
-        { Writes++; return Status = new(enabled, true, enabled ? "On" : "Off"); }
+        public StartupRegistrationStatus SetMode(StartupMode mode)
+        { Writes++; return Status = new(mode, true, mode.ToString()); }
     }
 }

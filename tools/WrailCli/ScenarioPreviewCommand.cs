@@ -22,6 +22,13 @@ internal static class ScenarioPreviewCommand
         MaxDepth = 12,
     };
 
+    // Scenario declarations are shallow. Output also carries a validated view,
+    // including each children array and the extra scenario wrapper.
+    private static readonly JsonSerializerOptions ResultOptions = new(JsonOptions)
+    {
+        MaxDepth = 2 * ProtocolConstants.MaximumTreeDepth + 16,
+    };
+
     public static async Task<int> RunAsync(
         string[] args,
         TextWriter output,
@@ -89,7 +96,7 @@ internal static class ScenarioPreviewCommand
         var pinnedLayoutPreview = parsed.Option("--pinned-layout") is { } pinnedLayout
             ? SnapshotPreview.FormatPinnedLayouts(result.Snapshot, pinnedLayout)
             : null;
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(result, JsonOptions);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(result, ResultOptions);
         if (bytes.Length > WidgetRuntimeProtocol.DefaultMaximumMessageBytes)
             throw new CliOperationException("Scenario result exceeded the semantic preview bound.");
         if (destination is null)

@@ -56,7 +56,7 @@ public sealed partial class SettingsWidget : Widget
     private readonly SettingsHostFeatures _hostFeatures;
     private readonly ThemeCatalog _catalog;
     private readonly IStartupRegistration _startup;
-    private StartupRegistrationStatus _startupStatus = new(false, false, "Checking Windows startup settings…");
+    private StartupRegistrationStatus _startupStatus = new(StartupMode.Off, false, "Checking Windows startup settings…");
     private readonly ThemeCatalogMutationPolicy _themeMutations;
     private readonly CatalogService _widgetCatalog;
     private readonly ConsentStore _consentStore;
@@ -472,7 +472,18 @@ public sealed partial class SettingsWidget : Widget
         }
         // Home navigation needs no provider data and must not queue behind the
         // initialization operation gate. Mutations on unready pages stay blocked.
-        if (initializing) { PublishSettingsChanged(); return; }
+        if (initializing)
+        {
+            // General can open before the background inventory finishes. This
+            // fast navigation path skips the ordinary page-entry handler.
+            if (action.ActionId == "open.overlay" && _hostFeatures.StartupRegistration)
+            {
+                var registration = _startup.Read();
+                lock (_stateLock) _startupStatus = registration;
+            }
+            PublishSettingsChanged();
+            return;
+        }
         // ReloadAsync owns the same operation gate used by normal actions. Keep
         // refresh outside that critical section so controller refresh cannot
         // deadlock while still serializing against every other mutation.
@@ -521,7 +532,7 @@ public sealed partial class SettingsWidget : Widget
                     lock (_stateLock) missing = string.IsNullOrEmpty(_display.Id);
                     if (missing) await ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
                 }
-                if (targetPage == SettingsPage.Overlay)
+                if (targetPage == SettingsPage.Overlay && _hostFeatures.StartupRegistration)
                 {
                     var startup = _startup.Read();
                     lock (_stateLock) _startupStatus = startup;
@@ -590,12 +601,18 @@ public sealed partial class SettingsWidget : Widget
                     if (CurrentPage != SettingsPage.Diagnostics) return;
                     await ExportSupportBundleAsync(cancellationToken).ConfigureAwait(false);
                     break;
-                case "startup.toggle":
-                    if (!_hostFeatures.StartupRegistration) return;
-                    var startup = _startup.Read();
-                    var changed = startup.CanChange
-                        ? _startup.SetEnabled(!startup.Registered)
-                        : startup;
+                case "startup.off":
+                case "startup.standard":
+                case "startup.early":
+                    if (!_hostFeatures.StartupRegistration || CurrentPage != SettingsPage.Overlay ||
+                        action.SourceElementId != "overlay.startup") return;
+                    var mode = action.ActionId switch
+                    {
+                        "startup.standard" => StartupMode.Standard,
+                        "startup.early" => StartupMode.Early,
+                        _ => StartupMode.Off
+                    };
+                    var changed = _startup.SetMode(mode);
                     lock (_stateLock) _startupStatus = changed;
                     SetOperation(changed.Message, false, changed.Error);
                     break;
@@ -742,7 +759,6 @@ public sealed partial class SettingsWidget : Widget
                     $"Runtime diagnostics unavailable ({exception.Code})");
                 warning ??= $"Runtime diagnostics unavailable ({exception.Code})";
             }
-            var startupStatus = _startup.Read();
             if (!ownsGate)
             {
                 await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -750,7 +766,8 @@ public sealed partial class SettingsWidget : Widget
             }
             lock (_stateLock)
             {
-                _startupStatus = startupStatus;
+                // General reads Windows registration on entry. Background inventory
+                // must not overwrite a user's more recent startup selection.
                 _diagnostics = diagnostics;
                 // A local edit can have committed since the inventory started.
                 // Never republish the older settings, themes or save feedback.

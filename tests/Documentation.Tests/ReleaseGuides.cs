@@ -82,12 +82,14 @@ internal static class ReleaseGuides
         if (!Regex.IsMatch(installer, @"(?m)^Name: startup;[^\r\n]*" + startup + @"[^\r\n]*Flags: unchecked\b"))
             failures.Add("Review the documented sign-in default against the installer's startup task.");
         Require(Read("src/FirstPartyWidgets/SettingsWidget/SettingsPresentation.cs"),
-            $"UI.Switch(\"{startup}\"", "Settings");
+            $"UI.Select(\"{startup}\"", "Settings");
         foreach (var page in new[] { "customization", "troubleshooting" })
             Require(Read($"docs/users/{page}.md"), startup, page);
         var signIn = Regex.Match(guide, @"(?ms)^## Start at sign-in\s+.*?(?=^## |\z)").Value;
         Require(signIn, "Settings → General → Startup", "Getting started sign-in section");
         Require(signIn, startup, "Getting started sign-in section");
+        foreach (var mode in new[] { "Off", "Standard", "Early" })
+            Require(signIn, $"**{mode}**", "Getting started sign-in section");
         Require(signIn, "Disabled in Windows", "Getting started sign-in section");
 
         string Read(string path)

@@ -35,7 +35,11 @@ public sealed partial class MainWindow
         {
             if (cleanupStarted || keyboardEditorOpen) return;
             input?.TraceInput("Keyboard shortcut received: "+kind);
-            if (kind == HostKeyboardShortcutKind.Overlay) ToggleOverlay();
+            if (kind == HostKeyboardShortcutKind.Overlay)
+            {
+                Diagnostics.StartupTiming.Mark("keyboard-accepted");
+                ToggleOverlay();
+            }
             else if (kind == HostKeyboardShortcutKind.SaveReplay) replaySaveCommand?.Invoke();
             else trayShortcutCommand?.Invoke(kind);
         }, settings);

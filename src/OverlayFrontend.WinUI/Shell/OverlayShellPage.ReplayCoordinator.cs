@@ -47,6 +47,8 @@ internal sealed partial class OverlayShellPage
         {
             if (status.Revision <= lastReplayHintRevision) return;
             lastReplayHintRevision = status.Revision;
+            if (status.Phase == CaptureReplayPhase.Recording && status.BufferedDurationSeconds > 0)
+                Diagnostics.StartupTiming.Mark("replay-buffered");
             var recording = status.Phase == CaptureReplayPhase.Recording
                 ? (status.SessionId, (int)status.BufferedDurationSeconds) : default;
             if (recording != lastDockRecording)

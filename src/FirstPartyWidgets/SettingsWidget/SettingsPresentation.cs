@@ -387,8 +387,12 @@ internal static partial class SettingsPresentation
                 "Ask again before taking screenshots or recording clips in every widget."),
             .. hostFeatures.StartupRegistration ? new WidgetElement[] {
                 UI.Text("Startup", "overlay.startup.heading").Classes("section-heading"),
-                Field("Start WidgetRail when I sign in", UI.Switch("Start WidgetRail when I sign in", startup?.Registered == true,
-                    "startup.toggle", "overlay.startup", isDisabled: false, showLabel: false).Busy(busy).Disabled(startup?.CanChange != true), "Status — " + (startup?.Message ?? "Startup settings unavailable."))
+                Field("Start WidgetRail when I sign in", UI.Select("Start WidgetRail when I sign in", [
+                    new("off", "Off", "startup.off", IsSelected: startup is null || startup.Mode == StartupMode.Off),
+                    new("standard", "Standard", "startup.standard", IsSelected: startup?.Mode == StartupMode.Standard),
+                    new("early", "Early", "startup.early", IsSelected: startup?.Mode == StartupMode.Early)
+                ], "overlay.startup").Busy(busy).Disabled(startup?.CanChange != true) with { ShowLabel = false },
+                    "Status — " + (startup?.Message ?? "Startup settings unavailable."))
             } : []
         ]), "overlay.home-widget", "overlay.page");
     }

@@ -272,7 +272,11 @@ public sealed partial class MainWindow
                     mappingWindows.ResolveControllerApplication(target) is { } app && page.ExcludesDesktopApplication(app.Key);
             };
         desktopDock.Invalidated += QueueDesktopDock;
-        if (!returning) desktopDock.Start(enteredDisplay: enteredDisplay);
+        if (!returning)
+        {
+            desktopDock.Start(enteredDisplay: enteredDisplay);
+            Diagnostics.StartupTiming.Mark("dock-started");
+        }
         page.DesktopDockStatus = desktopDock.EdgeAvailable
             ? page.DesktopShortcut && !desktopDock.ShortcutAvailable ? "Shortcut in use" : "On"
             : desktopDock.ShortcutAvailable ? "Keyboard only" : page.DesktopShortcut ? "Edge busy · Shortcut in use" : "Edge busy";

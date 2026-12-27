@@ -1,11 +1,13 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$HomeOnly, [switch]$StartupOnly)
+param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$HomeOnly, [switch]$StartupOnly, [string]$FrontendPath, [string]$BridgeDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh evidence directory.' }
 $bridgeBuild = Join-Path $root 'tests/WidgetBridge.Tests/bin/Debug/net10.0-windows10.0.19041.0/win-x64'
 $exe = Join-Path $root 'src/OverlayFrontend.WinUI/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/OverlayFrontend.WinUI.exe'
+if ($BridgeDirectory) { $bridgeBuild = (Resolve-Path -LiteralPath $BridgeDirectory).Path }
+if ($FrontendPath) { $exe = (Resolve-Path -LiteralPath $FrontendPath).Path }
 if (!(Test-Path -LiteralPath (Join-Path $bridgeBuild 'WidgetBridge.Tests.exe')) -or !(Test-Path -LiteralPath $exe)) {
     throw 'Build WidgetBridge.Tests and the x64 Debug frontend before running this fixture.'
 }

@@ -4,6 +4,10 @@ When available, consult the relevant IDs in `docs/maintainers/preview-50-follow-
 
 ## Feedback and surface layout
 
+- Use a fake provider with a gate. Hold a representative command for at least two seconds. Capture the view before the action, immediately after input, during the delay, after success, after refusal and after feedback clears. An immediate fake or a test that only waits for idle skips the most important frame.
+- Repeat in the main widget and each applicable modal, interactive pin and dock flyout. Use the real selection routes. In WinUI, measure the focused control, neighboring controls, header actions and surface bounds. Check focus identity, scroll position and hit targets. Changing text width, including percentages and state labels, can shift controls even when the tree is unchanged. Snapshot shape alone cannot prove stability.
+- While one device is pending, operate a different one. Check that independent requests proceed and cannot clear one another. Confirm repeated input cannot duplicate an external write. Exercise both denial and an ambiguous result, including late external changes. Expect rollback to the latest observed value and one scoped toast, no per-adjustment success notices and no stale feedback after leaving and returning.
+
 - Use the normal operation refresh when controls read IsBusy or rely on completion to show a result. For nonvisual RunLatest work, use invalidateOnBusy: false only if every visible success, error and cancellation path already publishes its own update. Check both completion and supersession.
 
 - Issue Play next twice on different items. Expect one short, specific confirmation. Measure a stable control before, during and after expiry. Check the second notice replaces the first, an old expiry cannot dismiss its replacement, and the underlying UI remains clickable. Enter a modal while a notice is visible, trigger a modal action and close it. No old confirmation should reappear or be copied to a pin.

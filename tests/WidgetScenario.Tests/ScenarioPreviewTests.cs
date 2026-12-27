@@ -346,7 +346,9 @@ public sealed class ScenarioPreviewTests
                 var id = "pid-" + Environment.ProcessId;
                 return new WidgetView(
                     UI.Stack("root", UI.Text(_active ? "active" : "created", "state"),
-                        UI.Text(outside, "outside"), UI.Button("Ready", "ready", id),
+                        UI.Stack("details", UI.Stack("content", UI.Stack("body", UI.Stack("group",
+                            UI.Stack("reading", UI.Text(outside, "outside")))))),
+                        UI.Button("Ready", "ready", id),
                         UI.Button("private-example", Invalidate, "activate"),
                         UI.Button("Load", Load, "load"),
                         UI.Button("Fallback", "unused", "unknown"),

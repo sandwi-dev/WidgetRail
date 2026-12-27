@@ -50,6 +50,7 @@ var
   PreviousCommand: String;
   ForeignStartup: Boolean;
   StartupWasEnabled: Boolean;
+  EarlyStartupSid: String;
   StartupSelectionInitialized: Boolean;
   UpdateCheckWasEnabled: Boolean;
   DeleteUserData: Boolean;
@@ -73,6 +74,60 @@ end;
 function StartupCommand(Root: String): String;
 begin
   Result := '"' + Root + '\OverlayFrontend.WinUI.exe" --hidden';
+end;
+
+{ The Settings worker writes a locator only for a per-user Early task.
+  The task itself remains the authority for user disablement. Never create a
+  task during installation or change the trigger, principal or enabled flag. }
+function ManageEarlyStartup(OldRoot, NewRoot: String; InspectOnly: Boolean): Boolean;
+var
+  Scheduler, Folder, Registered, Definition, Action, Trigger: Variant;
+  TaskName, User, Xml, Stage: String;
+begin
+  Result := False;
+  if (OldRoot = '') or (Copy(EarlyStartupSid, 1, 4) <> 'S-1-') then Exit;
+  TaskName := 'WidgetRail Startup - ' + EarlyStartupSid;
+  try
+    Stage := 'inspection';
+    Scheduler := CreateOleObject('Schedule.Service');
+    Scheduler.Connect();
+    Folder := Scheduler.GetFolder('\');
+    Registered := Folder.GetTask(TaskName);
+    Definition := Registered.Definition;
+    if (Definition.RegistrationInfo.Source <> TaskName) or
+       (Definition.Triggers.Count <> 1) or (Definition.Actions.Count <> 1) or
+       (Definition.Principal.LogonType <> 3) or (Definition.Principal.RunLevel <> 0) then Exit;
+    Action := Definition.Actions.Item(1);
+    Trigger := Definition.Triggers.Item(1);
+    User := Scheduler.ConnectedDomain + '\' + Scheduler.ConnectedUser;
+    Xml := Registered.Xml;
+    if (Pos('<LogonTrigger>', Xml) = 0) or (Pos('<Exec>', Xml) = 0) or
+       (Pos('<UserId>' + EarlyStartupSid + '</UserId>', Xml) = 0) or
+       ((CompareText(Trigger.UserId, User) <> 0) and (CompareText(Trigger.UserId, EarlyStartupSid) <> 0)) or
+       (not Trigger.Enabled) or (Trigger.Delay <> '') or
+       (CompareText(Action.Path, OldRoot + '\OverlayFrontend.WinUI.exe') <> 0) or
+       (CompareText(Action.WorkingDirectory, OldRoot) <> 0) or (Action.Arguments <> '--hidden') then Exit;
+    if not InspectOnly then begin
+      if NewRoot = '' then begin
+        Stage := 'removal';
+        Folder.DeleteTask(TaskName, 0);
+        RegDeleteValue(HKCU, InstallKey, 'StartupTaskSid');
+      end else if CompareText(OldRoot, NewRoot) <> 0 then begin
+        Stage := 'action path';
+        Action.Path := NewRoot + '\OverlayFrontend.WinUI.exe';
+        Stage := 'working directory';
+        Action.WorkingDirectory := NewRoot;
+        { TASK_UPDATE only, current interactive token, no password. }
+        Stage := 'registration';
+        Xml := Definition.XmlText;
+        Log('Updating existing login task.');
+        Registered := Folder.RegisterTask(TaskName, Xml, 4, '', '', 3, '');
+      end;
+    end;
+    Result := True;
+  except
+    Log('Could not verify or update the current user startup task during ' + Stage + ': ' + GetExceptionMessage);
+  end;
 end;
 
 function CompatibleGameInputFile(Path: String): Boolean;
@@ -135,6 +190,11 @@ begin
     (PreviousRoot = '') or (CompareText(Current, PreviousCommand) <> 0));
   StartupWasEnabled := (PreviousRoot <> '') and not ForeignStartup and
     RegQueryStringValue(HKCU, RunKey, 'WidgetRail', Current);
+  if RegQueryStringValue(HKCU, InstallKey, 'StartupTaskSid', EarlyStartupSid) then begin
+    if ForeignStartup or StartupWasEnabled or not ManageEarlyStartup(PreviousRoot, '', True) then
+      ForeignStartup := True
+    else StartupWasEnabled := True;
+  end;
   UpdateCheckWasEnabled := True;
   if LoadStringFromFile(ExpandConstant('{localappdata}\WidgetRail\automatic-app-updates.txt'), PreferenceValue) then
     UpdateCheckWasEnabled := CompareText(Trim(String(PreferenceValue)), 'enabled') = 0;
@@ -261,7 +321,16 @@ begin
   if Owned and not ForeignStartup then begin
     EnableStartup := WizardIsTaskSelected('startup');
     if WizardSilent and (PreviousRoot <> '') then EnableStartup := StartupWasEnabled;
-    if EnableStartup then begin
+    if EarlyStartupSid <> '' then begin
+      if EnableStartup then Value := ApplicationRoot else Value := '';
+      if not ManageEarlyStartup(PreviousRoot, Value, False) then begin
+        Log('Could not update Early startup. Check Task Scheduler.');
+        if not WizardSilent then
+          MsgBox('WidgetRail was installed, but Early startup could not be updated. Check Task Scheduler.', mbError, MB_OK);
+        WarningPath := ExpandConstant('{param:WRAILWARNING|}');
+        if WarningPath <> '' then SaveStringToFile(WarningPath, 'startup', False);
+      end;
+    end else if EnableStartup then begin
       if not RegWriteStringValue(HKCU, RunKey, 'WidgetRail', StartupCommand(ApplicationRoot)) then begin
         Log('WidgetRail was installed, but startup could not be enabled. Run setup again and select Start WidgetRail when I sign in.');
         if not WizardSilent then
@@ -331,6 +400,9 @@ begin
   if RegQueryStringValue(HKCU, InstallKey, 'ApplicationRoot', Root) and
      (CompareText(Root, ApplicationRoot) = 0) then begin
     OwnsInstallation := True;
+    if RegQueryStringValue(HKCU, InstallKey, 'StartupTaskSid', EarlyStartupSid) then
+      if not ManageEarlyStartup(Root, '', False) then
+        Log('Startup task missing, changed, or unavailable. Left untouched.');
     if RegQueryStringValue(HKCU, RunKey, 'WidgetRail', Current) and
        (CompareText(Current, StartupCommand(Root)) = 0) then
       RegDeleteValue(HKCU, RunKey, 'WidgetRail');

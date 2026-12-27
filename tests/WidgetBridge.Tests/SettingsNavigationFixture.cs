@@ -41,6 +41,13 @@ internal static class SettingsNavigationFixture
     private sealed class StartupStore(string root) : IStartupRegistrationStore
     {
         private string? command;
+        private LogonTaskState task;
+        public LogonTaskState ReadTask(string applicationRoot) => task;
+        public void ChangeTask(string applicationRoot, LogonTaskState expected, LogonTaskState next)
+        {
+            if (applicationRoot != root || expected != task) throw new IOException("Unexpected task state.");
+            task = next;
+        }
         public string ReadInstallRoot() => root;
         public string? ReadCommand() => command;
         public byte[]? ReadApproval() => File.Exists(Path.Combine(root, "fixture-startup-disabled"))

@@ -16,7 +16,10 @@ WidgetRail SDK still comes only from the local feed.
 ```powershell
 dotnet build .\{{WidgetName}}.csproj --configuration Release
 dotnet run --project .\tests\{{WidgetName}}.Tests.csproj --configuration Release
-wrail preview . --scenario ready --output .\fixtures\ready.snapshot.json
+wrail preview . --scenario ready --output .\fixtures\ready.scenario.json
+(Get-Content .\fixtures\ready.scenario.json -Raw | ConvertFrom-Json).snapshot |
+    ConvertTo-Json -Depth 100 |
+    Set-Content .\fixtures\ready.snapshot.json
 wrail validate .
 wrail render .\fixtures\ready.snapshot.json --output .\fixtures\ready.canonical.json
 wrail replay .\fixtures\ready.snapshot.json .\replays\smoke.json

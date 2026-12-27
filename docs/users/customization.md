@@ -11,10 +11,10 @@ is the default and the startup fallback if your choice is unavailable. Closing
 and reopening the overlay resumes the widget you were using. A new choice in
 Settings takes effect the next time WidgetRail starts.
 
-Use **Start WidgetRail when I sign in** under **Startup** to manage startup
-from an installed copy. WidgetRail starts quietly; your opening shortcut
-shows the overlay. If Windows has disabled the registered entry, enable it in
-**Windows Settings → Apps → Startup**. See [Startup troubleshooting](troubleshooting.md#widgetrail-no-longer-starts-when-i-sign-in).
+In an installed copy, use [**Start WidgetRail when I sign in**](getting-started.md#start-at-sign-in)
+to choose **Off**, **Standard** or **Early**. Both automatic modes
+start quietly. If Windows has disabled startup, see
+[Startup troubleshooting](troubleshooting.md#widgetrail-no-longer-starts-when-i-sign-in).
 
 ## Appearance
 

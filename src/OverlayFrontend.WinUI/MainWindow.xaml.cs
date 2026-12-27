@@ -23,7 +23,9 @@ public sealed partial class MainWindow : Window
 
     internal MainWindow(IReadOnlyList<string> arguments, Shell.OverlayShellOptions? launchOptions, Exception? configurationError)
     {
+        Diagnostics.StartupTiming.Mark("window-constructor");
         InitializeComponent();
+        Diagnostics.StartupTiming.Mark("window-xaml");
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         themeSettings = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
         Presentation.WidgetViewPresenter.SetSystemHighContrast(themeSettings.HighContrast);
@@ -160,8 +162,13 @@ public sealed partial class MainWindow : Window
         }
         var shellNoController = arguments.Contains("--shell-no-controller");
         startHidden = arguments.Contains("--hidden");
+        // Share exactly one initial read, overlapping XAML construction. Runtime
+        // reloads after the shortcut editor or Xbox mode still read fresh preferences.
+        var startupSettings = Task.Run(() => ReadShortcutsAsync(options.SettingsRoot));
+        Diagnostics.StartupTiming.Mark("shell-start");
         var page = new Shell.OverlayShellPage(options,
             unchecked((ulong)WinRT.Interop.WindowNative.GetWindowHandle(this)), initiallyVisible: !startHidden);
+        Diagnostics.StartupTiming.Mark("shell-built");
         RootFrame.Content = page;
         mouseSession = new(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue);
         page.DialogMouseSession = mouseSession;
@@ -174,7 +181,9 @@ public sealed partial class MainWindow : Window
         ScaleRoot.Children.Clear();
         ScaleRoot.Children.Add(RootFrame);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(RootFrame, 0);
+        Diagnostics.StartupTiming.Mark("shell-attached");
         InitializeShellAppearance(page);
+        Diagnostics.StartupTiming.Mark("appearance");
         if (options.Development is null) InitializeDesktopDock(page);
         // Confirmed launch effects must hand foreground off without waiting for
         // decorative exit motion. Guide, keyboard and gap dismissal animate.
@@ -204,6 +213,7 @@ public sealed partial class MainWindow : Window
         {
             try
             {
+                Diagnostics.StartupTiming.Mark("tray-start");
                 systemTray = new(WinRT.Interop.WindowNative.GetWindowHandle(this), options.SettingsRoot,
                     invocation => DispatcherQueue.TryEnqueue(() =>
                     {
@@ -229,6 +239,7 @@ public sealed partial class MainWindow : Window
                             _ => null,
                         });
                     }),()=>page.ReplayStatusForHost);
+                Diagnostics.StartupTiming.Mark("tray-ready");
                 systemTray.DesktopDockState = () => (page.DesktopDockEnabled, desktopPaused);
                 systemTray.ExplorerRestarted = QueueDesktopDock;
             }
@@ -247,11 +258,23 @@ public sealed partial class MainWindow : Window
         {
             QueueOverlayPlacement();
         };
+        // Register the keyboard path before potentially slow device recovery.
+        // WM_HOTKEY delivery still depends on the dispatcher becoming responsive.
+        var keyboardReady = LoadKeyboardShortcutSettingsAsync(options.SettingsRoot, startupSettings);
+        async Task<WidgetRail.PlatformSettings.ControllerSettings> InitialControllersAsync()
+        {
+            // The shared read can finish while the native input owner is being
+            // created, before the pending keyboard continuation has run.
+            await keyboardReady;
+            return await startupSettings;
+        }
         if (!shellNoController)
         {
             try
             {
-                input = new(DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this));
+                Diagnostics.StartupTiming.Mark("input-start");
+                input = new(DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this),
+                    diagnosticsPath: Path.Combine(options.SettingsRoot, "WinUI", "diagnostics", "controller.log"));
                 page.ControllerSettingsLoaded += input.ApplyControllerSettings;
                 page.ControllerControlStatusRequested = input.ReadControllerControlAsync;
                 input.ExclusiveControlActivated += page.NotifyExclusiveControlActive;
@@ -261,9 +284,10 @@ public sealed partial class MainWindow : Window
                 input.FrameReceived += page.Receive;
                 input.Failed += error => ReportInputFailure(page, error);
                 input.ToggleRequested += ToggleOverlay;
+                Diagnostics.StartupTiming.Mark("input-owner");
                 InitializeMapping(page, options.SettingsRoot);
-                input.InitializeControllerSettings(async () =>
-                    (await new WidgetRail.PlatformSettings.PlatformSettingsStore(new(options.SettingsRoot)).LoadAsync()).Controllers);
+                Diagnostics.StartupTiming.Mark("mapping-initialized");
+                input.InitializeControllerSettings(() => ReadShortcutsAsync(options.SettingsRoot), InitialControllersAsync());
                 if (!startHidden) input.PrepareShow();
             }
             catch (Exception error) { ReportInputFailure(page, error); }
@@ -281,19 +305,26 @@ public sealed partial class MainWindow : Window
         page.KeyboardShortcutAvailable = (kind,shortcut) => KeyboardRegistration(kind) is { IsRegistered: true } current &&
             current.Shortcut.Key == shortcut.Key && current.Shortcut.Modifiers == shortcut.Modifiers;
         page.SaveKeyboardShortcutRequested = (kind,expected, requested, token) => SaveKeyboardShortcutAsync(options.SettingsRoot, expected, requested, token,kind);
-        _ = LoadKeyboardShortcutSettingsAsync(options.SettingsRoot);
     }
 
-    private async Task LoadKeyboardShortcutSettingsAsync(string root)
+    private static async Task<WidgetRail.PlatformSettings.ControllerSettings> ReadShortcutsAsync(string root)
+    {
+        var document = await new WidgetRail.PlatformSettings.PlatformSettingsStore(new(root)).LoadAsync().ConfigureAwait(false);
+        Diagnostics.StartupTiming.Mark("preferences-loaded");
+        return document.Controllers;
+    }
+
+    private async Task LoadKeyboardShortcutSettingsAsync(string root,
+        Task<WidgetRail.PlatformSettings.ControllerSettings>? initial = null)
     {
         var version = keyboardSettingsVersion;
         try
         {
             // A hidden startup can defer the shell; its saved shortcut
             // must still be registered without opening the overlay or a widget.
-            var settings = await new WidgetRail.PlatformSettings.PlatformSettingsStore(new(root)).LoadAsync();
+            var settings = await (initial ?? ReadShortcutsAsync(root));
             if (!cleanupStarted && version == keyboardSettingsVersion)
-                ApplyKeyboardShortcutSettings(settings.Controllers);
+                ApplyKeyboardShortcutSettings(settings);
         }
         catch (Exception error) { Diagnostics.FrontendFailureLog.Current.Write("keyboard-shortcut-settings", error); }
     }
@@ -303,6 +334,7 @@ public sealed partial class MainWindow : Window
         ++keyboardSettingsVersion;
         if (cleanupStarted || keyboardEditorOpen) return;
         foreach(var kind in Enum.GetValues<WidgetRail.PlatformSettings.HostKeyboardShortcutKind>())Apply(kind);
+        if (keyboardShortcut?.IsRegistered == true) Diagnostics.StartupTiming.Mark("keyboard-registered");
         void Apply(WidgetRail.PlatformSettings.HostKeyboardShortcutKind kind)
         {
         var shortcut = settings.GetShortcut(kind);

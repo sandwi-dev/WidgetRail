@@ -78,11 +78,15 @@ public partial class App : Application
         if (mediaPrototype) return;
         if (arguments.Contains("--trace-layout")) DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
         ValidationFixturePath = Shell.FrontendArguments.Value(arguments, "--playnite-layout-fixture");
+        Diagnostics.StartupTiming.Mark("launch");
         var main = new MainWindow(arguments, launchOptions, configurationError);
         Window = main;
         DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         ProcessLifecycle.Attach(main, main.ShowOverlay);
+        Diagnostics.StartupTiming.Mark("window-ready");
         main.StartPresentation();
+        Diagnostics.StartupTiming.Mark("presentation-started");
+        DispatcherQueue.TryEnqueue(() => Diagnostics.StartupTiming.Mark("dispatcher-turn"));
         main.StartReplay();
     }
     partial void TryLaunchMediaPrototype(ref bool handled);

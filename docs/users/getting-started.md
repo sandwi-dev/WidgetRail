@@ -115,14 +115,20 @@ required and optional permissions before choosing **Install widget**.
 
 ## Start at sign-in
 
-In an installed copy, open **Settings → General → Startup** and turn on
-**Start WidgetRail when I sign in**. Next time you sign in, WidgetRail starts
-quietly. Use your shortcut to show it. Turn the switch off to start it manually.
+In an installed copy, open **Settings → General → Startup** and choose a mode
+under **Start WidgetRail when I sign in**. Changes apply
+to the next sign-in. You can change modes without reinstalling.
 
-The switch can stay on even if Windows blocks startup. If the status says
-**Disabled in Windows**, enable WidgetRail under **Windows Settings → Apps →
-Startup**. If the switch is unavailable, read the status beneath it and check
-that you launched the installed copy.
+| Mode | When WidgetRail starts |
+| --- | --- |
+| **Off** | Open it manually. This is the default on a fresh installation. |
+| **Standard** | Windows starts it with your other startup apps. The installer checkbox selects this mode on a fresh install. |
+| **Early** | Task Scheduler requests a start at sign-in, with no added delay. Windows still controls the timing. |
+
+Both automatic modes start quietly. Use your shortcut or the tray icon to open
+the overlay. Early uses your signed-in account at normal priority and stores no
+password. The controller and other Windows services may still be initializing.
+If the status says **Disabled in Windows**, check the startup entry in Windows.
 [Startup troubleshooting](troubleshooting.md#widgetrail-no-longer-starts-when-i-sign-in)
 
 ## Recommended Windows settings

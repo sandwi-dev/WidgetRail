@@ -490,28 +490,40 @@ public sealed class WidgetPinnedLayoutTestHost
     public string? SelectedLayoutId { get; private set; }
 
     /// <summary>Selects one current package-authored layout.</summary>
-    public async ValueTask<bool> SelectAsync(
+    public ValueTask<bool> SelectAsync(
         string layoutId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SelectSurfaceAsync(layoutId, false, cancellationToken);
+
+    /// <summary>Selects the dock presentation of a declared layout. Replace the snapshot to render it.</summary>
+    public ValueTask<bool> SelectDockAsync(
+        string layoutId,
+        CancellationToken cancellationToken = default) =>
+        SelectSurfaceAsync(layoutId, true, cancellationToken);
+
+    private bool _dock;
+
+    private async ValueTask<bool> SelectSurfaceAsync(
+        string layoutId, bool dock, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(layoutId);
-        if (string.Equals(layoutId,
-                PinnedSurfaceContract.FullWidgetLayoutId, StringComparison.Ordinal))
-            return await RevokeAsync(cancellationToken).ConfigureAwait(false);
-        if (!CurrentSnapshot.PinnedLayouts.Any(layout =>
-                string.Equals(layout.Id, layoutId, StringComparison.Ordinal)))
-            return false;
-        if (SelectedLayoutId is { } selected &&
-            !string.Equals(selected, layoutId, StringComparison.Ordinal) &&
-            !await RevokeAsync(cancellationToken).ConfigureAwait(false))
+        if (layoutId == PinnedSurfaceContract.FullWidgetLayoutId)
+            return !dock && await RevokeAsync(cancellationToken).ConfigureAwait(false);
+        var layout = CurrentSnapshot.PinnedLayouts.FirstOrDefault(item => item.Id == layoutId);
+        if (layout is null || (dock && layout.Dock is null)) return false;
+        if (SelectedLayoutId == layoutId && _dock == dock) return true;
+        if (SelectedLayoutId != null && !await RevokeAsync(cancellationToken).ConfigureAwait(false))
             return false;
 
-        if(SelectedLayoutId==layoutId)return true;
-        _testSelectionId=CurrentSnapshot.PinnedLayouts.Any(p=>p.Id==layoutId&&p.IndependentSelection) ? Guid.NewGuid().ToString("N") : null;
+        _testSelectionId = layout.IndependentSelection ? Guid.NewGuid().ToString("N") : null;
         var handled = await _widget.OnControllerInputAsync(
-                SelectionInput(layoutId, selected: true), cancellationToken)
+                SelectionInput(layoutId, selected: true) with { IsDockPanel = dock }, cancellationToken)
             .ConfigureAwait(false);
-        if (handled) SelectedLayoutId = layoutId;
+        if (handled)
+        {
+            SelectedLayoutId = layoutId;
+            _dock = dock;
+        }
         return handled;
     }
 
@@ -545,7 +557,7 @@ public sealed class WidgetPinnedLayoutTestHost
             _widgetInstanceId, checked(++_sequence));
         if (SelectedLayoutId is { } selected &&
             !CurrentSnapshot.PinnedLayouts.Any(layout =>
-                string.Equals(layout.Id, selected, StringComparison.Ordinal)))
+                string.Equals(layout.Id, selected, StringComparison.Ordinal) && (!_dock || layout.Dock != null)))
         {
             var selectionId = _testSelectionId;
             await RevokeAsync(cancellationToken).ConfigureAwait(false);

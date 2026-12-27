@@ -3,6 +3,27 @@
 Test widget behavior with known state and fake services before involving live
 accounts, controllers, or Windows devices.
 
+## Switch between a pin and a dock flyout
+
+Use a widget attached to test services in the interactive lifecycle. For a
+layout that supplies both bodies, use the same test host across the switch.
+
+```csharp
+var pins = WidgetTestHost.CreatePinnedLayoutHost(widget, "home.test");
+Assert.IsTrue(await pins.SelectAsync("home"));
+var pin = await pins.ReplaceSnapshotAsync();
+Assert.IsTrue(await pins.SelectDockAsync("home"));
+var dock = await pins.ReplaceSnapshotAsync();
+Assert.IsTrue(await pins.RouteActionAsync(ControllerButton.A, "dock.action"));
+await WidgetTestHost.WaitForActionsAsync(widget);
+Assert.IsTrue(await pins.RevokeAsync());
+```
+
+Replace the example IDs with your own. Compare the projected roots and check
+the result of the action. A layout with no dock presentation refuses dock
+selection. This exercises the SDK selection route. Verify the manifest entry,
+native focus, scrolling and actual flyout size separately.
+
 ## Define a scenario
 
 `WidgetScenarioDefinition` pairs a widget with test host services. The generated
