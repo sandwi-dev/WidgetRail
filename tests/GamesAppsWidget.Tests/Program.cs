@@ -254,8 +254,7 @@ static async Task IndexedQueuedActionLifetime()
     Assert.Equal(WidgetOperationAdmission.Enqueued, rows.RouteAction(rows.Range.Items[0].Key, ControllerButton.A));
     await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
     Assert.Equal(WidgetOperationAdmission.Enqueued, rows.RouteAction(rows.Range.Items[1].Key, ControllerButton.A));
-    // A parent shortcut behind the two rows proves the queued stale action has
-    // been processed before assertions; admission alone is not completion.
+    // Keep the parent shortcut behind both rows to exercise the same queue.
     Assert.True(await widget.OnControllerInputAsync(new(ControllerButton.Y, ControllerEventPhase.Pressed,
         ControllerInputContext.OpenWidget, rows.Range.Items[0].Root.Id, 55, 1000,
         host.CurrentSnapshot.ActiveInputScopeId, host.CurrentSnapshot.Sequence)) == false);
@@ -263,10 +262,12 @@ static async Task IndexedQueuedActionLifetime()
     Assert.True(await widget.OnControllerInputAsync(new(ControllerButton.Y, ControllerEventPhase.Pressed,
         ControllerInputContext.OpenWidget, null, 56, 1001,
         host.CurrentSnapshot.ActiveInputScopeId, host.CurrentSnapshot.Sequence)));
-    var before = fake.CatalogRequests.Count;
     await widget.OnActionAsync(new("games.open-catalog", "games.open-catalog"));
+    Assert.Equal(GamesAppsPage.Catalog, widget.Page);
     release.SetResult(new([alpha]));
-    await WaitUntil(() => fake.CatalogRequests.Count >= before + 2);
+    // A repeated visit to Catalog can reuse an in-flight load. Wait for the
+    // admitted actions themselves before checking which game launched.
+    await WidgetTestHost.WaitForActionsAsync(widget);
     Assert.SequenceEqual([alpha.AppId], fake.LaunchedIds);
     await Background(widget);
 }

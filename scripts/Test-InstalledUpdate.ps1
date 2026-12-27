@@ -71,8 +71,21 @@ function OptionalNative([string]$Payload,[string]$Case,[string]$Initial,[bool]$E
         ('-p:OutDir='+[IO.Path]::GetFullPath($Payload).TrimEnd('\','/')+'/'),'--args',
         ('--shell-no-controller --shell-config="'+$shell+'"')) (Join-Path $Case ($name+'-launch.json'))|ConvertFrom-Json
     Require ($launch.ProcessId -gt 0) 'Project-mode launch did not return the installed frontend PID.'
-    $script:app=Get-Process -Id $launch.ProcessId -ErrorAction Stop
-    Require ([string]::Equals([IO.Path]::GetFullPath($script:app.Path),(Join-Path ([IO.Path]::GetFullPath($Payload)) 'OverlayFrontend.WinUI.exe'),[StringComparison]::OrdinalIgnoreCase)) 'Project-mode launch selected another frontend payload.'
+    # A detached launch can return a PID before Windows exposes its image path.
+    # Hold the process handle and verify the path before targeting the UI.
+    $candidate=Get-Process -Id $launch.ProcessId -ErrorAction Stop
+    $null=$candidate.Handle
+    $deadline=[DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $candidate.Refresh()
+        Require (!$candidate.HasExited) 'Installed frontend exited during launch.'
+        $image=$candidate.Path
+        if ($image) { break }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    Require ([bool]$image) 'Could not identify the installed frontend image.'
+    Require ([string]::Equals([IO.Path]::GetFullPath($image),(Join-Path ([IO.Path]::GetFullPath($Payload)) 'OverlayFrontend.WinUI.exe'),[StringComparison]::OrdinalIgnoreCase)) 'Project-mode launch selected another frontend payload.'
+    $script:app=$candidate
     $target=if($ExpectWidget){'Widget.performance.heading'}else{'Overlay.Widget.settings'}
     try {
         $ready=InvokeBounded $winapp @('ui','wait-for',$target,'-a',"$($script:app.Id)",'-t','25000','--json') (Join-Path $Case ($name+'-ready.json'))|ConvertFrom-Json
