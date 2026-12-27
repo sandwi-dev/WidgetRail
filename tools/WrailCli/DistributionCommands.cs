@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text;
 using System.Text.Json;
 using WidgetRail.PlatformBroker;
@@ -553,6 +555,19 @@ internal static class WidgetPackagePacker
             NativeWorkerImage.Validate(image);
         }
 
+        // Only the generic loader shares SDK binaries. Tag that dependency
+        // before hashing or signing. Never load widget code in the packer.
+        if (manifest.Entrypoint.Runtime == WidgetEntrypointRuntimes.DotNetWorker &&
+            ReadManagedSdk(files.Single(file => file.RelativePath == entrypointPath).Content) is { } sdk)
+        {
+            if (sdk != WidgetEntrypointRuntimes.ManagedSdkLine)
+                throw new CliUsageException($"Rebuild this managed widget with the matching WidgetRail SDK {WidgetEntrypointRuntimes.ManagedSdkLine}. The assembly uses {sdk}.");
+            if (manifest.HostApi.ManagedSdk is { } declared && declared != sdk)
+                throw new CliUsageException("hostApi.managedSdk must match the compiled widget SDK.");
+            manifest = manifest with { HostApi = manifest.HostApi with { ManagedSdk = sdk } };
+            files[files.IndexOf(manifestEntry)] = manifestEntry = new("manifest.json", ManifestJson.Serialize(manifest));
+        }
+
         var official = WidgetPackagePolicy.ReleaseFingerprint != null &&
             (manifest.Id == "widgetrail" || manifest.Id.StartsWith("widgetrail.", StringComparison.Ordinal));
         if (batch != null)
@@ -707,6 +722,25 @@ internal static class WidgetPackagePacker
             output.Write(buffer, 0, read);
         }
         return output.ToArray();
+    }
+
+    internal static string? ReadManagedSdk(byte[] payload)
+    {
+        try
+        {
+            using var stream = new MemoryStream(payload, writable: false);
+            using var image = new PEReader(stream);
+            if (!image.HasMetadata) return null;
+            var reader = image.GetMetadataReader();
+            foreach (var handle in reader.AssemblyReferences)
+            {
+                var reference = reader.GetAssemblyReference(handle);
+                if (reader.StringComparer.Equals(reference.Name, "WidgetSdk"))
+                    return reference.Version.ToString(2);
+            }
+        }
+        catch (BadImageFormatException) { /* The loader diagnoses invalid assemblies. */ }
+        return null;
     }
 
     private static WidgetManifest ParseManifest(byte[] payload)

@@ -78,14 +78,13 @@ public sealed partial class ControllerMapperWidget : Widget
 
     private void Request(ControllerMappingCommand command, bool optionsOnly = false)
     {
-        model.Update(s => s with { Busy = true, Message = null });
-        Operations.RunLatest("mapper.operation", async context =>
+        var operation = Operations.RunLatest("mapper.operation", async context =>
         {
+            model.Update(s => s with { Busy = true, Message = null });
             try
             {
                 var result = await RequestProfilesAsync(command, context.CancellationToken);
-                if (!context.IsCurrent) return;
-                model.Update(s => Commit(s, command, result, optionsOnly));
+                model.UpdateIfCurrent(context, s => Commit(s, command, result, optionsOnly));
             }
             catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { }
             catch (Exception error) when (error is not OutOfMemoryException)
@@ -93,7 +92,7 @@ public sealed partial class ControllerMapperWidget : Widget
                 if (!context.IsCurrent) return;
                 var code = (error as WidgetCapabilityException)?.ErrorCode;
                 var refresh = code is "controller_profile_changed" or "controller_target_changed" or "controller_activation_conflict";
-                model.Update(s => s with { Busy = false, NeedsRefresh = refresh || s.NeedsRefresh,
+                model.UpdateIfCurrent(context, s => s with { Busy = false, NeedsRefresh = refresh || s.NeedsRefresh,
                     Panel = refresh ? Panel.None : s.Creating != null ? Panel.Create : optionsOnly ? Panel.Edit : Panel.None,
                     Editor = refresh ? s.OptionsOrigin ?? s.Editor : s.Editor,
                     Creating = refresh ? null : s.Creating, AssignmentId = null,
@@ -110,6 +109,8 @@ public sealed partial class ControllerMapperWidget : Widget
                 }});
             }
         });
+        if (!operation.IsAccepted && IsActive)
+            model.Update(s => s with { Message = "Couldn’t start this action. Try again." });
     }
 
     private void Identify(Button? source = null)
@@ -117,16 +118,15 @@ public sealed partial class ControllerMapperWidget : Widget
         var current = model.Value;
         var prompt = new ControllerButtonPrompt(current.Import is null, source);
         // Release the widget modal before the trusted host prompt is shown.
-        model.Update(s => s with { Busy = true, Panel = Panel.None, Message = null });
-        Operations.RunLatest("mapper.operation", async context =>
+        var operation = Operations.RunLatest("mapper.operation", async context =>
         {
+            model.Update(s => s with { Busy = true, Panel = Panel.None, Message = null });
             try
             {
                 var result = await HostServices.Capabilities.InvokeAsync(
                     new WidgetCapabilityOperation<ControllerButtonPrompt, ControllerButtonChoice>(
                         "controllers.profiles.v1", "profiles.identify"), prompt, context.CancellationToken);
-                if (!context.IsCurrent) return;
-                model.Update(s =>
+                model.UpdateIfCurrent(context, s =>
                 {
                     var next = Identified(s with { Busy = false }, result?.Button);
                     if (next.Panel != Panel.Choose || result is null) return next;
@@ -138,12 +138,14 @@ public sealed partial class ControllerMapperWidget : Widget
             catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                if (context.IsCurrent) model.Update(s => s with
+                model.UpdateIfCurrent(context, s => s with
                     { Busy = false, Source = source ?? s.Source,
                         Panel = s.Import is not null ? Panel.Inputs : source.HasValue ? Panel.Choose : Panel.None,
                         Message = "Couldn’t read the controller. Choose a button in the list." });
             }
         });
+        if (!operation.IsAccepted && IsActive)
+            model.Update(s => s with { Message = "Couldn’t start this action. Try again." });
     }
 
     private static State Identified(State state, Button? button)
@@ -211,14 +213,19 @@ public sealed partial class ControllerMapperWidget : Widget
         throw new InvalidDataException();
     }
 
+    private void RefreshProfiles()
+    {
+        if (model.Value is { Busy: false, Panel: Panel.None }) Request(new("read"));
+    }
+
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
         if (action.Phase != ControllerEventPhase.Pressed) return ValueTask.CompletedTask;
-        var s = model.Value;
+        var snapshot = model.Snapshot;
+        var s = snapshot.Value;
         if (s.Busy) return ValueTask.CompletedTask;
         var id = action.ActionId;
-        if (id == "refresh" && s.Panel == Panel.None) Request(new("read"));
-        else if (s.Data is { } data && s.Editor is { } draft) Handle(s, data, draft, id, action);
+        if (s.Data is { } data && s.Editor is { } draft) Handle(s, data, draft, id, action, snapshot.Revision);
         return ValueTask.CompletedTask;
     }
 
@@ -240,7 +247,7 @@ public sealed partial class ControllerMapperWidget : Widget
         return Changed(state, layout.Assign(state.Source, target));
     }
 
-    private void Handle(State s, ControllerMappingSnapshot data, Draft draft, string id, WidgetActionEvent action)
+    private void Handle(State s, ControllerMappingSnapshot data, Draft draft, string id, WidgetActionEvent action, long revision)
     {
         var clear = s with { Message = null };
         void Edit(ControllerLayout layout) => model.Set(Changed(clear, layout));
@@ -264,7 +271,7 @@ public sealed partial class ControllerMapperWidget : Widget
                 Import = back is Panel.Import or Panel.Slots ? s.Import : null });
             return;
         }
-        if (HandleAssignment(s, data, id, action)) return;
+        if (HandleAssignment(s, data, id, action, revision)) return;
         if (id == "discard" && s.Panel == Panel.Discard && s.Pending is { } pending)
         {
             SwitchProfile(new(data, Draft.From(null)), data, pending);

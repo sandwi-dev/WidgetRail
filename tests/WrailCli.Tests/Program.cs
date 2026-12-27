@@ -132,6 +132,7 @@ var tests = new (string Name, Func<Task> Run, string Group)[]
     ("Authority recovery is exact, stale-safe, and sanitized", AuthorityRecoveryWorkflow, "development"),
     ("Widget config is package scoped and rejects secrets", WidgetConfigWorkflow, "development"),
     ("New scaffolds a token-free controller widget", NewScaffolds, "authoring"),
+    ("Fresh offline projects diagnose unsafe controls without runtime dependencies", AnalyzerInFreshProject, "authoring"),
     ("New ships seven deterministic template profiles", AdvancedTemplateProfiles, "templates"),
     ("Webapp scaffolding rejects unsafe URLs before publishing", WebAppScaffoldRejectsUnsafeUrls, "authoring"),
     ("Media template authors typed pinned layouts end to end", MediaTemplatePinnedLayouts, "authoring"),
@@ -1209,6 +1210,80 @@ static async Task NewScaffolds()
     Assert.Equal(300, manifest.ResidencyPolicy?.IdleSeconds);
 }
 
+static async Task AnalyzerInFreshProject()
+{
+    using var temp = new TemporaryDirectory();
+    var folder = Path.Combine(temp.Path, "Example");
+    var created = await RunCli("new", "widget", "Example", "--id", "dev.example.rules",
+        "--publisher", "dev.example", "--template", "basic", "--output", folder);
+    Assert.Equal(0, created.Code);
+    var probe = Path.Combine(folder, "src", "Probe.cs");
+    async Task<string> Build()
+    {
+        var result = await RunProcessAsync("dotnet",
+            ["build", "Example.csproj", "-c", "Release", "--nologo"], TimeSpan.FromSeconds(120), folder);
+        Assert.True(result.Code == 0 && !result.Output.Contains("AD0001", StringComparison.Ordinal), result.Output);
+        return result.Output;
+    }
+
+    await File.WriteAllTextAsync(probe, """
+        using WidgetRail.WidgetSdk;
+        public class AuthorProbe:Widget {
+            private string _id="a";
+            private bool _busy;
+            private void Save(string id) { }
+            private async void Bad() { await Task.Yield(); }
+            private void Load() {
+                _busy = true;
+                Operations.RunLatest("load", op => ValueTask.CompletedTask);
+            }
+            public override WidgetView Render() {
+                var key = _id;
+                var model=CreateModel(1);
+                _ = Task.Run(Load);
+                return new(UI.Stack("panel",
+                    UI.Button("Save", () => Save(key), "save"),
+                    UI.Button("Current", () => Save(_id), "field"),
+                    UI.Button("Wrong", Bad, "wrong"),
+                    UI.Button("Bound", Bind(key, Save), "good").Busy(_busy)));
+            }
+        }
+        """);
+    var warnings = await Build();
+    foreach (var id in new[] { "WR1001", "WR1002", "WR1003", "WR1004", "WR1005", "WR1006" })
+        Assert.Contains(id, warnings);
+
+    await File.WriteAllTextAsync(probe, """
+        using WidgetRail.WidgetSdk;
+        public sealed class Good : Widget
+        {
+            private readonly WidgetModel<bool> _flag;
+            private string _id = "a";
+            public Good() => _flag = CreateModel(false);
+            private void Save(string id) => _id = id;
+            private async Task SaveAsync() { await Task.Yield(); }
+            private void Load()
+            {
+                var work = Operations.RunLatest("load", op => ValueTask.CompletedTask);
+                if (!work.IsAccepted) Invalidate();
+            }
+            public override WidgetView Render()
+            {
+                var id = _id;
+                return new(UI.Stack("panel",
+                    UI.Button("Save", Bind(id, Save), "save"),
+                    UI.Switch("Shuffle", _flag.Value, value => _flag.Update(_ => value), "shuffle"),
+                    UI.Button("Later", SaveAsync, "async"),
+                    UI.Disclosure("part", "More", true, "open", "close", () => [UI.Text(id, "details")])));
+            }
+        }
+        """);
+    var clean = await Build();
+    Assert.True(!clean.Contains("WR100", StringComparison.Ordinal), clean);
+    Assert.True(!Directory.EnumerateFiles(Path.Combine(folder, "bin"), "*.dll", SearchOption.AllDirectories)
+        .Any(path => Path.GetFileName(path).Contains("Analyzers", StringComparison.Ordinal)), "Analyzer leaked to runtime.");
+}
+
 static async Task AdvancedTemplateProfiles()
 {
     using var temp = new TemporaryDirectory();
@@ -1230,7 +1305,8 @@ static async Task AdvancedTemplateProfiles()
         var build = await RunProcessAsync(
             "dotnet", ["build", project, "-c", "Release", "--nologo"],
             TimeSpan.FromSeconds(120), destination);
-        Assert.True(build.Code == 0, "build: " + build.Output);
+        Assert.True(build.Code == 0 && !build.Output.Contains("WR100", StringComparison.Ordinal) &&
+            !build.Output.Contains("AD0001", StringComparison.Ordinal), "build: " + build.Output);
 
         var tests = await RunProcessAsync(
             "dotnet", ["run", "--project", Path.Combine(destination, "tests", typeName + ".Tests.csproj"),
@@ -1602,6 +1678,13 @@ static async Task ExternalVersionedSdkConsumer()
         TimeSpan.FromSeconds(90), widget,
         new Dictionary<string, string?> { ["NUGET_PACKAGES"] = nugetPackages });
     Assert.True(build.Code == 0, "external build: " + build.Output + build.Error);
+    using (var assets = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(widget, "obj", "project.assets.json"))))
+    {
+        var target = assets.RootElement.GetProperty("targets").EnumerateObject().First().Value;
+        var sdkAssets = target.EnumerateObject().Single(p => p.Name.StartsWith("WidgetRail.WidgetSdk/", StringComparison.OrdinalIgnoreCase)).Value;
+        Assert.SequenceEqual(new[] { "ref/net10.0/WidgetApplicationRuntime.dll", "ref/net10.0/WidgetProtocol.dll",
+            "ref/net10.0/WidgetSdk.dll" }, sdkAssets.GetProperty("compile").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+    }
     var restoredSdk = Path.Combine(
         nugetPackages,
         "widgetrail.widgetsdk",
@@ -1751,6 +1834,9 @@ static async Task ExternalVersionedSdkConsumer()
     Assert.True(packed.Code == 0, "external pack: " + packed.Output + packed.Error);
     using (var archive = ZipFile.OpenRead(package))
     {
+        using var buffer = new MemoryStream();
+        using (var input = archive.GetEntry("manifest.json")!.Open()) input.CopyTo(buffer);
+        Assert.Equal(WidgetEntrypointRuntimes.ManagedSdkLine, ManifestJson.Deserialize(buffer.ToArray()).HostApi.ManagedSdk);
         var payload = archive.Entries.Where(entry => entry.FullName.StartsWith(
                 "payload/", StringComparison.Ordinal)).Select(entry => entry.FullName).ToArray();
         Assert.SequenceEqual(

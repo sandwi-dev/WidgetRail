@@ -43,20 +43,19 @@ public sealed partial class MusicLibraryWidget
                 result = request with { Failure = Eclipse.Cooldowns.Waiting("musicbrainz.org")
                     ? "MusicBrainz is busy. Try again later." : "Couldn’t load artist details from MusicBrainz." };
             }
-            lock (gate)
+            TryCommitState(context, () =>
             {
-                if (!context.IsCurrent || !IsActive || settingsOpen || navigation.Value.Route != page ||
-                    !CanCheckCredits || !ReferenceEquals(identity == null ? namesakes : discography,request)) return;
+                if (!IsActive || settingsOpen || navigation.Value.Route != page ||
+                    !CanCheckCredits || !ReferenceEquals(identity == null ? namesakes : discography,request)) return false;
                 Publish(result);
                 Refresh();
-            }
-        }, WidgetOperationLifetime.Active);
+                return true;
+            });
+        }, owner: navigation.Value.RouteCancellationToken);
     }
 
     private void LeaveCredits(Page page)
     {
-        if (page is not (Page.Credits or Page.ArtistMatches) && Operations.IsBusy("artist.credits"))
-            Operations.Cancel("artist.credits");
         if (page is Page.Explore or Page.Collection or Page.ProviderAlbum or Page.Credits) return;
         discography = null;
         if (page != Page.ArtistMatches) namesakes = null;

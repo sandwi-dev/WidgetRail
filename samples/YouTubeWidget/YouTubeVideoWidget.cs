@@ -7,7 +7,6 @@ namespace WidgetRail.Samples.YouTubeWidget;
 public sealed partial class YouTubeVideoWidget : Widget
 {
     internal const string SessionId = "youtube-video.primary";
-    internal const string LinkActionId = "youtube.link.commit";
     internal const string ToggleActionId = "youtube.playback.toggle";
     internal const string SeekBackwardActionId = "youtube.playback.seek-backward";
     internal const string SeekForwardActionId = "youtube.playback.seek-forward";
@@ -100,7 +99,7 @@ public sealed partial class YouTubeVideoWidget : Widget
             var query = request.Payload.GetProperty("query").GetString()!.Trim();
             // Move route and focus before configuration can select Search for
             // an empty player; otherwise its old Player focus request survives.
-            _model.Update(state => state.WithRootSection(YouTubeRootSection.Discover, SearchFocusGroupId, CreateFocusRequest().Id)
+            _model.Update(state => state.WithRootSection(YouTubeRootSection.Discover, SearchFocusGroupId, CreateFocusRequest())
                 .WithConfigurationSummary(true).WithQueryDraft(query));
             StartSearch();
             return WidgetIntentResult.Accepted;
@@ -136,7 +135,7 @@ public sealed partial class YouTubeVideoWidget : Widget
         var linkEntry = (UI.TextEntry(
                 playback.Link,
                 "Paste a YouTube link",
-                LinkActionId,
+                link => RunPlaybackLatest(new(YouTubePlaybackIntent.CommitLink, Text: link)),
                 "youtube.link",
                 ProtocolConstants.MaximumTextEntryLength) with { InputKind = TextEntryInputKind.Url })
             .Classes("youtube-link", playback.Link.Length == 0 ? "is-empty" : "has-value");
@@ -223,7 +222,7 @@ public sealed partial class YouTubeVideoWidget : Widget
         };
         var transportControls = new List<WidgetElement> { toggle };
         headerActions.Add(PinVideoButton(playback));
-        headerActions.Add(UI.Button("Manage pins", "youtube.pin.manage", "youtube.pin.manage").Classes("youtube-route-button"));
+        headerActions.Add(UI.Button("Manage pins", ManagePinsAsync, "youtube.pin.manage").Classes("youtube-route-button"));
         if (showFullscreenAction)
         {
             transportControls.Add(fullscreen);
@@ -360,16 +359,7 @@ public sealed partial class YouTubeVideoWidget : Widget
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if(action.ActionId=="youtube.pin.manage")return ManagePinsAsync(cancellationToken);
         if (TryHandleApplicationAction(action)) return ValueTask.CompletedTask;
-        if (action.ActionId == LinkActionId && action.CommittedText is { } committed)
-        {
-            RunPlaybackLatest(new(
-                YouTubePlaybackIntent.CommitLink,
-                Text: committed));
-            return ValueTask.CompletedTask;
-        }
-
         var isActive = IsActive;
         var seekStep = SeekStepSeconds;
         var request = action.ActionId switch
@@ -458,7 +448,7 @@ public sealed partial class YouTubeVideoWidget : Widget
                 break;
             case YouTubePlaybackIntent.OpenVideoIntent when request.VideoId is { } intentVideo:
                 next = state.WithPlayback(playback => playback.WithSelectedVideo(intentVideo, sequence, request.StartTimeSeconds))
-                    .WithRootSection(YouTubeRootSection.Player, PlayerFocusGroupId, CreateFocusRequest().Id) with { Route = YouTubeRoute.Player };
+                    .WithRootSection(YouTubeRootSection.Player, PlayerFocusGroupId, CreateFocusRequest()) with { Route = YouTubeRoute.Player };
                 break;
             case YouTubePlaybackIntent.SelectResult when
                 request.ReturnFocusId is { } returnFocusId &&
@@ -466,7 +456,7 @@ public sealed partial class YouTubeVideoWidget : Widget
                 if (request.SearchRevision is { } revision && (state.Route != YouTubeRoute.Search || state.Search.Revision != revision))
                     return new(state, state.Playback.VideoId ?? "youtube.none", false);
                 next = state.WithSelectedResult(
-                    returnFocusId, selectedVideoId, sequence, PlayerFocusGroupId, request.ReturnCollectionItem, CreateFocusRequest().Id, request.VideoTitle);
+                    returnFocusId, selectedVideoId, sequence, PlayerFocusGroupId, request.ReturnCollectionItem, CreateFocusRequest(), request.VideoTitle);
                 break;
             default:
                 var preferenceIntent = request.Intent is

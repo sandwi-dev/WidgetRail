@@ -11,9 +11,9 @@ public sealed class ScenarioTests
     {
         var result = await new WidgetScenario("ready", Scenarios.Ready())
             .Activate()
-            .Action("primary-action", new("primary", "primary"))
+            .Press("primary-action", "primary").WaitForActions("applied")
             .ExpectText("result", "status", Scenarios.ExpectedText)
-            .ExpectFocus("focus", "primary")
+            .ExpectInitialFocus("focus", "primary")
             .RunAsync();
 
         Assert.IsTrue(result.Passed,

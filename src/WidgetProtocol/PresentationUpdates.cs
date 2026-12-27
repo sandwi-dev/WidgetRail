@@ -5,6 +5,7 @@ namespace WidgetRail.WidgetProtocol;
 
 [Flags]
 [JsonConverter(typeof(JsonStringEnumConverter<PresentationPropertyImpact>))]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public enum PresentationPropertyImpact
 {
     None = 0,
@@ -18,6 +19,7 @@ public enum PresentationPropertyImpact
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PresentationProperty>))]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public enum PresentationProperty
 {
     ActiveInputScopeId,
@@ -111,6 +113,7 @@ public enum PresentationProperty
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PresentationUpdateOperationKind>))]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public enum PresentationUpdateOperationKind
 {
     SetProperties,
@@ -120,6 +123,7 @@ public enum PresentationUpdateOperationKind
     ReplaceSubtree,
 }
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record PresentationUpdateCapabilities
 {
     public int MaximumProtocolVersion { get; init; }
@@ -140,10 +144,12 @@ public sealed record PresentationUpdateCapabilities
     };
 }
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record PresentationPropertyChange(
     PresentationProperty Property,
     JsonElement Value);
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record PresentationUpdateOperation
 {
     public required PresentationUpdateOperationKind Kind { get; init; }
@@ -155,6 +161,7 @@ public sealed record PresentationUpdateOperation
     public ViewNode? Subtree { get; init; }
 }
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record PresentationUpdateBatch
 {
     public int ProtocolVersion { get; init; } =
@@ -166,6 +173,7 @@ public sealed record PresentationUpdateBatch
     public IReadOnlyList<PresentationUpdateOperation> Operations { get; init; } = [];
 }
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public static class PresentationPropertyMetadata
 {
     public static PresentationPropertyImpact Impact(PresentationProperty property) => property switch
@@ -325,6 +333,7 @@ public static class PresentationPropertyMetadata
         PresentationProperty.Surface;
 }
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public static class PresentationUpdateJson
 {
     private static readonly JsonSerializerOptions Options = CreateOptions();

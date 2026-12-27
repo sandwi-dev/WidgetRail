@@ -133,7 +133,7 @@ public class YtMusicWidget : Widget
     }
 
     private ValueTask RunProgressLoopAsync(WidgetOperationContext context) => new(
-        WidgetTicker.RunWhileActiveAsync(
+        WidgetTicker.RunAsync(
             _updatePolicy.ProgressInterval,
             _ =>
             {
@@ -148,7 +148,7 @@ public class YtMusicWidget : Widget
             context.CancellationToken));
 
     private ValueTask RunPollLoopAsync(WidgetOperationContext context) => new(
-        WidgetTicker.RunWhileActiveAsync(
+        WidgetTicker.RunAsync(
             _updatePolicy.PollInterval,
             token => PollConnectedStateAsync(context, token),
             context.CancellationToken));

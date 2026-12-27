@@ -145,6 +145,11 @@ public sealed partial class WidgetIndexedRowView : ContentControl, IAsyncDisposa
             containerStyle?.Dispose(); containerStyle = null; styleContainer = container;
             if (container is not null)
             {
+                // Row binding can run before the slot's StateChanged handler.
+                // Drop the loading estimate before WRSS takes ownership of
+                // the box, otherwise an unstyled row keeps the placeholder
+                // minimum until recycling and changes size on return.
+                collection?.PrepareLoadedContainer(container);
                 containerStyle = new(container);
                 containerStyle.PointerPressAllowed = origin =>
                 {

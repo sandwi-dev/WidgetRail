@@ -21,6 +21,17 @@ internal sealed partial class IndexedWidgetValidationPage
         try
         {
             await Wait(() => (App.Window is MainWindow { ValidationOwnsForeground: true }));
+            // The fallback handler writes the wire action verbatim. Only the
+            // worker-local callback produces the numbered result.
+            await Wait(() => presenter.FocusHostTarget("parent") && FocusId() == "Widget.parent");
+            await presenter.HandleControllerButtonAsync(ControllerButton.A);
+            await Wait(() => FindNode(session!.GetState("indexed-owned")!.LastGood!.Snapshot.Root, "status")?.Text == "direct:1");
+            Check(FocusId() == "Widget.parent", "Controller callback kept native focus after publication");
+            var direct = (FrameworkElement)FocusManager.GetFocusedElement(XamlRoot)!;
+            await NativeContextProbeInput.LeftClickAsync(direct, new(direct.ActualWidth / 2, direct.ActualHeight / 2));
+            await Wait(() => FindNode(session!.GetState("indexed-owned")!.LastGood!.Snapshot.Root, "status")?.Text == "direct:2");
+            Check(direct.IsLoaded && FindNode(session!.GetState("indexed-owned")!.LastGood!.Snapshot.Root, "parent")?.ActionId == "parent",
+                "Pointer invoked the same callback without replacing its native control or wire action");
             for (var round = 0; round < 6; ++round)
             {
                 var frame = session!.GetState("indexed-owned")!.LastGood!;

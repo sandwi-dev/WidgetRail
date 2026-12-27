@@ -40,14 +40,14 @@ public sealed partial class PlayniteLibraryWidget
         {
             if (discordDemand == demand) return;
             discordDemand = demand;
-            var observer = Operations.RunLatest(DiscordObserver, context => ReadDiscordShelfAsync(demand, context));
+            var observer = Operations.RunLatest(DiscordObserver, context => ReadDiscordShelfAsync(demand, context), owner: demand.Route);
             if (!observer.IsAccepted) discordDemand = null;
         }
     }
 
     private async ValueTask ReadDiscordShelfAsync(DiscordShelfVisit demand, WidgetOperationContext context)
     {
-        using var visit = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, demand.Route);
+        var visit = context.CancellationToken;
         void Set(DiscordActivitySummary? summary, bool accessLost = false, bool running = false, bool checkedProvider = true)
         {
             lock (_gate)
@@ -69,16 +69,16 @@ public sealed partial class PlayniteLibraryWidget
         try
         {
             var capabilities = HostServices.Capabilities;
-            await using var changes = await capabilities.OpenSubscriptionAsync(WidgetSummaryCapabilities.ChangedFrom(DiscordActivityIntegration.Provider), visit.Token);
+            await using var changes = await capabilities.OpenSubscriptionAsync(WidgetSummaryCapabilities.ChangedFrom(DiscordActivityIntegration.Provider), visit);
             async ValueTask Read()
             {
                 var reply = await capabilities.InvokeAsync(WidgetSummaryCapabilities.ReadFrom(DiscordActivityIntegration.Provider),
-                    new(DiscordActivityIntegration.Provider), visit.Token);
+                    new(DiscordActivityIntegration.Provider), visit);
                 Set(reply?.Value?.Deserialize<DiscordActivitySummary>() is { } value && ValidDiscordSummary(value) &&
                     Guid.TryParseExact(reply.ReaderProof, "N", out _) ? value with { ReaderProof = reply.ReaderProof } : null, running: reply?.ProviderRunning == true, checkedProvider: reply is not null);
             }
             await Read();
-            await foreach (var _ in changes.ReadAllAsync(visit.Token)) await Read();
+            await foreach (var _ in changes.ReadAllAsync(visit)) await Read();
             Set(null, accessLost: true);
         }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or JsonException or InvalidOperationException or NotSupportedException)

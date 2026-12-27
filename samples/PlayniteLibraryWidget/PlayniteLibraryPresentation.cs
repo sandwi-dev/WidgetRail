@@ -25,7 +25,7 @@ internal sealed record PlayniteLibraryPresentationState(
     internal bool HomeWarmDisplayOnly { get; init; }
     internal bool SearchExpanded { get; init; }
     internal string? BrowseInitialFocusId { get; init; }
-    internal long ContentEntryRequestId { get; init; }
+    internal WidgetFocusRequest? ContentEntryRequest { get; init; }
     internal bool BrowseRetained { get; init; }
     internal int? MatchingGameCount { get; init; }
     internal IReadOnlyList<PlayniteLibraryCollectionOption> Collections { get; init; } = [];
@@ -465,16 +465,16 @@ internal static partial class PlayniteLibraryPresentation
         FocusGroupEntryRequest? contentEntry = null;
         if (indexedHome is { Descriptor.Count: > 0 } && catalogPage && !state.HomeWarmDisplayOnly)
         {
-            if (state.ContentEntryRequestId > 0 && snapshot.Status is WidgetPagedResourceStatus.Ready or WidgetPagedResourceStatus.Error)
-                contentEntry = indexedHome.Enter(HomeRailId, state.ContentEntryRequestId);
+            if (state.ContentEntryRequest is not null && snapshot.Status is WidgetPagedResourceStatus.Ready or WidgetPagedResourceStatus.Error)
+                contentEntry = state.ContentEntryRequest.EnterCollection(indexedHome, HomeRailId);
         }
         else if (indexedBrowse is { Descriptor.Count: > 0 } && catalogPage)
         {
-            if (state.ContentEntryRequestId > 0 && !state.BrowseRetained &&
+            if (state.ContentEntryRequest is not null && !state.BrowseRetained &&
                 snapshot.Status is WidgetPagedResourceStatus.Ready or WidgetPagedResourceStatus.Error)
             {
                 initialFocus = ScrollId;
-                contentEntry = indexedBrowse.Enter(ScrollId, state.ContentEntryRequestId);
+                contentEntry = state.ContentEntryRequest.EnterCollection(indexedBrowse, ScrollId);
             }
         }
         else if (state.Route is PlayniteLibraryRoute.Library or PlayniteLibraryRoute.Browse && !catalogPage &&
@@ -489,11 +489,11 @@ internal static partial class PlayniteLibraryPresentation
             if (target.IsEnabled && target.Id is { } contentFocusId)
             {
                 content = contentGroup.RememberChildFocus(contentFocusId);
-                if (state.ContentEntryRequestId > 0 && !state.BrowseRetained &&
+                if (state.ContentEntryRequest is not null && !state.BrowseRetained &&
                     snapshot.Status is WidgetPagedResourceStatus.Ready or WidgetPagedResourceStatus.Error)
                 {
                     initialFocus = contentFocusId;
-                    contentEntry = new() { RequestId = state.ContentEntryRequestId, GroupId = contentGroup.Id };
+                    contentEntry = state.ContentEntryRequest.EnterGroup(contentGroup.Id);
                 }
             }
         }
@@ -524,8 +524,10 @@ internal static partial class PlayniteLibraryPresentation
                 if (playingEntry is not null)
                     contentEntry = playingShelf.ConditionalEntry ? playingEntry.EnterGroup(playingShelf.Cards.Id) :
                         playingEntry.FocusElement(playingShelf.Cards.Id, playingShelf.EntryId);
-                else if (state.ContentEntryRequestId > 0)
-                    contentEntry = new() { RequestId = state.ContentEntryRequestId, GroupId = playingShelf.Cards.Id, TargetId = playingShelf.ConditionalEntry ? null : playingShelf.EntryId };
+                else if (state.ContentEntryRequest is not null)
+                    contentEntry = playingShelf.ConditionalEntry || playingShelf.EntryId is null
+                        ? state.ContentEntryRequest.EnterGroup(playingShelf.Cards.Id)
+                        : state.ContentEntryRequest.FocusElement(playingShelf.Cards.Id, playingShelf.EntryId);
                 homeSections = UI.Grid("playnite-library.home.playing.sections",
                     [GridTrack.Auto(), GridTrack.Auto(), GridTrack.Star()], [GridTrack.Star()],
                     playingShelf.Cards, shelf.AddClasses("playing-rail-stop").InGrid(row: 1), journal.InGrid(row: 2))
@@ -649,12 +651,11 @@ internal static partial class PlayniteLibraryPresentation
             if (state.Route == PlayniteLibraryRoute.Browse)
                 root = ((ContainerElement)root).Shortcut(ControllerButton.LeftStick,
                     PlayniteLibraryActions.SearchFocus, label: "Search");
-            if (state.SearchFocusPending && state.ContentEntryRequestId > 0 &&
+            if (state.SearchFocusPending && state.ContentEntryRequest is not null &&
                 state.Route == PlayniteLibraryRoute.Browse)
             {
                 initialFocus = "playnite-library.search";
-                contentEntry = new() { RequestId = state.ContentEntryRequestId,
-                    GroupId = "playnite-library.search.group" };
+                contentEntry = state.ContentEntryRequest.EnterGroup("playnite-library.search.group");
             }
         }
         return new WidgetView(root, initialFocus, Surface: state.Route switch

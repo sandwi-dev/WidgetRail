@@ -73,6 +73,10 @@ public sealed record HostApiRange(string Minimum, int MaximumMajor)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? MinimumProtocolVersion { get; init; }
+
+    /// <summary>Major.minor of the SDK shared by a managed package and the generic loader.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ManagedSdk { get; init; }
 }
 public sealed record WidgetEntrypoint(
     string Runtime,
@@ -83,6 +87,9 @@ public sealed record WidgetEntrypoint(
 public static class WidgetEntrypointRuntimes
 {
     public const string DotNetWorker = "dotnet-worker";
+    // Preview managed workers bind to the SDK in the host process. This is
+    // independent of presentation protocol negotiation and self-contained apps.
+    public const string ManagedSdkLine = "0.6";
     public const string NativeWorkerV1 = "native-worker-v1";
     public const string FullTrustApplicationV1 = "full-trust-application-v1";
 
@@ -295,6 +302,10 @@ public static partial class WidgetManifestValidator
         else
         {
             var runtime = manifest.Entrypoint.Runtime ?? string.Empty;
+            if (manifest.HostApi?.ManagedSdk is { } sdk &&
+                (runtime != WidgetEntrypointRuntimes.DotNetWorker || sdk.Length > 21 ||
+                 !Version.TryParse(sdk, out var line) || line.ToString(2) != sdk))
+                Add("$.hostApi.managedSdk", "invalid_managed_sdk", "Only a managed worker can declare a major.minor SDK version.");
             if (!SupportedRuntimes.Contains(runtime))
             {
                 Add("$.entrypoint.runtime", "unsupported_runtime",

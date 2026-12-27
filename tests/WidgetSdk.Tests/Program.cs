@@ -20,6 +20,8 @@ if (args is ["--query-resource-probe", var queryProbePath])
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("Queued scenarios preserve the displayed target until execution", WidgetQueuedScenarioTests.Run),
+    ("A row command revalidates availability, occurrence, selection and unique dispatch", RowCommand),
     ("Tracked tray work survives opening and leaving its widget", TrayActionTests.TrackedWorkSurvivesForegroundRoundTrip),
     ("Tray commands are exact one-shot resident operations without widget activation", TrayActionTests.ResidentDispatch),
     ("Reading groups bound explicit child actions to exact indexed lease authority", ReadingGroupTests.Run),
@@ -197,6 +199,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Null manifest collections report validation errors", NullManifestCollectionsFail),
     ("Clock sample renders controller metadata", ClockRenders),
     ("Clock refresh invalidates once", ClockInvalidates),
+    ("Direct controls route callbacks through published scope and queue", DirectCommandTests.Run),
     ("Runtime-owned operations coordinate concurrency and lifecycle cleanup", WidgetOperationTests.Run),
     ("Immutable widget models serialize state and suppress redundant invalidation", WidgetModelTests.Run),
     ("Optimistic commands coordinate projection rollback and lifecycle", WidgetOptimisticCommandTests.Run),
@@ -360,6 +363,27 @@ foreach (var test in tests)
 
 Console.WriteLine($"{tests.Length - failures.Count}/{tests.Length} tests passed.");
 return failures.Count == 0 ? 0 : 1;
+
+static Task RowCommand()
+{
+    var rows = new WidgetCollectionItems<(int Item, string Label, bool Enabled)>(
+        t => new($"item.{t.Item}"), (t, actions) => UI.Button(t.Label, actions.Bind("play"), $"row.{t.Item}"),
+        requirePosition: true, eligible: (t, _) => t.Enabled);
+    var current = (2, "Track", true);
+    using var owner = new CancellationTokenSource();
+    var id = rows.Capture([current], 6, owner.Token)[0].ToProtocolNode().ActionId!;
+    Assert.Equal(false, rows.TryResolve(id, [(1, "Track", true)], out _, 6));
+    Assert.Equal(false, rows.TryResolve(id, [current], out _, 7));
+    Assert.Equal(false, rows.TryResolve(id, [(2, "Track", false)], out _, 6));
+    Assert.Equal(false, rows.TryResolve(id, [current, current], out _, 6));
+    Assert.Equal(false, rows.TryResolve(id, [(1, "Other", true), current], out _, 6));
+    Assert.Equal(id, rows.Capture([(2, "Updated", true)], 6, owner.Token)[0].ToProtocolNode().ActionId);
+    Assert.Equal(true, rows.TryResolve(id, [(2, "Updated", true)], out var resolved, 6));
+    Assert.Equal("Updated", resolved.Item.Label);
+    owner.Cancel();
+    Assert.Equal(false, rows.TryResolve(id, [current], out _, 6));
+    return Task.CompletedTask;
+}
 
 static Task TextEntryRoundTrip()
 {
@@ -1285,13 +1309,14 @@ static async Task TypedPlatformServices()
     Assert.Throws<ArgumentException>(() => widget.Network
         .OpenBluetoothDeviceSettingsAsync("").AsTask().GetAwaiter().GetResult());
 
-    await using var detailEvents = widget.Network.WatchConnectionDetailsAsync()
-        .GetAsyncEnumerator();
+    await using var detailSubscription = await widget.Network.OpenConnectionDetailsSubscriptionAsync();
+    await using var detailEvents = detailSubscription.ReadAllAsync().GetAsyncEnumerator();
     Assert.True(await detailEvents.MoveNextAsync(),
         "Typed network-details event was not forwarded.");
     Assert.Equal(5L, detailEvents.Current.Revision);
 
-    await using var events = widget.Audio.WatchSessionsAsync().GetAsyncEnumerator();
+    await using var sessionsSubscription = await widget.Audio.OpenSessionsSubscriptionAsync();
+    await using var events = sessionsSubscription.ReadAllAsync().GetAsyncEnumerator();
     Assert.True(await events.MoveNextAsync(), "Typed audio event was not forwarded.");
     Assert.Equal("audio-1", events.Current.Sessions.Single().SessionId);
 }
@@ -3657,7 +3682,13 @@ static async Task ClockInvalidates()
     clock.Invalidated += (_, args) => observedRevision = args.Revision;
     await clock.OnActionAsync(new WidgetActionEvent("ignored", "source"));
     Assert.Equal(0L, observedRevision);
-    await clock.OnActionAsync(new WidgetActionEvent("refresh", "refresh", ControllerButton.X));
+    await WidgetTestHost.SetLifecycleStateAsync(clock, WidgetLifecycleState.Interactive);
+    var snapshot = clock.RenderSnapshot("clock.instance", 1);
+    Assert.True(await clock.OnControllerInputAsync(new(ControllerButton.X, ControllerEventPhase.Pressed,
+        ControllerInputContext.OpenWidget, "refresh", ActiveInputScopeId: snapshot.ActiveInputScopeId, SnapshotSequence: 1)),
+        "Clock shortcut was not routed");
+    await WidgetTestHost.WaitForActionsAsync(clock);
+    await WidgetTestHost.DestroyAsync(clock);
     Assert.Equal(1L, observedRevision);
     Assert.Equal(1L, clock.Revision);
 }
@@ -3933,7 +3964,7 @@ static async Task ActionDiagnosticsCorrelate()
         item.Stage == "dequeue" && item.Code == "started"),
         "Dequeue diagnostics were not observed.");
     Assert.True(observations.Any(item =>
-        item.Stage == "terminal" && item.Code == "succeeded"),
+        item.Stage == "terminal" && item.Code == "dispatched"),
         "Terminal diagnostics were not observed.");
     foreach (var observation in observations)
     {

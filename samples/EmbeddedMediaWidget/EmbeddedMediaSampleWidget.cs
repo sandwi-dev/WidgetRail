@@ -114,7 +114,7 @@ public sealed class EmbeddedMediaSampleWidget : Widget
                     UI.Text(MediaItems[activeMediaIndex].Title, "media-shell.title").Classes("media-shell-title"),
                     UI.Text(StatusText(playbackState), "media-shell.status").Classes("media-shell-status")).Classes("media-shell-heading"),
                     UI.Row("media-shell.header-actions",
-                        UI.IconButton(WidgetGlyph.Settings,"sample.manage-pin","media-shell.manage","Manage pin",size:IconButtonSize.Small).Classes("media-shell-back"),
+                        UI.IconButton(WidgetGlyph.Settings,ManagePinAsync,"media-shell.manage","Manage pin",size:IconButtonSize.Small).Classes("media-shell-back"),
                         fullscreen, back)).Classes("media-shell-header"),
                 UI.MediaViewport(media, "media-shell.viewport").Classes("media-shell-viewport"),
                 UI.Row("media-shell.timeline", UI.Text(FormatTime(position), "media-shell.position").Classes("media-shell-time"), timeline, UI.Text(FormatTime(duration), "media-shell.duration").Classes("media-shell-time", "is-end")).Classes("media-shell-timeline"),
@@ -169,7 +169,6 @@ public sealed class EmbeddedMediaSampleWidget : Widget
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if(action.ActionId=="sample.manage-pin")return ManagePinAsync(cancellationToken);
         lock (_gate)
         {
             if (_pendingCommand is not null)

@@ -34,7 +34,12 @@ public static class WidgetHostCompatibility
 
         if (!Version.TryParse(manifest.HostApi?.Minimum, out var minimum))
             return new(false, "invalid_host_api", "The package host API declaration is invalid.");
-        if (manifest.HostApi!.MinimumProtocolVersion is { } version && version > ProtocolConstants.CurrentVersion)
+        if (manifest.HostApi!.ManagedSdk is { } sdk && sdk != WidgetEntrypointRuntimes.ManagedSdkLine)
+            return new(false, "incompatible_managed_sdk", sdk is { Length: <= 21 } &&
+                Version.TryParse(sdk, out var required) && required > Version.Parse(WidgetEntrypointRuntimes.ManagedSdkLine)
+                    ? "Update WidgetRail to run this widget."
+                    : "Update the widget to a version built for this WidgetRail SDK.");
+        if (manifest.HostApi.MinimumProtocolVersion is { } version && version > ProtocolConstants.CurrentVersion)
             return new(false, "requires_newer_protocol", $"Requires presentation protocol {version}.");
         if (minimum.Major > context.HostApiMajor)
             return new(false, "requires_newer_host_api",

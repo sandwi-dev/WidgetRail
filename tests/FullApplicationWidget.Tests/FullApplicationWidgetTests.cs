@@ -104,7 +104,12 @@ public sealed class FullApplicationWidgetTests
             var before = Nodes(host.CurrentSnapshot.Root).Single(node => node.Id == Collection).IndexedCollection!;
             await widget.OnActionAsync(new("full-app.open", old.Range.Items[0].Root.Id));
             Assert.AreEqual(host.CurrentSnapshot.ActiveInputScopeId, widget.Render().ActiveInputScopeId);
-            await widget.OnActionAsync(new("full-app.refresh", "full-app.refresh")); host.PublishSnapshot();
+            var frame = host.CurrentSnapshot;
+            Assert.IsTrue(await widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+                ControllerInputContext.OpenWidget, "full-app.refresh", SnapshotSequence: frame.Sequence,
+                ActiveInputScopeId: frame.ActiveInputScopeId)));
+            await WidgetTestHost.WaitForActionsAsync(widget);
+            host.PublishSnapshot();
             var after = Nodes(host.CurrentSnapshot.Root).Single(node => node.Id == Collection).IndexedCollection!;
             Assert.AreEqual(before.QueryGeneration, after.QueryGeneration); Assert.AreEqual(before.Count, after.Count);
             Assert.IsTrue(after.ContentRevision > before.ContentRevision);

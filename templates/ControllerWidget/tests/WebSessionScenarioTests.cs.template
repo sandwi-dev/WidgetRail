@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using WidgetRail.WidgetProtocol;
+using WidgetRail.WidgetSdk;
 
 namespace {{Publisher}}.{{WidgetName}}.Tests;
 
@@ -12,5 +13,59 @@ public sealed class ScenarioTests
         var snapshot = new {{WidgetName}}().Render().CreateSnapshot("{{WidgetId}}", 1);
         Assert.AreEqual(0, ViewSnapshotValidator.Validate(snapshot).Count);
         Assert.AreEqual("toggle", snapshot.InitialFocusId);
+    }
+
+    [TestMethod]
+    public async Task ClosingDuringOpenDisposesLateSessionAndAllowsReplacement()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closes = new System.Collections.Concurrent.ConcurrentQueue<WebSessionReference>();
+        var opens = 0;
+        var services = new WidgetTestHostServicesBuilder().WithHandler(WidgetWebSessionCapabilities.Command,
+            async (command, token) =>
+            {
+                if (command.Operation == WebSessionOperation.Open)
+                {
+                    var number = Interlocked.Increment(ref opens);
+                    started.TrySetResult();
+                    if (number == 1) await release.Task; // Deliberately ignore cancellation.
+                    return new() { Session = new(new string(number == 1 ? 'a' : 'b', 32)) };
+                }
+                if (command.Operation == WebSessionOperation.Close) closes.Enqueue(command.Session!);
+                if (command.Operation == WebSessionOperation.ReadMessages) await Task.Delay(10, token);
+                return new() { MessagesBase64 = [] };
+            }).Build();
+        var widget = WidgetTestHost.Attach(new {{WidgetName}}(), services);
+        long sequence = 0;
+        async Task Toggle()
+        {
+            var frame = widget.RenderSnapshot("{{WidgetId}}", ++sequence);
+            Assert.IsTrue(await widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+                ControllerInputContext.OpenWidget, "toggle", SnapshotSequence: frame.Sequence,
+                ActiveInputScopeId: frame.ActiveInputScopeId)));
+            await WidgetTestHost.WaitForActionsAsync(widget);
+        }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await Toggle();
+            await started.Task.WaitAsync(deadline.Token);
+            await Toggle();
+            await Toggle();
+            release.SetResult();
+            while (!widget.Render().CreateSnapshot("{{WidgetId}}", 1).Root.Children.Any(n => n.Text == "Application ready."))
+                await Task.Delay(10, deadline.Token);
+            Assert.AreEqual(2, opens);
+            Assert.AreEqual(new WebSessionReference(new string('a', 32)), closes.Single());
+        }
+        finally
+        {
+            release.TrySetResult();
+            await WidgetTestHost.DestroyAsync(widget);
+        }
+        Assert.AreEqual(2, closes.Count);
+        Assert.AreEqual(new WebSessionReference(new string('b', 32)), closes.Last());
     }
 }

@@ -66,16 +66,13 @@ public sealed partial class WidgetCaptureLibraryService
         return result.Item;
     }
     /// <summary>Hide a linked entry from normal discovery while preserving its original and known-ID reads.</summary>
-    public async ValueTask RemoveLinkAsync(CaptureLibraryMutationReference item, CancellationToken cancellationToken = default)
+    public async ValueTask HideAsync(CaptureLibraryMutationReference item, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(item); DemandId(item.Id);
         if (item.ContentRevision < 0 || item.MetadataRevision < 0) throw new ArgumentException("Invalid linked capture revision.");
         var result = await client.InvokeAsync(WidgetCaptureLibrarySourceCapabilities.RemoveLink, item, cancellationToken).ConfigureAwait(false);
         if (result?.Acknowledged != true) throw Malformed();
     }
-    /// <summary>Hide a linked entry; equivalent to the compatible RemoveLink operation.</summary>
-    public ValueTask HideAsync(CaptureLibraryMutationReference item, CancellationToken cancellationToken = default) => RemoveLinkAsync(item, cancellationToken);
-
     /// <summary>Restore an exact hidden linked entry to normal discovery without modifying its original.</summary>
     public async ValueTask<CaptureLibraryItem> UnhideAsync(CaptureLibraryMutationReference item, CancellationToken cancellationToken = default)
     {

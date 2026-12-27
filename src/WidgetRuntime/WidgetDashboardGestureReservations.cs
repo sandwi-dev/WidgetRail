@@ -42,7 +42,7 @@ internal sealed class WidgetDashboardGestureReservations(
         {
             var nowTimestamp = _timeProvider.GetTimestamp();
             PurgeExpiredNoLock(nowTimestamp);
-            if (_pending.Count >= Widget.ControllerActionQueueCapacity)
+            if (_pending.Count >= Widget.ActionQueueCapacity)
                 throw new WidgetProcessException(
                     "Dashboard gesture reservation capacity was reached.");
             if (!_pending.TryAdd(key, new PendingDashboardGesture(authority, nowTimestamp)))

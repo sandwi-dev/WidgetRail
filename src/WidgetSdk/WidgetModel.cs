@@ -107,6 +107,23 @@ public sealed class WidgetModel<TState> where TState : notnull
     }
 
     /// <summary>
+    /// Check operation currency inside the model update, after waiting for any
+    /// previous writer. Check domain identity in the updater as well. This is
+    /// not a transaction with an external service or another model.
+    /// </summary>
+    public WidgetModelUpdate<TState> UpdateIfCurrent(WidgetOperationContext context, Func<TState, TState> updater)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(updater);
+        return Commit(state =>
+        {
+            if (!context.IsCurrent) return state;
+            var next = updater(state);
+            return context.IsCurrent ? next : state;
+        });
+    }
+
+    /// <summary>
     /// Atomically commits state and derives a result from the same prior snapshot.
     /// This is useful for producing an operation input without rereading mutable
     /// widget fields after the update.

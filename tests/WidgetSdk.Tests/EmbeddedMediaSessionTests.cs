@@ -331,6 +331,25 @@ internal static class EmbeddedMediaSessionTests
         }, "media_viewport_session_mismatch");
         Error(snapshot with { EmbeddedMediaSession = null }, "media_viewport_without_session");
 
+        var requests = 0;
+        var pinSample = WidgetTestHost.Attach(new EmbeddedMediaSampleWidget(),
+            new WidgetTestHostServicesBuilder().WithHandler(WidgetPinningCapabilities.Manage, (_, _) =>
+            {
+                requests++;
+                return ValueTask.FromResult(new WidgetPinReceipt(true));
+            }).Build());
+        await WidgetTestHost.SetLifecycleStateAsync(pinSample, WidgetLifecycleState.Interactive);
+        try
+        {
+            var page = pinSample.RenderSnapshot("media.test", 1);
+            Equal(true, await pinSample.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+                ControllerInputContext.OpenWidget, "media-shell.manage", SnapshotSequence: page.Sequence,
+                ActiveInputScopeId: page.ActiveInputScopeId)));
+            await WidgetTestHost.WaitForActionsAsync(pinSample);
+            Equal(1, requests);
+        }
+        finally { await WidgetTestHost.DestroyAsync(pinSample); }
+
         var sample = new EmbeddedMediaSampleWidget();
         var initialSample = sample.Render();
         Equal(null, initialSample.EmbeddedMediaSession?.PendingCommand);

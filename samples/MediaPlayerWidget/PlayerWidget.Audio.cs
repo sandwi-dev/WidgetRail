@@ -5,7 +5,7 @@ namespace WidgetRail.Samples.MediaPlayer;
 
 public sealed partial class PlayerWidget
 {
-    private static WidgetElement Music(MediaPlayerElement player, Item item, long revision, bool mini)
+    private WidgetElement Music(MediaPlayerElement player, Item item, long revision, bool mini)
     {
         var prefix = mini ? "mini." : "";
         var seekId = prefix + "seek";

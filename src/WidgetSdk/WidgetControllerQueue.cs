@@ -6,15 +6,9 @@ public record WidgetActionFailedEventArgs(
     WidgetActionEvent Action,
     Exception Exception);
 
-/// <summary>Compatibility event payload for the former controller-only queue.</summary>
-public sealed record WidgetControllerActionFailedEventArgs(
-    WidgetActionEvent Action,
-    Exception Exception) : WidgetActionFailedEventArgs(Action, Exception);
-
 public abstract partial class Widget
 {
     public const int ActionQueueCapacity = 16;
-    public const int ControllerActionQueueCapacity = ActionQueueCapacity;
 
     private sealed class ActionQueueState(CancellationToken lifetime)
     {
@@ -34,6 +28,10 @@ public abstract partial class Widget
     private readonly object _actionQueueLock = new();
     private ActionQueueState? _actionQueue;
     private long _actionExecutionSequence;
+
+    // One opt-in, isolated preview. Never forward IDs, handler names, values or exception text.
+    internal Action<string, string>? PreviewActionTrace { get; set; }
+
     internal bool IsActionQueueIdle
     { get { lock(_actionQueueLock)return _actionQueue is null || _actionQueue.Active is null && _actionQueue.Pending.Count==0; } }
 
@@ -44,12 +42,6 @@ public abstract partial class Widget
     /// intentionally decoupled from action completion.
     /// </summary>
     public event EventHandler<WidgetActionFailedEventArgs>? ActionFailed;
-
-    /// <summary>
-    /// Raised when an accepted controller action later fails. Controller input
-    /// acknowledgement is intentionally decoupled from action completion.
-    /// </summary>
-    public event EventHandler<WidgetControllerActionFailedEventArgs>? ControllerActionFailed;
 
     /// <summary>Observes bounded serial action-queue progress.</summary>
     protected virtual void OnActionDiagnostic(
@@ -79,6 +71,12 @@ public abstract partial class Widget
         if (lifetime.IsCancellationRequested)
         {
             ObserveActionDiagnostic(action, "admission", "rejected-inactive");
+            return WidgetOperationAdmission.RejectedInactive;
+        }
+
+        if (execution is null && !ResolveCommand(action, out execution))
+        {
+            ObserveActionDiagnostic(action, "admission", "rejected-command");
             return WidgetOperationAdmission.RejectedInactive;
         }
 
@@ -123,14 +121,21 @@ public abstract partial class Widget
                 else
                 {
                     queue.Pending.AddLast(new QueuedAction(action, gestureContext, execution));
-                    queue.Available.Release();
                     admission = WidgetOperationAdmission.Enqueued;
                 }
             }
+            // Only the fixed preview recorder runs under this lock. Publish admission
+            // before the consumer can race ahead, even when a handler is synchronous.
+            if (PreviewActionTrace is { } trace)
+            {
+                if (replacedAction is not null) trace("terminal", "replaced");
+                trace("admission", AdmissionCode(admission));
+            }
+            if (admission == WidgetOperationAdmission.Enqueued) _actionQueue!.Available.Release();
         }
         if (replacedAction is not null)
-            ObserveActionDiagnostic(replacedAction, "terminal", "replaced");
-        ObserveActionDiagnostic(action, "admission", AdmissionCode(admission));
+            ObserveActionDiagnostic(replacedAction, "terminal", "replaced", recorded: true);
+        ObserveActionDiagnostic(action, "admission", AdmissionCode(admission), recorded: true);
         return admission;
     }
 
@@ -216,22 +221,20 @@ public abstract partial class Widget
                     outcome = WidgetActionExecutionOutcome.Failed;
                     failure = exception;
                 }
-                finally
-                {
-                    lock (_actionQueueLock)
-                    {
-                        if (ReferenceEquals(queue.Active, queued)) queue.Active = null;
-                    }
-                }
                 ObserveActionDiagnostic(queued.Action, "terminal", outcome switch
                 {
-                    WidgetActionExecutionOutcome.Succeeded => "succeeded",
+                    WidgetActionExecutionOutcome.Succeeded => actionInvocation.DiagnosticOutcome,
                     WidgetActionExecutionOutcome.Canceled => "canceled",
                     _ => "failed",
                 });
                 if (actionInvocation.HadHostEffectRequest)
                     ReportActionTerminal(new WidgetActionExecutionTerminal(executionId, outcome));
                 if (failure is not null) ReportActionFailure(queued.Action, failure);
+                // A test barrier must include terminal diagnostics and failures.
+                lock (_actionQueueLock)
+                {
+                    if (ReferenceEquals(queue.Active, queued)) queue.Active = null;
+                }
                 if (stop) return;
             }
         }
@@ -271,9 +274,7 @@ public abstract partial class Widget
     {
         var diagnosticAction = action with { CommittedText = null };
         InvokeFailureHandlers(ActionFailed, new WidgetActionFailedEventArgs(diagnosticAction, exception));
-        InvokeFailureHandlers(
-            ControllerActionFailed,
-            new WidgetControllerActionFailedEventArgs(diagnosticAction, exception));
+
     }
 
     private void ReportActionTerminal(WidgetActionExecutionTerminal terminal)
@@ -297,8 +298,9 @@ public abstract partial class Widget
         _ => "unknown",
     };
 
-    private void ObserveActionDiagnostic(WidgetActionEvent action, string stage, string code)
+    private void ObserveActionDiagnostic(WidgetActionEvent action, string stage, string code, bool recorded = false)
     {
+        if (!recorded) PreviewActionTrace?.Invoke(stage, code);
         // Diagnostics retain correlation metadata but never receive text-entry
         // contents. The widget action callback remains the sole consumer of a
         // committed value.

@@ -127,6 +127,7 @@ public sealed class WidgetOperations
         internal required string Key { get; init; }
         internal required WidgetOperationLifetime Lifetime { get; init; }
         internal required CancellationToken LifetimeToken { get; init; }
+        internal required WidgetOperationScope Owner { get; init; }
         internal required CancellationTokenSource Cancellation { get; init; }
         internal required Func<WidgetOperationContext, ValueTask> Operation { get; init; }
         internal required long Generation { get; init; }
@@ -166,6 +167,8 @@ public sealed class WidgetOperations
         _invalidate = invalidate;
     }
 
+    internal int TrackedCount { get { lock (_gate) return _trackedOperations; } }
+
     public event EventHandler<WidgetOperationBusyChangedEventArgs>? BusyChanged;
     public event EventHandler<WidgetOperationFailedEventArgs>? OperationFailed;
 
@@ -183,11 +186,12 @@ public sealed class WidgetOperations
     public WidgetOperationHandle RunSingleFlight(
         string key,
         Func<WidgetOperationContext, ValueTask> operation,
-        WidgetOperationLifetime lifetime = WidgetOperationLifetime.Active)
+        WidgetOperationLifetime lifetime = WidgetOperationLifetime.Active,
+        WidgetOperationScope owner = default)
     {
         ValidateRequest(key, operation, lifetime);
         var lease = _resolveLifetime(lifetime);
-        if (!lease.IsAvailable)
+        if (!lease.IsAvailable || owner.IsCancellationRequested)
             return Rejected(WidgetOperationAdmission.RejectedInactive);
 
         Invocation? start = null;
@@ -198,7 +202,7 @@ public sealed class WidgetOperations
             if (_lanes.TryGetValue(key, out var existing))
             {
                 DemandCompatible(existing, Policy.SingleFlight, lifetime);
-                if (existing.LifetimeToken != lease.Token)
+                if (existing.LifetimeToken != lease.Token || !existing.Active!.Owner.SameOwners(owner))
                     return Rejected(WidgetOperationAdmission.RejectedInactive);
                 joined = existing.Active!.Completion.Task;
             }
@@ -209,7 +213,7 @@ public sealed class WidgetOperations
             }
             else
             {
-                start = CreateInvocation(key, lifetime, lease.Token, operation);
+                start = CreateInvocation(key, lifetime, lease.Token, operation, owner);
                 lane.Active = start;
                 lane.CurrentGeneration = start.Generation;
                 _trackedOperations++;
@@ -226,12 +230,16 @@ public sealed class WidgetOperations
     /// <summary>
     /// Makes older work stale immediately, cancels the running operation, and
     /// retains only the newest pending replacement without same-key overlap.
+    /// A canceled route or selection owner cannot supersede valid work.
+    /// Set invalidateOnBusy to false for nonvisual work, consistently per key.
     /// </summary>
     public WidgetOperationHandle RunLatest(
         string key,
         Func<WidgetOperationContext, ValueTask> operation,
-        WidgetOperationLifetime lifetime = WidgetOperationLifetime.Active) =>
-        RunLatestCore(key, operation, lifetime, onAdmitted: null);
+        WidgetOperationLifetime lifetime = WidgetOperationLifetime.Active,
+        bool invalidateOnBusy = true,
+        WidgetOperationScope owner = default) =>
+        RunLatestCore(key, operation, lifetime, null, invalidateOnBusy, owner);
 
     /// <summary>
     /// Admits Latest work and invokes a nonthrowing facility hook after lane
@@ -248,22 +256,16 @@ public sealed class WidgetOperations
         return RunLatestCore(key, operation, lifetime, onAdmitted);
     }
 
-    /// <summary>For work whose busy state is not rendered, pass false and invalidate
-    /// on visible changes. Admission, BusyChanged, cancellation and failure reporting
-    /// are unchanged. Calls sharing a busy key use the same invalidation policy.</summary>
-    public WidgetOperationHandle RunLatest(string key, Func<WidgetOperationContext, ValueTask> operation,
-        WidgetOperationLifetime lifetime, bool invalidateOnBusy) =>
-        RunLatestCore(key, operation, lifetime, null, invalidateOnBusy);
-
     private WidgetOperationHandle RunLatestCore(
         string key,
         Func<WidgetOperationContext, ValueTask> operation,
         WidgetOperationLifetime lifetime,
-        Action? onAdmitted, bool invalidateOnBusy = true)
+        Action? onAdmitted, bool invalidateOnBusy = true,
+        WidgetOperationScope owner = default)
     {
         ValidateRequest(key, operation, lifetime);
         var lease = _resolveLifetime(lifetime);
-        if (!lease.IsAvailable)
+        if (!lease.IsAvailable || owner.IsCancellationRequested)
             return Rejected(WidgetOperationAdmission.RejectedInactive);
 
         Invocation? start = null;
@@ -274,11 +276,13 @@ public sealed class WidgetOperations
         var becameBusy = false;
         lock (_gate)
         {
+            if (owner.IsCancellationRequested || lease.Token.IsCancellationRequested)
+                return Rejected(WidgetOperationAdmission.RejectedInactive);
             if (!_lanes.TryGetValue(key, out var lane))
             {
                 if (!TryCreateLane(key, Policy.Latest, lifetime, lease.Token, out lane))
                     return Rejected(WidgetOperationAdmission.RejectedCapacity);
-                admitted = CreateInvocation(key, lifetime, lease.Token, operation);
+                admitted = CreateInvocation(key, lifetime, lease.Token, operation, owner);
                 lane.InvalidateOnBusy = invalidateOnBusy;
                 lane.Active = admitted;
                 lane.CurrentGeneration = admitted.Generation;
@@ -297,7 +301,7 @@ public sealed class WidgetOperations
                 if (!replacingPending && _trackedOperations >= MaximumTrackedOperations)
                     return Rejected(WidgetOperationAdmission.RejectedCapacity);
 
-                admitted = CreateInvocation(key, lifetime, lease.Token, operation);
+                admitted = CreateInvocation(key, lifetime, lease.Token, operation, owner);
                 if (replacingPending)
                 {
                     supersededPending = lane.Pending.Dequeue();
@@ -333,11 +337,12 @@ public sealed class WidgetOperations
     public WidgetOperationHandle RunSerial(
         string key,
         Func<WidgetOperationContext, ValueTask> operation,
-        WidgetOperationLifetime lifetime = WidgetOperationLifetime.Active)
+        WidgetOperationLifetime lifetime = WidgetOperationLifetime.Active,
+        WidgetOperationScope owner = default)
     {
         ValidateRequest(key, operation, lifetime);
         var lease = _resolveLifetime(lifetime);
-        if (!lease.IsAvailable)
+        if (!lease.IsAvailable || owner.IsCancellationRequested)
             return Rejected(WidgetOperationAdmission.RejectedInactive);
 
         Invocation? start = null;
@@ -350,7 +355,7 @@ public sealed class WidgetOperations
             {
                 if (!TryCreateLane(key, Policy.Serial, lifetime, lease.Token, out lane))
                     return Rejected(WidgetOperationAdmission.RejectedCapacity);
-                admitted = CreateInvocation(key, lifetime, lease.Token, operation);
+                admitted = CreateInvocation(key, lifetime, lease.Token, operation, owner);
                 lane.Active = admitted;
                 lane.CurrentGeneration = admitted.Generation;
                 _trackedOperations++;
@@ -365,7 +370,7 @@ public sealed class WidgetOperations
                 if (lane.Pending.Count >= MaximumSerialPendingPerKey ||
                     _trackedOperations >= MaximumTrackedOperations)
                     return Rejected(WidgetOperationAdmission.RejectedCapacity);
-                admitted = CreateInvocation(key, lifetime, lease.Token, operation);
+                admitted = CreateInvocation(key, lifetime, lease.Token, operation, owner);
                 lane.Pending.Enqueue(admitted);
                 _trackedOperations++;
                 admission = WidgetOperationAdmission.Enqueued;
@@ -453,12 +458,13 @@ public sealed class WidgetOperations
         string key,
         WidgetOperationLifetime lifetime,
         CancellationToken lifetimeToken,
-        Func<WidgetOperationContext, ValueTask> operation) => new()
+        Func<WidgetOperationContext, ValueTask> operation, WidgetOperationScope owner = default) => new()
         {
             Key = key,
             Lifetime = lifetime,
             LifetimeToken = lifetimeToken,
-            Cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken),
+            Owner = owner,
+            Cancellation = owner.Link(lifetimeToken),
             Operation = operation,
             Generation = Interlocked.Increment(ref _nextGeneration),
         };
@@ -637,6 +643,7 @@ public abstract partial class Widget
     /// task fields, cancellation sources, and semaphores for user-triggered work.
     /// </summary>
     protected WidgetOperations Operations => _operations;
+    internal int PreviewOperationCount => _operations.TrackedCount;
 
     private WidgetOperationLifetimeLease ResolveOperationLifetime(
         WidgetOperationLifetime lifetime)
@@ -655,5 +662,24 @@ public abstract partial class Widget
             _ => throw new ArgumentOutOfRangeException(nameof(lifetime)),
         };
         return new(!token.IsCancellationRequested, token);
+    }
+}
+
+public abstract partial class Widget
+{
+    /// <summary>
+    /// Hand off one independent resource release to a bounded widget-lifetime
+    /// serial lane. Await the result. If the lane is full the caller performs
+    /// this release inline, potentially alongside earlier releases. No work
+    /// starts after lifetime shutdown. The owner must still handle teardown.
+    /// Use only for distinct resources that can safely be released out of order.
+    /// </summary>
+    protected ValueTask QueueReleaseAsync(string key, Func<CancellationToken, ValueTask> release)
+    {
+        ArgumentNullException.ThrowIfNull(release);
+        var handle = Operations.RunSerial(key, context => release(context.CancellationToken),
+            WidgetOperationLifetime.Widget);
+        return handle.Admission == WidgetOperationAdmission.RejectedCapacity
+            ? release(WidgetLifetimeToken) : ValueTask.CompletedTask;
     }
 }

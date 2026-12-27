@@ -26,6 +26,7 @@ internal sealed class WidgetWorkerServer
     private long _sequence;
     private long _dashboardGestureActivationId;
     private bool _actionTerminalsEnabled;
+    internal bool IsScenarioPreview { get; init; }
 
     public WidgetWorkerServer(
         Widget widget,
@@ -104,7 +105,7 @@ internal sealed class WidgetWorkerServer
             using var requestLoopCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var requests = Channel.CreateBounded<RuntimeEnvelope>(new BoundedChannelOptions(
-                Widget.ControllerActionQueueCapacity + 1)
+                Widget.ActionQueueCapacity + 1)
             {
                 SingleReader = true,
                 SingleWriter = true,
@@ -272,7 +273,7 @@ internal sealed class WidgetWorkerServer
                     }
 
                     if (Interlocked.Increment(ref pendingRequests) >
-                        Widget.ControllerActionQueueCapacity)
+                        Widget.ActionQueueCapacity)
                     {
                         Interlocked.Decrement(ref pendingRequests);
                         await ReplyAsync(MessageTypes.Error, request.RequestId,
@@ -501,6 +502,30 @@ internal sealed class WidgetWorkerServer
             completion.TrySetResult(result.Authorized);
     }
 
+    private async Task<PreviewActionTrace> TracePreviewAsync(ControllerInputEvent press, CancellationToken token)
+    {
+        bool? bound;
+        try { bound = _widget.PreviewButton(press); }
+        catch (WidgetTestInputException) { bound = null; }
+        if (bound is null) return new(false, false, 0, 0, []);
+        var before = _widget.PreviewOperationCount;
+        var steps = new List<PreviewActionStep>(4);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        _widget.PreviewActionTrace = (stage, code) =>
+        {
+            lock (steps)
+                if (steps.Count < 32) steps.Add(new((int)clock.ElapsedMilliseconds, stage + "." + code));
+        };
+        try
+        {
+            var handled = await _widget.OnControllerInputAsync(press, token).ConfigureAwait(false);
+            await WidgetTestHost.WaitForActionsAsync(_widget, token).ConfigureAwait(false);
+            var after = _widget.PreviewOperationCount;
+            lock (steps) return new(bound.Value, handled, before, after, steps.ToArray());
+        }
+        finally { _widget.PreviewActionTrace = null; }
+    }
+
     private async Task HandleRequestAsync(RuntimeEnvelope request, CancellationToken cancellationToken)
     {
         switch (request.Type)
@@ -511,6 +536,12 @@ internal sealed class WidgetWorkerServer
             await _widget.SetLifecycleStateAsync(lifecycle.State, cancellationToken).ConfigureAwait(false);
             await ReplyAsync(MessageTypes.Acknowledged, request.RequestId, new EmptyReply(), cancellationToken)
                 .ConfigureAwait(false);
+            break;
+        case MessageTypes.PreviewAction when IsScenarioPreview:
+            var press = RuntimeJson.FromElement<ControllerInputEvent>(request.Payload);
+            ValidateControllerInput(press);
+            var trace = await TracePreviewAsync(press, cancellationToken).ConfigureAwait(false);
+            await ReplyAsync(MessageTypes.PreviewAction, request.RequestId, trace, cancellationToken).ConfigureAwait(false);
             break;
         case MessageTypes.Render:
             var render = RuntimeJson.FromElement<RenderPayload>(request.Payload);

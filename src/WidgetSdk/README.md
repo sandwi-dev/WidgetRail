@@ -1,5 +1,7 @@
 # Widget SDK developer testing
 
+For preview.52 see the [SDK migration table](../../.agents/skills/widgetrail-widget/references/migration.md) and [state ownership guide](../../docs/reference/async-work.md#coordinating-multiple-surfaces).
+
 For current control mapping, working C# examples and native-frontend differences,
 start with [WinUI authoring](../../docs/reference/winui-authoring.md).
 
@@ -319,7 +321,8 @@ when creating the WidgetView snapshot, including cross-item focus references.
 private sealed record SongRow(string Id, string Title, bool Playing);
 private readonly WidgetCollectionItems<SongRow> _songItems = new(
     static row => new WidgetCollectionItemKey(row.Id),
-    static row => UI.Button(row.Title, "play." + row.Id, row.Id).Selected(row.Playing));
+    static (row, actions) => UI.Button(row.Title, actions.Bind("play"), row.Id).Selected(row.Playing),
+    cursorItems: true);
 
 // rows contains every input used by the factory; do not read mutable widget
 // state inside a cached factory. The capture remains valid after later updates.
@@ -810,7 +813,7 @@ the host can emit the next focus-edge action.
 
 For controller-native pages and nested surfaces, create a bounded
 `WidgetNavigator<TRoute>` with `CreateNavigator`. Existing widgets retain the
-same generated per-route scope behavior: `Navigate` changes the root,
+same generated per-route scope behavior: `RestoreRoot` changes the root,
 `Push` opens a nested route, `Back` pops it, and `TryHandleBack` accepts only the
 navigator's exact pressed-B action in the current input scope. Render the current
 route through `Scope(root)` and publish `Value.InitialFocusId` plus
@@ -821,7 +824,7 @@ the actual focused control at dispatch; `SourceElementId` remains the action or
 shortcut declaration owner.
 
 Flat sibling roots may opt into one stable root scope with
-`CreateNavigatorWithOptions`. List only the root routes that share that scope;
+`CreateNavigator` with `WidgetNavigatorOptions`. List only the root routes that share that scope;
 nested routes still receive independent scopes and exact B ownership. Use
 `NavigateRoot(route)` when A on a persistent header should keep that logical
 header. Use `NavigateRoot(route, groupId)` for LB/RB-style sibling navigation:
@@ -926,6 +929,11 @@ Packages that need bounded operational diagnostics may override
 serial-queue admission, dequeue, and terminal completion. Observers must remain
 best-effort, bounded, non-secret, and must not influence action handling; SDK
 queue behavior is unchanged if an observer throws.
+
+Terminal codes distinguish executed direct callbacks, dispatched custom handlers,
+unhandled base fallback, target-changed, scope-expired, control-unavailable,
+superseded, replaced, failed and canceled. Diagnostic completion does not confirm
+a provider effect. See the [isolated action trace](../../docs/reference/cli-workflows.md#trace-a-button).
 
 Physical View is reserved for host pinned-surface navigation. Do not declare it
 as a dashboard quick action or open-widget shortcut; snapshot validation reports
@@ -1075,8 +1083,8 @@ acknowledged subscription first (`OpenSessionsSubscriptionAsync` or
 `OpenStatusSubscriptionAsync`), fetch current state second, then consume
 `ReadAllAsync`. A successful open means host registration is complete, so the
 coalesced full-snapshot event buffer closes the fetch/subscription race.
-`WatchSessionsAsync` and `WatchStatusAsync` remain compatibility helpers for
-event-only consumers.
+For events alone, open the same subscription, iterate `ReadAllAsync` and
+dispose the subscription when the owner leaves.
 
 ### Controller symbols
 

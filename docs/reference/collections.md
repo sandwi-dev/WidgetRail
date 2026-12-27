@@ -258,3 +258,27 @@ and verifies the bitmap's actual decoded provenance. Animated bitmaps and opaque
 resource handles are excluded. It transfers immutable bitmap references only,
 not controls, network resolvers or animation ownership. Fresh resource access
 still uses the new view's authority, and binding retirement drops the references.
+
+## Small previews and occurrence lookup
+
+Use `WidgetCollectionItems<T>` for a small set of immutable rows. Supply
+the occurrence key and one render factory. Bind primary and context actions
+with `actions.Bind("verb")`. Give each row a stable visual ID. Capture a
+bounded window at render time. At execution, call `TryResolve` with the live
+window under the same state owner as the mutation. The result supplies the
+verb, current item and index. Do not parse or synthesize the returned ID.
+
+Bind a pin with `selection`, choose `requirePosition: true` if a move
+invalidates the click and provide an eligibility predicate for changing
+availability. Pass the same domain revision at capture and resolution.
+The optional owner token retires callbacks on navigation. Keep artwork and
+text updates out of the revision. Set `cursorItems: true` only for the
+button or action surface declarations inside a cursor collection. A small
+scrolling preview can contain ordinary layout rows without a cursor.
+See the [external example](../../.agents/skills/widgetrail-widget/examples/Library.cs.txt).
+
+For large lists use indexed or loaded callbacks. On a loaded collection,
+`IndexOf(key, previousIndex)` checks the hint against the current frozen
+occurrence keys before scanning. It allocates no second item list and realizes
+no rows. A removed key returns -1. The caller chooses a fallback and verifies
+source, query and account. A key match alone cannot authorize a queued action.

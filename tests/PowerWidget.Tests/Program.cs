@@ -261,7 +261,18 @@ static async Task Assets()
     Check(compiled.Theme.Resolve(new WrssElement("action-surface", StyleClasses: new HashSet<string> { "power-option" })).Get("background")?.Text != "transparent");
 }
 
-static ValueTask Action(PowerWidget widget, string action) => widget.OnActionAsync(new(action, "power.test"));
+static async ValueTask Action(PowerWidget widget, string action)
+{
+    if (action is "shutdown" or "restart")
+    {
+        var view = widget.RenderSnapshot("power.test", widget.Revision + 1);
+        await widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+            ControllerInputContext.OpenWidget, "power." + action, SnapshotSequence: view.Sequence,
+            ActiveInputScopeId: view.ActiveInputScopeId));
+        await WidgetTestHost.WaitForActionsAsync(widget);
+    }
+    else await widget.OnActionAsync(new(action, "power.test"));
+}
 static Task Open(PowerWidget widget) => WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Visible).AsTask();
 static Task Close(PowerWidget widget) => WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background).AsTask();
 static ViewSnapshot Snapshot(PowerWidget widget) => widget.Render().CreateSnapshot("power.test", 1);

@@ -1,0 +1,105 @@
+using WidgetRail.WidgetSdk;
+using WidgetRail.WidgetProtocol;
+
+public sealed class Library : Widget
+{
+    private sealed record Item(string Id, string Name);
+    private readonly Item[] _items = [new("one", "Lake"), new("two", "Lake"), new("three", "Hill")];
+    private readonly WidgetCollectionItems<Item> _rows;
+    private readonly WidgetNavigator<string> _pages;
+    private readonly PinnedLayoutHandle _pin;
+    private readonly WidgetModel<string> _status;
+    private string _filter = "";
+
+    private readonly Func<CancellationToken, Task> _delay;
+
+    public Library() : this(token => Task.Delay(250, token)) { }
+
+    public Library(Func<CancellationToken, Task> delay)
+    {
+        _delay = delay;
+        _pages = CreateNavigator("pages", "list");
+        _pin = CreatePinnedLayoutHandle("summary", "Summary", new WidgetSurfaceHints());
+        _status = CreateModel("Ready");
+        _rows = new(item => new(item.Id), (item, actions) =>
+            UI.Button(item.Name, actions.Bind("open"), "row." + item.Id));
+    }
+
+    private IEnumerable<Item> Results() =>
+        _items.Where(i => i.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase));
+
+    private void Open(Item item)
+    {
+        if (_pages.Push("details", "row." + item.Id) != WidgetNavigationResult.Changed) return;
+        _status.Set("Loading");
+        var work = Operations.RunLatest("details", async context =>
+        {
+            await _delay(context.CancellationToken);
+            _status.UpdateIfCurrent(context, _ => item.Name + " " + item.Id);
+        }, owner: _pages.Value.RouteCancellationToken);
+        if (!work.IsAccepted) _status.Set("Go back and try again.");
+    }
+
+    // This sample treats details as temporary. Returning to the widget
+    // restores the list even if deactivation interrupted a pending read.
+    protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
+    {
+        if (_pages.Value.CanGoBack) _pages.Back();
+        return ValueTask.CompletedTask;
+    }
+
+    public override WidgetView Render()
+    {
+        var page = _pages.Value;
+        var rows = new List<WidgetElement>();
+        var focus = page.Route == "list" ? "search" : "back";
+        if (page.Route == "list")
+        {
+            rows.Add(UI.TextEntry(_filter, "Search", Filter, "search", 80));
+            foreach (var row in _rows.Capture(Results().ToArray(), _filter, page.RouteCancellationToken))
+            {
+                rows.Add(row);
+                if (page.InitialFocusId == row.Id) focus = row.Id;
+            }
+            if (rows.Count == 1) rows.Add(UI.Text("No results", "empty"));
+        }
+        else
+        {
+            rows.Add(UI.Button("Back", () => _pages.Back(), "back"));
+            rows.Add(UI.Text(_status.Value, "status"));
+            rows.Add(UI.Button("Allow power status", AllowAsync, "allow")
+                .Busy(PermissionRequestPending).Disabled(Operations.IsBusy("details")));
+        }
+        var content = _pages.Scope(page, UI.Stack("root", rows.ToArray()));
+        return new WidgetView(content, InitialFocusId: focus,
+            ActiveInputScopeId: page.InputScopeId)
+        {
+            PinnedLayouts = [_pin.Present(UI.Text($"{Results().Count()} results", "summary.text"))]
+        };
+    }
+
+    private void Filter(string text)
+    {
+        _filter = text;
+        Invalidate();
+    }
+
+    private ValueTask AllowAsync(CancellationToken cancellationToken)
+    {
+        var page = _pages.Value;
+        if (page.Route == "list" || Operations.IsBusy("details")) return ValueTask.CompletedTask;
+        return RunPermissionActionAsync(["system.power.read.v1"], _ =>
+        {
+            _status.Set("Allowed");
+            return ValueTask.CompletedTask;
+        }, issue => _status.Set(issue.DefaultMessage()), cancellationToken,
+            isCurrent: () => !page.RouteCancellationToken.IsCancellationRequested);
+    }
+
+    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
+    {
+        if (!_pages.TryHandleBack(action) && _pages.Value.Route == "list" &&
+            _rows.TryResolve(action.ActionId, Results().ToArray(), out var picked, _filter)) Open(picked.Item);
+        return ValueTask.CompletedTask;
+    }
+}

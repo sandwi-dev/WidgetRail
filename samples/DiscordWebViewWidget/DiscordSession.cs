@@ -102,7 +102,12 @@ internal sealed class DiscordWebSessionClient(WidgetWebSessionService sessions) 
     public ValueTask<WebSessionPermissionResult> RequestNotificationsAsync(CancellationToken token) =>
         (session ?? throw new InvalidOperationException("Discord is not connected.")).RequestPermissionAsync(WebSessionPermissionKind.Notifications, token);
 
-    public ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)=>(session??throw new InvalidOperationException("Discord is not connected.")).RequestMicrophoneAsync(token);
+    public async ValueTask<WebSessionMicrophoneResult> RequestMicrophoneAsync(CancellationToken token)
+    {
+        var current = session ?? throw new InvalidOperationException("Discord is not connected.");
+        var result = await current.RequestPermissionAsync(WebSessionPermissionKind.Microphone, token);
+        return new((WebSessionMicrophoneState)result.State, result.Remembered);
+    }
 
     public async ValueTask<JsonElement> InvokeAsync(string method,JsonObject? args,CancellationToken token)
     {

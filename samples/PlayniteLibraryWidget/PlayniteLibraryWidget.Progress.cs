@@ -21,7 +21,7 @@ public sealed partial class PlayniteLibraryWidget
         {
             PreferredWidth = 340, PreferredHeight = 180, MinimumWidth = 300, MinimumHeight = 180,
             Appearance = WidgetSurfaceAppearance.Transparent,
-        }, PinnedInteractionMode.Passive);
+        }, interaction: PinnedInteractionMode.Passive);
         var dataResource = CreateQueryResource<PlayniteProgressTarget, PlayniteAchievements>("playnite-library.progress-data", new()
         {
             Load = async (target, token) =>

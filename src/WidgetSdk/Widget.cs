@@ -61,13 +61,8 @@ public sealed record WidgetView(
         WidgetSurfaceHints surface,
         WidgetElement? root = null,
         string? initialFocusId = null,
-        string? activeInputScopeId = null)
-        => PinnedLayout(id, name, surface, PinnedInteractionMode.Interactive, root, initialFocusId, activeInputScopeId);
-
-    /// <summary>Creates a layout with an explicit content interaction policy.</summary>
-    public static PinnedPresentationLayout PinnedLayout(
-        string id, string name, WidgetSurfaceHints surface, PinnedInteractionMode interaction,
-        WidgetElement? root = null, string? initialFocusId = null, string? activeInputScopeId = null)
+        string? activeInputScopeId = null,
+        PinnedInteractionMode interaction = PinnedInteractionMode.Interactive)
     {
         if (!Enum.IsDefined(interaction)) throw new ArgumentOutOfRangeException(nameof(interaction));
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -334,6 +329,7 @@ public abstract partial class Widget
     private readonly Dictionary<string,(string Id,CancellationTokenSource Lifetime)> _independentSelections = new(StringComparer.Ordinal);
     private long _pinnedSelectionSequence;
     private string? _selectedPinnedLayoutId;
+    private bool _selectedPinnedLayoutIsDock;
     private CancellationTokenSource? _pinnedLayoutSelectionLifetime;
 
     public event EventHandler<WidgetInvalidatedEventArgs>? Invalidated;
@@ -449,13 +445,8 @@ public abstract partial class Widget
         string name,
         WidgetSurfaceHints surface,
         string? initialFocusId = null,
-        string? activeInputScopeId = null)
-        => CreatePinnedLayoutHandle(id, name, surface, PinnedInteractionMode.Interactive, initialFocusId, activeInputScopeId);
-
-    /// <summary>Registers a pin with an explicit content interaction policy, independent of host placement.</summary>
-    public PinnedLayoutHandle CreatePinnedLayoutHandle(
-        string id, string name, WidgetSurfaceHints surface, PinnedInteractionMode interaction,
-        string? initialFocusId = null, string? activeInputScopeId = null)
+        string? activeInputScopeId = null,
+        PinnedInteractionMode interaction = PinnedInteractionMode.Interactive)
     {
         if (!Enum.IsDefined(interaction)) throw new ArgumentOutOfRangeException(nameof(interaction));
         StableIdentifier.Validate(id, nameof(id));
@@ -606,6 +597,8 @@ public abstract partial class Widget
                 }
                 finally
                 {
+                    Volatile.Write(ref _commands, null);
+                    Volatile.Write(ref _latestSnapshot, null);
                     stateLifetime?.Dispose();
                     activeLifetime?.Dispose();
                 }
@@ -784,6 +777,8 @@ public abstract partial class Widget
                     _pinnedLayoutHandles.GetValueOrDefault(pair.Key)?.SetSelection(false,default);
                     (retiredPins??=[]).Add(pair.Value.Lifetime);
                 }
+            PublishCommands(snapshot, previous is null || previous.WidgetInstanceId != snapshot.WidgetInstanceId ||
+                snapshot.Sequence < previous.Sequence);
             Volatile.Write(ref _latestSnapshot, snapshot);
         }
         RetireInlinePreviewActions(snapshot);
@@ -793,6 +788,8 @@ public abstract partial class Widget
     public virtual ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
+        if (WidgetActionInvocationContext.Current is { } invocation)
+            invocation.DiagnosticOutcome = "unhandled";
         return ValueTask.CompletedTask;
     }
 
@@ -1262,8 +1259,10 @@ public abstract partial class Widget
         lock (_pinnedLayoutGate)
         {
             priorLifetime = null;
-            if (string.Equals(
-                    _selectedPinnedLayoutId, selectedId, StringComparison.Ordinal))
+            // Pin and dock can share a layout ID but have different controls
+            // and command lifetimes, even without an intervening dismissal.
+            if (_selectedPinnedLayoutIsDock == dock &&
+                string.Equals(_selectedPinnedLayoutId, selectedId, StringComparison.Ordinal))
                 return false;
 
             priorLifetime = _pinnedLayoutSelectionLifetime;
@@ -1272,6 +1271,7 @@ public abstract partial class Widget
                 priorHandle.SetSelection(false, default);
 
             _selectedPinnedLayoutId = selectedId;
+            _selectedPinnedLayoutIsDock = dock;
             _pinnedLayoutSelectionLifetime = selectedId is null
                 ? null
                 : CancellationTokenSource.CreateLinkedTokenSource(_widgetLifetime.Token);
@@ -1298,6 +1298,7 @@ public abstract partial class Widget
                 _pinnedLayoutHandles.TryGetValue(selectedId, out var handle))
                 handle.SetSelection(false, default);
             _selectedPinnedLayoutId = null;
+            _selectedPinnedLayoutIsDock = false;
         }
         CancelAndDispose(lifetime);
         foreach(var selection in independent)CancelAndDispose(selection);
@@ -1312,6 +1313,11 @@ public abstract partial class Widget
 
     protected void Invalidate()
     {
+        if (_stateOwner?.IsHeldByCurrentThread == true)
+        {
+            _stateDirty = true;
+            return;
+        }
         var revision = Interlocked.Increment(ref _revision);
         Invalidated?.Invoke(this, new WidgetInvalidatedEventArgs(revision));
     }

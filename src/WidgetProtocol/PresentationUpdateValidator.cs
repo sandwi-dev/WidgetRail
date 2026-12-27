@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace WidgetRail.WidgetProtocol;
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public static class PresentationUpdateValidator
 {
     public static IReadOnlyList<ProtocolValidationError> Validate(
@@ -213,6 +214,7 @@ public static class PresentationUpdateValidator
     }
 }
 
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public static class PresentationUpdateMaterializer
 {
     public static ViewSnapshot Apply(

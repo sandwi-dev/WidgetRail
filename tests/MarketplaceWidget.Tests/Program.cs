@@ -857,6 +857,17 @@ sealed class Fixture : IAsyncDisposable
     }
     internal async Task Start() { await WidgetTestHost.InitializeAsync(Widget);await WidgetTestHost.SetLifecycleStateAsync(Widget,WidgetLifecycleState.Interactive);
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));while(Commands.Count<2)await Task.Delay(10,deadline.Token); }
-    internal ValueTask Act(string action, string? text = null)=>Widget.OnActionAsync(new(action,action) { CommittedText = text });
+    internal async ValueTask Act(string action, string? text = null)
+    {
+        var input = new WidgetActionEvent(action, action) { CommittedText = text };
+        if (action is "marketplace.search" or "marketplace.search.clear")
+        {
+            var frame = View();
+            if (action == "marketplace.search") WidgetTestHost.EnterText(Widget, frame, action, text!);
+            else WidgetTestHost.AdmitAction(Widget, input);
+            await WidgetTestHost.WaitForActionsAsync(Widget);
+        }
+        else await Widget.OnActionAsync(input);
+    }
     public ValueTask DisposeAsync()=>WidgetTestHost.DestroyAsync(Widget);
 }

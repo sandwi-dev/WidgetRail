@@ -190,11 +190,12 @@ internal sealed partial class WidgetIndexedCollectionView
     {
         if(disposed || source is null || view is null || !CanReceiveInput)return false;
         lastDirectionalAnchor = null;
-        CancelNavigation();
+        CancelNavigation(outcome: "superseded");
         pendingDirection = direction;
         preserveEntryViewport = preserveViewport;
         entering = true;
         entryRequestId=requestId;
+        TraceEntry("pending", requestId, index);
         entryFallbackStep = fallbackStep;
         pendingEntry = target;
         pendingIndex = index;
@@ -497,10 +498,10 @@ internal sealed partial class WidgetIndexedCollectionView
         { CancelNavigation(); return; }
         if (entering || scrollOnly)
         {
-            if (pendingEntry is { } queryTarget && !MatchesQuery(queryTarget)) { CancelNavigation(); return; }
+            if (pendingEntry is { } queryTarget && !MatchesQuery(queryTarget)) { CancelNavigation(outcome: "query-changed"); return; }
             // An index is a location, not identity. Never silently focus another
             // occurrence when a stale/incorrect key was supplied by an author.
-            if (pendingEntry is { } entry && slot.Key != entry.ItemKey) { CancelNavigation(); return; }
+            if (pendingEntry is { } entry && slot.Key != entry.ItemKey) { CancelNavigation(outcome: "occurrence-changed"); return; }
         }
         if (view.ContainerFromIndex(index) is not Control { IsLoaded: true } target) return;
         // Payload publication, native recycling, and container policy have distinct
@@ -591,7 +592,7 @@ internal sealed partial class WidgetIndexedCollectionView
                 TraceNavigation("focused-target", index, row, target);
                 var keepEnd = entering && entryFallbackStep < 0 && index == source.Items.Count - 1;
                 var align = AnchorDirectionalMove && ReferenceEquals(focusTarget, target);
-                CancelNavigation(keepReturnReveal:true);
+                CancelNavigation(keepReturnReveal:true, outcome: "focused");
                 // The native list can finish rounding/rebasing its scroll
                 // offset after Focus returns. Verify once on settled geometry
                 // with the same item, query and focus. A new gesture cancels it.
@@ -604,8 +605,11 @@ internal sealed partial class WidgetIndexedCollectionView
 
     partial void TraceNavigation(string phase, int index, WidgetIndexedRow row, Control target);
 
-    private void CancelNavigation(bool keepReturnReveal=false)
+    partial void TraceEntry(string outcome, long? requestId, int? index);
+
+    private void CancelNavigation(bool keepReturnReveal=false, string outcome="cancelled")
     {
+        TraceEntry(outcome, entryRequestId, pendingIndex);
         cancelKeyboardEnd?.Invoke();
         if (!keepReturnReveal)
         {

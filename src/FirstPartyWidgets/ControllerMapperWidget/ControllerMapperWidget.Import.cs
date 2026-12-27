@@ -7,9 +7,9 @@ public sealed partial class ControllerMapperWidget
 {
     private void Import(ControllerMappingSnapshot data, Draft editor)
     {
-        model.Set(new(data, editor, Busy: true));
-        Operations.RunLatest("mapper.operation", async context =>
+        var operation = Operations.RunLatest("mapper.operation", async context =>
         {
+            model.Set(new(data, editor, Busy: true));
             var token = context.CancellationToken;
             ImportReview? review = null;
             string? message = null;
@@ -44,14 +44,15 @@ public sealed partial class ControllerMapperWidget
             {
                 // Publish one interactive result after custody ends. A visible slot list while
                 // Busy is still true drops the user's first selection.
-                if (context.IsCurrent && !token.IsCancellationRequested)
-                    model.Update(s => s with
+                model.UpdateIfCurrent(context, s => s with
                     {
                         Busy = false, Message = message, Import = review,
                         Panel = review is null ? Panel.None : review.Slots.Length == 1 ? Panel.Import : Panel.Slots
                     });
             }
         });
+        if (!operation.IsAccepted && IsActive)
+            model.Update(s => s with { Message = "Couldn’t start this action. Try again." });
     }
 
     private bool HandleImport(State state, string id)

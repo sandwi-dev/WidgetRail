@@ -48,11 +48,9 @@ public sealed partial class MarketplaceWidget : Widget
             if (state.Snapshot.Operation?.State is not ("running" or "review"))
                 await ReadAsync(new("refresh"),ct);
         });
-        Operations.RunLatest("marketplace.poll",async context =>
-        {
-            while (true)
+        Operations.RunLatest("marketplace.poll", context =>
+            new ValueTask(WidgetTicker.RunAsync(TimeSpan.FromMilliseconds(750), async ct =>
             {
-                await Task.Delay(750,context.CancellationToken);
                 var current = model.Value;
                 if (current.Section == Section.Themes &&
                     ThemePageFor(current) is { Value: { } page, Status: WidgetResourceStatus.Ready })
@@ -62,11 +60,10 @@ public sealed partial class MarketplaceWidget : Widget
                     if (page.Refreshing) LoadThemePage(current, true);
                     else if (page.Offline && current.SelectedTheme is null) LoadThemePage(current);
                 }
-                if (Operations.IsBusy("marketplace.work") || model.Value.Snapshot.Operation?.State != "running") continue;
-                try { await ReadAsync(new("status"),context.CancellationToken); }
+                if (Operations.IsBusy("marketplace.work") || model.Value.Snapshot.Operation?.State != "running") return;
+                try { await ReadAsync(new("status"),ct); }
                 catch (WidgetCapabilityException) { model.Update(s => s with { Error = "Status is unavailable. Check again before retrying an installation." }); }
-            }
-        });
+            }, context.CancellationToken, schedule: WidgetTickSchedule.AfterCompletion)));
         return ValueTask.CompletedTask;
     }
     protected override ValueTask OnDeactivatedAsync(CancellationToken token)
@@ -87,6 +84,11 @@ public sealed partial class MarketplaceWidget : Widget
             SearchFocusRequested = false, ThemePageFocus = null, ReturnFocus = null, Navigation = WidgetNavigationOperation.Replace });
         return ValueTask.FromResult(WidgetIntentResult.Accepted);
     }
+    private void Search(string query) => model.Update(s =>
+        s.Selected is not null || s.ReviewToken is not null || s.Section == Section.Themes
+            ? s : s with { Search = query.Trim(), ReturnFocus = null, SearchFocusRequested = false,
+                LastSelected = null, Navigation = WidgetNavigationOperation.Replace });
+
     public override ValueTask OnActionAsync(WidgetActionEvent action,CancellationToken cancellationToken = default)
     {
         var state = model.Value;
@@ -100,13 +102,6 @@ public sealed partial class MarketplaceWidget : Widget
             return ValueTask.CompletedTask;
         }
         if (state.SearchFocusRequested) model.Update(s => s with { SearchFocusRequested = false });
-        if (action.ActionId is "marketplace.search" or "marketplace.search.clear")
-        {
-            if (state.Selected is null && state.ReviewToken is null &&
-                (action.ActionId == "marketplace.search.clear" || action.CommittedText is not null))
-                model.Update(s => s with { Search = action.ActionId == "marketplace.search.clear" ? "" : action.CommittedText!.Trim(), LastSelected = null, Navigation = WidgetNavigationOperation.Replace });
-            return ValueTask.CompletedTask;
-        }
         if (action.ActionId == "marketplace.back") { model.Update(s => s with { Selected = null, ReviewToken = null,
             Navigation = WidgetNavigationOperation.Back, ReturnFocus = s.Selected is null ? null : CreateFocusRequest() }); return ValueTask.CompletedTask; }
         if (action.ActionId == "marketplace.review.cancel") { model.Update(s => s with { ReviewToken = null }); return ValueTask.CompletedTask; }
@@ -261,11 +256,11 @@ public sealed partial class MarketplaceWidget : Widget
             var grid = state.Section == Section.Browse && state.Search.Length == 0 && visible.Length > 0
                 ? CuratedHome(visible, out firstHomeCard)
                 : UI.ResponsiveGrid("marketplace.items", 360, 2, visible.Select(ListingCard).ToArray());
-            var search = UI.TextEntry(state.Search, "Search widgets", "marketplace.search", "marketplace.search", 128).Suggest(browse.SourceKey);
+            var search = UI.TextEntry(state.Search, "Search widgets", Search, "marketplace.search", 128).Suggest(browse.SourceKey);
             if (firstHomeCard is not null) search = search.FocusDown(firstHomeCard);
             header.Add(UI.Grid("marketplace.search.row", [GridTrack.Auto()], [GridTrack.Star(), GridTrack.Auto(), GridTrack.Auto()],
                 UI.Stack("marketplace.search.group", search).RememberChildFocus("marketplace.search").InGrid(column: 0),
-                UI.Button("Clear", "marketplace.search.clear", "marketplace.search.clear").InGrid(column: 1),
+                UI.Button("Clear", () => Search(""), "marketplace.search.clear").InGrid(column: 1),
                 UI.Button("Check for updates", "marketplace.refresh", "marketplace.refresh").Busy(busy).InGrid(column: 2)).Spacing(0, 8));
             items.Add(state.Section == Section.Updates ? grid : WithBrowsePreviews(grid));
             if (visible.Length == 0) items.Add(UI.Text(state.Search.Length > 0 ? "No widgets match this search in " + state.Section.ToString().ToLowerInvariant() + "." : state.Section switch

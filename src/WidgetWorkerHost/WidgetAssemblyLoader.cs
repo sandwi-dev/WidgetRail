@@ -32,6 +32,14 @@ internal static class WidgetAssemblyLoader
             throw new WidgetLoadException("invalid_assembly", "Widget entrypoint assembly could not be loaded.", exception);
         }
 
+        // Legacy packages predate the manifest declaration. Check the actual
+        // reference before type resolution, construction or the first action.
+        var sdk = typeof(Widget).Assembly.GetName();
+        foreach (var reference in assembly.GetReferencedAssemblies())
+            if (string.Equals(reference.Name, sdk.Name, StringComparison.OrdinalIgnoreCase) &&
+                reference.Version is { } required)
+                CheckSdkReference(required, sdk.Version!);
+
         var type = assembly.GetType(typeName, throwOnError: false, ignoreCase: false)
             ?? throw new WidgetLoadException("missing_type", "Widget entrypoint type was not found.");
         if (!typeof(Widget).IsAssignableFrom(type) || type.IsAbstract || type.IsInterface ||
@@ -59,6 +67,14 @@ internal static class WidgetAssemblyLoader
             throw new WidgetLoadException(
                 "constructor_failed", "Widget entrypoint constructor failed.", exception.InnerException ?? exception);
         }
+    }
+
+    internal static void CheckSdkReference(Version required, Version available)
+    {
+        if (required.Major == available.Major && required.Minor == available.Minor && required <= available) return;
+        throw required > available
+            ? new WidgetLoadException("update_host", "Update WidgetRail to run this widget.")
+            : new WidgetLoadException("update_widget", "Update this widget to a build for the installed WidgetRail SDK.");
     }
 
     private static void EnsureContained(string root, string path)

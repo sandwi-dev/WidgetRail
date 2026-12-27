@@ -28,6 +28,11 @@ return failures.Count == 0 ? 0 : 1;
 
 static void LoadsWidget()
 {
+    WidgetAssemblyLoader.CheckSdkReference(new(0, 6, 0, 0), new(0, 6, 1, 0));
+    Assert.Equal("update_widget", Assert.Throws<WidgetLoadException>(() =>
+        WidgetAssemblyLoader.CheckSdkReference(new(0, 5, 1, 0), new(0, 6, 0, 0))).Code);
+    Assert.Equal("update_host", Assert.Throws<WidgetLoadException>(() =>
+        WidgetAssemblyLoader.CheckSdkReference(new(0, 7, 0, 0), new(0, 6, 0, 0))).Code);
     var assembly = typeof(ClockWidget).Assembly.Location;
     var widget = WidgetAssemblyLoader.Load(
         Path.GetDirectoryName(assembly)!, assembly, typeof(ClockWidget).FullName!);

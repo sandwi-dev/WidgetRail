@@ -35,9 +35,8 @@ public sealed partial class StandaloneMusicWidget : Widget
     private long _pageGeneration;
     private FocusGroupEntryRequest? _focusRequest;
     private readonly PinnedLayoutHandle _playerPin;
-    private IReadOnlyList<MusicItem>? _dockQueue;
-    private long _dockGeneration;
-    private CancellationToken _dockSelection;
+    private readonly record struct DockTarget(int Index, MusicItem Item);
+    private readonly WidgetCollectionItems<DockTarget> _dockRows;
     private string? _panel;
     private sealed record BrowseReturn(WidgetCollectionItemKey Key, string Kind, string Id);
     private BrowseReturn? _panelReturnItem;
@@ -52,6 +51,7 @@ public sealed partial class StandaloneMusicWidget : Widget
                 PreferredWidth = 360, PreferredHeight = 440, MinimumWidth = 320, MinimumHeight = 300 },
             "player.pinned.toggle", "music.pinned");
         _service = service;
+        _dockRows = new(t => new($"queue.{t.Index}"), DockRow, _playerPin);
         _browse = GetBrowseState("home", "");
         _service.Changed += ServiceChanged;
     }
@@ -205,7 +205,7 @@ public sealed partial class StandaloneMusicWidget : Widget
     private int ReturnIndex(BrowseReturn? target)
     {
         if (target is null) return -1;
-        var exact = Array.FindIndex(_browse.Items, entry => entry.Key == target.Key);
+        var exact = _browse.Collection.IndexOf(target.Key);
         if (exact >= 0) return exact;
         // Nested provider pages share one bounded detail slot. After refetch the
         // occurrence key is retired; remap only an unambiguous domain identity.
@@ -313,16 +313,11 @@ public sealed partial class StandaloneMusicWidget : Widget
             lock (_gate)
             {
                 var state = _service.State;
-                if (!_dockSelection.IsCancellationRequested && _dockSelection == _playerPin.SelectionCancellationToken &&
-                    _dockQueue is { } queue && ReferenceEquals(state.Queue, queue) &&
-                    id.Split('.') is [_, _, var generation, var position] && long.TryParse(generation, out var revision) &&
-                    revision == _dockGeneration && int.TryParse(position, out var index) && Upcoming(state).Contains(index))
-                    RunPlayback(token => _service.SelectQueueItemAsync(queue, index, token));
+                if (_dockRows.TryResolve(id, DockTargets(state), out var selected, state.Queue))
+                    RunPlayback(token => _service.SelectQueueItemAsync(state.Queue, selected.Item.Index, token));
             }
             return ValueTask.CompletedTask;
         }
-        if (id == "setup.waveform")
-            return _panel == "setup" ? SaveMusicPreferencesAsync(toggleWaveform: true, cancellationToken) : ValueTask.CompletedTask;
         if (id.StartsWith("notifications.", StringComparison.Ordinal)) { NotificationSettingAction(action); return ValueTask.CompletedTask; }
         var saveSetup = _panel == "setup" && (id == "panel.back" || id.StartsWith("tab.", StringComparison.Ordinal) && id != "tab.setup");
         if (id == "tab.setup")
@@ -457,7 +452,7 @@ public sealed partial class StandaloneMusicWidget : Widget
             }
         }
         return saveSetup && HostServices.Capabilities.IsAvailable
-            ? SaveMusicPreferencesAsync(toggleWaveform: false, cancellationToken) : ValueTask.CompletedTask;
+            ? SaveMusicPreferencesAsync(waveform: null, cancellationToken) : ValueTask.CompletedTask;
     }
 
     private ValueTask HandleBrowseActionAsync(BrowseState owner, BrowseQuery query, BrowseEntry entry,

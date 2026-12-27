@@ -166,7 +166,7 @@ public sealed partial class PlayniteLibraryLayoutTests
         internal IndexedBrowseFixture(PlayniteLibraryBrowseQuery query)
         {
             State = PlayniteLibraryLayoutTests.State(Snapshot(WidgetPagedResourceStatus.Ready, []),
-                PlayniteLibraryPrivateState.Empty, PlayniteLibraryRoute.Browse, []) with { ContentEntryRequestId = 1 };
+                PlayniteLibraryPrivateState.Empty, PlayniteLibraryRoute.Browse, []) with { ContentEntryRequest = new FocusFixture().NewRequest() };
             Source = CreateIndexedCollection("playnite.browse", new PlayniteLibraryBrowseContent(query), query.Count,
                 PlayniteLibraryIndexedBrowse.Options(async (_, item, action, token) =>
                 {

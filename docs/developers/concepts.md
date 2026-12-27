@@ -26,12 +26,12 @@ other elements and describes how they fit together.
 ```csharp
 UI.Stack("content",
     UI.Text("My widget", "heading"),
-    UI.Button("Refresh", "refresh", "refresh-button"))
+    UI.Button("Refresh", Refresh, "refresh-button"))
 ```
 
-Here, `content` and `heading` identify elements. For the button, `refresh` is the
-action to run, while `refresh-button` identifies the control itself. They are
-different responsibilities even when an example uses the same string for both.
+Here, `content` and `heading` identify elements. The button runs the method
+`Refresh` and keeps the ID `refresh-button` for focus and input. See
+[direct command bindings](../reference/command-bindings.md) for typed edits and asynchronous work.
 
 ## State and actions
 

@@ -82,14 +82,19 @@ internal static class InlinePreviewActionContract
 
 public abstract partial class Widget
 {
-    private sealed class InlinePreviewExecution(InlinePreviewActionBinding binding, WidgetActionEvent action)
+    private sealed class InlinePreviewExecution(InlinePreviewActionBinding binding, WidgetActionEvent action, ViewNode owner)
     {
         internal InlinePreviewActionBinding Binding { get; } = binding;
         internal WidgetActionEvent Action { get; } = action;
         internal volatile bool Retired;
         internal bool Matches(ViewSnapshot? snapshot)
         {
-            try { return !Retired && snapshot is not null && InlinePreviewActionContract.Resolve(snapshot, Action) == Binding; }
+            try
+            {
+                return !Retired && snapshot is not null &&
+                    InlinePreviewActionContract.Resolve(snapshot, Action, out var current) == Binding &&
+                    current is not null && SameCommand(owner, current);
+            }
             catch (InvalidOperationException) { return false; }
         }
     }
@@ -99,12 +104,13 @@ public abstract partial class Widget
         var snapshot = Volatile.Read(ref _latestSnapshot);
         if (input.SnapshotSequence <= 0 || snapshot?.Sequence != input.SnapshotSequence)
             throw new InvalidOperationException("Inline preview origin retired.");
-        var binding = InlinePreviewActionContract.Resolve(snapshot, input.Action) ?? throw new InvalidOperationException("Missing inline preview owner.");
-        var captured = new InlinePreviewExecution(binding, input.Action);
-        return AdmitAction(input.Action, execution: new(binding, async (action, token) =>
+        var binding = InlinePreviewActionContract.Resolve(snapshot, input.Action, out var owner) ?? throw new InvalidOperationException("Missing inline preview owner.");
+        var captured = new InlinePreviewExecution(binding, input.Action, owner!);
+        return AdmitAction(input.Action, execution: new(binding, (action, token) =>
         {
-            if (!captured.Matches(Volatile.Read(ref _latestSnapshot))) return;
-            await OnActionAsync(action, token).ConfigureAwait(false);
+            if (!captured.Matches(Volatile.Read(ref _latestSnapshot))) return SkipCommand("scope-expired");
+            if (owner!.LocalCommand is null) return OnActionAsync(action, token);
+            return Accepts(owner, action) ? InvokeCommand(owner, action, token) : SkipCommand("control-unavailable");
         }) { InlinePreview = captured });
     }
 

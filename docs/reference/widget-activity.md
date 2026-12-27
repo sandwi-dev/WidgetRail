@@ -180,8 +180,8 @@ clock and styles for both. For example, reuse the compact meter above.
 var wide = UI.Grid("transfer", [GridTrack.Star(), GridTrack.Pixel(5)], [GridTrack.Star()],
     UI.Text("Downloading · 42%", "transfer.label"),
     UI.Progress(42, 100, "transfer.bar", "Completed").InGrid(1));
-await HostServices.Rail.SetAdaptiveIconAsync(icon, wide, "Download progress",
-    preferredWidth: 160, cancellationToken: token);
+await HostServices.Rail.SetIconAsync(icon, "Download progress", token,
+    layout: new WidgetRailLayout(wide, 160));
 ```
 
 Use distinct IDs across the two fragments. The preferred width includes
@@ -208,7 +208,7 @@ widget button.
 
 ### Optional desktop card
 
-Use `SetDockIconAsync` to add a passive desktop layout to the same report.
+Set `WidgetRailLayout.Tall` to add a passive desktop layout to the same report.
 Use a different ID for each node across all three layouts. For example, with
 the compact and wide fragments above, a transfer widget can offer a larger
 progress display.
@@ -219,9 +219,8 @@ var card = UI.Grid("download.card",
     UI.Text("Downloading", "download.state"),
     UI.Text("42%", "download.percent").InGrid(1),
     UI.Progress(42, 100, "download.progress", "Completed").InGrid(2));
-await HostServices.Rail.SetDockIconAsync(icon, wide, card,
-    "Downloading, 42 percent", null, preferredWidth: 160,
-    minimumHeight: 64, preferredHeight: 88, cancellationToken: token);
+await HostServices.Rail.SetIconAsync(icon, "Downloading, 42 percent", token,
+    layout: new WidgetRailLayout(wide) { Tall = card, MinimumHeight = 64, PreferredHeight = 88 });
 ```
 
 The minimum and preferred heights describe the card body in logical pixels
@@ -247,9 +246,9 @@ var caption = UI.Grid("book.caption",
     [GridTrack.Star(), GridTrack.Auto(), GridTrack.Auto()], [GridTrack.Star()],
     UI.Text(title, "book.title").Classes("cover-title").InGrid(1),
     UI.Text(progress, "book.progress").Classes("cover-detail").InGrid(2));
-await HostServices.Rail.SetDockIconAsync(cover, wide, caption, title, null,
-    useArtworkBackground: true, preferredWidth: 182, minimumHeight: 92,
-    preferredHeight: 112, cancellationToken: token);
+await HostServices.Rail.SetIconAsync(cover, title, token,
+    layout: new WidgetRailLayout(wide, 182) { Tall = caption, UseArtworkBackground = true,
+        MinimumHeight = 92, PreferredHeight = 112 });
 ```
 
 ### Limits

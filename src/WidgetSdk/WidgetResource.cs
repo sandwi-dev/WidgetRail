@@ -114,13 +114,13 @@ public sealed class WidgetResource<TValue> where TValue : notnull
     public bool IsBusy => _operations.IsBusy(_operationKey);
 
     /// <summary>Loads when no fresh successful value is cached.</summary>
-    public WidgetOperationHandle EnsureLoaded(bool forceRefresh = false)
+    public WidgetOperationHandle EnsureLoaded()
     {
         lock (_admissionGate)
         {
             lock (_gate)
             {
-                if (!forceRefresh && HasFreshCacheLocked())
+                if (HasFreshCacheLocked())
                     return Completed();
             }
             return Start();
@@ -181,12 +181,6 @@ public sealed class WidgetResource<TValue> where TValue : notnull
 
     /// <summary>Bypasses the cache and reads a fresh value.</summary>
     public WidgetOperationHandle Refresh()
-    {
-        lock (_admissionGate) return Start();
-    }
-
-    /// <summary>Retries after an error, or refreshes when no error is present.</summary>
-    public WidgetOperationHandle Retry()
     {
         lock (_admissionGate) return Start();
     }

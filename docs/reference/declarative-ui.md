@@ -10,12 +10,12 @@ controller navigation, and accessibility information.
 public override WidgetView Render() => new(
     UI.Stack("root",
         UI.Text("My library", "heading"),
-        UI.Button("Refresh", "refresh", "refresh-button")),
+        UI.Button("Refresh", Refresh, "refresh-button")),
     InitialFocusId: "refresh-button");
 ```
 
 `Stack` arranges children vertically. `Text` displays a label. The button invokes
-the `refresh` action and has the stable element ID `refresh-button`.
+the [bound method](command-bindings.md) `Refresh` and has the stable element ID `refresh-button`.
 
 ## Scroll indicators
 

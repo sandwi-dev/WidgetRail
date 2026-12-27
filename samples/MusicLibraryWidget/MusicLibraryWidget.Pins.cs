@@ -7,15 +7,13 @@ public sealed partial class MusicLibraryWidget
 {
     private readonly PinnedLayoutHandle compactLayout, upNextLayout;
     private long? pinReadingRevision;
-    private long upcomingSelection;
     private readonly WidgetToastSlot queueNotice;
 
     public override ValueTask OnPinnedLayoutSelectionChangedAsync(string? layoutId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (gate)
+        using (EnterState())
         {
-            ++upcomingSelection;
             if (!upNextLayout.IsSelected) queueNotice.Clear();
             if (layoutId != "music.lyrics") pinReadingRevision = null;
         }
@@ -117,39 +115,64 @@ public sealed partial class MusicLibraryWidget
         }
     }
 
-    private WidgetElement UpcomingRows(string id, bool dock)
+    private readonly record struct UpcomingTarget(Occurrence Entry, Recording Track, string? Artwork,
+        bool First, bool Available, bool Playable);
+
+    private readonly WidgetCollectionItems<UpcomingTarget> upcomingRows;
+
+    private static bool CanUseUpcoming(UpcomingTarget target, string command) => command switch
     {
-        var rows = new List<WidgetElement>();
-        foreach (var entry in UpcomingEntries())
+        "pin.play" => target.Playable,
+        "pin.next" => target.Playable && !target.First,
+        "pin.remove" => target.Available,
+        _ => false
+    };
+
+    private UpcomingTarget[] UpcomingTargets(bool artwork = false) =>
+        UpcomingEntries().Select((entry, index) =>
         {
             var track = library.Songs[entry.RecordingId];
-            var available = Visible(track);
-            var playable = available && CanAttempt(track);
-            // The row follows its occurrence across updates. Actions belong to
-            // the selection and order in which the user saw that occurrence.
-            var key = "upcoming." + entry.Id;
-            var target = $"{entry.Id}.{upcomingSelection}.{rows.Count}";
-            if (!playable)
-            {
-                // A disabled Play control also disables its menu. Leave a separate
-                // removal target for known recordings with no playable source.
-                var label = available ? track.Tags.Title : "Unavailable track";
-                var details = UI.Stack(key + ".copy", UI.Text(label, key + ".title").Classes("review-title"),
-                    UI.Text("Source unavailable", key + ".hint").Classes("credit")).Classes("stretch");
-                rows.Add(available ? UI.Row(key, details,
-                    UI.IconButton(WidgetGlyph.Delete, "pin.remove." + target, key + ".remove",
-                        WidgetPlayerTimeline.Label("Remove from queue · " + label)).Classes("action"))
-                    .Classes("filters", "pin-queue-row") : details);
-                continue;
-            }
-            var row = SongLine(track.Tags.Title, track.Tags.Credit, track.Tags.Clock,
-                Art(track), "pin.play." + target, key).Classes("entry","pin-queue-row")
-                .ContextMenuShortcut(ControllerButton.Menu);
-            if (rows.Count > 0) row = row.ContextAction("pin.next." + target, "Play next");
-            rows.Add(row.ContextAction("pin.remove." + target, "Remove from queue"));
-        }
+            bool visible = Visible(track);
+            bool playable = visible && CanAttempt(track);
+            return new UpcomingTarget(entry, track, artwork && playable ? Art(track) : null, index == 0, visible, playable);
+        }).ToArray();
+
+    private void EditUpcoming(UpcomingTarget target, bool next)
+    {
+        if (next ? library.QueueSong(target.Track.Id, true, target.Entry.Id) == null :
+            !library.EditQueue(target.Entry.Id, null)) return;
+        queueNotice.Show(UI.Toast(next ? "Playing next" : "Removed from queue",
+            WidgetPlayerTimeline.Label(target.Track.Tags.Title), ToastTone.Success, "queue.feedback", TimeSpan.FromSeconds(2)));
+        Save();
+    }
+
+    private WidgetElement UpcomingRows(string id, bool dock)
+    {
+        var rows = upcomingRows.Capture(UpcomingTargets(artwork: true));
         return rows.Count == 0 ? UI.Text("End of queue", id + ".end").Classes("hint") :
             UI.VerticalScroll(id + ".preview", rows.ToArray()).Classes(dock ? "queue-flyout" : "queue-preview");
+    }
+
+    private static WidgetElement UpcomingRow(UpcomingTarget target, WidgetItemActions actions)
+    {
+        var track = target.Track;
+        var key = "upcoming." + target.Entry.Id;
+        if (!CanUseUpcoming(target, "pin.play"))
+        {
+            var label = target.Available ? track.Tags.Title : "Unavailable track";
+            var details = UI.Stack(key + ".copy", UI.Text(label, key + ".title").Classes("review-title"),
+                UI.Text("Source unavailable", key + ".hint").Classes("credit")).Classes("stretch");
+            // Disabled primary buttons cannot open a menu.
+            return CanUseUpcoming(target, "pin.remove") ? UI.Row(key, details,
+                UI.IconButton(WidgetGlyph.Delete, actions.Bind("pin.remove"), key + ".remove",
+                    WidgetPlayerTimeline.Label("Remove from queue · " + label)).Classes("action"))
+                .Classes("filters", "pin-queue-row") : details;
+        }
+        var row = SongLine(track.Tags.Title, track.Tags.Credit, track.Tags.Clock,
+            target.Artwork, actions.Bind("pin.play"), key).Classes("entry","pin-queue-row")
+            .ContextMenuShortcut(ControllerButton.Menu);
+        if (CanUseUpcoming(target, "pin.next")) row = row.ContextAction(actions.Bind("pin.next"), "Play next");
+        return row.ContextAction(actions.Bind("pin.remove"), "Remove from queue");
     }
 
     private void HandlePinAction(string action)
@@ -160,24 +183,12 @@ public sealed partial class MusicLibraryWidget
             _ = Play(library.Queue[library.Index]);
         else if (loaded is { } session && action == "pin.lyrics." + session.Revision)
             pinReadingRevision = pinReadingRevision == session.Revision ? null : session.Revision;
-        else if (action.Split('.') is ["pin", var command, var key, var selection, var position] &&
-            upNextLayout.IsSelected && !upNextLayout.SelectionCancellationToken.IsCancellationRequested &&
-            long.TryParse(selection, out var generation) && generation == upcomingSelection &&
-            int.TryParse(position, out var index) && index is >= 0 and < 10 &&
-            UpcomingEntries().ElementAtOrDefault(index) is { } selected && selected.Id == key &&
-            library.Songs.TryGetValue(selected.RecordingId, out var track) && Visible(track))
+        else
         {
-            if (command == "play" && CanAttempt(track)) _ = Play(selected);
-            else if ((command == "next" && index > 0 && CanAttempt(track) && library.QueueSong(track.Id, true, selected.Id) != null) ||
-                     (command == "remove" && library.EditQueue(selected.Id, null)))
-            {
-                queueNotice.Show(UI.Toast(command == "next" ? "Playing next" : "Removed from queue",
-                    WidgetPlayerTimeline.Label(track.Tags.Title), ToastTone.Success, "queue.feedback", TimeSpan.FromSeconds(2)));
-                Save();
-            }
-            else return;
+            if (!upcomingRows.TryResolve(action, UpcomingTargets(), out var command)) return;
+            if (command.Command == "pin.play") _ = Play(command.Item.Entry);
+            else EditUpcoming(command.Item, command.Command == "pin.next");
         }
-        else return;
         Refresh();
     }
 }

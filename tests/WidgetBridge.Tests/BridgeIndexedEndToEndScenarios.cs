@@ -286,7 +286,7 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
                 finally { Interlocked.Increment(ref viewportRecoveryFinished); Invalidate(); }
             },
         });
-        returnNavigation = CreateNavigatorWithOptions("probe-navigation", 0, new WidgetNavigatorOptions<int>
+        returnNavigation = CreateNavigator("probe-navigation", 0, new WidgetNavigatorOptions<int>
         { RouteScopeIds = new Dictionary<int, string> { [0] = "root", [1] = "detail" } });
         previews=CreateFocusPreviewSource("preview-provider",(0,false),new WidgetFocusPreviewOptions<(int Revision,bool ReadOnly)>
         {
@@ -409,11 +409,19 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
         606 => Enumerable.Range(0, 100).Where(item => item != 75).ToArray(),
         _ => Enumerable.Range(0, 100).ToArray(),
     };
+    private int parentClicks;
+    private void ActivateParent()
+    {
+        if (surfaces) releaseBackground.TrySetResult();
+        Volatile.Write(ref status, "direct:" + ++parentClicks);
+        Invalidate();
+    }
+
     private WidgetView RenderParent()
     {
         var root=UI.Stack("root", UI.Text(Volatile.Read(ref status), "status"),
         UI.Text($"Calls: {Interlocked.Read(ref calls)}", "calls"), UI.Text(endFollowingMode ? $"{Volatile.Read(ref viewportRecoveries)}:{Volatile.Read(ref viewportRecoveryCommits)}:{Volatile.Read(ref viewportRecoveryFinished)}" : Interlocked.Read(ref previewReads).ToString(),"preview.reads"), UI.Text(Volatile.Read(ref backgroundState), "background-state"),
-        UI.Row("toolbar", UI.Button("Parent", "parent", "parent").FocusDown("items"), UI.Button("Refresh content", "content", "content"), UI.Button("Toggle grid", "grid", "grid"), UI.Button("Toggle groups", "groups", "groups"), UI.Button("Surfaces", "surfaces", "surfaces"), UI.Button("Loaded source", "loaded", "loaded"))
+        UI.Row("toolbar", UI.Button("Parent", ActivateParent, "parent").FocusDown("items"), UI.Button("Refresh content", "content", "content"), UI.Button("Toggle grid", "grid", "grid"), UI.Button("Toggle groups", "groups", "groups"), UI.Button("Surfaces", "surfaces", "surfaces"), UI.Button("Loaded source", "loaded", "loaded"))
             .ContextMenu(ControllerButton.Menu, new WidgetContextAction("more", "More")),
         Collection())
         .Shortcut(ControllerButton.LeftBumper, actionId: "focus-exact")
@@ -564,7 +572,7 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
             Volatile.Write(ref previewReadGate, deferredPrimary ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null);
             Volatile.Write(ref backgroundState, deferredPrimary ? "preview-holding" : "idle");
             deferredReadonly=action.ActionId=="deferred-readonly";previews.Publish((++previewRevision,deferredReadonly));source.PublishQuery(0,100);
-            if (deferredPrimary) entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.0"), 0));
+            if (deferredPrimary) entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.0"), 0));
         }
         if (action.ActionId == "deferred-hold")
         {
@@ -576,7 +584,7 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
         {
             Interlocked.Exchange(ref previewReadGate, null)?.TrySetResult();
         }
-        if (action.ActionId == "deferred-focus-first") entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.0"), 0));
+        if (action.ActionId == "deferred-focus-first") entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.0"), 0));
         if (action.ActionId == "deferred-selection") source.BeginSelection();
         if(action.ActionId=="deferred-replace")previews.Publish((++previewRevision,deferredReadonly));
         if (action.ActionId == "parent" && surfaces) releaseBackground.TrySetResult();
@@ -585,14 +593,14 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
         {
             focusPreviews = true; surfaces = grid = grouped = modalMode = false; modalItem = null; reveal = null;
             source.PublishQuery(150, 100);
-            entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.75"), 75));
+            entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.75"), 75));
         }
         if (action.ActionId == "preview-replace") { entry = null; source.PublishQuery(151, 100); }
         if (action.ActionId == "focus-placeholder")
         {
             activationReadGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
             source.PublishQuery(97, 34);
-            entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.33"), 33));
+            entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.33"), 33));
         }
         if (action.ActionId == "focus-placeholder-end")
         {
@@ -604,13 +612,13 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
             activationReadGate?.TrySetResult(); activationReadGate = null;
             modalMode = grid = grouped = false; surfaces = true; modalItem = null;
             source.PublishQuery(300, 100);
-            entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.75"), 75));
+            entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.75"), 75));
         }
         if (action.ActionId is "focus-default-replace" or "focus-default-republish")
         {
             activationReadGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
             source.PublishQuery(97, 2);
-            if (action.ActionId == "focus-default-replace") entry = source.Enter("items", CreateFocusRequest().Id);
+            if (action.ActionId == "focus-default-replace") entry = CreateFocusRequest().EnterCollection(source, "items");
         }
         if (action.ActionId is "activation-refresh" or "activation-changed" or "activation-disabled")
         {
@@ -623,13 +631,13 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
             activationReadGate?.TrySetResult(); activationReadGate = null;
             source.UpdateContent(action.ActionId == "activation-selected" ? 304 : action.ActionId == "activation-busy" ? 305 : 306);
         }
-        if (action.ActionId == "activation-replace") { source.PublishQuery(300, 100); entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.75"), 75)); }
+        if (action.ActionId == "activation-replace") { source.PublishQuery(300, 100); entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.75"), 75)); }
         if (action.ActionId == "activation-modal") { modalItem = 75; ++modalOpening; }
         if (action.ActionId == "context-mode")
         {
             modalMode = true; surfaces = true; grid = grouped = false; modalItem = null;
             source.PublishQuery(400, 100);
-            entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.75"), 75));
+            entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.75"), 75));
         }
         if (action.ActionId == "context-refresh") source.UpdateContent(401);
         if (action.ActionId == "context-replace") source.PublishQuery(402, 100);
@@ -637,7 +645,7 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
         {
             modalMode = true; surfaces = true; grid = grouped = false; modalItem = null;
             source.PublishQuery(200, 100);
-            entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.75"), 75));
+            entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.75"), 75));
         }
         if (action.ActionId == "modal-dismiss") modalItem = null;
         if (action.ActionId == "modal-update") { ++modalRevision; source.UpdateContent(201); }
@@ -656,12 +664,12 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
                 throw new InvalidOperationException("Native return fixture failed to navigate.");
             entry = returnNavigation.Value.CollectionReturnFocus!.Resolve("items", source.Descriptor);
         }
-        if (action.ActionId == "focus-default") entry = source.Enter("items", CreateFocusRequest().Id);
-        if (action.ActionId == "focus-exact-85") entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.85"), 85));
-        if (action.ActionId == "focus-wrong") entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("wrong-key"), 80));
+        if (action.ActionId == "focus-default") entry = CreateFocusRequest().EnterCollection(source, "items");
+        if (action.ActionId == "focus-exact-85") entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.85"), 85));
+        if (action.ActionId == "focus-wrong") entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("wrong-key"), 80));
         if (action.ActionId == "focus-stale")
         {
-            entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.75"), 75));
+            entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.75"), 75));
             source.PublishQuery(3, 100);
         }
         if (action.ActionId == "focus-clear") entry = null;
@@ -715,7 +723,7 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
             else if (action.ActionId == "end-following-long")
             {
                 endFollowingSource.Publish(endFollowingIdentity, "long", Enumerable.Range(0, 20).ToArray());
-                reveal = endFollowingSource.Reveal("items", CreateFocusRequest().Id, endFollowingSource.FocusTarget("items", new("item.19"), 19));
+                reveal = CreateFocusRequest().RevealCollection(endFollowingSource, "items", endFollowingSource.FocusTarget("items", new("item.19"), 19));
             }
             else if (action.ActionId == "end-following-reset")
             {
@@ -741,7 +749,7 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
             activationReadGate?.TrySetResult();
             activationReadGate = action.ActionId == "reveal-delayed" ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
             source.PublishQuery(action.ActionId == "reveal-delayed" ? 97 : 0, 100);
-            reveal = source.Reveal("items", CreateFocusRequest().Id, source.FocusTarget("items", new(action.ActionId == "reveal-wrong" ? "wrong-key" : "item.75"), 75));
+            reveal = CreateFocusRequest().RevealCollection(source, "items", source.FocusTarget("items", new(action.ActionId == "reveal-wrong" ? "wrong-key" : "item.75"), 75));
         }
         if (action.ActionId == "reveal-clear") { reveal = null; entry = null; source.PublishQuery(0, 100); }
         if (action.ActionId == "reveal-republish") source.UpdateContent(0);
@@ -749,12 +757,12 @@ internal sealed partial class IndexedOwnedBridgeProbeWidget : Widget
         if (action.ActionId == "focus-delayed")
         {
             source.PublishQuery(99, 100);
-            entry = source.Enter("items", CreateFocusRequest().Id, source.FocusTarget("items", new("item.75"), 75));
+            entry = CreateFocusRequest().EnterCollection(source, "items", source.FocusTarget("items", new("item.75"), 75));
         }
         if (action.ActionId == "focus-disabled")
         {
             source.PublishQuery(98, 100);
-            entry = source.Enter("items", CreateFocusRequest().Id);
+            entry = CreateFocusRequest().EnterCollection(source, "items");
         }
         Invalidate(); return ValueTask.CompletedTask;
     }

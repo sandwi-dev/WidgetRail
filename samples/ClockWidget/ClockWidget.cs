@@ -23,18 +23,9 @@ public sealed class ClockWidget : Widget
                 UI.Text(now.ToString("dddd, MMMM d", CultureInfo.InvariantCulture), "clock-date", "Current date")
                     .Classes("clock-date"),
                 UI.Row("clock-actions",
-                    UI.Button("Refresh", "refresh", "refresh")
+                    UI.Button("Refresh", Invalidate, "refresh")
                         .Shortcut(ControllerButton.X)
                         .Classes("primary-action"))),
             InitialFocusId: "refresh");
-    }
-
-    public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (action.ActionId == "refresh")
-            Invalidate();
-        return ValueTask.CompletedTask;
     }
 }

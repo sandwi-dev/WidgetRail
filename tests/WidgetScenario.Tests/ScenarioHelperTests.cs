@@ -17,9 +17,9 @@ public sealed class ScenarioHelperTests
                 new WidgetScenarioDefinition(
                     widget, new WidgetTestHostServicesBuilder().Build()))
             .Activate()
-            .ExpectFocus("initial-focus", "increment")
+            .ExpectInitialFocus("initial-focus", "increment")
             .ExpectText("initial-value", "value", "Count 0")
-            .Action("increment", new WidgetActionEvent("increment", "increment"))
+            .InvokeHandler("increment", new WidgetActionEvent("increment", "increment"))
             .ExpectText("updated-value", "value", "Count 1")
             .Deactivate();
 
@@ -52,7 +52,7 @@ public sealed class ScenarioHelperTests
             .Wait("initial-request", async token =>
                 stale = await barrier.WaitForInvocationAsync(token))
             .ExpectBusy("initial-busy", "refresh", true)
-            .Action("replace-load", new WidgetActionEvent("refresh", "refresh"))
+            .InvokeHandler("replace-load", new WidgetActionEvent("refresh", "refresh"))
             .Wait("replacement-request", async token =>
             {
                 await stale!.CancellationObserved.WaitAsync(token);
@@ -65,7 +65,7 @@ public sealed class ScenarioHelperTests
                 await widget.LastLoad.Completion.WaitAsync(token);
             })
             .ExpectText("denied-state", "status", "permission_denied")
-            .Action("retry-revoked", new WidgetActionEvent("refresh", "refresh"))
+            .InvokeHandler("retry-revoked", new WidgetActionEvent("refresh", "refresh"))
             .Wait("revoked-response", async token =>
             {
                 current = await barrier.WaitForInvocationAsync(token);
@@ -75,7 +75,7 @@ public sealed class ScenarioHelperTests
                 await widget.LastLoad.Completion.WaitAsync(token);
             })
             .ExpectText("revoked-state", "status", "permission_revoked")
-            .Action("retry-success", new WidgetActionEvent("refresh", "refresh"))
+            .InvokeHandler("retry-success", new WidgetActionEvent("refresh", "refresh"))
             .Wait("successful-response", async token =>
             {
                 current = await barrier.WaitForInvocationAsync(token);
@@ -86,7 +86,7 @@ public sealed class ScenarioHelperTests
             .ExpectText("current-state", "status", "Current Song")
             .ExpectBusy("settled", "refresh", false)
             .Deactivate()
-            .Action("inactive-refresh", new WidgetActionEvent("refresh", "refresh"))
+            .InvokeHandler("inactive-refresh", new WidgetActionEvent("refresh", "refresh"))
             .ExpectIdle("no-work-after-deactivate", barrier);
 
         var result = await scenario.RunAsync();

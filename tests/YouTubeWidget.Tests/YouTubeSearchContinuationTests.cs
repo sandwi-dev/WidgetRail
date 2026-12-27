@@ -257,8 +257,12 @@ public sealed partial class YouTubeWidgetTests
     }
     private static async Task SubmitSearch(YouTubeVideoWidget widget, string query)
     {
-        await widget.OnActionAsync(new WidgetActionEvent("youtube.search.query.commit", "youtube.search.query") { CommittedText = query });
-        await widget.OnActionAsync(new("youtube.search.submit", "youtube.search.submit"));
+        var frame = widget.RenderSnapshot("youtube.search", widget.Revision + 1);
+        WidgetTestHost.EnterText(widget, frame, "youtube.search.query", query);
+        await WidgetTestHost.WaitForActionsAsync(widget);
+        widget.RenderSnapshot("youtube.search", widget.Revision + 1);
+        WidgetTestHost.AdmitAction(widget, new("youtube.search.submit", "youtube.search.submit"));
+        await WidgetTestHost.WaitForActionsAsync(widget);
         await NextSearchPage(widget);
     }
     private static async Task NextSearchPage(YouTubeVideoWidget widget)

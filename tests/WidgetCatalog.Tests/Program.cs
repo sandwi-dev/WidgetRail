@@ -2118,6 +2118,14 @@ static Task HostCompatibility()
         Architectures = ["x64"],
     };
     var x64V1 = new WidgetHostContext(1, "x64");
+    WidgetManifest Managed(string sdk) => manifest with { HostApi = manifest.HostApi with { ManagedSdk = sdk } };
+    Assert.True(WidgetHostCompatibility.Evaluate(Managed(WidgetEntrypointRuntimes.ManagedSdkLine), x64V1).IsSupported,
+        "Matching managed package should run.");
+    foreach (var invalid in new[] { "0.6.0", "0.x", "", "0.06" })
+        Assert.True(WidgetManifestValidator.Validate(Managed(invalid)).Any(e => e.Path == "$.hostApi.managedSdk"),
+            "Malformed SDK line was accepted.");
+    foreach (var sdk in new[] { "0.5", "9.0" })
+        Assert.Equal("incompatible_managed_sdk", WidgetHostCompatibility.Evaluate(Managed(sdk), x64V1).Code);
     Assert.True(!Encoding.UTF8.GetString(ManifestJson.Serialize(manifest)).Contains("minimumProtocolVersion"),
         "Old packages must keep their wire declaration.");
     var current = manifest with { HostApi = manifest.HostApi with { MinimumProtocolVersion = ProtocolConstants.DrawingVersion } };

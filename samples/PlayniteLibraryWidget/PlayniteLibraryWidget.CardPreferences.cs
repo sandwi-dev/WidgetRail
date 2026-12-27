@@ -119,7 +119,7 @@ public sealed partial class PlayniteLibraryWidget
             {
                 var focus = CreateFocusRequest();
                 _model.Update(s => s with { PlayingEntry = focus, HiddenCardFocusOrigin = choice.Kind.ToString(),
-                    ContentEntryRequestId = focus.Id, ContentEntryScopeId = route.InputScopeId });
+                    ContentEntryRequest = focus, ContentEntryScopeId = route.InputScopeId });
             }
             Invalidate();
         }

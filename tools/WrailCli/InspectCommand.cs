@@ -47,6 +47,8 @@ internal static class InspectCommand
                 ? "Full trust — runs as your Windows user, outside AppContainer."
                 : "AppContainer — host-brokered widget permissions."));
             await output.WriteLineAsync($"Host API: minimum {manifest.HostApi.Minimum}, maximum major {manifest.HostApi.MaximumMajor}");
+            if (manifest.HostApi.ManagedSdk is { } sdk)
+                await output.WriteLineAsync($"Managed worker SDK: {sdk}");
             await output.WriteLineAsync($"Architectures: {string.Join(", ", manifest.Architectures)}");
             await output.WriteLineAsync($"Required permissions: {Join(manifest.Permissions)}");
             await output.WriteLineAsync($"Optional permissions: {Join(manifest.OptionalPermissions)}");

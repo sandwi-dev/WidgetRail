@@ -127,7 +127,7 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem> : IWidgetInde
     }
 
     /// <summary>Requests remembered/default collection entry, or an exact item in the current query.</summary>
-    public FocusGroupEntryRequest Enter(string collectionId, long requestId, IndexedCollectionFocusTarget? item = null)
+    internal FocusGroupEntryRequest Enter(string collectionId, long requestId, IndexedCollectionFocusTarget? item = null)
     {
         StableIdentifier.Validate(collectionId, nameof(collectionId));
         if (requestId is <= 0 or > ProtocolConstants.MaximumFocusGroupEntryRequestId) throw new ArgumentOutOfRangeException(nameof(requestId));
@@ -143,7 +143,7 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem> : IWidgetInde
         =>PublishQuery(query,count,null,false,false,true);
 
     /// <summary>Reveals an exact occurrence without selecting it or moving focus. Issue once for a navigation event, not on every render.</summary>
-    public ScrollRevealRequest Reveal(string collectionId, long requestId, IndexedCollectionFocusTarget item)
+    internal ScrollRevealRequest Reveal(string collectionId, long requestId, IndexedCollectionFocusTarget item)
     {
         ArgumentNullException.ThrowIfNull(item);
         if (requestId is <= 0 or > ProtocolConstants.MaximumFocusGroupEntryRequestId) throw new ArgumentOutOfRangeException(nameof(requestId));
@@ -333,7 +333,7 @@ public sealed partial class WidgetIndexedCollection<TQuery, TItem> : IWidgetInde
                 node.CollectionItemKey is { } declared && declared != key.Value)
                 throw new InvalidOperationException("Indexed item roots must be buttons/action surfaces with matching occurrence keys.");
             var declaration = new IndexedCollectionItem(key.Value,
-                WidgetDeclarationSnapshot.Freeze(node with { CollectionItemKey = key.Value }, 1, ref nodeCount));
+                WidgetDeclarationSnapshot.Freeze(node with { CollectionItemKey = key.Value }, 1, ref nodeCount, indexed: true));
             result[index] = new(declaration,
                 (action, token) => action.CollectionSelection is { } selection
                     ? ApplySelectionAsync(captured, context.Index, key, selection, token)

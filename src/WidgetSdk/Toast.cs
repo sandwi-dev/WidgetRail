@@ -183,7 +183,7 @@ public static partial class UI
             glyph);
 
     /// <summary>Creates a bounded notification with a semantic or package SVG icon.</summary>
-    public static ToastElement ToastWithIcon(
+    public static ToastElement Toast(
         WidgetIcon icon,
         string title,
         string message,

@@ -71,7 +71,7 @@ public sealed partial class CaptureLibraryWidget
         token.ThrowIfCancellationRequested();
         if(!model.Value.Settings)return;
         recordingCatalog.EnsureLoaded();
-        if (model.Value.ExpandedSettings.HasFlag(SettingsSection.Replay)) replayInterruption.EnsureLoaded(forceRefresh: true);
+        if (model.Value.ExpandedSettings.HasFlag(SettingsSection.Replay)) replayInterruption.Refresh();
     }
 
     private void ChangeSetting(string action)
@@ -152,7 +152,7 @@ public sealed partial class CaptureLibraryWidget
             "capture-library.section." + section + ".header") : null;
         model.Update(value => value with { ExpandedSettings = parts[1] == "close" ? value.ExpandedSettings & ~section :
             value.ExpandedSettings | section, SettingsFocus = focus });
-        if (section == SettingsSection.Replay && parts[1] != "close") replayInterruption.EnsureLoaded(forceRefresh: true);
+        if (section == SettingsSection.Replay && parts[1] != "close") replayInterruption.Refresh();
         return true;
     }
 

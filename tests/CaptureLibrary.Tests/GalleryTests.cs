@@ -747,7 +747,14 @@ internal static partial class GalleryTests
         internal bool Busy=>Walk(View().Root).Any(node=>node.IsBusy==true);
         private static IEnumerable<ViewNode> Walk(ViewNode node)=>new[]{node}.Concat(node.Children.SelectMany(Walk));
         internal async Task Start(){var count=Items.Count(item => item.Available);await WidgetTestHost.InitializeAsync(Widget);await WidgetTestHost.SetLifecycleStateAsync(Widget,WidgetLifecycleState.Interactive);await Until(()=>Collection?.IndexedCollection?.Count==count&&!Busy);}
-        internal async Task Action(string id,string? text=null){await Widget.OnActionAsync(new(id,id){CommittedText=text});}
+        internal async Task Action(string id, string? text = null)
+        {
+            var input = new WidgetActionEvent(id, id) { CommittedText = text };
+            if (id != "capture-library.search") { await Widget.OnActionAsync(input); return; }
+            var frame = Widget.RenderSnapshot("gallery.test", Widget.Revision + 1);
+            WidgetTestHost.EnterText(Widget, frame, id, text!);
+            await WidgetTestHost.WaitForActionsAsync(Widget);
+        }
         internal async Task Until(Func<bool> condition){using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));while(!condition())await Task.Delay(10,deadline.Token);}
         public async ValueTask DisposeAsync(){SlowRelease.TrySetResult();RecycleRelease.TrySetResult();ContextRelease.TrySetResult();ReplaySaveGate?.TrySetResult();await WidgetTestHost.DestroyAsync(Widget);changes.Writer.TryComplete();replayChanges.Writer.TryComplete();}
     }

@@ -29,6 +29,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Replacement provider session rejects the canceled session's late snapshot", AudioMixerProviderSessionScenarios.ReplacementRejectsLateSnapshot),
     ("Provider session classifies required failure and stream completion with bounded state", AudioMixerProviderSessionScenarios.RequiredFailureIsClassified),
     ("Provider session exclusively owns subscription retry and lifetime coordination", AudioMixerProviderSessionScenarios.SessionOwnsProviderCoordination),
+    ("Output volume and confirmation remain independent across targets", IndependentOutputs),
     ("Output policy owns coalescing acknowledgement and provider confirmation", OutputPolicyTransitions),
     ("Input policy owns failure rollback and cancellation terminals", InputPolicyTransitions),
     ("Session policy owns removal abandonment and lifecycle reset", SessionPolicyTransitions),
@@ -296,6 +297,32 @@ static Task PresentationIsRepeatable()
     Assert.Equal("audio.shell", first.Root.Id);
     Assert.Valid(first);
     Assert.Valid(second);
+    return Task.CompletedTask;
+}
+
+static Task IndependentOutputs()
+{
+    var a = new AudioMixerOutputCommandPolicy();
+    var b = new AudioMixerOutputCommandPolicy();
+    var initial = new WidgetAudioOutput(0.4, false);
+    var first = a.QueueVolume(a.ReconcileProvider(initial, VolumesNear), 0.6);
+    var second = b.QueueVolume(b.ReconcileProvider(initial, VolumesNear), 0.8);
+    Assert.True(a.TryBeginVolumeWork(out var sentA), "Missing A");
+    Assert.True(b.TryBeginVolumeWork(out var sentB), "Missing B");
+    a.ReconcileProvider(new WidgetAudioOutput(0.2, false), VolumesNear);
+    Assert.Near(0.2, a.FailVolume(sentA.Revision).Authoritative);
+    Assert.True(b.AcknowledgeVolume(sentB.Revision).StartConfirmation, "A affected B");
+    Assert.True(b.VolumeIsPending, "Acknowledgment alone confirmed the value");
+    var replacement = b.QueueVolume(second.State, 0.9);
+    Assert.True(b.TryBeginVolumeWork(out var latest), "Missing replacement");
+    Assert.True(!b.AbandonVolumeConfirmation(sentB.Revision), "Old timeout canceled newer volume");
+    Assert.Equal(AudioMixerCommandTransitionKind.NewerRevision,
+        b.ConfirmVolume(sentB.Revision, replacement.State, 0.8, VolumesNear).Kind);
+    Assert.True(b.AcknowledgeVolume(latest.Revision).StartConfirmation, "New volume lost confirmation");
+    Assert.True(b.AbandonVolumeConfirmation(latest.Revision) && !b.VolumeIsPending, "Current timeout left a pending value");
+    b.Reset();
+    Assert.Equal(AudioMixerCommandTransitionKind.NewerRevision,
+        b.ConfirmVolume(latest.Revision, initial, 0.9, VolumesNear).Kind);
     return Task.CompletedTask;
 }
 

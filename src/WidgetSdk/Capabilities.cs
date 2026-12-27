@@ -102,6 +102,10 @@ internal sealed class WidgetActionInvocationState(long executionId)
     private bool _accepting = true;
     private bool _hadHostEffectRequest;
 
+    // A completed invocation does not imply a callback ran or a remote write succeeded.
+    // Keep local diagnostics independent of the host-effect acknowledgement protocol.
+    internal string DiagnosticOutcome { get; set; } = "dispatched";
+
     internal long ExecutionId { get; } = executionId > 0
         ? executionId
         : throw new ArgumentOutOfRangeException(nameof(executionId));
@@ -217,32 +221,6 @@ public interface IWidgetCapabilityClient
     ValueTask<IWidgetCapabilitySubscription<TPayload>> OpenSubscriptionAsync<TPayload>(
         WidgetCapabilityEvent<TPayload> platformEvent,
         CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Compatibility stream for event-only consumers. Snapshot-plus-event
-    /// consumers should prefer <see cref="OpenSubscriptionAsync{TPayload}"/>.
-    /// </summary>
-    IAsyncEnumerable<TPayload> SubscribeAsync<TPayload>(
-        WidgetCapabilityEvent<TPayload> platformEvent,
-        CancellationToken cancellationToken = default) =>
-        WidgetCapabilitySubscriptionCompatibility.ReadAsync(
-            this, platformEvent, cancellationToken);
-}
-
-internal static class WidgetCapabilitySubscriptionCompatibility
-{
-    internal static async IAsyncEnumerable<TPayload> ReadAsync<TPayload>(
-        IWidgetCapabilityClient client,
-        WidgetCapabilityEvent<TPayload> platformEvent,
-        [System.Runtime.CompilerServices.EnumeratorCancellation]
-        CancellationToken cancellationToken)
-    {
-        await using var subscription = await client.OpenSubscriptionAsync(
-            platformEvent, cancellationToken).ConfigureAwait(false);
-        await foreach (var item in subscription.ReadAllAsync(cancellationToken)
-                           .WithCancellation(cancellationToken).ConfigureAwait(false))
-            yield return item;
-    }
 }
 
 public sealed class WidgetHostServices

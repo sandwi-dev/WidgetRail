@@ -186,6 +186,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Worker notification transport failure has one request-loop outcome", WidgetWorkerNotificationScenarios.TransportFailureHasOneRequestLoopOutcome),
     ("Worker action cursor completion reaches the worker pipe", WidgetWorkerNotificationScenarios.WorkerActionCursorCompletionReachesPipe),
     ("Lifecycle-first generated cursor action reaches the worker pipe", WidgetWorkerNotificationScenarios.LifecycleFirstCursorActionReachesPipe),
+    ("Process client receives one revision per multi-field edit", ProcessClientBatchesEdits),
     ("Process client admits exactly one current invalidation", ProcessClientAdmitsExactlyOneCurrentInvalidation),
     ("Process client preserves exact-base cursor update semantics", ProcessClientCarriesLifecycleFirstCursorPagination),
     ("Direct and controller actions share one ordered queue", DirectAndControllerActionsShareQueue),
@@ -2100,6 +2101,25 @@ static async Task ActionsInvalidate()
     Assert.Equal(1L, await invalidated.Task.WaitAsync(TimeSpan.FromSeconds(2)));
 }
 
+static async Task ProcessClientBatchesEdits()
+{
+    await using var client = CreateClient(extraArguments: ["--notification-cursor-probe"]);
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    await client.SetLifecycleStateAsync(WidgetLifecycleState.Visible);
+    _ = await client.GetSnapshotAsync();
+    var revisions = System.Threading.Channels.Channel.CreateUnbounded<long>();
+    client.Invalidated += (_, revision) => revisions.Writer.TryWrite(revision);
+    for (int i = 1; i <= 20; ++i)
+    {
+        Assert.Equal(WidgetOperationAdmission.Enqueued, await client.AdmitActionAsync(
+            new WidgetActionEvent(DiagnosticCursorNotificationWidget.BatchAction, "diagnostic.action")));
+        Assert.Equal((long)i, await revisions.Reader.ReadAsync(deadline.Token));
+        var view = await client.GetSnapshotAsync(deadline.Token);
+        Assert.Equal($"{i}/{i}/{i}", view.Root.Text);
+    }
+    Assert.True(!revisions.Reader.TryRead(out _), "Extra invalidation after the final edit");
+}
+
 static async Task ProcessClientAdmitsExactlyOneCurrentInvalidation()
 {
     await using var client = CreateClient(
@@ -3055,16 +3075,16 @@ static async Task ControllerQueueIsBounded()
     await client.SetActiveAsync(true);
     var accepted = 0;
     var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-    for (var sequence = 1; sequence <= Widget.ControllerActionQueueCapacity * 2; sequence++)
+    for (var sequence = 1; sequence <= Widget.ActionQueueCapacity * 2; sequence++)
     {
         if (await client.SendControllerInputAsync(OpenInput(
                 snapshot, ControllerButton.RightTrigger, "button", inputSequence: sequence)))
             accepted++;
     }
     stopwatch.Stop();
-    Assert.True(accepted <= Widget.ControllerActionQueueCapacity + 1,
+    Assert.True(accepted <= Widget.ActionQueueCapacity + 1,
         $"Queue accepted an unbounded number of waiters ({accepted}).");
-    Assert.True(accepted < Widget.ControllerActionQueueCapacity * 2,
+    Assert.True(accepted < Widget.ActionQueueCapacity * 2,
         "A saturated queue must reject input rather than wait for capacity.");
     Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1),
         $"Saturated acknowledgements blocked for {stopwatch.Elapsed.TotalMilliseconds:0} ms.");

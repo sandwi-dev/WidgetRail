@@ -171,7 +171,7 @@ public sealed partial class PlayniteLibraryTests
         var request = search.FocusGroupEntryRequest!.RequestId;
         Assert.AreEqual(request, Snapshot(widget, 110_012).FocusGroupEntryRequest?.RequestId);
         Assert.IsTrue(await Route(widget, Snapshot(widget, 110_012), ControllerButton.LeftStick, search.InitialFocusId!));
-        await WaitFor(() => widget.RenderState.Value.ContentEntryRequestId > request, "repeat search entry");
+        await WaitFor(() => widget.RenderState.Value.ContentEntryRequest?.Id > request, "repeat search entry");
         Assert.IsTrue(Snapshot(widget, 110_013).FocusGroupEntryRequest!.RequestId > request);
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Visible);
         var preview = Snapshot(widget, 110_014);

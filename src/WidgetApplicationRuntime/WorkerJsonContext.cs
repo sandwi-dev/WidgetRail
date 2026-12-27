@@ -89,6 +89,7 @@ namespace WidgetRail.WidgetRuntime;
 [JsonSerializable(typeof(DashboardGestureActivationRequestPayload))]
 [JsonSerializable(typeof(DashboardGestureActivationResultPayload))]
 [JsonSerializable(typeof(EmbeddedMediaPlaybackEvent))]
+[JsonSerializable(typeof(PreviewActionTrace))]
 [JsonSerializable(typeof(EmptyReply))]
 [JsonSerializable(typeof(EncodedArtworkPayload))]
 [JsonSerializable(typeof(ErrorPayload))]

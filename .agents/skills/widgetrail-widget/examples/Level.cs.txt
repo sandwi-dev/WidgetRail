@@ -1,0 +1,28 @@
+using WidgetRail.WidgetSdk;
+
+// A fake device reports a sequence number and echoes our command correlation.
+// The caller sends only when Start returns IsAccepted, and sends that Sequence.
+public sealed class Level : Widget
+{
+    private sealed record Reply(long Order, long Correlation, int Value);
+    private readonly WidgetModel<int> _level;
+    private readonly WidgetOutOfBandCommand<int, int, Reply, int> _command;
+    public Level()
+    {
+        _level = CreateModel(0);
+        _command = CreateOutOfBandCommand(_level, new WidgetOutOfBandCommandOptions<int, int, Reply, int>
+        {
+            Apply = (_, value, _) => new(value, value, ExpiresAfter: TimeSpan.FromSeconds(3)),
+            ObservationSequence = reply => reply.Order,
+            CorrelationSequence = reply => reply.Correlation,
+            // This fixture has one fixed device. Compare actual device IDs for multiple devices.
+            MatchesAuthority = (_, _) => true,
+            MatchesProjectionAuthority = (_, _) => true,
+            Reconcile = (displayed, reply, confirmed) => confirmed ? reply.Value : displayed
+        });
+    }
+    public WidgetOutOfBandCommandRun Start(int value) => _command.RunLatest(value);
+    public WidgetOutOfBandObservationAdmission Receive(long order, long correlation, int value) =>
+        _command.Observe(new Reply(order, correlation, value));
+    public override WidgetView Render() => new(UI.Text(_command.IsPending ? "Waiting" : _level.Value.ToString(), "level"));
+}

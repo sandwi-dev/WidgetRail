@@ -203,7 +203,7 @@ public sealed partial class WidgetCaptureLibraryService
     /// <summary>Requests recoverable removal only. An unsupported recycle destination fails instead of permanently deleting files.</summary>
     public ValueTask<CaptureLibraryBatchResult> RecycleAsync(IReadOnlyList<CaptureLibraryMutationReference> items, CancellationToken cancellationToken = default)
         =>RecycleCoreAsync(WidgetCaptureLibraryCapabilities.Recycle,items,cancellationToken);
-    /// <summary>Explicitly recycles exact indexed originals from connected folders. Requires separate permission; RemoveLinkAsync only hides library entries.</summary>
+    /// <summary>Explicitly recycles exact indexed originals from connected folders. Requires separate permission; HideAsync only hides library entries.</summary>
     public ValueTask<CaptureLibraryBatchResult> RecycleLinkedAsync(IReadOnlyList<CaptureLibraryMutationReference> items, CancellationToken cancellationToken = default)
         =>RecycleCoreAsync(WidgetCaptureLibraryCapabilities.RecycleLinked,items,cancellationToken);
     private async ValueTask<CaptureLibraryBatchResult> RecycleCoreAsync(WidgetCapabilityOperation<CaptureLibraryRecycleRequest,CaptureLibraryBatchResult> operation,

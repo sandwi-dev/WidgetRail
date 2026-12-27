@@ -68,7 +68,7 @@ internal static class WidgetNavigatorTests
         var returned = navigation.Value.CollectionReturnFocus!;
         Equal(item, returned.Resolve("record-list", source)!.IndexedItem);
         True(returned.Resolve("record-list", source)!.RestoreViewport, "Navigator Back did not declare return viewport intent.");
-        Equal(returned.RequestId, navigation.Value.CollectionReturnFocus!.RequestId);
+        Equal(returned.Request, navigation.Value.CollectionReturnFocus!.Request);
         True(returned.Resolve("record-list", source with { ContentRevision = 5 }) is not null, "Content refresh retired valid return.");
         True(returned.Resolve("record-list", source with { QueryGeneration = 8 }) is null, "Retired query retained return.");
         True(returned.Resolve("record-list", source with { Count = 10 }) is null, "Removed index retained return.");
@@ -249,7 +249,7 @@ internal static class WidgetNavigatorTests
 
         var playerLifetime = initial.RouteCancellationToken;
         Equal(WidgetNavigationResult.Changed,
-            widget.Navigation.Navigate(Route.Library, "player.play"));
+            widget.Navigation.RestoreRoot(Route.Library, "player.play"));
         True(playerLifetime.IsCancellationRequested,
             "Leaving a route did not cancel its route-owned work.");
         Equal(1, invalidations);
@@ -260,7 +260,7 @@ internal static class WidgetNavigatorTests
             "Distinct routes shared an input scope.");
 
         Equal(WidgetNavigationResult.Changed,
-            widget.Navigation.Navigate(Route.Player, "library.first"));
+            widget.Navigation.RestoreRoot(Route.Player, "library.first"));
         var restored = widget.Navigation.Value;
         Equal(initial.InputScopeId, restored.InputScopeId);
         Equal("player.play", restored.InitialFocusId!);
@@ -268,7 +268,7 @@ internal static class WidgetNavigatorTests
 
         var unchangedLifetime = restored.RouteCancellationToken;
         Equal(WidgetNavigationResult.Unchanged,
-            widget.Navigation.Navigate(Route.Player, "player.queue"));
+            widget.Navigation.RestoreRoot(Route.Player, "player.queue"));
         False(unchangedLifetime.IsCancellationRequested,
             "A no-op route selection canceled valid work.");
         Equal(2, invalidations);
@@ -384,9 +384,9 @@ internal static class WidgetNavigatorTests
                 .Shortcut(ControllerButton.B, "author.back")));
 
         Equal(WidgetNavigationResult.Changed,
-            widget.Navigation.Navigate(Route.Player, "library.first"));
+            widget.Navigation.RestoreRoot(Route.Player, "library.first"));
         Equal(WidgetNavigationResult.RejectedCapacity,
-            widget.Navigation.Navigate(Route.Detail, "player.detail"));
+            widget.Navigation.RestoreRoot(Route.Detail, "player.detail"));
 
         Throws<ArgumentOutOfRangeException>(() => new NavigationWidget(maximumDepth: 0));
         Throws<ArgumentOutOfRangeException>(() => new NavigationWidget(maximumRoutes: 0));
@@ -412,10 +412,7 @@ internal static class WidgetNavigatorTests
             int maximumDepth = WidgetNavigator<Route>.DefaultMaximumDepth,
             int maximumRoutes = WidgetNavigator<Route>.DefaultMaximumRoutes,
             WidgetNavigatorOptions<Route>? options = null) =>
-            Navigation = options is null
-                ? CreateNavigator(
-                    "navigation", Route.Player, maximumDepth, maximumRoutes)
-                : CreateNavigatorWithOptions(
+            Navigation = CreateNavigator(
                     "navigation", Route.Player, options, maximumDepth, maximumRoutes);
 
         internal WidgetNavigator<Route> Navigation { get; }

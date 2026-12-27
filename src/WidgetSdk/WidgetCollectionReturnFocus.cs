@@ -9,10 +9,11 @@ namespace WidgetRail.WidgetSdk;
 /// </summary>
 public sealed class WidgetCollectionReturnFocus
 {
-    internal WidgetCollectionReturnFocus(long requestId, IndexedCollectionFocusTarget item)
-    { RequestId = requestId; Item = item; }
+    internal WidgetCollectionReturnFocus(WidgetFocusRequest request, IndexedCollectionFocusTarget item)
+    { Request = request; Item = item; }
 
-    public long RequestId { get; }
+    /// <summary>Reuse this intent when remapping a removed occurrence to a surviving neighbor.</summary>
+    public WidgetFocusRequest Request { get; }
     public IndexedCollectionFocusTarget Item { get; }
 
     /// <summary>
@@ -26,6 +27,6 @@ public sealed class WidgetCollectionReturnFocus
         IndexedCollectionContract.ValidateDescriptor(source);
         return Item.CollectionId == collectionId && Item.SourceId == source.SourceId &&
             Item.QueryGeneration == source.QueryGeneration && Item.Index < source.Count
-            ? new() { RequestId = RequestId, GroupId = collectionId, IndexedItem = Item, RestoreViewport = true } : null;
+            ? new() { RequestId = Request.Id, GroupId = collectionId, IndexedItem = Item, RestoreViewport = true } : null;
     }
 }

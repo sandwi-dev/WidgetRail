@@ -1,0 +1,63 @@
+using WidgetRail.WidgetSdk;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace dev.example.ReadingList.Tests;
+
+[TestClass]
+public sealed class ScenarioTests
+{
+    [TestMethod]
+    public async Task EditBooks()
+    {
+        var result = await new WidgetScenario("ready", Scenarios.Ready())
+            .Activate()
+            .ExpectInitialFocus("focus", "query")
+            .EnterText("miss", "query", "none").WaitForActions("none")
+            .ExpectText("empty", "titles", "No books")
+            .EnterText("filter", "query", "dune").WaitForActions("filtered")
+            .Press("hidden", "save.emma", expectedAccepted: false)
+            .ExpectText("matches", "titles", "Dune, Dune Messiah")
+            .SelectOption("reverse", "order", "za").WaitForActions("sorted")
+            .ExpectText("order", "titles", "Dune Messiah, Dune")
+            .SetSlider("set", "progress", 55).WaitForActions("adjusted")
+            .ExpectText("slider", "progress-value", "Progress to save: 55%")
+            .Press("save", "save.dune").WaitForActions("saved")
+            .Deactivate("interrupt").Activate("return")
+            .ExpectText("result", "status.dune", "Dune: 55%")
+            .ExpectText("other", "status.messiah", "Dune Messiah")
+            .RunAsync();
+        Assert.IsTrue(result.Passed, string.Join(", ", result.Steps.Where(s => !s.Passed)));
+    }
+
+    [TestMethod]
+    public async Task SecondSaveSurvivesRedraw()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var widget = new ReadingList(() => { started.TrySetResult(); return resume.Task.WaitAsync(TimeSpan.FromSeconds(4)); });
+        try
+        {
+            var result = await new WidgetScenario("delayed", new(widget, new WidgetTestHostServicesBuilder().Build()))
+                .Activate()
+                .SetSlider("set", "progress", 35).WaitForActions("adjusted")
+                .Press("first", "save.dune")
+                .Wait("blocked", async token => await started.Task.WaitAsync(TimeSpan.FromSeconds(4), token))
+                .Press("second", "save.emma")
+                // Publishing this edit redraws the buttons while both saves are still pending.
+                .EnterText("redraw", "query", "Emma")
+                .Wait("release", token =>
+                {
+                    resume.SetResult();
+                    return ValueTask.CompletedTask;
+                })
+                .WaitForActions("done")
+                .ExpectText("changed", "titles", "Emma")
+                .EnterText("reset", "query", "").WaitForActions("restored")
+                .ExpectText("one", "status.dune", "Dune: 35%")
+                .ExpectText("two", "status.emma", "Emma: 35%")
+                .RunAsync();
+            Assert.IsTrue(result.Passed, string.Join(", ", result.Steps.Where(s => !s.Passed)));
+        }
+        finally { resume.TrySetResult(); }
+    }
+}

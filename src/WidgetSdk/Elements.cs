@@ -29,6 +29,7 @@ public abstract record WidgetElement(string Id)
             throw new ArgumentNullException(nameof(value));
     }
     internal NativeMediaBinding? NativeBinding { get; init; }
+    internal Delegate? Command { get; init; }
     internal abstract ViewNode ToProtocolNode();
 
     /// <summary>Places this element in its direct explicit Grid parent without adding a visual node.</summary>
@@ -624,6 +625,7 @@ public sealed record ButtonElement : WidgetElement
     {
         Id = Id,
         Kind = ViewNodeKind.Button,
+        LocalCommand = Command,
         PlaybackBinding = NativeBinding,
         Disclosure = Disclosure,
         Intent = Intent,
@@ -728,6 +730,7 @@ public sealed record SelectElement : WidgetElement
         {
             Id = Id,
             Kind = ViewNodeKind.Select,
+            LocalCommand = Command,
             // The native Select owns its dropdown indicator, including in externally labelled rows.
             Text = isCommandMenu ? Label : ShowLabel ? $"{Label}: {selected!.Label}" : selected!.Label,
             AccessibilityLabel = AccessibilityLabel ?? Label,
@@ -835,6 +838,7 @@ public sealed record TextEntryElement : WidgetElement
     {
         Id = Id,
         Kind = ViewNodeKind.TextEntry,
+        LocalCommand = Command,
         Text = Value.Length == 0 ? Placeholder : Value,
         AccessibilityLabel = AccessibilityLabel ?? Placeholder,
         AccessibilityValue = InputKind == TextEntryInputKind.Sensitive ? null : Value,
@@ -968,6 +972,7 @@ public sealed record SliderElement : WidgetElement
     {
         Id = Id,
         Kind = ViewNodeKind.Slider,
+        LocalCommand = Command,
         PlaybackBinding = NativeBinding,
         Value = Value,
         Minimum = Minimum,

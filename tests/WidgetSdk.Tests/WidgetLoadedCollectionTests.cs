@@ -15,6 +15,9 @@ internal static class WidgetLoadedCollectionTests
         {
             input[0] = new("mutated", "Caller changed its array");
             Check(widget.Source.Items[0].Key == "item-0", "Published list borrowed the caller's mutable array.");
+            Check(widget.Source.IndexOf(new("item-9999"), 0) == 9999 &&
+                  widget.Source.IndexOf(new("item-9999"), 9999) == 9999 &&
+                  widget.Source.IndexOf(new("removed"), 9999) == -1, "A hint replaced occurrence identity.");
             using var host = WidgetTestHost.CreateIndexedCollectionHost(widget, "loaded");
             Check(widget.Renders == 0 && widget.Source.Descriptor.Count == 10000, "Loaded list eagerly rendered rows or capped count.");
             using var deep = await host.AcquireAsync("items", 9999, 1);

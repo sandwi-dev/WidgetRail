@@ -13,9 +13,11 @@ public sealed class MediaScenarioTests
     {
         var result = await new WidgetScenario("ready", Scenarios.Ready())
             .Activate()
-            .Action("primary-action", new("primary", "primary"))
+            .Press("primary-action", "primary").WaitForActions("applied")
             .ExpectText("result", "status", Scenarios.ExpectedText)
-            .ExpectFocus("focus", "primary")
+            .ExpectInitialFocus("focus", "primary")
+            .SetSlider("seek", "progress", 80).WaitForActions("seek-done")
+            .ExpectText("position", "status", "Playing · 80%")
             .RunAsync();
         Assert.IsTrue(result.Passed,
             string.Join("; ", result.Steps.Where(step => !step.Passed)

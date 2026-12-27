@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$BridgeExecutable,
-    [Parameter(Mandatory)][ValidateSet('reordered','removed','ambiguous','performance','queue','queue-last','queue-changing')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('reordered','removed','ambiguous','performance','queue','queue-last','queue-changing','queue-return')][string]$Mode,
+    [switch]$Pointer,
     [Parameter(Mandatory)][string]$OutputDirectory
 )
 $ErrorActionPreference='Stop'
@@ -20,8 +21,9 @@ try {
         -RedirectStandardOutput "$output/bridge.log" -RedirectStandardError "$output/bridge-error.log"
     $flag=if($Mode -eq 'performance'){'--ytm-performance-output'}else{'--ytm-navigation-output'}
     $project=Join-Path $repository 'src/OverlayFrontend.WinUI/OverlayFrontend.WinUI.csproj'
+    $inputFlag=if($Pointer){' --queue-pointer'}else{''}
     $launch=& winapp run $project -c Release --arch x64 -p Platform=x64 --no-build --detach --json `
-        --args "--indexed-validation-pipe=$pipe $flag=`"$output/result.json`""
+        --args "--indexed-validation-pipe=$pipe $flag=`"$output/result.json`"$inputFlag"
     if($LASTEXITCODE -ne 0){throw "Native launch failed: $launch"}
     $launch|Set-Content "$output/launch.json"
     $appProcessId=($launch|ConvertFrom-Json).ProcessId
@@ -47,7 +49,7 @@ try {
     if(-not $result.passed){throw 'Fixture assertions failed; see result.json. Failure evidence is preserved.'}
 }
 finally {
-    $measurements|Export-Csv "$output/process-memory.csv" -NoTypeInformation
+    $measurements|Export-Csv "$output/process-memory.csv"
     if($null -ne $appProcessId -and (Get-Process -Id $appProcessId -ErrorAction SilentlyContinue)){
         try { & winapp ui get-value IndexedWidget.Status -a $appProcessId --json | Set-Content "$output/status.json" }
         catch { Write-Warning "Could not save final native status: $_" }

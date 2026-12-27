@@ -21,28 +21,29 @@ internal static class WidgetSdkPublicApi
                 continue;
             }
 
-            foreach (var constructor in type.GetConstructors(
-                         BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                         .OrderBy(ConstructorIdentity, StringComparer.Ordinal))
-                symbols.Add(ConstructorIdentity(constructor));
-            foreach (var field in type.GetFields(
-                         BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                         .OrderBy(FieldIdentity, StringComparer.Ordinal))
-                symbols.Add(FieldIdentity(field));
-            foreach (var property in type.GetProperties(
-                         BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                         .Where(property => property.GetMethod?.IsPublic == true || property.SetMethod?.IsPublic == true)
-                         .OrderBy(PropertyIdentity, StringComparer.Ordinal))
-                symbols.Add(PropertyIdentity(property));
-            foreach (var eventInfo in type.GetEvents(
-                         BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                         .OrderBy(EventIdentity, StringComparer.Ordinal))
-                symbols.Add(EventIdentity(eventInfo));
-            foreach (var method in type.GetMethods(
-                         BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                         .Where(method => !method.IsSpecialName || method.Name.StartsWith("op_", StringComparison.Ordinal))
-                         .OrderBy(MethodIdentity, StringComparer.Ordinal))
-                symbols.Add(MethodIdentity(method));
+            // External widgets subclass Widget. Record protected extension
+            // points as well as public calls, without synthesized record plumbing.
+            const BindingFlags declared = BindingFlags.DeclaredOnly | BindingFlags.Public |
+                BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+            foreach (var constructor in type.GetConstructors(declared))
+                if (!constructor.IsStatic && Visible(constructor) &&
+                    !(constructor.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute)) &&
+                      constructor.GetParameters() is [var copy] && copy.ParameterType == type))
+                    symbols.Add(Access(constructor) + ConstructorIdentity(constructor));
+            foreach (var field in type.GetFields(declared))
+                if (field.IsPublic || field.IsFamily || field.IsFamilyOrAssembly)
+                    symbols.Add((field.IsPublic ? "" : field.IsFamily ? "protected " : "protected internal ") + FieldIdentity(field));
+            foreach (var property in type.GetProperties(declared))
+                if ((Visible(property.GetMethod) || Visible(property.SetMethod)) &&
+                    !(property.Name == "EqualityContract" && property.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute))))
+                    symbols.Add(PropertyIdentity(property));
+            foreach (var eventInfo in type.GetEvents(declared))
+                if (Visible(eventInfo.AddMethod))
+                    symbols.Add(Access(eventInfo.AddMethod!) + EventIdentity(eventInfo));
+            foreach (var method in type.GetMethods(declared))
+                if (Visible(method) && (!method.IsSpecialName || method.Name.StartsWith("op_", StringComparison.Ordinal)) &&
+                    !(method.Name == "PrintMembers" && method.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute))))
+                    symbols.Add(Access(method) + MethodIdentity(method));
         }
         var duplicate = symbols.GroupBy(symbol => symbol, StringComparer.Ordinal)
             .FirstOrDefault(group => group.Count() > 1);
@@ -78,6 +79,12 @@ internal static class WidgetSdkPublicApi
         return lines;
     }
 
+    private static bool Visible(MethodBase? method) =>
+        method is { IsPublic: true } or { IsFamily: true } or { IsFamilyOrAssembly: true };
+
+    private static string Access(MethodBase method) =>
+        method.IsPublic ? "" : method.IsFamily ? "protected " : "protected internal ";
+
     private static string TypeDeclaration(Type type)
     {
         var modifiers = type.IsAbstract && type.IsSealed
@@ -85,7 +92,7 @@ internal static class WidgetSdkPublicApi
             : (type.IsAbstract ? "abstract " : type.IsSealed && !type.IsValueType ? "sealed " : string.Empty);
         var kind = type.IsEnum ? "enum" : type.IsInterface ? "interface" :
             typeof(MulticastDelegate).IsAssignableFrom(type.BaseType) ? "delegate" :
-            type.IsValueType ? "struct" : "class";
+            type.IsByRefLike ? "ref struct" : type.IsValueType ? "struct" : "class";
         var bases = new List<string>();
         if (type.BaseType is not null && type.BaseType != typeof(object) &&
             type.BaseType != typeof(ValueType) && type.BaseType != typeof(Enum) &&
@@ -117,7 +124,9 @@ internal static class WidgetSdkPublicApi
         var name = index.Length == 0
             ? property.Name
             : $"this[{Parameters(index)}]";
-        var access = $"{{ {(property.GetMethod?.IsPublic == true ? "get; " : string.Empty)}{(property.SetMethod?.IsPublic == true ? "set; " : string.Empty)}}}";
+        static string Accessor(MethodInfo? method, string name) =>
+            Visible(method) ? Access(method!) + name + "; " : "";
+        var access = "{ " + Accessor(property.GetMethod, "get") + Accessor(property.SetMethod, "set") + "}";
         return $"property {modifier}{FormatType(property.PropertyType, Nullability.Create(property))} {TypeIdentity(property.DeclaringType!)}.{name} {access}";
     }
 

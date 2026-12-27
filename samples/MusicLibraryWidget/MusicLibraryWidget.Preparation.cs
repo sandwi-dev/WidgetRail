@@ -58,7 +58,7 @@ public sealed partial class MusicLibraryWidget
                         .ConfigureAwait(false) == null) return;
                 // Lookahead may finish before the first play or even a restart.
                 // Save the same scoped match as normal playback, never the URL.
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || copy.Epoch != Audio.Generation) return;
                     if (plan != null && upcoming == plan && plan.Ready?.Track is { } match &&
@@ -134,7 +134,7 @@ public sealed partial class MusicLibraryWidget
             var token = context.CancellationToken;
             // Avoid a new provider query for each rapid skip through short songs.
             if (!local) await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(delay,300)),token).ConfigureAwait(false);
-            lock (gate)
+            using (EnterState())
             {
                 if (!context.IsCurrent || upcoming != plan || plan.Epoch != Audio.Generation) return;
                 // Resolve the network when the timer actually fires. The listener
@@ -163,7 +163,7 @@ public sealed partial class MusicLibraryWidget
                 {
                     if (item.File == null) continue;
                     var ready = await LocateAsync(item,keep,false,token).ConfigureAwait(false);
-                    lock (gate)
+                    using (EnterState())
                     {
                         if (!context.IsCurrent || plan.Epoch != Audio.Generation) return;
                         plan.Ready = ready;

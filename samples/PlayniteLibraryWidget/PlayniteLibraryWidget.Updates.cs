@@ -99,14 +99,13 @@ public sealed partial class PlayniteLibraryWidget
         if (navigation.Route is not (PlayniteLibraryRoute.Library or PlayniteLibraryRoute.Browse)) return;
         _ = Operations.RunLatest(CatalogUpdateOperation, async context =>
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, navigation.RouteCancellationToken);
-            await Task.Delay(220, lifetime.Token).ConfigureAwait(false);
+            await Task.Delay(220, context.CancellationToken).ConfigureAwait(false);
             lock (_gate)
             {
                 // Starting the game updates LastActivity and can reorder the very poster
                 // that owns the foreground handoff. Its current query stays in place
                 // until the admitted splash ends. The revision is already recorded.
-                if (lifetime.IsCancellationRequested || !context.IsCurrent || _model.Value.Setup.Busy ||
+                if (context.CancellationToken.IsCancellationRequested || !context.IsCurrent || _model.Value.Setup.Busy ||
                     _model.Value.LaunchSplash is not null) return;
                 if (navigation.Route == PlayniteLibraryRoute.Library)
                 {
@@ -114,7 +113,7 @@ public sealed partial class PlayniteLibraryWidget
                 }
                 else if (BrowseState.CatalogRevision != _model.Value.CatalogChangeRevision) _ = RefreshIndexedBrowse();
             }
-        }, WidgetOperationLifetime.Active);
+        }, WidgetOperationLifetime.Active, owner: navigation.RouteCancellationToken);
     }
 
     private void RefreshCatalogIfChanged()
@@ -137,11 +136,10 @@ public sealed partial class PlayniteLibraryWidget
         var route = _navigation.Value.RouteCancellationToken;
         var operation = Operations.RunSingleFlight(DetailsPrefix + "provider-refresh", async context =>
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, route);
             try
             {
-                var result = await _application.RefreshAchievementsAsync(item.Value.SavedId, lifetime.Token).ConfigureAwait(false);
-                lifetime.Token.ThrowIfCancellationRequested();
+                var result = await _application.RefreshAchievementsAsync(item.Value.SavedId, context.CancellationToken).ConfigureAwait(false);
+                context.CancellationToken.ThrowIfCancellationRequested();
                 UpdateDetails(generation, value => value with { AchievementRefreshBusy = false, AchievementRefreshMessage = result switch
                 {
                     PlayniteProviderRefreshResult.Completed => "Achievement sync complete.",
@@ -156,10 +154,10 @@ public sealed partial class PlayniteLibraryWidget
                     LoadDetailsSection(PlayniteDetailsTab.Achievements, refresh: true);
                 }
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { }
             catch (Exception error) when (error is PlayniteBridgeTransportException or PlayniteBridgeDataException or PlayniteCredentialException or WidgetCapabilityException or System.Text.Json.JsonException)
             { UpdateDetails(generation, value => value with { AchievementRefreshBusy = false, AchievementRefreshMessage = "Couldn’t confirm the sync. Check Playnite before trying again." }); }
-        }, WidgetOperationLifetime.Active);
+        }, WidgetOperationLifetime.Active, owner: route);
         if (!operation.IsAccepted) UpdateDetails(generation, value => value with { AchievementRefreshBusy = false, AchievementRefreshMessage = "Try again when the widget is open." });
     }
 }

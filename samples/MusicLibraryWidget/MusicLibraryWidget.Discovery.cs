@@ -94,7 +94,7 @@ public sealed partial class MusicLibraryWidget
                     "album" => new([],await Archive.FilesAsync(album!.Id,token)),
                     _ => new(await Archive.SearchAsync(query,token),[])
                 };
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || origin.Revision != navigation.Value.Revision ||
                         query != lookup.Query || !CheckAccount() || account != library.Account) return;
@@ -126,7 +126,7 @@ public sealed partial class MusicLibraryWidget
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                lock (gate)
+                using (EnterState())
                     if (context.IsCurrent && navigation.Value.Revision == origin.Revision && query == lookup.Query)
                         message = e is InvalidDataException && album != null ? "This item’s license or file list could not be verified." :
                             e is ArgumentException ? "Shorten the search and try again." :
@@ -159,7 +159,7 @@ public sealed partial class MusicLibraryWidget
             {
                 var current = confirm ? await service.ConfirmAsync(review!,receipts,token) :
                     TorBoxProvider.Reconcile(receipts,await service.InspectAsync(expectedHash,token));
-                lock (gate)
+                using (EnterState())
                 {
                     if (!CurrentReview() || current.Account != account) return;
                     cache = current;
@@ -171,7 +171,7 @@ public sealed partial class MusicLibraryWidget
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                lock (gate)
+                using (EnterState())
                     if (CurrentReview())
                     {
                         cache = null;

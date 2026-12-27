@@ -33,15 +33,22 @@ internal static class ScenarioPreviewCommand
             return 0;
         }
         var parsed = new CommandArguments(
-            args, "--scenario", "--output", "--instance", "--pinned-layout");
+            args, "--scenario", "--output", "--instance", "--pinned-layout", "--trace-action");
         if (parsed.Positionals.Count != 1)
             throw new CliUsageException(
-                "Usage: wrail preview <widget-directory|widgetrail.scenarios.json> [--scenario <name>] [--pinned-layout <id|@all>] [--output <snapshot.json>] [--instance <id>]");
+                "Usage: wrail preview <widget-directory|widgetrail.scenarios.json> [--scenario <name>] [--trace-action <button-id>] [--pinned-layout <id|@all>] [--output <snapshot.json>] [--instance <id>]");
 
         var manifestPath = ResolveManifest(parsed.Positionals[0]);
         var manifest = await ReadManifestAsync(manifestPath, cancellationToken)
             .ConfigureAwait(false);
         var scenarioName = parsed.Option("--scenario");
+        var traceId = parsed.Option("--trace-action");
+        if (traceId is not null)
+        {
+            if (scenarioName is null || parsed.Option("--output") is not null || parsed.Option("--pinned-layout") is not null)
+                throw new CliUsageException("--trace-action requires --scenario and cannot be combined with snapshot output.");
+            ValidateInstance(traceId, "--trace-action");
+        }
         if (scenarioName is null)
         {
             if (parsed.Option("--pinned-layout") is not null)
@@ -77,7 +84,8 @@ internal static class ScenarioPreviewCommand
             ? ValidateOutput(requestedOutput, manifestPath, assemblyPath)
             : null;
         var result = await ExecuteAsync(Path.GetDirectoryName(assemblyPath)!, assemblyPath, manifest.ProviderType,
-            scenario, instance, cancellationToken).ConfigureAwait(false);
+            scenario, instance, traceId, output, cancellationToken).ConfigureAwait(false);
+        if (traceId is not null) return 0;
         var pinnedLayoutPreview = parsed.Option("--pinned-layout") is { } pinnedLayout
             ? SnapshotPreview.FormatPinnedLayouts(result.Snapshot, pinnedLayout)
             : null;
@@ -104,6 +112,7 @@ internal static class ScenarioPreviewCommand
     internal const string HelpText = """
         Usage:
           wrail preview <widget-directory|widgetrail.scenarios.json>
+          wrail preview <widget-directory|widgetrail.scenarios.json> --scenario <name> --trace-action <button-id>
           wrail preview <widget-directory|widgetrail.scenarios.json> --scenario <name> [--pinned-layout <id|@all>] [--output <snapshot.json>] [--instance <id>]
 
         A directory uses widgetrail.scenarios.json. With no --scenario, declarations
@@ -135,6 +144,8 @@ internal static class ScenarioPreviewCommand
         string providerType,
         ScenarioDeclaration scenario,
         string instance,
+        string? traceId,
+        TextWriter output,
         CancellationToken cancellationToken)
     {
         var executable = Path.Combine(
@@ -183,6 +194,22 @@ internal static class ScenarioPreviewCommand
             if (!Equivalent(first, second))
                 throw new CliOperationException(
                     "Scenario rendering was not deterministic across repeated snapshots.");
+            if (traceId is not null)
+            {
+                var trace = await client.TracePreviewAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+                    ControllerInputContext.OpenWidget, traceId, SnapshotSequence: second.Sequence,
+                    ActiveInputScopeId: second.ActiveInputScopeId), deadline.Token).ConfigureAwait(false);
+                if (trace.Steps.Length == 0 && !trace.Handled)
+                    throw new CliOperationException("No enabled worker button was found in the active scope.");
+                await output.WriteLineAsync(trace.Bound ? "Direct button" : "Routed button");
+                foreach (var step in trace.Steps)
+                    await output.WriteLineAsync($"+{step.ElapsedMs}ms {step.Event}");
+                await output.WriteLineAsync($"Tracked operations: {trace.Before} -> {trace.After}");
+                if (trace.Steps.Length == 0)
+                    await output.WriteLineAsync("Input consumed without a queued action.");
+                if (!trace.Handled || trace.Steps.Any(step => step.Event is "terminal.failed" or "terminal.unhandled"))
+                    throw new CliOperationException("The preview action did not complete.");
+            }
             await client.SetLifecycleStateAsync(WidgetLifecycleState.Background, deadline.Token)
                 .ConfigureAwait(false);
             return new(WidgetScenarioResult.CurrentVersion, scenario.Name, second,
@@ -245,13 +272,13 @@ internal static class ScenarioPreviewCommand
         return path;
     }
 
-    private static void ValidateInstance(string value)
+    private static void ValidateInstance(string value, string option = "--instance")
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > 128 ||
             value.Any(character => !(char.IsAsciiLetterOrDigit(character) ||
                 character is '-' or '_' or '.')))
             throw new CliUsageException(
-                "--instance must be 1-128 ASCII letters, digits, dots, hyphens, or underscores.");
+                $"{option} must be 1-128 ASCII letters, digits, dots, hyphens, or underscores.");
     }
 
     private static void EnsureContained(string root, string path)

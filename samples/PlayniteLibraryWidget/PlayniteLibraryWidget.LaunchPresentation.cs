@@ -14,21 +14,20 @@ public sealed partial class PlayniteLibraryWidget
         var process = _model.Value.RunningProcesses?.GetValueOrDefault(id);
         var handle = Operations.RunSingleFlight("playnite-library.launch-lifecycle", async context =>
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, token);
-            bool Current() => !lifetime.IsCancellationRequested && LifecycleState == WidgetLifecycleState.Interactive &&
+            bool Current() => !context.CancellationToken.IsCancellationRequested && LifecycleState == WidgetLifecycleState.Interactive &&
                 sourceCurrent() && _model.Value.RunningGames?.Contains(id) == true &&
                 _model.Value.RunningProcesses?.GetValueOrDefault(id) == process;
             if (!Current()) return;
             try
             {
-                var result = await _application.ReturnToGameAsync(id, HostServices, Current, lifetime.Token).ConfigureAwait(false);
+                var result = await _application.ReturnToGameAsync(id, HostServices, Current, context.CancellationToken).ConfigureAwait(false);
                 if (Current() && result.NeedsWindow is { } choice)
                 {
-                    bool StillHere() => !lifetime.IsCancellationRequested && LifecycleState == WidgetLifecycleState.Interactive &&
+                    bool StillHere() => !context.CancellationToken.IsCancellationRequested && LifecycleState == WidgetLifecycleState.Interactive &&
                         sourceCurrent() && _model.Value.RunningGames?.Contains(id) == true;
-                    if (await ApplyGameWindowAsync(id, title, choice, false, StillHere, lifetime.Token).ConfigureAwait(false) && StillHere())
+                    if (await ApplyGameWindowAsync(id, title, choice, false, StillHere, context.CancellationToken).ConfigureAwait(false) && StillHere())
                     {
-                        var retry = await _application.ReturnToGameAsync(id, HostServices, StillHere, lifetime.Token).ConfigureAwait(false);
+                        var retry = await _application.ReturnToGameAsync(id, HostServices, StillHere, context.CancellationToken).ConfigureAwait(false);
                         if (StillHere() && (retry.Message != null || retry.NeedsWindow != null))
                             ShowActionToast(title, retry.Message ?? "The chosen window closed. Choose the game window again.", false);
                     }
@@ -36,13 +35,13 @@ public sealed partial class PlayniteLibraryWidget
                 }
                 if (Current() && result.Message is { } message) ShowActionToast(title, message, false);
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { }
             catch (Exception error) when (error is PlayniteBridgeDataException or PlayniteBridgeTransportException or
                 WidgetCapabilityException or WidgetCapabilityUnavailableException)
             {
                 if (Current()) ShowActionToast(title, "Couldn’t switch to the game. Open it from the task switcher.", false);
             }
-        }, WidgetOperationLifetime.Active);
+        }, WidgetOperationLifetime.Active, owner: token);
         await handle.Completion.ConfigureAwait(false);
     }
 

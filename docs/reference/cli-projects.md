@@ -68,20 +68,14 @@ public sealed class VolumeControl : Widget
         UI.Stack("root",
             UI.Text("VolumeControl", "title"),
             UI.Text($"{(_active ? "Active" : "Paused")} · Level {_level}", "status"),
-            UI.Button("Raise", "primary", "primary")
+            UI.Button("Raise", Raise, "primary")
                 .Shortcut(ControllerButton.RightBumper)),
         InitialFocusId: "primary");
 
-    public override ValueTask OnActionAsync(WidgetActionEvent action,
-        CancellationToken cancellationToken = default)
+    private void Raise()
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (action.ActionId == "primary")
-        {
-            _level = Math.Min(4, _level + 1);
-            Invalidate();
-        }
-        return ValueTask.CompletedTask;
+        _level = Math.Min(4, _level + 1);
+        Invalidate();
     }
 
     protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)

@@ -144,7 +144,7 @@ public abstract partial class Widget
     /// <summary>
     /// Allocates one intent from the sequence shared by this widget and all its
     /// navigators. Never call on every render. The sequence survives deactivation
-    /// and modal/page changes; existing explicit-ID APIs remain supported.
+    /// and modal/page changes.
     /// </summary>
     protected WidgetFocusRequest CreateFocusRequest() =>
         focusRequestAllocator.TryCreate() ?? throw new InvalidOperationException(

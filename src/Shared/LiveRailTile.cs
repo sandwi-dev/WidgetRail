@@ -43,12 +43,13 @@ internal static class LiveRailTile
                 children.ToArray()).Classes("live-details");
             if (coverCaption != null)
             {
-                await host.Rail.SetDockIconAsync(compact, wide, coverCaption, Line(title + " · " + detail), null,
-                    useArtworkBackground: true, preferredWidth: 182, minimumHeight: 92, preferredHeight: 112).ConfigureAwait(false);
+                await host.Rail.SetIconAsync(compact, Line(title + " · " + detail),
+                    layout: new(wide, 182) { Tall = coverCaption, UseArtworkBackground = true,
+                        MinimumHeight = 92, PreferredHeight = 112 }).ConfigureAwait(false);
                 return;
             }
-            await host.Rail.SetAdaptiveIconAsync(compact, wide, Line(title + " · " + detail), 182,
-                advanceProgressInSeconds: timed && advance).ConfigureAwait(false);
+            await host.Rail.SetIconAsync(compact, Line(title + " · " + detail),
+                advanceProgressInSeconds: timed && advance, layout: new(wide, 182)).ConfigureAwait(false);
         }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException
             or OperationCanceledException or InvalidOperationException or NotSupportedException or ArgumentException)

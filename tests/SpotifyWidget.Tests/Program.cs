@@ -564,7 +564,8 @@ static async Task PinnedWaveformPreference()
             await WaitUntil(() => widget.ViewState == SpotifyWidgetViewState.Ready);
             await widget.OnActionAsync(new("spotify.setup.open", "spotify.setup.open"));
             CheckState(enabled);
-            await widget.OnActionAsync(new("spotify.setup.waveform", "spotify.setup.waveform"));
+            WidgetTestHost.AdmitAction(widget, new("spotify.setup.waveform", "spotify.setup.waveform"));
+            await WidgetTestHost.WaitForActionsAsync(widget);
             CheckState(!enabled);
 
             void CheckState(bool on)
@@ -2859,7 +2860,7 @@ static Task PlaylistRoutePublication()
     // Selection is prepared before navigator publication. A concurrent progress
     // render can observe this legitimate intermediate state.
     var state = new SpotifyPresentationState(
-        new(1, 1, 0, 1), SpotifyWidgetViewState.Ready, SpotifyHarness.Ready().Playback, null,
+        new(1, 1, 0, 1), SpotifyWidgetViewState.Ready, static (_, _) => ValueTask.CompletedTask, SpotifyHarness.Ready().Playback, null,
         "Ready", null, 0, false, navigation, media,
         new(SpotifyPresentationHandleFixture.Discovered("spotify.playlists.scroll", grid: true)),
         new(new(new(playlist.PlaylistId, 1), playlist),
@@ -2889,7 +2890,7 @@ static Task PresentationBoundaryIsPure()
         SpotifyRoute.Playlists, SpotifyRoute.Playlists, 0,
         "spotify.window", null, null, 0, CancellationToken.None);
     var state = new SpotifyPresentationState(
-        new(1, 0, 0, null), SpotifyWidgetViewState.Unconfigured, null, null,
+        new(1, 0, 0, null), SpotifyWidgetViewState.Unconfigured, static (_, _) => ValueTask.CompletedTask, null, null,
         "Spotify client ID required", null, 0, false, navigation,
         media, new(SpotifyPresentationHandleFixture.Discovered("spotify.playlists.scroll", grid: true)),
         null, null, null, false, null, false, null);

@@ -158,54 +158,9 @@ public static partial class UI
         WidgetElement content,
         IReadOnlyList<NavigationShellDestination> destinations,
         WidgetElement? expandedPane = null,
-        string? expandedPaneEntryFocusId = null) => NavigationShell(
-            id,
-            selectedDestinationId,
-            contentEntryFocusId,
-            content,
-            destinations,
-            expandedPane,
-            expandedPaneEntryFocusId,
-            compactLeadingAdornment: null,
-            compactTrailingAdornment: null);
-
-    /// <summary>
-    /// Composes a navigation shell whose content entry may be unavailable in
-    /// the current render, such as while the destination is loading.
-    /// </summary>
-    public static StackElement NavigationShell(
-        string id,
-        string selectedDestinationId,
-        NavigationShellContentEntry contentEntry,
-        WidgetElement content,
-        IReadOnlyList<NavigationShellDestination> destinations,
-        WidgetElement? expandedPane = null,
-        string? expandedPaneEntryFocusId = null) => NavigationShell(
-            id,
-            selectedDestinationId,
-            contentEntry,
-            content,
-            destinations,
-            expandedPane,
-            expandedPaneEntryFocusId,
-            compactLeadingAdornment: null,
-            compactTrailingAdornment: null);
-
-    /// <summary>
-    /// Composes the same navigation shell with optional input-inert adornments
-    /// placed directly before and after the compact destination items. Expanded
-    /// rail and body composition are unchanged.
-    /// </summary>
-    public static StackElement NavigationShell(
-        string id,
-        string selectedDestinationId,
-        string contentEntryFocusId,
-        WidgetElement content,
-        IReadOnlyList<NavigationShellDestination> destinations,
-        WidgetElement? expandedPane,
-        string? expandedPaneEntryFocusId,
-        WidgetElement? compactLeadingAdornment,
-        WidgetElement? compactTrailingAdornment)
+        string? expandedPaneEntryFocusId = null,
+        WidgetElement? compactLeadingAdornment = null,
+        WidgetElement? compactTrailingAdornment = null)
     {
         StableIdentifier.Validate(contentEntryFocusId, nameof(contentEntryFocusId));
         return NavigationShell(
@@ -230,10 +185,10 @@ public static partial class UI
         NavigationShellContentEntry contentEntry,
         WidgetElement content,
         IReadOnlyList<NavigationShellDestination> destinations,
-        WidgetElement? expandedPane,
-        string? expandedPaneEntryFocusId,
-        WidgetElement? compactLeadingAdornment,
-        WidgetElement? compactTrailingAdornment)
+        WidgetElement? expandedPane = null,
+        string? expandedPaneEntryFocusId = null,
+        WidgetElement? compactLeadingAdornment = null,
+        WidgetElement? compactTrailingAdornment = null)
     {
         var parts = NavigationShellParts(
             id,

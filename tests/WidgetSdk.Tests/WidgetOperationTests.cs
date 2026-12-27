@@ -5,6 +5,9 @@ internal static class WidgetOperationTests
 {
     public static async Task Run()
     {
+        await RunOwnedAsync();
+        await CombinedOwnersAsync();
+        await StateOwnershipAsync();
         await ToastsFollowLifetimeAsync();
         await SilentWorkStillPublishesBusyAsync();
         await RejectsInactiveWorkAsync();
@@ -16,6 +19,118 @@ internal static class WidgetOperationTests
         await StateTransitionsPreserveActiveWorkAsync();
         await ActiveLifetimeCancellationIsNormalButRealFaultsPropagateAsync();
         await DelayedMutationsAreLatestLifecycleOwnedAndDeterministicAsync();
+    }
+
+    private static async Task CombinedOwnersAsync()
+    {
+        var widget = await CreateVisibleAsync();
+        for (var i = 0; i < 3; i++)
+        {
+            using var account = new CancellationTokenSource();
+            using var route = new CancellationTokenSource();
+            using var query = new CancellationTokenSource();
+            var owner = WidgetOperationScope.Combine(account.Token, route.Token, query.Token);
+            var started = NewSignal();
+            var release = NewSignal();
+            var current = widget.Flight(owner, async context =>
+            {
+                started.SetResult();
+                await release.Task;
+                widget.Commit(context, 100);
+            });
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Equal(WidgetOperationAdmission.Joined, widget.Flight(WidgetOperationScope.Combine(
+                account.Token, route.Token, query.Token), _ => throw new Exception()).Admission);
+            Equal(WidgetOperationAdmission.RejectedInactive, widget.Flight(WidgetOperationScope.Combine(
+                account.Token, route.Token), _ => throw new Exception()).Admission);
+            new[] { account, route, query }[i].Cancel();
+            Equal(WidgetOperationAdmission.RejectedInactive, widget.Owned(owner, _ => throw new Exception()).Admission);
+            release.SetResult();
+            Equal(WidgetOperationStatus.Canceled, (await current.Completion).Status);
+            Equal(0, widget.Counter.Value);
+        }
+        await WidgetTestHost.DestroyAsync(widget);
+    }
+
+    private static async Task StateOwnershipAsync()
+    {
+        var widget = await CreateVisibleAsync();
+        var observations = new List<(int, int)>();
+        void Observe(object? sender, WidgetInvalidatedEventArgs args) => observations.Add(widget.ReadPair());
+        widget.Invalidated += Observe;
+        var revision = widget.Revision;
+        widget.EditPair(1);
+        widget.EditPair(1);
+        Equal(revision + 1, widget.Revision);
+        Equal((1, 1), observations.Single());
+        Throws<InvalidOperationException>(() => widget.ThrowBeforeCommit());
+        Equal(revision + 1, widget.Revision);
+        widget.EditPair(2);
+        Equal((2, 2), observations.Last());
+        widget.Invalidated -= Observe;
+
+        // A reply arrives before replacement but must acquire state afterwards.
+        var entered = NewSignal();
+        var resume = NewSignal();
+        var attempted = NewSignal();
+        var previous = widget.Owned(default, async context =>
+        {
+            entered.SetResult();
+            await resume.Task;
+            attempted.SetResult();
+            widget.Commit(context, 99);
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var latest = widget.ReplaceWhileReplyWaits(resume, attempted);
+        Equal(WidgetOperationStatus.Superseded, (await previous.Completion).Status);
+        Equal(WidgetOperationStatus.Succeeded, (await latest.Completion).Status);
+        Equal((3, 3), widget.ReadPair());
+
+        using var account = new CancellationTokenSource();
+        var retiring = widget.Owned(account.Token, context =>
+        {
+            widget.Counter.UpdateIfCurrent(context, x => { account.Cancel(); return x + 10; });
+            return ValueTask.CompletedTask;
+        });
+        Equal(WidgetOperationStatus.Canceled, (await retiring.Completion).Status);
+        Equal(3, widget.Counter.Value);
+        await WidgetTestHost.DestroyAsync(widget);
+    }
+
+    private static async Task RunOwnedAsync()
+    {
+        var widget = new OperationWidget();
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        var nav = widget.Navigation;
+        var root = nav.Value.RootRouteCancellationToken;
+        var route = nav.Value.RouteCancellationToken;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var old = widget.Owned(route, async context =>
+        {
+            entered.SetResult();
+            await release.Task; // intentionally ignore cancellation
+            widget.Counter.UpdateIfCurrent(context, count => count + 100);
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        nav.Push("details", "song");
+        True(!root.IsCancellationRequested && route.IsCancellationRequested, "Child should preserve only the root");
+        nav.Back();
+        Equal(WidgetOperationAdmission.RejectedInactive, widget.Owned(route, _ => throw new Exception()).Admission);
+        release.SetResult();
+        Equal(WidgetOperationStatus.Canceled, (await old.Completion).Status);
+        Equal(0, widget.Counter.Value);
+        var result = widget.Owned(root, context =>
+        {
+            nav.Push("details", "song");
+            widget.Counter.UpdateIfCurrent(context, count => count + 1);
+            return ValueTask.CompletedTask;
+        });
+        Equal(WidgetOperationStatus.Succeeded, (await result.Completion).Status);
+        Equal(1, widget.Counter.Value);
+        nav.NavigateRoot("library");
+        True(root.IsCancellationRequested, "Root transition must retire previous work");
+        await WidgetTestHost.DestroyAsync(widget);
     }
 
     private static async Task SilentWorkStillPublishesBusyAsync()
@@ -514,8 +629,62 @@ internal static class WidgetOperationTests
         private readonly WidgetTimedMutation _delayedState;
         private readonly WidgetTimedMutation _delayedWidget;
 
+        public WidgetNavigator<string> Navigation { get; }
+        public WidgetModel<int> Counter { get; }
+        private int _selection;
+        public (int, int) ReadPair()
+        {
+            using var state = EnterState();
+            return (Counter.Value, _selection);
+        }
+
+        public void EditPair(int value)
+        {
+            using var state = EnterState();
+            if (Counter.Value == value) return;
+            Counter.Update(_ => value);
+            using (EnterState())
+            {
+                _selection = value;
+                Invalidate();
+            }
+        }
+
+        public void ThrowBeforeCommit()
+        {
+            using var state = EnterState();
+            Counter.Update(_ => throw new InvalidOperationException());
+        }
+
+        public void Commit(WidgetOperationContext context, int next) =>
+            TryCommitState(context, () =>
+            {
+                EditPair(next);
+                return true;
+            });
+
+        public WidgetOperationHandle ReplaceWhileReplyWaits(TaskCompletionSource resume, TaskCompletionSource attempted)
+        {
+            using var state = EnterState();
+            resume.SetResult();
+            True(attempted.Task.Wait(TimeSpan.FromSeconds(3)), "Fixture failed to deliver the reply");
+            return Owned(default, context =>
+            {
+                Equal((2, 2), ReadPair());
+                Commit(context, 3);
+                return ValueTask.CompletedTask;
+            });
+        }
+
+        public WidgetOperationHandle Flight(WidgetOperationScope owner, Func<WidgetOperationContext, ValueTask> action) =>
+            Operations.RunSingleFlight("combined", action, owner: owner);
+        public WidgetOperationHandle Owned(WidgetOperationScope owner, Func<WidgetOperationContext, ValueTask> action) =>
+            Operations.RunLatest("owned", action, owner: owner);
+
         public OperationWidget(TimeProvider? timeProvider = null)
         {
+            Navigation = CreateNavigator("navigation", "search");
+            Counter = CreateModel(0);
             Feedback = CreateToastSlot(timeProvider: timeProvider);
             _delayed = CreateTimedMutation(
                 WidgetOperationLifetime.Active, timeProvider ?? TimeProvider.System);

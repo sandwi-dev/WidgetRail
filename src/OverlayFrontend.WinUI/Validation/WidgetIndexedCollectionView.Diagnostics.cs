@@ -131,6 +131,12 @@ internal sealed partial class WidgetIndexedCollectionView
         NavigationTrace?.Invoke($"viewport index={index} current={current} position={position} size={size} targetPosition={desiredPosition} desired={desired} pending={pendingOffset} accepted={accepted}");
     partial void TraceViewportReady(int index, double offset, double position, double size, double extent, double desiredPosition) =>
         NavigationTrace?.Invoke($"viewport-ready index={index} offset={offset} position={position} size={size} extent={extent} targetPosition={desiredPosition} rowLayout=True");
+    partial void TraceEntry(string outcome, long? requestId, int? index)
+    {
+        if (requestId.HasValue)
+            NavigationTrace?.Invoke($"entry {outcome} request={requestId} index={index}");
+    }
+
     partial void TraceNavigation(string phase, int index, WidgetIndexedRow row, Control target) =>
         NavigationTrace?.Invoke($"{phase} index={index} entry={pendingEntry?.Index} entering={entering} nativeEnabled={target.IsEnabled} rowDisabled={row.Item.Root.IsDisabled} rowBusy={row.Item.Root.IsBusy} current={row.Lease.IsCurrent}");
     partial void TraceContinuity(string phase, IndexedViewportMemento? viewport)

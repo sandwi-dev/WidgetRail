@@ -401,7 +401,7 @@ internal static class PinnedPresentationLayoutTests
             widget.RenderSnapshot("pinned.passive",3);
             True(!await widget.OnControllerInputAsync(PinnedInput("compact","compact.root","compact.play",2)),
                 "An old interactive snapshot cannot bypass a later passive declaration.");
-            var handle=widget.CreatePinnedLayoutHandle("passive","Readout",Surface(360,240),PinnedInteractionMode.Passive);
+            var handle=widget.CreatePinnedLayoutHandle("passive","Readout",Surface(360,240), interaction: PinnedInteractionMode.Passive);
             Equal(PinnedInteractionMode.Passive,handle.Present(UI.Text("Readout","readout")).Interaction);
             var acrylic=new WidgetView(UI.Text("Glass","glass"),Surface:Surface(360,240) with {Appearance=WidgetSurfaceAppearance.DesktopAcrylic})
                 .CreateSnapshot("desktop.acrylic",1);
@@ -684,6 +684,18 @@ internal static class PinnedPresentationLayoutTests
             snapshot = widget.RenderSnapshot("dock-handle", 4);
             True(widget.DockBodies == 1 && widget.PinBodies == 3 &&
                 snapshot.PinnedLayouts.First().Dock?.Active == false, "Ordinary pin inherited the dock variant.");
+            var pin = widget.Compact.SelectionCancellationToken;
+            True(await widget.OnControllerInputAsync(Select("compact", true)) && pin.IsCancellationRequested,
+                "Direct handoff to dock retained pin authority.");
+            var dock = widget.Compact.SelectionCancellationToken;
+            snapshot = widget.RenderSnapshot("dock-handle", 5);
+            True(snapshot.PinnedLayouts.First().Dock?.Active == true, "Handoff rendered the old pin body.");
+            True(await widget.OnControllerInputAsync(Select("compact", true)) && !dock.IsCancellationRequested,
+                "Duplicate dock notification restarted its selection.");
+            True(await widget.OnControllerInputAsync(Select("compact", false)) && dock.IsCancellationRequested,
+                "Direct handoff to pin retained dock authority.");
+            True(widget.RenderSnapshot("dock-handle", 6).PinnedLayouts.First().Dock?.Active == false,
+                "Handoff rendered the old dock body.");
         }
         finally { await WidgetTestHost.DestroyAsync(widget); }
     }

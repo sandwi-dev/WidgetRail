@@ -100,3 +100,27 @@ development widget, not pinned windows or the full compositor.
 
 For the complete command syntax, run `wrail help` or use the
 [CLI reference](../../tools/WrailCli/README.md).
+
+## Trace a button
+
+Build the project in Release. Select a declared scenario and one enabled,
+worker-owned button or action surface in the active scope.
+
+```powershell
+wrail preview . --scenario ready --trace-action primary
+```
+
+The CLI sends one A press to the isolated scenario worker. The trace replaces
+snapshot output and cannot be combined with `--output` or `--pinned-layout`.
+It contains the binding category, elapsed milliseconds, fixed queue outcomes
+and SDK operation counts before and after the queue drains. No entered text,
+IDs, exception detail, operation keys or snapshot contents appear in the trace.
+
+`executed` means the direct callback ran. `dispatched` means the widget received
+a routed event and owns its interpretation. `unhandled` means the event reached
+the empty fallback. A failed or unhandled action makes the command fail.
+Watch for `target-changed`, `scope-expired`, `control-unavailable`,
+`superseded`, `replaced` and `canceled` when testing delayed work with
+`OnActionDiagnostic`. A finished callback does not confirm an external write.
+The tracked counts include pending operations and exclude arbitrary tasks.
+Use the native inspector for realized focus and layout.

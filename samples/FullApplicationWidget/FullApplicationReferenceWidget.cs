@@ -82,7 +82,7 @@ public sealed class FullApplicationReferenceWidget : Widget
         lock (_gate)
         {
             if (_navigation.TryHandleBack(action)) return ValueTask.CompletedTask;
-            if (IsActive && _navigation.Value.Route == ReferenceRoute.Library && action.ActionId is "full-app.refresh" or "full-app.retry")
+            if (IsActive && _navigation.Value.Route == ReferenceRoute.Library && action.ActionId == "full-app.retry")
                 RefreshContent();
             // Row opens are accepted only through an indexed lease, never by parsing IDs.
         }
@@ -102,6 +102,12 @@ public sealed class FullApplicationReferenceWidget : Widget
         return ValueTask.CompletedTask;
     }
 
+    private void Refresh()
+    {
+        lock (_gate)
+            if (IsActive && _navigation.Value.Route == ReferenceRoute.Library) RefreshContent();
+    }
+
     private void RefreshContent()
     {
         _query = new(_library.Documents);
@@ -116,7 +122,7 @@ public sealed class FullApplicationReferenceWidget : Widget
         var children = new List<WidgetElement>
         {
             UI.Text($"{_library.Count:N0} private records · loaded on demand", "full-app.summary"),
-            UI.Button("Refresh", "full-app.refresh", "full-app.refresh"),
+            UI.Button("Refresh", Refresh, "full-app.refresh"),
         };
         if (_loadError) children.Add(UI.Alert("Library unavailable", "The private library could not be loaded. Try again.",
             AlertTone.Warning, "full-app.error", new ComponentAction("Retry", "full-app.retry", WidgetGlyph.Refresh)));

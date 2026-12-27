@@ -459,6 +459,11 @@ public sealed record OverlayModalPresentation(double MaximumWidth = 1280, double
 /// <summary>A renderer-neutral node. Properties that do not apply to Kind must be null.</summary>
 public sealed record ViewNode
 {
+    // Worker-local declaration metadata only. Preserve through record copies
+    // (grid placement, scopes, pinned projections) without a wire field.
+    [JsonIgnore]
+    internal object? LocalCommand { get; init; }
+
     /// <summary>Protocol-v60 exact indexed source; items are delivered separately on demand.</summary>
     public IndexedCollectionDescriptor? IndexedCollection { get; init; }
     /// <summary>Display-only contiguous groups over the existing flat query; null means ungrouped.</summary>

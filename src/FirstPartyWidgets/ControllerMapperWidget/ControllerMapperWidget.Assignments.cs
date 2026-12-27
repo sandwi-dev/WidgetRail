@@ -23,7 +23,20 @@ public sealed partial class ControllerMapperWidget
         data.Assignments.FirstOrDefault(row => state.AssignmentId.HasValue
             ? row.Id == state.AssignmentId : row.MatchesTarget);
 
-    private bool HandleAssignment(State s, ControllerMappingSnapshot data, string id, WidgetActionEvent action)
+    private sealed record AssignmentRow(Guid Id, string App, string Profile, bool Current);
+    private sealed record ProfileChoice(Guid Id, string Name, bool Selected);
+
+    private static AssignmentRow[] MappingRows(ControllerMappingSnapshot data) =>
+        data.Assignments.OrderBy(a => a.AppName, StringComparer.CurrentCultureIgnoreCase)
+            .Select(a => new AssignmentRow(a.Id, a.AppName, Label(data, a.ProfileId), a.MatchesTarget)).ToArray();
+
+    private static ProfileChoice[] ProfileChoices(ControllerMappingSnapshot data, ControllerMappingAssignment? current) =>
+        current is null
+            ? data.Profiles.Select(p => new ProfileChoice(p.Id, Label(data, p.Id), false)).ToArray()
+            : [new(Guid.Empty, "Remove assignment", false),
+                .. data.Profiles.Select(p => new ProfileChoice(p.Id, Label(data, p.Id), current.ProfileId == p.Id))];
+
+    private bool HandleAssignment(State s, ControllerMappingSnapshot data, string id, WidgetActionEvent action, long revision)
     {
         if (s.Stale) return false;
         var clear = s with { Message = null };
@@ -41,9 +54,8 @@ public sealed partial class ControllerMapperWidget
                 else return false;
                 return true;
             case Panel.Mappings:
-                if (id.StartsWith("mapping.", StringComparison.Ordinal) && Guid.TryParseExact(id[8..], "N", out var mapping) &&
-                    data.Assignments.Any(row => row.Id == mapping))
-                    model.Set(clear with { Panel = Panel.Assign, AssignmentId = mapping });
+                if (mappingRows.TryResolve(id, MappingRows(data), out var mapping, revision))
+                    model.Set(clear with { Panel = Panel.Assign, AssignmentId = mapping.Item.Id });
                 return true;
             case Panel.Create:
                 if (s.Creating is not { } creation) return true;
@@ -62,8 +74,8 @@ public sealed partial class ControllerMapperWidget
                 }
                 return true;
             case Panel.Assign when id != "new.app":
-                if (!id.StartsWith("bind.", StringComparison.Ordinal) || !Guid.TryParseExact(id[5..], "N", out var profile) ||
-                    profile != Guid.Empty && !data.Profiles.Any(p => p.Id == profile)) return true;
+                if (!profileChoices.TryResolve(id, ProfileChoices(data, existing), out var choice, revision)) return true;
+                var profile = choice.Item.Id;
                 if (profile == (existing?.ProfileId ?? Guid.Empty)) return true;
                 if (existing != null && profile != Guid.Empty)
                     model.Set(clear with { Panel = Panel.Replace, Candidate = profile });

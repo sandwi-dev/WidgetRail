@@ -222,6 +222,7 @@ try
         return;
     }
     if (args.Contains("--mixed-playback")) { await MixedPlaybackJourney(); return; }
+    if (args.Contains("--sdk-journey")) { await ImportedDiscovery(queueJourney: true); return; }
     if (args.Contains("--imported-discovery")) { await ImportedDiscovery(); return; }
     if (args.Contains("--cover-pressure")) { await MixedCoverPressure(); return; }
     await VerifiedCodeReplay();
@@ -284,6 +285,7 @@ try
     await InvalidReplyRetry();
     await ConnectedMusic();
     await ImportedDiscovery();
+    await ImportedDiscovery(queueJourney: true);
     await MixedPlaybackJourney();
     await LinkedPlaylistActions();
     await Transfer();
@@ -4817,7 +4819,7 @@ async Task MixedPlaybackJourney(DirectoryInfo? native = null, byte[]? generatedA
     }
 }
 
-async Task ImportedDiscovery(string? fixture=null)
+async Task ImportedDiscovery(string? fixture=null, bool queueJourney=false)
 {
     if (!OperatingSystem.IsWindows()) return;
     foreach (var provider in new[] { MusicTransfer.Spotify, MusicTransfer.YouTube })
@@ -4825,6 +4827,11 @@ async Task ImportedDiscovery(string? fixture=null)
         var db = fixture ?? root.CreateSubdirectory("imported-" + Guid.NewGuid().ToString("N")).FullName;
         var tracks = Enumerable.Range(0,253).Select(i => new TransferTrack(
             "id" + i, "Song " + i, "Artist", "Edition " + i / 10, 181000)).ToArray();
+        if (queueJourney) tracks = [.. tracks[..200], tracks[199], .. tracks[200..]];
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delay = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int pauseLookup = 0;
+        int lookups = 0;
         var payload = new MusicTransfer("account", "selection", "One playlist", tracks).Encode();
         var grant = new WidgetFileReference(Guid.NewGuid().ToString("N"), "collection-00.gz",
             "application/vnd.widgetrail.music+gzip", payload.Length, long.MaxValue);
@@ -4841,6 +4848,12 @@ async Task ImportedDiscovery(string? fixture=null)
             {
                 Interlocked.Increment(ref offlineRequests);
                 throw new IOException();
+            }
+            if (Volatile.Read(ref pauseLookup) != 0 && uri.AbsolutePath == "/search")
+            {
+                Interlocked.Increment(ref lookups);
+                waiting.TrySetResult();
+                return delay.Task; // Deliberately ignore route cancellation.
             }
             var result = uri.AbsolutePath switch
             {
@@ -4894,9 +4907,9 @@ async Task ImportedDiscovery(string? fixture=null)
             var request = WidgetIntentRequest.Create(WidgetIntentContracts.AddressedFiles,
                 MusicTransfer.Address(provider, Guid.NewGuid().ToString("N")), WidgetIntentPresentation.OpenWidget);
             Check(await widget.OnIntentAsync(request) == WidgetIntentResult.InteractionRequired &&
-                released == 1 && Rows(widget) == 253, "Incoming collection lost positions or a grant");
+                released == 1 && Rows(widget) == tracks.Length, "Incoming collection lost positions or a grant");
             await Act(widget,"save.import");
-            Check(Rows(widget) == 253 && Player(widget) == null, "Import began playback");
+            Check(Rows(widget) == tracks.Length && Player(widget) == null, "Import began playback");
         }
         finally { await WidgetTestHost.DestroyAsync(widget); }
         var imported = await store.ReadAsync(null,default);
@@ -4910,6 +4923,7 @@ async Task ImportedDiscovery(string? fixture=null)
         Check(imported.Songs.Count == 253 && imported.Songs.Values.All(s => s.Files.Length == 0 &&
             s.Tags.Isrc == null && s.Tags.DurationMs == 181000), "Expected metadata only");
         widget = await Open();
+        var closed = false;
         try
         {
             await Act(widget,"settings");
@@ -4920,6 +4934,54 @@ async Task ImportedDiscovery(string? fixture=null)
                 await Act(widget, Nodes(Snapshot(widget).Root).Single(n => n.Id == "approve").ActionId!);
             }
             await Act(widget, "settings.close");
+            if (queueJourney)
+            {
+                await Act(widget, "tab.Library");
+                await Act(widget, "filter.Playlists");
+                await Row(widget, 0);
+                Check(Rows(widget) == 254 && playlist.Entries[199] == playlist.Entries[200], "Duplicate import lost a position");
+                await Row(widget, 199);
+                await Wait(() => Player(widget) != null);
+                long initial = Player(widget)!.Revision;
+                async Task<ViewNode> SelectPreview(bool dock)
+                {
+                    var input = new ControllerInputEvent(ControllerButton.View, ControllerEventPhase.Pressed,
+                        ControllerInputContext.PinnedLayoutSelection, SnapshotSequence: 1)
+                        { IsPinnedLayoutSelected = true, PinnedLayoutId = "music.upcoming", IsDockPanel = dock };
+                    Check(await widget.OnControllerInputAsync(input), "Selection was not admitted");
+                    var layout = Snapshot(widget).PinnedLayouts.Single(p => p.Id == "music.upcoming");
+                    Check(layout.Dock?.Active == dock, "Wrong preview surface");
+                    var rows = Nodes(layout.Root!).Where(n => n.ActionId?.StartsWith("pin.play.") == true).ToArray();
+                    Check(rows.Length == 10, "Wrong preview window");
+                    return rows[0];
+                }
+                var pinned = await SelectPreview(false);
+                var dock = await SelectPreview(true);
+                Check(pinned.Id == dock.Id && pinned.ActionId != dock.ActionId, "Selection reused command authority");
+                await Act(widget, "tab.Search");
+                Volatile.Write(ref pauseLookup, 1);
+                await Act(widget, "search", "Interruption");
+                await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                try
+                {
+                    await Act(widget, "tab.Home");
+                    await Act(widget, pinned.ActionId!);
+                    Check(Player(widget)?.Revision == initial, "Retired pin changed playback");
+                    Volatile.Write(ref pauseLookup, 0);
+                    await Act(widget, dock.ActionId!);
+                    await Wait(() => Player(widget)?.Revision > initial);
+                    await Act(widget, "tab.Now");
+                    Check(Rows(widget) == tracks.Length, "Returning to the queue lost occurrences");
+                }
+                finally { delay.TrySetResult(Encoding.UTF8.GetBytes("""{"tracks":[]}""")); }
+                await WidgetTestHost.DestroyAsync(widget);
+                closed = true;
+                var saved = await store.ReadAsync(null, default);
+                Check(saved.Queue[200].Id == saved.CurrentId && saved.Queue[199].Id != saved.CurrentId &&
+                    lookups == 1 && streams == 2 && prepared == 2, "Stale reply replaced the selected occurrence or duplicated work");
+                Console.WriteLine($"PASS {provider} duplicate import, pin, dock, interrupted lookup and queue return, streams={streams}, prepares={prepared}");
+                continue;
+            }
             await Act(widget, "tab.Discover");
             await Wait(() => Has("shelf.0"));
             using (var host = WidgetTestHost.CreateIndexedCollectionHost(widget,"library.test"))
@@ -4949,7 +5011,7 @@ async Task ImportedDiscovery(string? fixture=null)
             Check(Player(widget)?.Revision == revision && prepared == 1 && streams == 1,
                 "Removing the catalogue interrupted the independent player");
         }
-        finally { await WidgetTestHost.DestroyAsync(widget); }
+        finally { if (!closed) await WidgetTestHost.DestroyAsync(widget); }
         var prior = await store.ReadAsync(null,default);
         Check(prior.Songs.Count == 253 && prior.Current?.Id == wanted && prior.Favorites.Contains(wanted) &&
             prior.PositionMs == 34700 && registry.Load().Length == 4, "Lost identity, favorite or position after removal");
@@ -5627,7 +5689,15 @@ async Task Transfer()
 static async Task Act(MusicLibraryWidget widget, string action, string? text = null)
 {
     var view = Snapshot(widget);
-    await widget.OnActionAsync(new(action, action, InputScopeId: view.ActiveInputScopeId) { CommittedText = text });
+    var input = new WidgetActionEvent(action, action, InputScopeId: view.ActiveInputScopeId) { CommittedText = text };
+    if (action == "search" && text != null || action is "source.ahead" or "source.waveform" or "source.visualize")
+    {
+        var admission = action == "search" ? WidgetTestHost.EnterText(widget, view, action, text!) :
+            WidgetTestHost.AdmitAction(widget, input);
+        Check(admission == WidgetOperationAdmission.Enqueued, "Input rejected: " + action);
+        await WidgetTestHost.WaitForActionsAsync(widget);
+    }
+    else await widget.OnActionAsync(input);
     Snapshot(widget);
 }
 static async Task Row(MusicLibraryWidget widget, int index, string? context = null)
@@ -7003,6 +7073,30 @@ async Task PlayerPanels()
                 "Wrong dock preview length or duplicate identity");
             watch.Stop();
             Console.WriteLine($"Queue {ahead+1}, two panel selections including snapshot validation {watch.ElapsedMilliseconds} ms, {SnapshotJson.Serialize(queue).Length} bytes");
+            if (ahead == Library.QueueLimit - 1 && args.Contains("--panel-cost"))
+            {
+                var dismiss = new ControllerInputEvent(ControllerButton.View, ControllerEventPhase.Pressed,
+                    ControllerInputContext.PinnedLayoutSelection, SnapshotSequence: 1) { IsPinnedLayoutSelected = false };
+                var times = new List<double>();
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    times.Clear();
+                    long allocated = GC.GetTotalAllocatedBytes(true);
+                    for (int i = 0; i < 40; i++)
+                    {
+                        var start = Stopwatch.GetTimestamp();
+                        Check(await widget.OnControllerInputAsync(dismiss), "Dismissal rejected");
+                        var opened = await Select("music.upcoming");
+                        Check(Upcoming(opened).Length == 10 && Player(widget) == original,
+                            "Repeated panel selection changed player or lost rows");
+                        times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    }
+                    times.Sort();
+                    long per = (GC.GetTotalAllocatedBytes(true) - allocated) / 40 / 1024;
+                    Console.WriteLine($"PERF reopen-panel pass={pass} n=40 p50={times[19]:F2} p95={times[37]:F2} alloc={per}KiB " +
+                        $"retained={GC.GetTotalMemory(true)/1024}KiB private={Process.GetCurrentProcess().PrivateMemorySize64/1048576}MiB");
+                }
+            }
             if (ahead == 10)
             {
                 var ordered = rows.Select(row => row.Id).ToArray();
@@ -7010,6 +7104,13 @@ async Task PlayerPanels()
                 var shuffled = Upcoming(Snapshot(widget)).Select(row => row.Id).ToArray();
                 Check(shuffled.Length == 10 && ordered.ToHashSet().SetEquals(shuffled),
                     "Shuffle lost or duplicated an upcoming occurrence");
+                var moved = Array.FindIndex(ordered, value => shuffled[Array.IndexOf(ordered, value)] != value);
+                if (moved >= 0)
+                {
+                    await Act(widget, rows[moved].ActionId!);
+                    Check(Upcoming(Snapshot(widget)).Select(row => row.Id).SequenceEqual(shuffled) &&
+                        Player(widget) == original, "Stale occurrence or position changed playback after shuffle");
+                }
                 await Act(widget,"shuffle");
                 Check(Upcoming(Snapshot(widget)).Select(row => row.Id).SequenceEqual(ordered),
                     "Disabling shuffle did not restore preview order");
@@ -7290,8 +7391,10 @@ async Task Stress(bool measureQueue = false)
     await store.SaveAsync(LibraryData.Snapshot(library),default);
     Check(ids.Length==20000 && library.Playlists.Sum(p=>p.Entries.Length)==100000,"Wrong fixture");
     string Memory() => $"managed={GC.GetTotalMemory(false)/1048576}MiB private={Process.GetCurrentProcess().PrivateMemorySize64/1048576}MiB";
+    long invalidations = 0;
     async Task Measure(string name,int count,Func<int,Task> test)
     {
+        long before = Interlocked.Read(ref invalidations);
         var times=new List<(double Elapsed,double Pause)>(count);
         int collections=GC.CollectionCount(0);
         long allocated=GC.GetTotalAllocatedBytes(true);
@@ -7306,13 +7409,14 @@ async Task Stress(bool measureQueue = false)
         int collected=GC.CollectionCount(0)-collections;
         times.Sort();
         var p95=times[(int)Math.Ceiling(count*.95)-1];
-        Console.WriteLine($"PERF {name} n={count} median={times[count/2].Elapsed:F1}ms p95={p95.Elapsed:F1}ms alloc={per}KiB {Memory()} " +
+        Console.WriteLine($"PERF {name} n={count} invalidations={Interlocked.Read(ref invalidations)-before} median={times[count/2].Elapsed:F1}ms p95={p95.Elapsed:F1}ms alloc={per}KiB {Memory()} " +
             $"collections={collected} p95samplePause={p95.Pause:F1}ms max={times[^1].Elapsed:F1}ms maxSamplePause={times[^1].Pause:F1}ms");
     }
     const int iterations=100;
     var provider=new Cloud();
     MusicLibraryWidget widget=null!;
     await Measure("first-open",1,async _=>widget=await Create(state,provider));
+    widget.Invalidated += (_, _) => Interlocked.Increment(ref invalidations);
     try
     {
         await Measure("library",1,_=>Act(widget,"tab.Library"));

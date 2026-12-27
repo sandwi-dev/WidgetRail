@@ -89,7 +89,7 @@ public sealed partial class GamesAppsWidget : Widget
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _indexedLibrary = CreateAppCollection("games.source.library", GamesAppsPage.Library);
         _indexedRunning = CreateAppCollection("games.source.running", GamesAppsPage.Running);
-        _navigation = CreateNavigatorWithOptions(
+        _navigation = CreateNavigator(
             "games.navigation",
             GamesAppsPage.Library,
             new WidgetNavigatorOptions<GamesAppsPage>
@@ -194,9 +194,9 @@ public sealed partial class GamesAppsWidget : Widget
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
         var route = _navigation.Value.RootRouteCancellationToken;
-        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
+        return RunPermissionActionAsync(ActionPermissions(action),
             token => action.ActionId is RetryActionId or RefreshCatalogActionId && route.IsCancellationRequested
-                ? ValueTask.CompletedTask : OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken);
+                ? ValueTask.CompletedTask : OnAuthorizedActionAsync(action, token), issue => PermissionFeedback(issue.DefaultMessage()), cancellationToken);
     }
 
     private async ValueTask OnAuthorizedActionAsync(

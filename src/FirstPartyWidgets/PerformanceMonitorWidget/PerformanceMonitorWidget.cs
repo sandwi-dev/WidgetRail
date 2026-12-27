@@ -76,7 +76,8 @@ public sealed partial class PerformanceMonitorWidget : Widget
                 var expanded = UI.Grid("perf.large", [GridTrack.Pixel(26), GridTrack.Star()], [GridTrack.Star()],
                     UI.Text($"{metric} {primary:0}%", "perf.large.value").Classes("rail-metric"),
                     HistoryPlot(metric, graph, "perf.large.plot").Classes("rail-plot").InGrid(1)).Classes("rail-wide");
-                await HostServices.Rail.SetDockIconAsync(content, single, expanded, $"{metric} {primary:0}%", null, 152, 66, 88, token).ConfigureAwait(false);
+                await HostServices.Rail.SetIconAsync(content, $"{metric} {primary:0}%", token,
+                    layout: new(single, 152) { Tall = expanded, MinimumHeight = 66, PreferredHeight = 88 }).ConfigureAwait(false);
                 return;
             }
             var wide = UI.Grid("perf.wide", [GridTrack.Star(), GridTrack.Star()], [GridTrack.Pixel(68), GridTrack.Star()],
@@ -95,7 +96,8 @@ public sealed partial class PerformanceMonitorWidget : Widget
                 UI.Text($"{cpu:0}%", "card.cpu.value").Classes("rail-metric").InGrid(3, 1),
                 HistoryPlot("CPU", processor, "card.cpu.plot").Classes("rail-plot", "rail-cpu").InGrid(4, columnSpan: 2))
                 .Classes("rail-wide");
-            await HostServices.Rail.SetDockIconAsync(content, wide, tall, $"GPU {gpu:0}%, CPU {cpu:0}%", null, 152, 96, 116, token).ConfigureAwait(false);
+            await HostServices.Rail.SetIconAsync(content, $"GPU {gpu:0}%, CPU {cpu:0}%", token,
+                layout: new(wide, 152) { Tall = tall, MinimumHeight = 96, PreferredHeight = 116 }).ConfigureAwait(false);
         }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException or OperationCanceledException) { }
     }
@@ -141,28 +143,23 @@ public sealed partial class PerformanceMonitorWidget : Widget
 
     private async Task PollAsync(long generation, CancellationToken token)
     {
-        try
+        await Task.Yield();
+        await WidgetTicker.RunAsync(TimeSpan.FromSeconds(1), async lifetime =>
         {
-            await Task.Yield();
-            while (true)
+            await RefreshAsync(generation, lifetime).ConfigureAwait(false);
+            double? gpu, cpu;
+            LineGraphDefinition? gpuHistory, cpuHistory;
+            lock (_gate)
             {
-                await RefreshAsync(generation, token).ConfigureAwait(false);
-                double? gpu, cpu;
-                LineGraphDefinition? gpuHistory, cpuHistory;
-                lock (_gate)
-                {
-                    if (_generation != generation) return;
-                    gpu = _snapshot?.GpuPercent;
-                    cpu = _snapshot?.CpuPercent;
-                    var now = DateTimeOffset.UtcNow;
-                    gpuHistory = gpu.HasValue ? _history.Graph(s => s.GpuPercent, now, "%", 100) : null;
-                    cpuHistory = cpu.HasValue ? _history.Graph(s => s.CpuPercent, now, "%", 100) : null;
-                }
-                Operations.RunLatest("performance.rail", context => new ValueTask(PublishRailAsync(gpu, gpuHistory, cpu, cpuHistory, context.CancellationToken)));
-                await Task.Delay(1000, token).ConfigureAwait(false);
+                if (_generation != generation) return;
+                gpu = _snapshot?.GpuPercent;
+                cpu = _snapshot?.CpuPercent;
+                var now = DateTimeOffset.UtcNow;
+                gpuHistory = gpu.HasValue ? _history.Graph(s => s.GpuPercent, now, "%", 100) : null;
+                cpuHistory = cpu.HasValue ? _history.Graph(s => s.CpuPercent, now, "%", 100) : null;
             }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            Operations.RunLatest("performance.rail", context => new ValueTask(PublishRailAsync(gpu, gpuHistory, cpu, cpuHistory, context.CancellationToken)));
+        }, token, tickImmediately: true, schedule: WidgetTickSchedule.AfterCompletion).ConfigureAwait(false);
     }
 
     private async Task RefreshAsync(long generation, CancellationToken token, bool allowBusy = false)
@@ -205,8 +202,8 @@ public sealed partial class PerformanceMonitorWidget : Widget
     }
 
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default) =>
-        WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken);
+        RunPermissionActionAsync(ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, token), issue => PermissionFeedback(issue.DefaultMessage()), cancellationToken);
 
     private async ValueTask OnAuthorizedActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
@@ -303,7 +300,7 @@ public sealed partial class PerformanceMonitorWidget : Widget
                 UI.Text("Monitoring access needed", "performance.access.heading").Classes("performance-subtitle", "performance-warning"),
                 UI.Text(error ?? "Allow access to view CPU, GPU and memory usage.", "performance.status").Classes("performance-help"),
                 UI.Button("Enable monitoring", "performance.access", "performance.access")
-                    .Busy(busy || Operations.IsBusy("permissions.action")).Classes("performance-enable")).Classes("performance-metric"));
+                    .Busy(busy || PermissionRequestPending).Classes("performance-enable")).Classes("performance-metric"));
         else if ((error ?? Status(snapshot?.FpsState)) is { } status)
             items.Add(UI.Text(status, "performance.status").Classes("performance-status",
                 error is not null || snapshot?.FpsState is "missing" or "failed" or "unavailable" ? "performance-error" :

@@ -5,9 +5,11 @@ namespace WidgetRail.WidgetSdk;
 /// <summary>Copies mutable declaration lists before retaining or publishing item trees.</summary>
 internal static class WidgetDeclarationSnapshot
 {
-    internal static ViewNode Freeze(ViewNode node, int depth, ref int count)
+    internal static ViewNode Freeze(ViewNode node, int depth, ref int count, bool indexed = false)
     {
         ArgumentNullException.ThrowIfNull(node);
+        if (indexed && node.LocalCommand is not null)
+            throw new ArgumentException("Indexed rows use the collection OnAction handler so the item lease can be checked.");
         if (node.Children is null || node.StyleClasses is null || node.Shortcuts is null || node.ContextActions is null || node.SelectOptions is null)
             throw new ArgumentException("Declaration collections cannot be null.");
         if (node.IndexedOccurrenceKeys is { Count: > IndexedCollectionLimits.MaximumContinuityItems })
@@ -22,7 +24,7 @@ internal static class WidgetDeclarationSnapshot
             throw new ArgumentException("Collection item declaration exceeds the protocol tree bound.");
         var children = new ViewNode[node.Children.Count];
         for (var index = 0; index < children.Length; index++)
-            children[index] = Freeze(node.Children[index], depth + 1, ref count);
+            children[index] = Freeze(node.Children[index], depth + 1, ref count, indexed);
         return node with
         {
             Children = Array.AsReadOnly(children),
@@ -33,8 +35,8 @@ internal static class WidgetDeclarationSnapshot
             IndexedOccurrenceKeys = node.IndexedOccurrenceKeys is { } keys ? Array.AsReadOnly(keys.ToArray()) : null,
             IndexedGroups = node.IndexedGroups is { } groups ? Array.AsReadOnly(groups.ToArray()) : null,
             IndexedSelection = node.IndexedSelection is { } selection ? selection with { Indices = Array.AsReadOnly(selection.Indices.Take(IndexedCollectionSelection.MaximumItems + 1).ToArray()) } : null,
-            FocusPresentation = node.FocusPresentation is { } focus ? Freeze(focus, depth + 1, ref count) : null,
-            DefaultFocusPresentation = node.DefaultFocusPresentation is { } fallback ? Freeze(fallback, depth + 1, ref count) : null,
+            FocusPresentation = node.FocusPresentation is { } focus ? Freeze(focus, depth + 1, ref count, indexed) : null,
+            DefaultFocusPresentation = node.DefaultFocusPresentation is { } fallback ? Freeze(fallback, depth + 1, ref count, indexed) : null,
         };
     }
 

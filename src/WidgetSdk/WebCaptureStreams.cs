@@ -22,31 +22,24 @@ public sealed class WidgetWebCaptureService
     private readonly IWidgetCapabilityClient client;
     internal WidgetWebCaptureService(IWidgetCapabilityClient client) => this.client=client;
 
+    /// <summary>Open the host chooser. Provider constraints require an explicit
+    /// preferred option and cannot fall back to unconstrained capture.</summary>
     public async ValueTask<WebCaptureStreamStatus> PrepareAsync(WebSessionReference session,
-        WebCaptureStreamOptions? options=null,CancellationToken cancellationToken=default)
+        WebCaptureStreamOptions? preferred = null, IReadOnlyList<WebCaptureStreamOptions>? allowedQualities = null,
+        bool allowContentPreferenceSelection = true, CancellationToken cancellationToken = default)
     {
-        var request=new WebCaptureStreamRequest(session,options??new());
-        if(!request.IsWellFormed())throw new ArgumentException("An owned session and supported capture options are required.");
-        var result=await client.InvokeAsync(WidgetWebCaptureCapabilities.Prepare,request,cancellationToken).ConfigureAwait(false);
-        Validate(result,session);
-        ValidateChoice(result,WebCaptureStreamOptions.LegacyQualities);
-        return result;
-    }
-
-    /// <summary>Opens the host chooser restricted to provider-approved quality choices.
-    /// A distinct operation makes unsupported older hosts fail closed. The list is
-    /// copied; preferred settings must be a member. The host still owns source/audio consent.</summary>
-    public ValueTask<WebCaptureStreamStatus> PrepareAsync(WebSessionReference session,
-        WebCaptureStreamOptions preferred,IReadOnlyList<WebCaptureStreamOptions> allowedQualities,CancellationToken cancellationToken)
-        =>PrepareAsync(session,preferred,allowedQualities,allowContentPreferenceSelection:true,cancellationToken);
-
-    /// <summary>Restricts provider modes and optionally fixes the content preference.
-    /// With selection disabled, the host omits that selector and preserves the supplied preference.</summary>
-    public async ValueTask<WebCaptureStreamStatus> PrepareAsync(WebSessionReference session,
-        WebCaptureStreamOptions preferred,IReadOnlyList<WebCaptureStreamOptions> allowedQualities,
-        bool allowContentPreferenceSelection,CancellationToken cancellationToken=default)
-    {
-        ArgumentNullException.ThrowIfNull(allowedQualities);
+        if (allowedQualities is null)
+        {
+            if (!allowContentPreferenceSelection)
+                throw new ArgumentException("Fixing content preference requires explicit quality choices.", nameof(allowedQualities));
+            var open = new WebCaptureStreamRequest(session, preferred ?? new());
+            if (!open.IsWellFormed()) throw new ArgumentException("An owned session and supported capture options are required.");
+            var status = await client.InvokeAsync(WidgetWebCaptureCapabilities.Prepare, open, cancellationToken).ConfigureAwait(false);
+            Validate(status, session);
+            ValidateChoice(status, WebCaptureStreamOptions.LegacyQualities);
+            return status;
+        }
+        ArgumentNullException.ThrowIfNull(preferred);
         var request=new WebCaptureStreamRequest(session,preferred){AllowedQualities=allowedQualities,FixedContentPreference=!allowContentPreferenceSelection};
         if(!request.IsWellFormed())throw new ArgumentException("Supported, distinct quality choices including the preferred setting are required.");
         var result=await client.InvokeAsync(WidgetWebCaptureCapabilities.PrepareConstrained,request,cancellationToken).ConfigureAwait(false);

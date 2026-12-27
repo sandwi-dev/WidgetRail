@@ -32,32 +32,38 @@ internal static class ActivityServiceTests
         const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q7wAAAABJRU5ErkJggg==";
         await services.Rail.SetIconAsync(UI.InlinePngImage(png, "local", "Local"), "Local cover");
         Require(iconClient.Values.Last().Icon?.ImageNode()?.ImageSource == "data:image/png;base64," + png, "Inline PNG lost");
-        await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Latest sample", "wide"), "GPU", 152);
+        await services.Rail.SetIconAsync(Sample(), "GPU",
+            layout: new(UI.Text("Latest sample", "wide"), 152));
         Require(iconClient.Values.Last().Icon is { Root.Id: "tile", WideRoot.Text: "Latest sample", WideWidth: 152 }, "Wide fragment lost");
-        await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Latest sample", "wide"), "GPU", 172);
+        await services.Rail.SetIconAsync(Sample(), "GPU",
+            layout: new(UI.Text("Latest sample", "wide"), 172));
         Require(iconClient.Values.Last().Icon?.WideWidth == 172, "Updated width lost");
         var previous = iconClient.Values.Count;
         foreach (var hint in new[] { "GPU details", "GPU details", "Updated details" })
-            await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Latest sample", "wide"), "GPU", hint, 172);
+            await services.Rail.SetIconAsync(Sample(), "GPU",
+                layout: new(UI.Text("Latest sample", "wide"), 172) { ToolTip = hint });
         Require(iconClient.Values.Count == previous + 2 && iconClient.Values.Last().Icon is
             { AccessibleName: "GPU", ToolTip: "Updated details" }, "Independent tooltip update lost or repeated");
         foreach (var invalid in new[] { " ", "bad\nlabel", new string('a', RailIcon.MaximumDescriptionLength + 1) })
         {
-            try { await services.Rail.SetAdaptiveIconAsync(Sample(), UI.Text("Label", "wide"), "GPU", invalid);
+            try { await services.Rail.SetIconAsync(Sample(), "GPU",
+                layout: new(UI.Text("Label", "wide")) { ToolTip = invalid });
                 throw new Exception("Invalid tooltip accepted"); }
             catch (ArgumentException) { }
         }
         foreach (var bad in new WidgetElement[] { UI.Button("Play", "play", "play"), UI.Text("Duplicate", "reading"),
             UI.InlinePngImage(png, "more", "Second image") })
         {
-            try { await services.Rail.SetAdaptiveIconAsync(Sample(), bad, "Invalid"); throw new Exception("Unsafe wide content accepted"); }
+            try { await services.Rail.SetIconAsync(Sample(), "Invalid",
+                layout: new(bad)); throw new Exception("Unsafe wide content accepted"); }
             catch (ArgumentException) { }
         }
         try
         {
             WidgetElement GridOf(int count, string prefix) => UI.Stack(prefix,
                 Enumerable.Range(0, count).Select(i => UI.Spacer(prefix + i)).ToArray());
-            await services.Rail.SetAdaptiveIconAsync(GridOf(7, "small"), GridOf(6, "large"), "Oversized");
+            await services.Rail.SetIconAsync(GridOf(7, "small"), "Oversized",
+                layout: new(GridOf(6, "large")));
             throw new Exception("Combined icon node limit missing");
         }
         catch (ArgumentException) { }
@@ -70,21 +76,22 @@ internal static class ActivityServiceTests
         await services.Rail.SetIconAsync(UI.Icon(WidgetIcon.PackageSvg("symbol", WidgetPackageIconColorMode.OriginalColor,
             WidgetGlyph.Music), "brand", "Brand"), "Brand");
         Require(iconClient.Values.Last().Icon?.Root.PackageIcon?.AssetId == "symbol", "Lost package icon");
-        await services.Rail.SetDockIconAsync(Sample(), UI.Text("Wide", "wide"), UI.Text("Tall", "tall"), "GPU", null, 152, 72, 116);
+        await services.Rail.SetIconAsync(Sample(), "GPU",
+            layout: new(UI.Text("Wide", "wide"), 152) { Tall = UI.Text("Tall", "tall"), MinimumHeight = 72, PreferredHeight = 116 });
         var card = iconClient.Values.Last().Icon!;
         Require(card.TallRoot?.Text == "Tall" && card.IsValid(), "Missing desktop card");
         Require(!(card with { MinimumHeight = 120 }).IsValid() && !(card with { PreferredHeight = 133 }).IsValid() &&
             !(card with { TallRoot = card.TallRoot! with { ActionId = "play" } }).IsValid(), "Unsafe desktop presentation");
         Require(!(card with { TallArtworkBackground = true }).IsValid(), "A shaded cover needs an image");
-        await services.Rail.SetDockIconAsync(UI.Artwork(handle, "art", "Art"), UI.Text("Wide", "wide"),
-            UI.Text("Tall", "tall"), "Game", null, true, 182, 92, 112);
+        await services.Rail.SetIconAsync(UI.Artwork(handle, "art", "Art"), "Game",
+            layout: new(UI.Text("Wide", "wide"), 182) { UseArtworkBackground = true, Tall = UI.Text("Tall", "tall"), MinimumHeight = 92, PreferredHeight = 112 });
         var background = iconClient.Values.Last().Icon!;
         Require(background.TallArtworkBackground && background.IsValid() &&
             background.ImageNode()?.ArtworkHandle == handle.Value && !(background with
                 { TallRoot = null, MinimumHeight = 0, PreferredHeight = 0 }).IsValid(), "Cover lost its compact authority");
         var beforeBackgroundChange = iconClient.Values.Count;
-        await services.Rail.SetDockIconAsync(UI.Artwork(handle, "art", "Art"), UI.Text("Wide", "wide"),
-            UI.Text("Tall", "tall"), "Game", null, false, 182, 92, 112);
+        await services.Rail.SetIconAsync(UI.Artwork(handle, "art", "Art"), "Game",
+            layout: new(UI.Text("Wide", "wide"), 182) { UseArtworkBackground = false, Tall = UI.Text("Tall", "tall"), MinimumHeight = 92, PreferredHeight = 112 });
         Require(iconClient.Values.Count == beforeBackgroundChange + 1 &&
             iconClient.Values.Last().Icon is { TallArtworkBackground: false, TallRoot.Text: "Tall" },
             "Changing only the tall artwork placement must publish");
@@ -92,15 +99,17 @@ internal static class ActivityServiceTests
         prior.Release.SetResult();
         var previousHost = new WidgetHostServices(prior);
         foreach (var title in new[] { "First", "Second" })
-            await previousHost.Rail.SetDockIconAsync(UI.Artwork(handle, "art", "Art"), UI.Text(title, "wide"),
-                UI.Text(title, "tall"), title, null, true, 152, 72, 116);
+            await previousHost.Rail.SetIconAsync(UI.Artwork(handle, "art", "Art"), title,
+                layout: new(UI.Text(title, "wide"), 152) { UseArtworkBackground = true, Tall = UI.Text(title, "tall"), MinimumHeight = 72, PreferredHeight = 116 });
         Require(prior.Values.Count(a => a.Icon?.TallRoot != null) == 1 &&
             prior.Values.Last().Icon is { WideRoot.Text: "Second", TallRoot: null, TallArtworkBackground: false, MinimumHeight: 0, PreferredHeight: 0 }, "Wide fallback lost");
         var squares = new Client { RejectWide = true };
         squares.Release.SetResult();
         var compact = new WidgetHostServices(squares);
-        await compact.Rail.SetAdaptiveIconAsync(art, UI.Text("Title", "wide"), "Playing", "Track");
-        await compact.Rail.SetAdaptiveIconAsync(art, UI.Text("Next", "wide"), new string('a', 94) + "🎵 Next", "Next track");
+        await compact.Rail.SetIconAsync(art, "Playing",
+            layout: new(UI.Text("Title", "wide")) { ToolTip = "Track" });
+        await compact.Rail.SetIconAsync(art, new string('a', 94) + "🎵 Next",
+            layout: new(UI.Text("Next", "wide")) { ToolTip = "Next track" });
         Require(squares.Values.Count(a => a.Icon?.WideRoot != null) == 1 &&
             squares.Values.Last().Icon is { WideRoot: null, WideWidth: 0, ToolTip: null, AccessibleName.Length: 95 }, "Compact-only host lost artwork");
         var old = new Client { RejectIcons = true };
@@ -165,14 +174,15 @@ internal static class ActivityServiceTests
         var host = new WidgetHostServices(client);
         var player = host.Rail.WithActivity("playback", new(LocalAudio: true));
         Require(client.Values.Count == 0, "Creating a publisher sent activity");
-        var first = player.SetDockIconAsync(UI.Text("A", "tile"), UI.Text("Wide", "w"),
-            UI.Text("Tall", "t"), "Alpha", "Full name", 160, 60, 90).AsTask();
+        var first = player.SetIconAsync(UI.Text("A", "tile"), "Alpha",
+            layout: new(UI.Text("Wide", "w")) { Tall = UI.Text("Tall", "t"), MinimumHeight = 60, PreferredHeight = 90, ToolTip = "Full name" }).AsTask();
         await client.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Require(client.Values.Single() is { LocalAudio: true, Icon: { Root.Text: "A", WideRoot.Text: "Wide", TallRoot.Text: "Tall" } },
             "The first delivery split status and layouts");
         var stale = player.SetIconAsync(UI.Text("B", "tile"), "Beta").AsTask();
         var final = host.Rail.WithActivity("playback", new(RemotePlayback: true))
-            .SetAdaptiveIconAsync(UI.Text("C", "tile"), UI.Text("Gamma", "wide"), "Gamma").AsTask();
+            .SetIconAsync(UI.Text("C", "tile"), "Gamma",
+                layout: new(UI.Text("Gamma", "wide"))).AsTask();
         Require((await stale).Superseded, "A superseded pair was not retired");
         client.Release.SetResult();
         await Task.WhenAll(first, final);

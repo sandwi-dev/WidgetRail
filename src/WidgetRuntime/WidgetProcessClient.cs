@@ -603,6 +603,26 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         _lifecycleGate.Dispose();
     }
 
+    internal async Task<PreviewActionTrace> TracePreviewAsync(ControllerInputEvent input, CancellationToken token)
+    {
+        var response = await RequestAsync(MessageTypes.PreviewAction, input, token).ConfigureAwait(false);
+        if (response.Type != MessageTypes.PreviewAction)
+            throw new WidgetProtocolViolationException("Expected a preview action trace.");
+        var result = RuntimeJson.FromElement<PreviewActionTrace>(response.Payload);
+        // A scenario assembly runs outside the CLI trust boundary. Never echo arbitrary worker data.
+        if (result.Before is < 0 or > WidgetOperations.MaximumTrackedOperations ||
+            result.After is < 0 or > WidgetOperations.MaximumTrackedOperations ||
+            result.Steps is not { Length: <= 32 } || result.Steps.Any(step => step is null ||
+            step.ElapsedMs is < 0 or > 30000 || step.Event is not
+                ("admission.enqueued" or "admission.replaced" or "admission.joined" or "admission.rejected-inactive"
+                or "admission.rejected-capacity" or "admission.rejected-command" or "dequeue.started"
+                or "terminal.executed" or "terminal.dispatched" or "terminal.unhandled" or "terminal.target-changed"
+                or "terminal.superseded" or "terminal.scope-expired" or "terminal.control-unavailable"
+                or "terminal.replaced" or "terminal.failed" or "terminal.canceled")))
+            throw new WidgetProtocolViolationException("Invalid preview diagnostic.");
+        return result;
+    }
+
     private async Task<RuntimeEnvelope> RequestAsync<T>(
         string type, T payload, CancellationToken cancellationToken)
         => (await RequestWithSessionAsync(type, payload, cancellationToken)
@@ -1008,7 +1028,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
             var reportedException = startupDiagnostic is null
                 ? exception
                 : new WidgetProcessException(
-                    $"Widget worker startup failed ({startupDiagnostic}).");
+                    StartupFailureMessage(startupDiagnostic));
             if (!_stopping)
                 ReportFailure(exception is WidgetProtocolViolationException
                     ? WidgetFailureReason.ProtocolViolation
@@ -1020,7 +1040,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
             await DisposeSessionAsync(session, cancellationToken).ConfigureAwait(false);
             throw new WidgetProcessException(
                 startupDiagnostic is not null
-                    ? $"Widget worker startup failed ({startupDiagnostic})."
+                    ? StartupFailureMessage(startupDiagnostic)
                     : exitCode is null
                     ? "Widget worker connection failed."
                     : $"Widget worker exited with code {exitCode} before connecting.",
@@ -1189,7 +1209,7 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 startupDiagnostic is null
                     ? null
                     : new WidgetProcessException(
-                        $"Widget worker startup failed ({startupDiagnostic})."),
+                        StartupFailureMessage(startupDiagnostic)),
                 startupDiagnostic);
         }
         session.PendingRequests.FailAll(
@@ -1225,6 +1245,13 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
             restartsUsed < _options.MaximumRestartAttempts,
             diagnosticCode));
     }
+
+    private static string StartupFailureMessage(string code) => code switch
+    {
+        "update_host" => "Update WidgetRail to run this widget (update_host).",
+        "update_widget" => "Update this widget to a build for the installed WidgetRail SDK (update_widget).",
+        _ => $"Widget worker startup failed ({code}).",
+    };
 
     private string? ResolveStartupDiagnostic(int? exitCode) =>
         exitCode is { } value &&

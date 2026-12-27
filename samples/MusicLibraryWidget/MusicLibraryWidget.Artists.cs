@@ -98,7 +98,7 @@ public sealed partial class MusicLibraryWidget
                 context.CancellationToken.ThrowIfCancellationRequested();
                 result = request with { Error = SearchProblem(error, ShortName(source.Name)) };
             }
-            lock (gate)
+            using (EnterState())
             {
                 if (!context.IsCurrent || exploration != request || navigation.Value.Route != Page.Explore ||
                     !ArtistSources().Contains(source)) return;

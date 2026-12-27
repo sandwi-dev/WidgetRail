@@ -30,11 +30,29 @@ public sealed partial class SdkGalleryWidget
     }
     private readonly WidgetModel<DemoState> _demo;
 
+    private void SetLevel(double value) => _demo.Update(s => s with { Level = value });
+    private void SetMessage(string value) => _demo.Update(s => s with { Text = value });
+    private void ReceiveSecret(string value) => _demo.Update(s => s with { SecretReceived = value.Length != 0 });
+    private void SetBrowserInteraction(bool value) => _demo.Update(s => s with { ActivateBrowser = value });
+    private void SetWorkProfile(bool value) => _demo.Update(s => s with { WebAppWorkProfile = value });
+    private void SetKeepAlive(bool value) => _demo.Update(s => s with { WebAppKeepAlive = value });
+    private void SetLoop(bool value) => _demo.Update(s => s with { Loop = value, MediaRevision = s.MediaRevision + 1 });
+    private void ResetMedia() => _demo.Update(s => s with { MediaUrl = "", MediaRevision = s.MediaRevision + 1 });
+    private void OpenPreview() => _demo.Update(s => s with { ModalOpen = true });
+    private void AppendMessage() => _demo.Update(s => s with
+    {
+        Messages = s.Messages + 1,
+        Reveal = CreateFocusRequest().Reveal("gallery.page-scroll", "gallery.message." + (s.Messages + 1))
+    });
+
+    private void StartTask() => Operations.RunSingleFlight("gallery.busy", async context =>
+        await Task.Delay(2000, context.CancellationToken));
+
     private StackElement ModernControls() => UI.Stack("gallery.modern-controls",
         UI.SettingsField("gallery.field", "Level", UI.Slider(_demo.Value.Level, 0, 100, 5,
-            "gallery.level", "gallery.level.direct", "Level: adjust on focus"),
+            SetLevel, "gallery.level.direct", "Level: adjust on focus"),
             "Adjust on focus, or use the second slider to enter with A and leave with B."),
-        UI.Slider(_demo.Value.Level, 0, 100, 5, "gallery.level", "gallery.level.explicit", "Level: press A to adjust")
+        UI.Slider(_demo.Value.Level, 0, 100, 5, SetLevel, "gallery.level.explicit", "Level: press A to adjust")
             .RequireControllerActivation(),
         UI.Drawing(new(300, 24, [
             new("track", DrawingShape.Rectangle, DrawingPaint.Muted, Opacity: .38, X: 10, Y: 10, Width: 280, Height: 4, Radius: 2),
@@ -44,7 +62,7 @@ public sealed partial class SdkGalleryWidget
         ]), "gallery.drawing").Classes("gallery-drawing"),
         UI.Text("The dot follows Level. The vertical line marks 75%. The sliders provide the accessible value and controls.", "gallery.drawing.help"),
         UI.Row("gallery.busy.row",
-            UI.Button("Run two-second task", "gallery.busy", "gallery.busy").Busy(Operations.IsBusy("gallery.busy")),
+            UI.Button("Run two-second task", StartTask, "gallery.busy").Busy(Operations.IsBusy("gallery.busy")),
             UI.Button("Unavailable action", "gallery.unavailable", "gallery.disabled").Disabled()),
         UI.Text("Busy controls keep their focus while preventing duplicate activation. Disabled controls are unavailable.", "gallery.busy.help"),
         UI.SectionHeader("Line graphs", "gallery.graph.header", description: "Informational charts have no controller focus stop. Null samples leave a gap."),
@@ -60,10 +78,10 @@ public sealed partial class SdkGalleryWidget
         {
             UI.SectionHeader("Text and input", "gallery.text.header", description: "Native text, controller keyboard, inline links, and scroll reveal."),
             UI.SettingsField("gallery.text.field", "Example message",
-                UI.TextEntry(state.Text, "Type a message", "gallery.text.commit", "gallery.text.entry", 240),
+                UI.TextEntry(state.Text, "Type a message", SetMessage, "gallery.text.entry", 240),
                 "Select to open the shared keyboard. Ordinary keyboard input and paste also work."),
             UI.Text(state.Text.Length == 0 ? "No message entered." : state.Text, "gallery.text.echo"),
-            UI.SensitiveTextEntry("Enter a dummy secret", "gallery.secret.commit", "gallery.secret", 120),
+            UI.SensitiveTextEntry("Enter a dummy secret", ReceiveSecret, "gallery.secret", 120),
             UI.Text(state.SecretReceived ? "Dummy secret received and immediately discarded." : "Use dummy text only. This demo never stores or echoes the secret.", "gallery.secret.status"),
             UI.RichText("gallery.rich",
                 UI.Text("Rich text keeps ", "gallery.rich.before"),
@@ -77,7 +95,7 @@ public sealed partial class SdkGalleryWidget
         if (state.Expanded)
             content.Add(UI.Card("gallery.details.body", CardVariant.Subtle,
                 UI.Text("This expansion is ordinary widget state and composition, not HTML or another browser.", "gallery.details.copy")));
-        content.Add(UI.Button("Append message and reveal it", "gallery.message", "gallery.message"));
+        content.Add(UI.Button("Append message and reveal it", AppendMessage, "gallery.message"));
         for (var i = Math.Max(1, state.Messages - 5); i <= state.Messages; i++)
             content.Add(UI.Text($"Message {i}: the shared scroll container reveals this new item once, without moving focus away from the button.", "gallery.message." + i));
         content.Add(UI.Text("The remaining text has no focusable controls. Keep using the D-pad or left stick at the focus boundary to scroll to the end of this container.\n\n" +
@@ -91,22 +109,23 @@ public sealed partial class SdkGalleryWidget
         var content = new List<WidgetElement>
         {
             UI.SectionHeader("Web and media", "gallery.surfaces.header", description: "One live demo at a time. Playback never starts automatically."),
-            UI.Select("Demo", new[] { "none", "browser", "webapp", "player", "document", "capture" }.Select(mode =>
-                new SelectOption("gallery.surface.option." + mode, mode switch { "none" => "Choose a demo", "browser" => "Browser", "webapp" => "Persistent webapp", "player" => "Native media player", "document" => "Provider document", _ => "Capture preview" },
-                    "gallery.surface." + mode, state.Surface == mode)).ToArray(), "gallery.surfaces.choose", "Choose a web or media demo"),
+            UI.Select("Demo",
+                [("none", "Choose a demo"), ("browser", "Browser"), ("webapp", "Persistent webapp"),
+                 ("player", "Native media player"), ("document", "Provider document"), ("capture", "Capture preview")],
+                state.Surface, SetSurface, "gallery.surfaces.choose", "Choose a web or media demo"),
             UI.Text(state.Status, "gallery.surfaces.status"),
         };
         switch (state.Surface)
         {
             case "browser":
-                content.Add(UI.Switch("Press A to interact", state.ActivateBrowser, "gallery.browser.mode", "gallery.browser.mode"));
+                content.Add(UI.Switch("Press A to interact", state.ActivateBrowser, SetBrowserInteraction, "gallery.browser.mode"));
                 content.Add(UI.Text("On: A enters and B leaves interaction. Off: focus starts interaction and B follows the normal host back behavior. Y opens URL/Google search; LS opens the toolbar.", "gallery.browser.help"));
                 content.Add(UI.WebBrowser(new("gallery.browser", 1, WebBrowserDocument.StartPage, "Gallery browser"),
                     state.ActivateBrowser ? BrowserInteractionMode.ActivateToInteract : BrowserInteractionMode.InteractOnFocus, "gallery.browser").Classes("gallery-live-surface"));
                 break;
             case "webapp":
-                content.Add(UI.Switch("Use separate work profile", state.WebAppWorkProfile, "gallery.webapp.account", "gallery.webapp.account"));
-                content.Add(UI.Switch("Keep session when Gallery is hidden", state.WebAppKeepAlive, "gallery.webapp.background", "gallery.webapp.background"));
+                content.Add(UI.Switch("Use separate work profile", state.WebAppWorkProfile, SetWorkProfile, "gallery.webapp.account"));
+                content.Add(UI.Switch("Keep session when Gallery is hidden", state.WebAppKeepAlive, SetKeepAlive, "gallery.webapp.background"));
                 content.Add(UI.Text("Persistent website data is isolated by widget and profile. LS opens controls, permissions and clear-data; Menu opens page actions. Switching profiles reloads the page. Leaving this demo removes its declaration and closes the session.", "gallery.webapp.help"));
                 content.Add(UI.WebBrowser(new("gallery.webapp", 1, "https://example.com", "Gallery webapp")
                 {
@@ -119,41 +138,41 @@ public sealed partial class SdkGalleryWidget
                 break;
             case "player":
                 content.Add(UI.Text("The bundled clip works offline. Optionally enter a direct HTTP(S) media URL; a web page or YouTube URL is not a media file.", "gallery.player.help"));
-                content.Add((UI.TextEntry(state.MediaUrl, "Optional direct media URL", "gallery.media.url", "gallery.media.url", 2048) with { InputKind = TextEntryInputKind.Url }));
-                content.Add(UI.Button("Use bundled clip", "gallery.media.reset", "gallery.media.reset"));
-                content.Add(UI.Switch("Loop playback", state.Loop, "gallery.media.loop", "gallery.media.loop"));
-                content.Add(UI.Button("Open player in modal", "gallery.media.modal.open", "gallery.media.modal.open"));
+                content.Add((UI.TextEntry(state.MediaUrl, "Optional direct media URL", SetMediaUrl, "gallery.media.url", 2048) with { InputKind = TextEntryInputKind.Url }));
+                content.Add(UI.Button("Use bundled clip", ResetMedia, "gallery.media.reset"));
+                content.Add(UI.Switch("Loop playback", state.Loop, SetLoop, "gallery.media.loop"));
+                content.Add(UI.Button("Open player in modal", OpenPreview, "gallery.media.modal.open"));
                 if (!state.ModalOpen) content.Add(UI.MediaPlayer(state.MediaUrl.Length == 0 ? MediaPlayerSource.PackageAsset("payload/media/sample.mp4") : MediaPlayerSource.WebUrl(state.MediaUrl),
                     "gallery.player", "Gallery native media player", new(Loop: state.Loop), state.MediaRevision).Classes("gallery-live-surface"));
                 break;
             case "document":
                 content.Add(UI.Text("Requires the optional presentation.documents.v1 permission. The host sanitizes HTML and blocks scripts, forms, and background network access.", "gallery.document.help"));
-                content.Add(UI.Button("Create sample document", "gallery.document.create", "gallery.document.create").Busy(Operations.IsBusy("gallery.service")));
+                content.Add(UI.Button("Create sample document", CreateDocument, "gallery.document.create").Busy(Operations.IsBusy("gallery.service")));
                 if (state.Document is { } document)
                     content.Add(UI.ProviderContent(document, BrowserInteractionMode.ActivateToInteract, "gallery.document", "Sample provider document").Classes("gallery-live-surface"));
                 break;
             case "capture":
                 content.Add(UI.Text("Requires the optional capture permission. The host explains and confirms capture before hiding the overlay. Reopen it to review the result. Nothing is uploaded.", "gallery.capture.help"));
                 content.Add(UI.Row("gallery.capture.permissions",
-                    UI.Button("Check access", "gallery.permission.check", "gallery.permission.check").Busy(Operations.IsBusy("gallery.service")),
-                    UI.Button("Request access", "gallery.permission.request", "gallery.permission.request").Busy(Operations.IsBusy("gallery.service"))));
+                    UI.Button("Check access", CheckPermission, "gallery.permission.check").Busy(Operations.IsBusy("gallery.service")),
+                    UI.Button("Request access", RequestPermission, "gallery.permission.request").Busy(Operations.IsBusy("gallery.service"))));
                 content.Add(UI.Text(_demo.Value.Status, "gallery.capture.status"));
-                content.Add(UI.Button("Inspect capture options", "gallery.capture.capabilities", "gallery.capture.capabilities").Busy(Operations.IsBusy("gallery.service")));
+                content.Add(UI.Button("Inspect capture options", CaptureCapabilities, "gallery.capture.capabilities").Busy(Operations.IsBusy("gallery.service")));
                 if (state.CaptureCapabilities is { AudioModes.Count: > 0 } available)
                     content.Add(UI.SettingsField("gallery.capture.audio.row", "Recording audio",
-                        UI.Select("Recording audio", available.AudioModes.Select(mode => new SelectOption("audio." + mode,
-                            mode == CaptureAudioMode.None ? "No audio" : "Application audio", "gallery.capture.audio." + mode,
-                            state.CaptureAudio == mode)).ToArray(), "gallery.capture.audio").Busy(Operations.IsBusy("gallery.service")),
+                        UI.Select("Recording audio", available.AudioModes.Select(mode =>
+                            (mode.ToString(), mode == CaptureAudioMode.None ? "No audio" : "Application audio")).ToArray(),
+                            state.CaptureAudio.ToString(), SetCaptureAudio, "gallery.capture.audio").Busy(Operations.IsBusy("gallery.service")),
                         "Only host-advertised modes are offered. This demo records five seconds at 720p/15 fps."));
                 content.Add(UI.Row("gallery.capture.actions",
-                    UI.Button("Take screenshot", "gallery.capture.image", "gallery.capture.image").Busy(Operations.IsBusy("gallery.service")),
-                    UI.Button("Record five seconds", "gallery.capture.video", "gallery.capture.video").Busy(Operations.IsBusy("gallery.service"))));
+                    UI.Button("Take screenshot", CaptureImage, "gallery.capture.image").Busy(Operations.IsBusy("gallery.service")),
+                    UI.Button("Record five seconds", CaptureVideo, "gallery.capture.video").Busy(Operations.IsBusy("gallery.service"))));
                 if (state.Capture is { } capture)
                 {
                     content.Add(capture.ContentType == "video/mp4"
                         ? UI.MediaPlayer(MediaPlayerSource.FromCapture(capture), "gallery.capture.player", "Recorded clip").Classes("gallery-live-surface")
                         : UI.CapturedMedia(capture, "gallery.capture.image-preview", "Captured screenshot").Classes("gallery-live-surface"));
-                    content.Add(UI.Button("Discard capture", "gallery.capture.discard", "gallery.capture.discard").Busy(Operations.IsBusy("gallery.service")));
+                    content.Add(UI.Button("Discard capture", DiscardCapture, "gallery.capture.discard").Busy(Operations.IsBusy("gallery.service")));
                 }
                 break;
         }
@@ -238,7 +257,7 @@ public sealed partial class SdkGalleryWidget
             UI.Text($"Level: {_demo.Value.Level:0}%","gallery.pin.readout.value"))) with {IndependentSelection=true},
         _summaryPin.Present(SummaryBody()) with {IndependentSelection=true},
         _levelPin.Present(UI.Stack("gallery.pin.controls",UI.Text("Shared level","gallery.pin.label"),
-            UI.Slider(_demo.Value.Level,0,100,5,"gallery.level","gallery.pin.slider","Shared level"))) with {IndependentSelection=true},
+            UI.Slider(_demo.Value.Level,0,100,5,SetLevel,"gallery.pin.slider","Shared level"))) with {IndependentSelection=true},
     ];
 
     public override ValueTask<bool> OnIntentCompletedAsync(WidgetIntentFeedback feedback, CancellationToken cancellationToken = default)
@@ -248,62 +267,65 @@ public sealed partial class SdkGalleryWidget
         return ValueTask.FromResult(feedback.Request.Fallback is not null && feedback.Status is WidgetIntentStatus.Unavailable or WidgetIntentStatus.Rejected);
     }
 
+
+    private void SetSurface(string mode) => _demo.Update(s => s with { Surface = mode });
+
+    private void SetMediaUrl(string value)
+    {
+        var url = value.Trim();
+        _demo.Update(s => url.Length == 0 || WebBrowserDocument.IsWebUrl(url)
+            ? s with { MediaUrl = url, MediaRevision = s.MediaRevision + 1 }
+            : s with { Status = "Use a direct HTTP(S) media URL." });
+    }
+
+    private void SetCaptureAudio(string value)
+    {
+        if (Enum.TryParse<CaptureAudioMode>(value, out var mode) &&
+            _demo.Value.CaptureCapabilities?.AudioModes.Contains(mode) == true)
+            _demo.Update(s => s with { CaptureAudio = mode });
+    }
+
+    private void ConfigureNotifications() => RunService(async token => { await HostServices.Notifications.ConfigureAsync("examples", token); });
+
+    private void ShowNotification() => RunService(async token => { await HostServices.Notifications.ShowAsync(DemoNotification(), token); });
+
+    private void UpdateNotification() => RunService(async token => { await HostServices.Notifications.UpdateAsync(DemoNotification() with { Body = "Content changed without extending the banner lifetime." }, token); });
+
+    private void DismissNotification() => RunService(async token => { await HostServices.Notifications.DismissAsync("gallery-example", token); });
+
+    private void CreateDocument() => RunService(CreateDocumentAsync);
+
+    private void CheckPermission() => RunService(async token =>
+    {
+        var states = await HostServices.Permissions.CheckAsync([WidgetCaptureCapabilities.Permission], token);
+        _demo.Update(s => s with { Status = "Capture access: " + states.Single().State + ". Checking never opens a dialog." });
+    });
+
+    private void RequestPermission() => RunService(async token =>
+    {
+        var outcome = await HostServices.Permissions.RequestAsync([WidgetCaptureCapabilities.Permission], token);
+        _demo.Update(s => s with { Status = "Permission request: " + outcome + ". This does not start a capture." });
+    });
+
+    private void CaptureImage() => RunService(token => CaptureAsync(WindowCaptureKind.Screenshot, token));
+
+    private void CaptureCapabilities() => RunService(async token =>
+    {
+        var capabilities = await ReadCaptureCapabilitiesAsync(token);
+        _demo.Update(s => s with { Status = capabilities.Available ? $"{capabilities.RecordingProfiles.Count} video profiles available. Capture validates the chosen settings before starting." : "Capture is unavailable on this PC." });
+    });
+
+    private void CaptureVideo() => RunService(token => CaptureAsync(WindowCaptureKind.Video, token));
+
+    private void DiscardCapture() => RunService(DiscardCaptureAsync);
+
     private bool TryDemoAction(WidgetActionEvent action)
     {
-        if (action.ActionId.StartsWith("gallery.capture.audio.", StringComparison.Ordinal))
-        {
-            if (Enum.TryParse<CaptureAudioMode>(action.ActionId["gallery.capture.audio.".Length..], out var mode) &&
-                _demo.Value.CaptureCapabilities?.AudioModes.Contains(mode) == true)
-                _demo.Update(s => s with { CaptureAudio = mode });
-            return true;
-        }
-        if (action.ActionId.StartsWith("gallery.surface.", StringComparison.Ordinal))
-        {
-            var mode = action.ActionId["gallery.surface.".Length..];
-            if (mode is "none" or "browser" or "webapp" or "player" or "document" or "capture") _demo.Update(s => s with { Surface = mode });
-            return true;
-        }
         switch (action.ActionId)
         {
-            case "gallery.text.commit": _demo.Update(s => s with { Text = action.CommittedText ?? "" }); break;
-            case "gallery.secret.commit": _demo.Update(s => s with { SecretReceived = action.CommittedText is { Length: > 0 } }); break;
             case "gallery.details.expand": _demo.Update(s => s with { Expanded = true }); break;
             case "gallery.details.collapse": _demo.Update(s => s with { Expanded = false }); break;
-            case "gallery.message": _demo.Update(s => s with { Messages = s.Messages + 1, Reveal = CreateFocusRequest().Reveal("gallery.page-scroll", "gallery.message." + (s.Messages + 1)) }); break;
-            case "gallery.level" when action.RequestedValue is { } value && double.IsFinite(value): _demo.Update(s => s with { Level = Math.Clamp(value, 0, 100) }); break;
-            case "gallery.browser.mode": _demo.Update(s => s with { ActivateBrowser = !s.ActivateBrowser }); break;
-            case "gallery.webapp.account": _demo.Update(s => s with { WebAppWorkProfile = !s.WebAppWorkProfile }); break;
-            case "gallery.webapp.background": _demo.Update(s => s with { WebAppKeepAlive = !s.WebAppKeepAlive }); break;
-            case "gallery.media.modal.open": _demo.Update(s => s with { ModalOpen = true }); break;
             case "gallery.media.modal.close": _demo.Update(s => s with { ModalOpen = false }); break;
-            case "gallery.media.loop": _demo.Update(s => s with { Loop = !s.Loop, MediaRevision = s.MediaRevision + 1 }); break;
-            case "gallery.media.reset": _demo.Update(s => s with { MediaUrl = "", MediaRevision = s.MediaRevision + 1 }); break;
-            case "gallery.media.url":
-                var url = action.CommittedText?.Trim() ?? "";
-                _demo.Update(s => url.Length == 0 || WebBrowserDocument.IsWebUrl(url)
-                    ? s with { MediaUrl = url, MediaRevision = s.MediaRevision + 1 }
-                    : s with { Status = "Use a direct HTTP(S) media URL." }); break;
-            case "gallery.busy":
-                if (!Operations.IsBusy("gallery.busy")) Operations.RunLatest("gallery.busy", async context =>
-                { Invalidate(); try { await Task.Delay(2000, context.CancellationToken); } finally { Invalidate(); } });
-                break;
-            case "gallery.notifications.configure": RunService(async token => { await HostServices.Notifications.ConfigureAsync("examples", token); }); break;
-            case "gallery.notifications.show": RunService(async token => { await HostServices.Notifications.ShowAsync(DemoNotification(), token); }); break;
-            case "gallery.notifications.update": RunService(async token => { await HostServices.Notifications.UpdateAsync(DemoNotification() with { Body = "Content changed without extending the banner lifetime." }, token); }); break;
-            case "gallery.notifications.dismiss": RunService(async token => { await HostServices.Notifications.DismissAsync("gallery-example", token); }); break;
-            case "gallery.document.create": RunService(CreateDocumentAsync); break;
-            case "gallery.permission.check": RunService(async token => {
-                var states = await HostServices.Permissions.CheckAsync([WidgetCaptureCapabilities.Permission], token);
-                _demo.Update(s => s with { Status = "Capture access: " + states.Single().State + ". Checking never opens a dialog." }); }); break;
-            case "gallery.permission.request": RunService(async token => {
-                var outcome = await HostServices.Permissions.RequestAsync([WidgetCaptureCapabilities.Permission], token);
-                _demo.Update(s => s with { Status = "Permission request: " + outcome + ". This does not start a capture." }); }); break;
-            case "gallery.capture.image": RunService(token => CaptureAsync(WindowCaptureKind.Screenshot, token)); break;
-            case "gallery.capture.capabilities": RunService(async token => {
-                var capabilities = await ReadCaptureCapabilitiesAsync(token);
-                _demo.Update(s => s with { Status = capabilities.Available ? $"{capabilities.RecordingProfiles.Count} video profiles available. Capture validates the chosen settings before starting." : "Capture is unavailable on this PC." }); }); break;
-            case "gallery.capture.video": RunService(token => CaptureAsync(WindowCaptureKind.Video, token)); break;
-            case "gallery.capture.discard": RunService(DiscardCaptureAsync); break;
             default: return false;
         }
         return true;

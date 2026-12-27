@@ -40,3 +40,44 @@ Continue with [CLI scenarios](cli-scenarios.md). Source:
 [`WidgetTesting.cs`](../../src/WidgetSdk/WidgetTesting.cs),
 [`WidgetScenarios.cs`](../../src/WidgetSdk/WidgetScenarios.cs), and
 [`WidgetScenarioTesting.cs`](../../src/WidgetSdk/WidgetScenarioTesting.cs).
+
+## Test input separately from the resulting view
+
+The preview.52 SDK adds `WidgetScenario.Press` for a controller action on a
+main-view element. It resolves against the latest rendered active scope. The
+focus ID is supplied by the test. An accepted press can still be waiting behind
+another action. Use `WaitForActions` for the serial queue and a separate
+barrier for background operations. Delay a first action, queue a second,
+replace its target and release the first. Assert the obsolete action never
+changes the new target.
+
+Use the element ID from your view. Each step publishes a frame and resolves the
+control in its active input scope. Wait before observing the result.
+
+```csharp
+var result = await new WidgetScenario("edit", Scenarios.Ready())
+    .Activate()
+    .EnterText("rename", "name", "Lake").WaitForActions("renamed")
+    .SelectOption("choose", "quality", "high").WaitForActions("chosen")
+    .SetSlider("adjust", "volume", 70).WaitForActions("adjusted")
+    .RunAsync();
+```
+
+Use the option ID even when the option has a different action ID. A missing or
+disabled control, a stale frame, an unavailable option or an invalid value fails
+the edit. The test host can also take a published frame directly.
+
+```csharp
+var frame = widget.RenderSnapshot("test", 1);
+WidgetTestHost.EnterText(widget, frame, "name", "Lake");
+await WidgetTestHost.WaitForActionsAsync(widget);
+```
+
+Use `AdmitAction` for raw worker events when testing the lower-level protocol.
+Admission alone cannot establish that a command ran. See the
+[development trace](cli-workflows.md#trace-a-button).
+
+`InvokeHandler` calls `OnActionAsync` directly and bypasses direct bindings. `ExpectInitialFocus` reads the requested
+InitialFocusId. Neither verifies native focus. Use the dedicated indexed,
+tray or pinned test host for those routes and native validation for realization,
+visibility and first D-pad movement. See [external examples](../../.agents/skills/widgetrail-widget/examples/Checks.cs.txt).

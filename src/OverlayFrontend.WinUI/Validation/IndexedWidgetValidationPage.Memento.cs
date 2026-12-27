@@ -64,7 +64,7 @@ internal sealed partial class IndexedWidgetValidationPage
                 $"semantic viewport restored [{oldAnchor.Index}:{oldAnchor.ClippedFraction:F3}->{restoredAnchor.Index}:{restoredAnchor.ClippedFraction:F3}; offset {oldOffset:F2}->{nextOffset:F2}]");
             var restoredBounds = AnchorBounds(nextView, restoredAnchor.Index);
             Check(Math.Abs(originalBounds.Y - restoredBounds.Y) < 2 && Math.Abs(originalBounds.Height - restoredBounds.Height) < 2,
-                $"same-size native anchor screen position remains stable [{originalBounds.Y:F2}->{restoredBounds.Y:F2}]");
+                $"same-size native anchor screen position remains stable [{originalBounds.Y:F2}->{restoredBounds.Y:F2}, height {originalBounds.Height:F2}->{restoredBounds.Height:F2}]");
             await Inspect("Inspect restored memory viewport");
             Check(!presenter.RestorePresentationState(memory with { Owner = memory.Owner with { Runtime = "replaced" } }), "runtime replacement rejects old memory");
 
@@ -164,7 +164,11 @@ internal sealed partial class IndexedWidgetValidationPage
         static Rect AnchorBounds(ListViewBase view, int index)
         {
             var container = (FrameworkElement)view.ContainerFromIndex(index);
-            return container.TransformToVisual(view).TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight));
+            // Verify layout independently of the transient focus scale.
+            var parent = (UIElement)Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(container);
+            var offset = container.ActualOffset;
+            return parent.TransformToVisual(view).TransformBounds(
+                new Rect(offset.X, offset.Y, container.ActualWidth, container.ActualHeight));
         }
         async Task Inspect(string caption)
         {

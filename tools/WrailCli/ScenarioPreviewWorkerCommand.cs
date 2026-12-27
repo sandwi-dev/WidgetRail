@@ -47,7 +47,7 @@ internal static class ScenarioPreviewWorkerCommand
                 throw new ScenarioWorkerException("factory_failed", exception.InnerException);
             }
             await new WidgetWorkerServer(definition.Widget, instance, pipe, maximumBytes,
-                    definition.HostServices.Capabilities, sessionNonce)
+                    definition.HostServices.Capabilities, sessionNonce) { IsScenarioPreview = true }
                 .RunAsync(cancellationToken).ConfigureAwait(false);
             return 0;
         }

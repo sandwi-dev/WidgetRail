@@ -50,7 +50,7 @@ public sealed partial class DiscordWebViewWidget : Widget
         feedback=CreateNotificationPublisher("discord.feedback","discord-action-result",debounce:TimeSpan.Zero,lifetime:WidgetOperationLifetime.Active);
         callNotifications=CreateNotificationPublisher("discord.calls.notification","discord-incoming-call","calls",debounce:TimeSpan.Zero);
         callUi=CreateModel(new CallUi());
-        navigation=CreateNavigatorWithOptions("discord.navigation",Route.Home,new()
+        navigation=CreateNavigator("discord.navigation",Route.Home,new()
         {SharedRootScopeId="discord.root",RootRoutes=[Route.Home,Route.Messages],RouteScopeIds=new Dictionary<Route,string>{{Route.Account,"discord.account.scope"},{Route.Channels,"discord.channels.scope"},
             {Route.VoiceSettings,"discord.voice-settings-dialog.scope"},{Route.ConnectionDetails,"discord.connection-dialog.scope"},
             {Route.Friends,"discord.friends.scope"},{Route.Conversation,"discord.conversation.scope"},{Route.MessageMedia,"discord.message.gallery.scope"},{Route.StreamViewer,"discord.viewer.scope"}}});
@@ -73,14 +73,14 @@ public sealed partial class DiscordWebViewWidget : Widget
             RenderItem=(_,activity,ids)=>ActivityRow(activity,ids.Id("row")),
             OnAction=(account,activity,action,token)=>ActivateActivityAsync(account,activity,action,token)
         });
-        streamPin=CreatePinnedLayoutHandle("discord.stream","Shared screen",new(){PreferredWidth=560,PreferredHeight=340,MinimumWidth=300,MinimumHeight=200},PinnedInteractionMode.Passive);
-        var secondStreamPin=CreatePinnedLayoutHandle("discord.stream.2","Shared screen 2",streamPin.Surface,PinnedInteractionMode.Passive);
-        var thirdStreamPin=CreatePinnedLayoutHandle("discord.stream.3","Shared screen 3",streamPin.Surface,PinnedInteractionMode.Passive);
+        streamPin=CreatePinnedLayoutHandle("discord.stream","Shared screen",new(){PreferredWidth=560,PreferredHeight=340,MinimumWidth=300,MinimumHeight=200}, interaction: PinnedInteractionMode.Passive);
+        var secondStreamPin=CreatePinnedLayoutHandle("discord.stream.2","Shared screen 2",streamPin.Surface, interaction: PinnedInteractionMode.Passive);
+        var thirdStreamPin=CreatePinnedLayoutHandle("discord.stream.3","Shared screen 3",streamPin.Surface, interaction: PinnedInteractionMode.Passive);
         watches=[new(1,streamPin,CreateModel(new WatchState())),new(2,secondStreamPin,CreateModel(new WatchState())),
             new(3,thirdStreamPin,CreateModel(new WatchState()))];
         callPin=CreatePinnedLayoutHandle("discord.call","Voice chat",new(){PreferredWidth=400,PreferredHeight=340,MinimumWidth=320,MinimumHeight=340,Appearance=WidgetSurfaceAppearance.DesktopAcrylic});
         peoplePin=CreatePinnedLayoutHandle("discord.people","Voice participants",new(){PreferredWidth=280,PreferredHeight=224,
-            MinimumWidth=260,MinimumHeight=224,Appearance=WidgetSurfaceAppearance.Transparent},PinnedInteractionMode.Passive);
+            MinimumWidth=260,MinimumHeight=224,Appearance=WidgetSurfaceAppearance.Transparent}, interaction: PinnedInteractionMode.Passive);
     }
 
     protected override ValueTask OnCreatedAsync(CancellationToken widgetLifetime)
@@ -427,8 +427,7 @@ public sealed partial class DiscordWebViewWidget : Widget
         var joinedChannel = false;
         var op = Operations.RunSingleFlight("discord.command",async context=>
         {
-            using var command = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, summaryRequest is null ? CancellationToken.None : token);
-            var ct = command.Token;
+            var ct = context.CancellationToken;
             view.Update(current=>current with{Notice=""});
             try
             {
@@ -464,7 +463,7 @@ public sealed partial class DiscordWebViewWidget : Widget
             joinedChannel = context.IsCurrent&&client!.Reference==session&&CurrentState() is { } joined&&joined.Account==account&&joined.ChannelId==target;
             if(summaryRequest is null && joinedChannel &&
                 origin.Route is (Route.Channels or Route.Friends)&&ReferenceEquals(origin,navigation.Value))navigation.Back();
-        },WidgetOperationLifetime.Widget);
+        },WidgetOperationLifetime.Widget, owner: summaryRequest is null ? CancellationToken.None : token);
         if (summaryRequest is null) return op.IsAccepted;
         await op.Completion.WaitAsync(token);
         return joinedChannel;
@@ -478,18 +477,17 @@ public sealed partial class DiscordWebViewWidget : Widget
         {
             if (client is null || client.Reference != session) return;
             view.Update(current => current with { Notice = "" });
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, context.CancellationToken);
             try
             {
-                await client.InvokeAsync(method, args, lifetime.Token);
+                await client.InvokeAsync(method, args, context.CancellationToken);
                 confirmed = true;
             }
-            catch (Exception error) when (error is not OutOfMemoryException && !lifetime.IsCancellationRequested)
+            catch (Exception error) when (error is not OutOfMemoryException && !context.CancellationToken.IsCancellationRequested)
             {
                 if (notifyInWidget && context.IsCurrent) view.Update(current => current with { Notice = unconfirmed });
             }
             finally { state.Refresh(); }
-        }, WidgetOperationLifetime.Widget);
+        }, WidgetOperationLifetime.Widget, owner: token);
         if (work.Admission != WidgetOperationAdmission.Started)
             return TrayActionResult.Unavailable("Another Discord voice command is in progress, or the call is no longer available.");
         var result = await work.Completion;

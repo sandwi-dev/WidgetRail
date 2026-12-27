@@ -1106,10 +1106,6 @@ public sealed class WidgetAudioService
         DemandAcknowledged(response);
     }
 
-    public IAsyncEnumerable<WidgetAudioSessionsChanged> WatchSessionsAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetAudioCapabilities.SessionsChanged, cancellationToken);
-
     /// <summary>
     /// Opens an acknowledged session-change subscription. For a race-free
     /// current-state observer, await this first, call <see cref="GetSessionsAsync"/>,
@@ -1121,10 +1117,6 @@ public sealed class WidgetAudioService
         OpenSessionsSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(WidgetAudioCapabilities.SessionsChanged, cancellationToken);
 
-    public IAsyncEnumerable<WidgetAudioOutputChanged> WatchOutputAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetAudioCapabilities.OutputChanged, cancellationToken);
-
     public ValueTask<IWidgetCapabilitySubscription<WidgetAudioOutputChanged>>
         OpenOutputSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(WidgetAudioCapabilities.OutputChanged, cancellationToken);
@@ -1133,17 +1125,9 @@ public sealed class WidgetAudioService
         OpenDevicesSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(WidgetAudioCapabilities.DevicesChanged, cancellationToken);
 
-    public IAsyncEnumerable<WidgetAudioDevicesChanged> WatchDevicesAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetAudioCapabilities.DevicesChanged, cancellationToken);
-
     public ValueTask<IWidgetCapabilitySubscription<WidgetAudioInputChanged>>
         OpenInputSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(WidgetAudioCapabilities.InputChanged, cancellationToken);
-
-    public IAsyncEnumerable<WidgetAudioInputChanged> WatchInputAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetAudioCapabilities.InputChanged, cancellationToken);
 
     private static void DemandAcknowledged(WidgetCapabilityAcknowledgement response)
     {
@@ -1167,11 +1151,6 @@ public sealed class WidgetNetworkService
         _client.InvokeAsync(
             WidgetNetworkCapabilities.GetConnectionDetails,
             new WidgetCapabilityQuery(), cancellationToken);
-
-    public IAsyncEnumerable<WidgetNetworkConnectionDetailsChanged>
-        WatchConnectionDetailsAsync(CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(
-            WidgetNetworkCapabilities.ConnectionDetailsChanged, cancellationToken);
 
     public ValueTask<IWidgetCapabilitySubscription<WidgetNetworkConnectionDetailsChanged>>
         OpenConnectionDetailsSubscriptionAsync(
@@ -1222,10 +1201,6 @@ public sealed class WidgetNetworkService
                 "malformed_response", "The network provider returned an invalid acknowledgement.");
     }
 
-    public IAsyncEnumerable<WidgetNetworkStatusChanged> WatchStatusAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetNetworkCapabilities.StatusChanged, cancellationToken);
-
     public ValueTask<IWidgetCapabilitySubscription<WidgetNetworkStatusChanged>>
         OpenStatusSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(WidgetNetworkCapabilities.StatusChanged, cancellationToken);
@@ -1256,10 +1231,6 @@ public sealed class WidgetNetworkService
         DemandAcknowledged(response);
     }
 
-    public IAsyncEnumerable<WidgetAvailableWifiNetworksChanged> WatchAvailableWifiAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetNetworkCapabilities.AvailableWifiChanged, cancellationToken);
-
     public ValueTask<IWidgetCapabilitySubscription<WidgetAvailableWifiNetworksChanged>>
         OpenAvailableWifiSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(
@@ -1279,10 +1250,6 @@ public sealed class WidgetNetworkService
             new SetWidgetWifiRadioRequest(enabled), cancellationToken).ConfigureAwait(false);
         DemandAcknowledged(response);
     }
-
-    public IAsyncEnumerable<WidgetWifiRadioChanged> WatchWifiRadioAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetNetworkCapabilities.WifiRadioChanged, cancellationToken);
 
     public ValueTask<IWidgetCapabilitySubscription<WidgetWifiRadioChanged>>
         OpenWifiRadioSubscriptionAsync(CancellationToken cancellationToken = default) =>
@@ -1351,10 +1318,6 @@ public sealed class WidgetNetworkService
         DemandAcknowledged(response);
     }
 
-    public IAsyncEnumerable<WidgetBluetoothChanged> WatchBluetoothAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetNetworkCapabilities.BluetoothChanged, cancellationToken);
-
     public ValueTask<IWidgetCapabilitySubscription<WidgetBluetoothChanged>>
         OpenBluetoothSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(
@@ -1387,10 +1350,6 @@ public sealed class WidgetRecentActivityService
         _client.InvokeAsync(
             WidgetRecentActivityCapabilities.GetRecent,
             new WidgetCapabilityQuery(), cancellationToken);
-
-    public IAsyncEnumerable<WidgetRecentActivitiesChanged> WatchAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetRecentActivityCapabilities.Changed, cancellationToken);
 
     public ValueTask<IWidgetCapabilitySubscription<WidgetRecentActivitiesChanged>>
         OpenSubscriptionAsync(CancellationToken cancellationToken = default) =>
@@ -1780,9 +1739,6 @@ public sealed class WidgetMediaService
         OpenSubscriptionAsync(CancellationToken cancellationToken = default) =>
         _client.OpenSubscriptionAsync(WidgetMediaCapabilities.Changed, cancellationToken);
 
-    public IAsyncEnumerable<WidgetMediaSessionsChanged> WatchAsync(
-        CancellationToken cancellationToken = default) =>
-        _client.SubscribeAsync(WidgetMediaCapabilities.Changed, cancellationToken);
 }
 
 /// <summary>

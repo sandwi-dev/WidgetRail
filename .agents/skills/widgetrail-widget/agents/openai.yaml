@@ -1,0 +1,4 @@
+interface:
+  display_name: "WidgetRail Widget Development"
+  short_description: "Build and verify native WidgetRail widgets"
+  default_prompt: "Use $widgetrail-widget to build or improve a WidgetRail widget and verify its user journeys."

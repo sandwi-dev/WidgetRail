@@ -7,6 +7,7 @@ var styles = Path.Combine(AppContext.BaseDirectory, "styles");
 var theme = WrssThemeCompiler.Compile(WrssPackageLoader.LoadFile(Path.Combine(styles, "default.wrss"), styles));
 Check(theme.IsValid, string.Join("; ", theme.Diagnostics));
 var releases = new System.Collections.Concurrent.ConcurrentQueue<string>();
+var firstRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var pick = Task.FromResult(new WidgetFileSelection([]));
 var requested = new System.Collections.Concurrent.ConcurrentQueue<WidgetFileChoiceRequest>();
 static byte[] Frame(string id, byte[] value) =>
@@ -39,7 +40,7 @@ var services = new WidgetTestHostServicesBuilder()
     .WithHandler(WidgetFileCapabilities.Release, (request, _) =>
     {
         releases.Enqueue(request.Id);
-        return ValueTask.FromResult(new WidgetCapabilityAcknowledgement(true));
+        return request.Id == 1.ToString("x32") ? WaitForRelease() : ValueTask.FromResult(new WidgetCapabilityAcknowledgement(true));
     });
 var widget = WidgetTestHost.Attach(new PlayerWidget(), services.Build());
 await WidgetTestHost.InitializeAsync(widget);
@@ -125,13 +126,13 @@ try
     Check(home.InitialFocusId == "file" && home.PinnedLayouts.Count == 0 &&
         Nodes(home.Root).All(n => n.MediaPlayer == null && n.Id is not ("stop" or "help")) &&
         Nodes(home.Root).Any(n => n.Id == "samples") && Nodes(home.Root).Any(n => n.Id == "location"), "Empty start");
-    await Act("samples", "samples");
+    await Press("samples");
     Check(Snapshot().InitialFocusId == "audio" && !Nodes(Snapshot().Root).Any(n => n.Id == "stop"),
         "Sample picker leaked playback commands");
     await Act("dismiss", "examples");
     Check(Snapshot().InitialFocusId == "file", "Back from samples lost the initial focus");
-    await Act("samples", "samples");
-    await Act("demo.video", "video");
+    await Press("samples");
+    await Press("video");
     var first = Inspect();
     var film = Snapshot();
     Check(first.Source.Kind == MediaPlayerSourceKind.PackageAsset && !first.Options.AutoPlay && first.Options.Loop,
@@ -145,7 +146,7 @@ try
             "Default video viewport must remain 16:9 inside its frame");
 
     await Sources();
-    await Act("demo.audio", "audio");
+    await Press("audio");
     var audio = Inspect();
     var demo = Snapshot();
     Check(audio.Source.Location!.EndsWith("demo.wav") && audio.Revision > first.Revision &&
@@ -233,28 +234,28 @@ try
     Check(adaptive.Source == MediaPlayerSource.PublicDash(dash), "DASH source");
 
     await Sources();
-    await Act("file", "file");
+    await Press("file");
     Check(requested.TryPeek(out var request) && request is { Filter: WidgetFileFilter.Media, Multiple: false, CommitLabel: "Open" }
         && Inspect() == adaptive, "Canceled picker replaced the active source or lost filtering");
     var invalid = new WidgetFileReference(new string('a', 32), "private.txt", "text/plain", 20, long.MaxValue);
     pick = Task.FromResult(new WidgetFileSelection([invalid]));
-    await Act("file", "file");
+    await Press("file");
     await Until(() => releases.Contains(invalid.Id));
     Check(Inspect() == adaptive && Nodes(Snapshot().Root).All(n => n.Text?.Contains(invalid.Name) != true),
         "An unsupported selection replaced the source or leaked metadata");
     var expired = invalid with { Id = new string('b', 32), Name = "Old.mp4", ContentType = "video/mp4", ExpiresAtUnixMilliseconds = 1 };
     pick = Task.FromResult(new WidgetFileSelection([expired]));
-    await Act("file", "file");
+    await Press("file");
     await Until(() => releases.Contains(expired.Id));
     Check(Inspect() == adaptive, "Expired grant replaced the active track");
     pick = Task.FromException<WidgetFileSelection>(new WidgetCapabilityException("unavailable", "PRIVATE_PROVIDER_DATA"));
-    await Act("file", "file");
+    await Press("file");
     await Until(() => Nodes(Snapshot().Root).Any(n => n.Id == "error" && n.Text?.StartsWith("Couldn’t open") == true));
     Check(Inspect() == adaptive && !System.Text.Encoding.UTF8.GetString(SnapshotJson.Serialize(Snapshot())).Contains("PRIVATE_PROVIDER_DATA"),
         "Provider error leaked private data or replaced the active track");
     var chosen = invalid with { Id = new string('c', 32), Name = "Private take.wav", ContentType = "audio/wav" };
     pick = Task.FromResult(new WidgetFileSelection([chosen]));
-    await Act("file", "file");
+    await Press("file");
     await Until(() => Inspect().Source == MediaPlayerSource.PickedFile(chosen));
     CheckLocalWaveform();
     var selected = Inspect();
@@ -272,7 +273,7 @@ try
     // must prevent both completions from displacing the playing file.
     var pending = new TaskCompletionSource<WidgetFileSelection>(TaskCreationOptions.RunContinuationsAsynchronously);
     pick = pending.Task;
-    await Act("file", "file");
+    await Press("file");
     await Act("open", "location", sample);
     await Act("dismiss", "sources.menu.close");
     var abandoned = chosen with { Id = new string('8', 32) };
@@ -283,9 +284,9 @@ try
     await Sources();
     var delayed = new TaskCompletionSource<WidgetFileSelection>(TaskCreationOptions.RunContinuationsAsynchronously);
     pick = delayed.Task;
-    await Act("file", "file");
+    await Press("file");
     Check(Nodes(Snapshot().Root).Single(n => n.Id == "file").IsBusy == true, "Pending picker is not busy");
-    await Act("demo.video", "video");
+    await Press("video");
     var replacement = Inspect();
     var late = chosen with { Id = new string('d', 32) };
     delayed.SetResult(new([late]));
@@ -294,20 +295,20 @@ try
         releases.Distinct().Count() == releases.Count, "Late file won or a grant was released twice");
     await Sources();
     await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
-    await Act("stop", "stop");
+    await Press("stop");
     Check(Inspect() == replacement, "Retired input cannot stop playback");
     await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
-    await Act("stop", "stop");
+    await Press("stop");
     Check(Snapshot().PinnedLayouts.Count == 0 && Nodes(Snapshot().Root).All(n => n.MediaPlayer == null &&
         n.Id is not ("stop" or "help")) && Snapshot().InitialFocusId == "file", "Stop retires all playback declarations");
-    await Act("samples", "samples");
-    await Act("demo.video", "video");
+    await Press("samples");
+    await Press("video");
     Check(Inspect().Revision > replacement.Revision, "New session after stop");
     await Sources();
     var leaving = new TaskCompletionSource<WidgetFileSelection>(TaskCreationOptions.RunContinuationsAsynchronously);
     var retired = chosen with { Id = new string('e', 32) };
     pick = leaving.Task;
-    await Act("file", "file");
+    await Press("file");
     var hidden = WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Background);
     leaving.SetResult(new([retired]));
     await hidden;
@@ -315,15 +316,15 @@ try
     await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
     var videoFile = chosen with { Id = new string('f', 32), Name = "Film.MKV", ContentType = "application/octet-stream" };
     pick = Task.FromResult(new WidgetFileSelection([videoFile]));
-    await Act("file", "file");
+    await Press("file");
     await Until(() => Inspect().Source == MediaPlayerSource.PickedFile(videoFile));
     Check(Snapshot().InitialFocusId == "main.player", "Picked video did not use the video player");
     await Sources();
-    await Act("stop", "stop");
+    await Press("stop");
     await Until(() => releases.Contains(videoFile.Id));
     Check(releases.Count(id => id == videoFile.Id) == 1, "Stop did not release the current selection exactly once");
     pick = Task.FromResult(new WidgetFileSelection([tagFile]));
-    await Act("file", "file");
+    await Press("file");
     await Until(() => Snapshot().InitialFocusId == "play");
     var album = Snapshot();
     var art = Nodes(album.Root).Single(n => n.Id == "cover").ArtworkHandle;
@@ -351,7 +352,7 @@ try
         "Opening Mini after expiry lost the cover or reread the file");
     grantExpired = false;
     await Sources();
-    await Act("stop", "stop");
+    await Press("stop");
     Check(await widget.OnResolveArtworkAsync(new(art!)) == null, "Stale cover survived Stop");
     // Opening a different track with a broken embedded picture should use
     // the same fallback as a file without a picture, including on Mini.
@@ -359,14 +360,34 @@ try
     tagged[imageAt + 1] = 216;
     tagged[imageAt + 2] = 255;
     pick = Task.FromResult(new WidgetFileSelection([tagFile]));
-    await Act("file","file");
+    await Press("file");
     await Until(() => Snapshot().InitialFocusId == "play");
     var damaged = Snapshot();
     Check(Nodes(damaged.Root).Single(n=>n.Id=="cover").Drawing != null &&
         Nodes(damaged.PinnedLayouts.Single().Root!).Single(n=>n.Id=="mini.cover").Drawing != null &&
         Nodes(damaged.Root).Any(n=>n.Text=="Test artist"), "Broken cover suppressed the album fallback or metadata");
     await Sources();
-    await Act("stop","stop");
+    await Press("stop");
+    // Hold the first cleanup so the bounded serial lane cannot admit the last grant.
+    int count = WidgetOperations.MaximumSerialPendingPerKey + 3;
+    try
+    {
+        for (int i = 1; i <= count; i++)
+        {
+            var grant = chosen with { Id = i.ToString("x32"), Name = "fixture.mp4", ContentType = "video/mp4" };
+            if (i != 1) await Sources();
+            pick = Task.FromResult(new WidgetFileSelection([grant]));
+            await Press("file");
+            await Until(() => Snapshot().Root.Kind != ViewNodeKind.ModalLayer &&
+                Snapshot().Root.Children.Count > 0 && Nodes(Snapshot().Root).Any(n => n.MediaPlayer?.Source == MediaPlayerSource.PickedFile(grant)));
+        }
+        Check(releases.Contains((count-1).ToString("x32")), "Full release lane lost the previous file grant");
+    }
+    finally { firstRelease.TrySetResult(); }
+    await Until(() => releases.Contains((count-2).ToString("x32")));
+    Check(Enumerable.Range(1,count-1).All(i => releases.Count(id => id == i.ToString("x32")) == 1) &&
+        !releases.Contains(count.ToString("x32")), "Releasing stale grants affected the current file");
+    Console.WriteLine("PASS bounded cleanup saturation and current ownership");
     Console.WriteLine("PASS empty state, scoped transport and drawing motion, waveform, menu, video, audio, file grants, cancellation, stale completion, privacy, pins and stop.");
 }
 finally
@@ -376,6 +397,12 @@ finally
     File.Delete(wrongType);
     inputFolder.Delete();
     await WidgetTestHost.DestroyAsync(widget);
+}
+
+async ValueTask<WidgetCapabilityAcknowledgement> WaitForRelease()
+{
+    await firstRelease.Task;
+    return new(true);
 }
 
 static IEnumerable<ViewNode> Nodes(ViewNode node) => node.Children.SelectMany(Nodes).Prepend(node);
@@ -391,8 +418,26 @@ static async Task Until(Func<bool> test)
     while (!test()) await Task.Delay(10, timeout.Token);
 }
 
-ValueTask Act(string action, string source, string? value = null) =>
-    widget.OnActionAsync(new WidgetActionEvent(action, source) { CommittedText = value });
+async Task Press(string id)
+{
+    var view = widget.RenderSnapshot("player.test", widget.Revision + 1);
+    var accepted = await widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+        ControllerInputContext.OpenWidget, id, SnapshotSequence: view.Sequence, ActiveInputScopeId: view.ActiveInputScopeId));
+    if (widget.IsActive) Check(accepted, "Input not admitted for " + id);
+    await WidgetTestHost.WaitForActionsAsync(widget);
+}
+
+async ValueTask Act(string action, string source, string? value = null)
+{
+    if (source != "location")
+    {
+        await widget.OnActionAsync(new WidgetActionEvent(action, source) { CommittedText = value });
+        return;
+    }
+    var view = widget.RenderSnapshot("player.test", widget.Revision + 1);
+    WidgetTestHost.EnterText(widget, view, source, value!);
+    await WidgetTestHost.WaitForActionsAsync(widget);
+}
 
 async ValueTask TryLocal(string path)
 {
@@ -402,7 +447,7 @@ async ValueTask TryLocal(string path)
 
 async ValueTask Sources()
 {
-    await Act("sources", "open");
+    await Press("open");
     Check(Snapshot().Root.Kind == ViewNodeKind.ModalLayer, "Expected host-owned source modal");
 }
 

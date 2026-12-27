@@ -1,0 +1,111 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using WidgetRail.WidgetSdk;
+using WidgetRail.WidgetProtocol;
+
+[TestClass]
+public sealed class RecipeChecks
+{
+    [TestMethod]
+    public async Task NavigateWhileLoading()
+    {
+        var result = await new WidgetScenario("library", new(new Library(token => Task.Delay(Timeout.Infinite, token)), new WidgetTestHostServicesBuilder().Build()))
+            .Activate()
+            .EnterText("search", "search", "Lake").WaitForActions("searched")
+            .Press("filtered", "row.three", expectedAccepted: false)
+            .Press("open", "row.two").WaitForActions("started")
+            .ExpectText("busy", "status", "Loading")
+            .Press("leave", "back").WaitForActions("left")
+            .ExpectInitialFocus("return", "row.two")
+            .EnterText("filter-again", "search", "Hill").WaitForActions("changed")
+            .ExpectInitialFocus("fallback", "search")
+            .Press("again", "row.three").WaitForActions("running")
+            .Deactivate("away").Activate("reopen")
+            .ExpectInitialFocus("restored", "row.three")
+            .RunAsync();
+        Assert.IsTrue(result.Passed, string.Join(", ", result.Steps.Where(s => !s.Passed)));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task PermissionOnlyOnIntent(bool grant)
+    {
+        var requests = 0;
+        var allowed = false;
+        var services = new WidgetTestHostServicesBuilder()
+            .WithHandler(WidgetPermissionCapabilities.Check, (query, _) =>
+                ValueTask.FromResult(new WidgetPermissionStatuses([
+                    new(query.CapabilityIds.Single(), allowed ? WidgetPermissionState.Granted : WidgetPermissionState.NotDecided)])))
+            .WithHandler(WidgetPermissionCapabilities.Request, (query, _) =>
+            {
+                requests++;
+                Assert.AreEqual("system.power.read.v1", query.CapabilityIds.Single());
+                allowed = grant;
+                return ValueTask.FromResult(new WidgetPermissionRequestState(
+                    grant ? WidgetPermissionOutcome.Granted : WidgetPermissionOutcome.Denied));
+            }).Build();
+        var widget = new Library(_ => Task.CompletedTask);
+        var result = await new WidgetScenario("consent", new(widget, services))
+            .Activate()
+            .Press("open", "row.two").WaitForActions("opened")
+            .Wait("silent", async token =>
+            {
+                Assert.AreEqual(0, requests);
+                Assert.AreEqual("3 results", widget.Render().PinnedLayouts?.Single().Root?.Text);
+                // Draining controller input does not await the separate detail read.
+                while (widget.Render().CreateSnapshot("library", 1).Root.Children
+                    .Single(n => n.Id == "allow").IsDisabled == true)
+                    await Task.Delay(10, token);
+            })
+            .Press("ask", "allow").WaitForActions("asked")
+            .ExpectText("permission", "status", grant ? "Allowed" : WidgetPermissionIssue.Denied.DefaultMessage())
+            .RunAsync();
+        Assert.IsTrue(result.Passed, string.Join(", ", result.Steps.Where(s => !s.Passed)));
+        Assert.AreEqual(1, requests);
+    }
+
+    [TestMethod]
+    public async Task SummaryReflectsFilter()
+    {
+        var widget = WidgetTestHost.Attach(new Library(), new WidgetTestHostServicesBuilder().Build());
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        try
+        {
+            var pins = WidgetTestHost.CreatePinnedLayoutHost(widget, "dev.example.multipage");
+            Assert.IsTrue(await pins.SelectAsync("summary"));
+            Assert.AreEqual("3 results", pins.CurrentSnapshot.PinnedLayouts?.Single().Root?.Text);
+            WidgetTestHost.EnterText(widget, pins.CurrentSnapshot, "search", "Lake");
+            await WidgetTestHost.WaitForActionsAsync(widget);
+            var updated = await pins.ReplaceSnapshotAsync();
+            Assert.AreEqual("2 results", updated.PinnedLayouts?.Single().Root?.Text);
+            Assert.IsEmpty(WidgetTestHost.ValidateWinUiPresentation(updated));
+            Assert.IsTrue(await pins.RevokeAsync());
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+    [TestMethod]
+    public async Task CloseDuringDetails()
+    {
+        var result = await new WidgetScenario("library", new(new Library(token => Task.Delay(Timeout.Infinite, token)),
+            new WidgetTestHostServicesBuilder().Build()))
+            .Activate().Press("open", "row.one").WaitForActions("entered")
+            .ExpectText("check", "status", "Loading").RunAsync();
+        Assert.IsTrue(result.Passed, string.Join(", ", result.Steps.Where(s => !s.Passed)));
+    }
+
+    [TestMethod]
+    public async Task ConfirmLatest()
+    {
+        var widget = new Level();
+        await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+        try
+        {
+            var old = widget.Start(2);
+            var current = widget.Start(3);
+            Assert.IsTrue(current.IsAccepted);
+            Assert.AreEqual(WidgetOutOfBandObservationAdmission.RejectedCorrelation, widget.Receive(1, old.Sequence, 2));
+            Assert.AreEqual(WidgetOutOfBandObservationAdmission.Accepted, widget.Receive(2, current.Sequence, 3));
+        }
+        finally { await WidgetTestHost.DestroyAsync(widget); }
+    }
+}

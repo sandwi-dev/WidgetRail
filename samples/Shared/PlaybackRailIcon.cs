@@ -40,7 +40,8 @@ internal static class PlaybackRailIcon
         else AddWaves(rows, "desk", 2);
         var tall = UI.Grid("desk.info", [GridTrack.Pixel(20), GridTrack.Pixel(performer.Length > 0 ? 17 : 2), GridTrack.Star()],
             [GridTrack.Star()], rows.ToArray()).Classes("rail-info");
-        return rail.SetDockIconAsync(Create(url, buffering), wide, tall, spoken, hint, 172, 58, 66, token);
+        return rail.SetIconAsync(Create(url, buffering), spoken, token,
+            layout: new(wide, 172) { Tall = tall, MinimumHeight = 58, PreferredHeight = 66, ToolTip = hint });
     }
 
     // One cycle per curve, with matching end heights for continuous travel.

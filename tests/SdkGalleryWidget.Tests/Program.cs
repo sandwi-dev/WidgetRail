@@ -666,15 +666,25 @@ static async Task ModernExamples()
 {
     var widget = new SdkGalleryWidget();
     await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+    long publication = 0;
+    async Task Use(string id, string? text = null, double? value = null)
+    {
+        var frame = widget.RenderSnapshot("sdk-gallery.test", ++publication);
+        if (text is not null) Assert.Equal(WidgetOperationAdmission.Enqueued, WidgetTestHost.EnterText(widget, frame, id, text));
+        else if (value is { } level) Assert.Equal(WidgetOperationAdmission.Enqueued, WidgetTestHost.SetSlider(widget, frame, id, level));
+        else Assert.True(await widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+            ControllerInputContext.OpenWidget, id, SnapshotSequence: frame.Sequence, ActiveInputScopeId: frame.ActiveInputScopeId)));
+        await WidgetTestHost.WaitForActionsAsync(widget);
+    }
     await Act(widget, "gallery.tab.text");
     var text = Snapshot(widget, 1);
     Assert.Equal(0, ViewSnapshotValidator.Validate(text).Count);
     Assert.Equal(ViewNodeKind.RichText, Find(text, "gallery.rich").Kind);
     Assert.True(Find(text, "gallery.rich.link").Intent is { Presentation: WidgetIntentPresentation.PreferExistingSurface });
-    await widget.OnActionAsync(new("gallery.text.commit", "gallery.text.entry") { CommittedText = "Hello controller" });
-    await widget.OnActionAsync(new("gallery.secret.commit", "gallery.secret") { CommittedText = "dummy-never-echo" });
+    await Use("gallery.text.entry", "Hello controller");
+    await Use("gallery.secret", "dummy-never-echo");
     await Act(widget, "gallery.details.expand");
-    await Act(widget, "gallery.message");
+    await Use("gallery.message");
     var updated = Snapshot(widget, 2);
     Assert.Equal(0, ViewSnapshotValidator.Validate(updated).Count);
     Assert.Equal("Hello controller", Find(updated, "gallery.text.entry").TextEntryValue);
@@ -684,18 +694,18 @@ static async Task ModernExamples()
     Assert.Equal("gallery.message.1", updated.ScrollRevealRequest!.TargetId);
     Assert.Equal(updated.ScrollRevealRequest, Snapshot(widget, 3).ScrollRevealRequest);
     await Act(widget, "gallery.tab.controls");
-    await Act(widget, "gallery.busy");
+    await Use("gallery.busy");
     Assert.True(Find(Snapshot(widget, 4), "gallery.busy").IsBusy == true);
-    await widget.OnActionAsync(new("gallery.level", "gallery.level.direct", RequestedValue: 75));
+    await Use("gallery.level.direct", value: 75);
     Assert.Equal(75d, Find(Snapshot(widget, 5), "gallery.level.explicit").Value);
     Assert.Equal(3, widget.Render().PinnedLayouts!.Count);
     await Act(widget, "gallery.tab.surfaces");
     Assert.False(Nodes(Snapshot(widget, 6).Root).Any(node => node.Kind is ViewNodeKind.WebBrowser or ViewNodeKind.MediaPlayer));
-    await Act(widget, "gallery.surface.browser");
+    await Choose(widget, "gallery.surfaces.choose", "browser");
     Assert.Equal(BrowserInteractionMode.ActivateToInteract, Find(Snapshot(widget, 7), "gallery.browser").WebBrowser!.InteractionMode);
-    await Act(widget, "gallery.browser.mode");
+    await Use("gallery.browser.mode");
     Assert.Equal(BrowserInteractionMode.InteractOnFocus, Find(Snapshot(widget, 8), "gallery.browser").WebBrowser!.InteractionMode);
-    await Act(widget, "gallery.surface.webapp");
+    await Choose(widget, "gallery.surfaces.choose", "webapp");
     var webapp = Snapshot(widget, 9);
     Assert.Equal(0, ViewSnapshotValidator.Validate(webapp).Count);
     var webappDocument = Find(webapp, "gallery.webapp").WebBrowser!;
@@ -704,30 +714,30 @@ static async Task ModernExamples()
     Assert.Equal(BrowserPopupMode.Hosted, webappDocument.Options.Popups);
     Assert.Equal(BrowserBackgroundMode.Automatic, webappDocument.Options.Background);
     Assert.Equal("gallery.personal", webappDocument.Options.ProfileKey);
-    await Act(widget, "gallery.webapp.account");
-    await Act(widget, "gallery.webapp.background");
+    await Use("gallery.webapp.account");
+    await Use("gallery.webapp.background");
     var work = Snapshot(widget, 10);
     Assert.Equal(0, ViewSnapshotValidator.Validate(work).Count);
     Assert.Equal("gallery.work", Find(work, "gallery.webapp").WebBrowser!.Options.ProfileKey);
     Assert.Equal(BrowserBackgroundMode.KeepAlive, Find(work, "gallery.webapp").WebBrowser!.Options.Background);
     Assert.Equal(webappDocument.Id, Find(work, "gallery.webapp").WebBrowser!.Id);
-    await Act(widget, "gallery.surface.player");
+    await Choose(widget, "gallery.surfaces.choose", "player");
     var player = Snapshot(widget, 11);
     Assert.Equal(0, ViewSnapshotValidator.Validate(player).Count);
     Assert.False(Nodes(player.Root).Any(node => node.Kind == ViewNodeKind.WebBrowser));
     var media = Find(player, "gallery.player").MediaPlayer!;
     Assert.Equal(MediaPlayerSourceKind.PackageAsset, media.Source.Kind);
     Assert.False(media.Options.AutoPlay);
-    await Act(widget, "gallery.media.modal.open");
+    await Use("gallery.media.modal.open");
     var modal = Snapshot(widget, 90);
     Assert.Equal(0, ViewSnapshotValidator.Validate(modal).Count);
     Assert.Equal(ViewNodeKind.ModalLayer, modal.Root.Kind);
     Assert.Equal(1, Nodes(modal.Root).Count(node => node.Kind == ViewNodeKind.MediaPlayer));
     await Act(widget, "gallery.media.modal.close");
-    await Act(widget, "gallery.media.loop");
+    await Use("gallery.media.loop");
     var loop = Find(Snapshot(widget, 10), "gallery.player").MediaPlayer!;
     Assert.True(loop.Options.Loop && loop.Revision > media.Revision);
-    await widget.OnActionAsync(new("gallery.media.url", "gallery.media.url") { CommittedText = "file:///C:/test.mp4" });
+    await Use("gallery.media.url", "file:///C:/test.mp4");
     Assert.Equal(MediaPlayerSourceKind.PackageAsset, Find(Snapshot(widget, 11), "gallery.player").MediaPlayer!.Source.Kind);
     await Act(widget, "gallery.tab.utilities");
     var intents = Snapshot(widget, 12);
@@ -766,14 +776,14 @@ static async Task HostExamples()
     var widget = WidgetTestHost.Attach(new SdkGalleryWidget(), services);
     await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
     await Act(widget, "gallery.tab.surfaces");
-    await Act(widget, "gallery.surface.document");
+    await Choose(widget, "gallery.surfaces.choose", "document");
     Assert.Equal(0, calls);
     await Act(widget, "gallery.document.create");
     await WaitUntil(() => Find(Snapshot(widget, 90), "gallery.document.create").IsBusy != true);
     var document = Snapshot(widget, 1);
     Assert.Equal(0, ViewSnapshotValidator.Validate(document).Count);
     Assert.Equal(reference, Find(document, "gallery.document").WebBrowser!.ProviderDocument);
-    await Act(widget, "gallery.surface.capture");
+    await Choose(widget, "gallery.surfaces.choose", "capture");
     Assert.Equal(1, calls);
     await Act(widget, "gallery.permission.check");
     await WaitUntil(() => Find(Snapshot(widget, 91), "gallery.permission.check").IsBusy != true);
@@ -790,8 +800,8 @@ static async Task HostExamples()
     Assert.Equal(0, ViewSnapshotValidator.Validate(preview).Count);
     Assert.Equal(capture, Find(preview, "gallery.capture.image-preview").CapturedMedia);
     Assert.True(validated?.Screenshot is { MaximumWidth: null, MaximumHeight: null });
-    Assert.Equal("audio.None", Find(preview, "gallery.capture.audio").SelectOptions.Single(o => o.IsSelected).Id);
-    await Act(widget, "gallery.capture.audio.Application");
+    Assert.Equal("None", Find(preview, "gallery.capture.audio").SelectOptions.Single(o => o.IsSelected).Id);
+    await Choose(widget, "gallery.capture.audio", "Application");
     reject = true;
     await Act(widget, "gallery.capture.video");
     await WaitUntil(() => Find(Snapshot(widget, 91), "gallery.capture.video").IsBusy != true);
@@ -945,8 +955,24 @@ static Task StyleContract()
 static ViewSnapshot Snapshot(SdkGalleryWidget widget, long sequence) =>
     widget.Render().CreateSnapshot("sdk-gallery.test", sequence);
 
-static ValueTask Act(SdkGalleryWidget widget, string action) =>
-    widget.OnActionAsync(new WidgetActionEvent(action, action));
+static async Task Choose(SdkGalleryWidget widget, string id, string option)
+{
+    var frame = widget.RenderSnapshot("sdk-gallery.test", widget.Revision + 1);
+    Assert.Equal(WidgetOperationAdmission.Enqueued, WidgetTestHost.SelectOption(widget, frame, id, option));
+    await WidgetTestHost.WaitForActionsAsync(widget);
+}
+
+static async ValueTask Act(SdkGalleryWidget widget, string action)
+{
+    if (action.StartsWith("gallery.capture.") || action.StartsWith("gallery.permission.") || action == "gallery.document.create")
+    {
+        var frame = widget.RenderSnapshot("sdk-gallery.test", widget.Revision + 1);
+        Assert.True(await widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+            ControllerInputContext.OpenWidget, action, SnapshotSequence: frame.Sequence, ActiveInputScopeId: frame.ActiveInputScopeId)));
+        await WidgetTestHost.WaitForActionsAsync(widget);
+    }
+    else await widget.OnActionAsync(new WidgetActionEvent(action, action));
+}
 
 static ValueTask<bool> Press(
     SdkGalleryWidget widget,

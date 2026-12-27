@@ -5,6 +5,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Intervals are resource bounded", IntervalsAreBounded),
     ("An already hidden widget never ticks", HiddenWidgetNeverTicks),
     ("Deactivation cancels a waiting ticker", DeactivationStopsTicker),
+    ("Service polls wait after a slow read without catching up", DelayedPoll),
     ("Slow callbacks never overlap", SlowCallbacksDoNotOverlap),
     ("Callback failures remain observable", CallbackFailuresRemainObservable),
 };
@@ -29,10 +30,10 @@ return failures.Count == 0 ? 0 : 1;
 
 static async Task IntervalsAreBounded()
 {
-    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => WidgetTicker.RunWhileActiveAsync(
+    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => WidgetTicker.RunAsync(
         WidgetTicker.MinimumInterval - TimeSpan.FromMilliseconds(1),
         _ => ValueTask.CompletedTask, CancellationToken.None));
-    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => WidgetTicker.RunWhileActiveAsync(
+    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => WidgetTicker.RunAsync(
         WidgetTicker.MaximumInterval + TimeSpan.FromMilliseconds(1),
         _ => ValueTask.CompletedTask, CancellationToken.None));
 }
@@ -42,7 +43,7 @@ static async Task DeactivationStopsTicker()
     using var lifetime = new CancellationTokenSource();
     var ticks = 0;
     var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var loop = WidgetTicker.RunWhileActiveAsync(
+    var loop = WidgetTicker.RunAsync(
         WidgetTicker.MinimumInterval,
         _ =>
         {
@@ -64,7 +65,7 @@ static async Task HiddenWidgetNeverTicks()
     using var hiddenLifetime = new CancellationTokenSource();
     hiddenLifetime.Cancel();
     var ticks = 0;
-    await WidgetTicker.RunWhileActiveAsync(
+    await WidgetTicker.RunAsync(
         WidgetTicker.MinimumInterval,
         _ =>
         {
@@ -76,6 +77,26 @@ static async Task HiddenWidgetNeverTicks()
     Assert.Equal(0, ticks);
 }
 
+static async Task DelayedPoll()
+{
+    using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var interval = WidgetTicker.MinimumInterval;
+    var ticks = 0;
+    var delay = new System.Diagnostics.Stopwatch();
+    await WidgetTicker.RunAsync(interval, async token =>
+    {
+        if (++ticks == 1)
+        {
+            await Task.Delay(interval * 2, token);
+            delay.Start();
+        }
+        else lifetime.Cancel();
+    }, lifetime.Token, schedule: WidgetTickSchedule.AfterCompletion);
+    Assert.Equal(2, ticks);
+    if (delay.Elapsed < interval - TimeSpan.FromMilliseconds(20))
+        throw new InvalidOperationException("Second poll started without a full wait after completion.");
+}
+
 static async Task SlowCallbacksDoNotOverlap()
 {
     using var lifetime = new CancellationTokenSource();
@@ -83,7 +104,7 @@ static async Task SlowCallbacksDoNotOverlap()
     var maximumConcurrent = 0;
     var ticks = 0;
     var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var loop = WidgetTicker.RunWhileActiveAsync(
+    var loop = WidgetTicker.RunAsync(
         WidgetTicker.MinimumInterval,
         async token =>
         {
@@ -106,7 +127,7 @@ static async Task CallbackFailuresRemainObservable()
 {
     var expected = new InvalidOperationException("metric failed");
     var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-        WidgetTicker.RunWhileActiveAsync(
+        WidgetTicker.RunAsync(
             WidgetTicker.MinimumInterval,
             _ => ValueTask.FromException(expected),
             CancellationToken.None,

@@ -36,7 +36,7 @@ public sealed partial class CaptureLibraryWidget
             state with{Replay=status,ReplayAccessRequired=false,ReplaySavedSeconds=state.Replay?.SessionId==status.SessionId?state.ReplaySavedSeconds:null});
         if (change.Current.Settings && change.Current.ExpandedSettings.HasFlag(SettingsSection.Replay) &&
             (change.Current.Replay?.Phase != change.Previous.Replay?.Phase || change.Current.Replay?.SessionId != change.Previous.Replay?.SessionId))
-            replayInterruption.EnsureLoaded(forceRefresh: true);
+            replayInterruption.Refresh();
         if (showApprovals && change.Current.Replay?.SettingsRevision is { } revision && revision != change.Previous.Replay?.SettingsRevision)
             approvedApplications.EnsureLoaded(revision);
     }

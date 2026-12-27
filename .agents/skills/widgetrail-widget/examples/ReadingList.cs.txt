@@ -1,0 +1,58 @@
+using WidgetRail.WidgetSdk;
+
+namespace dev.example.ReadingList;
+
+public sealed class ReadingList : Widget
+{
+    private readonly (string Id, string Title)[] _books =
+        [("dune","Dune"), ("messiah","Dune Messiah"), ("emma","Emma")];
+    private readonly Dictionary<string, int> _saved = new();
+    private readonly Func<Task> _beforeSave;
+    private string _query = "", _sort = "az";
+    private int _progress;
+
+    public ReadingList() : this(() => Task.CompletedTask) { }
+    public ReadingList(Func<Task> beforeSave)
+    {
+        _beforeSave = beforeSave;
+    }
+
+    public override WidgetView Render()
+    {
+        using var owner = EnterState();
+        var found = _books.Where(b => b.Title.Contains(_query, StringComparison.OrdinalIgnoreCase));
+        var visible = (_sort == "az" ? found.OrderBy(b => b.Title, StringComparer.Ordinal) : found.OrderByDescending(b => b.Title, StringComparer.Ordinal)).ToArray();
+        List<WidgetElement> parts = [
+            UI.Text("Reading list", "title"),
+            UI.TextEntry(_query, "Filter by title", Filter, "query", 80),
+            UI.Select("Sort", [("az", "Title A-Z"), ("za", "Title Z-A")], _sort, Sort, "order"),
+            UI.Text($"Progress to save: {_progress}%", "progress-value"),
+            UI.Slider(_progress, 0, 100, 5, Progress, "progress", "Progress to save", $"{_progress}%"),
+            UI.Text(visible.Length == 0 ? "No books" : string.Join(", ", visible.Select(b => b.Title)), "titles")
+        ];
+        foreach (var book in visible)
+        {
+            parts.Add(UI.Text(_saved.TryGetValue(book.Id, out var value) ? $"{book.Title}: {value}%" : book.Title, "status." + book.Id));
+            parts.Add(UI.Button($"Save {book.Title}", Bind((book.Id, _progress), Save), "save." + book.Id));
+        }
+        return new WidgetView(UI.Stack("root", parts.ToArray()), InitialFocusId: "query");
+    }
+    private void Filter(string text) { using var owner = EnterState(); _query = text; Invalidate(); }
+    private void Sort(string id) { using var owner = EnterState(); _sort = id; Invalidate(); }
+    private void Progress(double value) { using var owner = EnterState(); _progress = (int)value; Invalidate(); }
+    // Only the test double delays this in-memory mutation. For remote work, start
+    // a scoped SDK operation and return so the next input can be processed.
+    private async Task Save((string Id, int Progress) target)
+    {
+        await _beforeSave();
+        using var owner = EnterState();
+        _saved[target.Id] = target.Progress;
+        Invalidate();
+    }
+}
+
+public static class Scenarios
+{
+    public static WidgetScenarioDefinition Ready() => new(
+        new ReadingList(), new WidgetTestHostServicesBuilder().Build());
+}

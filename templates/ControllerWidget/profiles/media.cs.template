@@ -118,35 +118,23 @@ public sealed class {{WidgetName}} : Widget
         return ValueTask.CompletedTask;
     }
 
-    public override async ValueTask OnActionAsync(
-        WidgetActionEvent action, CancellationToken cancellationToken = default)
+    private void TogglePlayback() => _state.Update(state => state with { IsPlaying = !state.IsPlaying });
+
+    private async ValueTask SkipAsync(CancellationToken token) =>
+        await _seek.Run(10).Completion.WaitAsync(token);
+
+    private void Seek(double percent) => _seek.Run((int)percent - _state.Value.Percent);
+
+    private void PlayItem(string id)
     {
-        if (action.ActionId == "media.play")
+        _state.Update(state =>
         {
-            _state.Update(state => state with { IsPlaying = !state.IsPlaying });
-            return;
-        }
-        if (action.ActionId is "primary" or "media.compact.skip" or "media.detailed.skip")
-        {
-            await _seek.Run(10).Completion.WaitAsync(cancellationToken);
-            return;
-        }
-        const string queueActionPrefix = "media.queue.play.";
-        if (action.ActionId.StartsWith(queueActionPrefix, StringComparison.Ordinal))
-        {
-            var itemId = action.ActionId[queueActionPrefix.Length..];
-            _state.Update(state =>
+            var item = state.Queue.SingleOrDefault(candidate => candidate.Id == id);
+            return item is null ? state : state with
             {
-                var item = state.Queue.SingleOrDefault(candidate => candidate.Id == itemId);
-                return item is null ? state : state with
-                {
-                    Title = item.Title,
-                    Artist = item.Artist,
-                    IsPlaying = true,
-                    Percent = 0,
-                };
-            });
-        }
+                Title = item.Title, Artist = item.Artist, IsPlaying = true, Percent = 0,
+            };
+        });
     }
 
     private void StartDetailedQueueLoad(CancellationToken selectionToken)
@@ -178,26 +166,26 @@ public sealed class {{WidgetName}} : Widget
         }, WidgetOperationLifetime.Widget);
     }
 
-    private static WidgetElement RenderFull(PlaybackState state) =>
+    private WidgetElement RenderFull(PlaybackState state) =>
         UI.Stack("media.full.root",
                 UI.Text("Sample media controller", "title"),
                 UI.Text($"Playing · {state.Percent}%", "status"),
-                UI.Slider(state.Percent, 0, 100, 5, "media.seek", "progress", "Progress"),
-                UI.Button("Skip 10%", "primary", "primary").Busy(state.Pending))
+                UI.Slider(state.Percent, 0, 100, 5, Seek, "progress", "Progress"),
+                UI.Button("Skip 10%", SkipAsync, "primary").Busy(state.Pending))
             .InputScope("media.full.scope");
 
-    private static WidgetElement RenderCompact(PlaybackState state) =>
+    private WidgetElement RenderCompact(PlaybackState state) =>
         UI.Stack("media.compact.root",
                 UI.Text(state.Title, "media.compact.title", $"Now playing: {state.Title}"),
                 UI.Text($"{state.Percent}%", "media.compact.progress-label", "Playback progress"),
                 UI.Progress(state.Percent, 100, "media.compact.progress", "Playback progress"),
                 UI.Row("media.compact.controls",
-                    UI.Button(state.IsPlaying ? "Pause" : "Play", "media.play", "media.compact.play"),
-                    UI.Button("Skip", "media.compact.skip", "media.compact.skip")))
+                    UI.Button(state.IsPlaying ? "Pause" : "Play", TogglePlayback, "media.compact.play"),
+                    UI.Button("Skip", SkipAsync, "media.compact.skip")))
             .InputScope("media.compact.scope")
             .AddClasses("media-pinned", "media-pinned--compact");
 
-    private static WidgetElement RenderDetailed(PlaybackState state) =>
+    private WidgetElement RenderDetailed(PlaybackState state) =>
         UI.Row("media.detailed.root",
                 UI.Stack("media.detailed.player",
                     UI.Text(state.Title, "media.detailed.title", $"Now playing: {state.Title}"),
@@ -205,13 +193,13 @@ public sealed class {{WidgetName}} : Widget
                     UI.Text($"{state.Percent}%", "media.detailed.progress-label", "Playback progress"),
                     UI.Progress(state.Percent, 100, "media.detailed.progress", "Playback progress"),
                     UI.Row("media.detailed.controls",
-                        UI.Button(state.IsPlaying ? "Pause" : "Play", "media.play", "media.detailed.play"),
-                        UI.Button("Skip", "media.detailed.skip", "media.detailed.skip"))),
+                        UI.Button(state.IsPlaying ? "Pause" : "Play", TogglePlayback, "media.detailed.play"),
+                        UI.Button("Skip", SkipAsync, "media.detailed.skip"))),
                 RenderQueue(state))
             .InputScope("media.detailed.scope")
             .AddClasses("media-pinned", "media-pinned--detailed");
 
-    private static WidgetElement RenderQueue(PlaybackState state)
+    private WidgetElement RenderQueue(PlaybackState state)
     {
         WidgetElement content = state.QueueStatus switch
         {
@@ -220,7 +208,7 @@ public sealed class {{WidgetName}} : Widget
             MediaQueueStatus.Error => UI.Text("Queue unavailable", "media.queue.error"),
             MediaQueueStatus.Ready => UI.VerticalScroll("media.queue.items",
                 state.Queue.Select(item => (WidgetElement)UI.Button(
-                    $"{item.Title} — {item.Artist}", $"media.queue.play.{item.Id}",
+                    $"{item.Title} — {item.Artist}", Bind(item.Id, PlayItem, _detailedLayout.SelectionCancellationToken),
                     $"media.queue.item.{item.Id}")).ToArray()),
             _ => UI.Text("Select this layout to load the queue", "media.queue.idle"),
         };

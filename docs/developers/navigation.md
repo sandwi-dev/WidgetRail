@@ -18,7 +18,7 @@ same input scope; native navigation ignores targets hidden by responsive layout.
 ## Let controls do the ordinary work
 
 Start with SDK buttons, sliders, menus, and collection components. They already
-participate in controller navigation. Handle a button's action ID instead of
+participate in controller navigation. Bind a button to a method instead of
 writing a raw A-button handler for every control.
 
 The host normally uses layout geometry to choose the next focus target. For a
@@ -42,7 +42,7 @@ a still-valid focused control alone.
 ## Actions and shortcuts
 
 ```csharp
-UI.Button("Refresh", "refresh", "refresh-button")
+UI.Button("Refresh", Refresh, "refresh-button")
     .Shortcut(ControllerButton.Y)
 ```
 

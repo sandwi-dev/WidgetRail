@@ -249,8 +249,8 @@ public sealed partial class NetworkControlsWidget : Widget
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
         var granted = false;
-        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, granted, token), PermissionFeedback, cancellationToken, () => granted = true);
+        return RunPermissionActionAsync(ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, granted, token), issue => PermissionFeedback(issue.DefaultMessage()), cancellationToken, () => granted = true);
     }
 
     private async ValueTask OnAuthorizedActionAsync(

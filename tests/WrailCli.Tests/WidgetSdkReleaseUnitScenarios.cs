@@ -63,12 +63,20 @@ internal static class WidgetSdkReleaseUnitScenarios
                      "lib/net10.0/WidgetBrokerTransport.dll",
                  })
             hash.AppendData(ReadEntry(archive, path));
+        hash.AppendData(ReadEntry(archive, LocalWidgetSdkPackage.AnalyzerPath));
+        True(!archive.Entries.Any(entry => (entry.FullName.StartsWith("lib/") || entry.FullName.StartsWith("ref/")) &&
+            entry.Name.Contains("Analyzers")), "Analyzer cannot be a compile or runtime reference.");
         hash.AppendData(adapterRuntime);
         hash.AppendData(ReadEntry(archive, LocalWidgetSdkPackage.WebSessionRuntimePackagePath));
         hash.AppendData(Encoding.UTF8.GetBytes(
             LocalWidgetSdkPackage.AdapterRuntimeContentFilesContract));
         hash.AppendData(Encoding.UTF8.GetBytes(LocalWidgetSdkPackage.WebSessionRuntimeContentFilesContract));
         hash.AppendData(Encoding.UTF8.GetBytes(LocalWidgetSdkPackage.LicenseExpression));
+        hash.AppendData(Encoding.UTF8.GetBytes(LocalWidgetSdkPackage.CompileAssets));
+        foreach (var name in new[] { "WidgetSdk", "WidgetProtocol", "WidgetApplicationRuntime" })
+            Equal(true, ReadEntry(archive, $"lib/net10.0/{name}.dll").SequenceEqual(
+                ReadEntry(archive, $"ref/net10.0/{name}.dll")));
+        Equal(true, archive.GetEntry("ref/net10.0/WidgetBrokerTransport.dll") == null);
         var expectedSuffix = Convert.ToHexString(hash.GetHashAndReset())[..16]
             .ToLowerInvariant();
         Equal(contract.LocalPackageVersion(expectedSuffix), first.Version);

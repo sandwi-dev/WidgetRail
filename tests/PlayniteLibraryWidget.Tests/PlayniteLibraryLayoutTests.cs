@@ -96,7 +96,7 @@ public sealed partial class PlayniteLibraryLayoutTests
         foreach (var phase in new[] { WidgetPagedResourceStatus.Ready, WidgetPagedResourceStatus.Refreshing })
         {
             var state = State(Snapshot(phase, items), PlayniteLibraryPrivateState.Empty, PlayniteLibraryRoute.Browse, [])
-                with { ContentEntryRequestId = 1 };
+                with { ContentEntryRequest = new FocusFixture().NewRequest() };
             await using var fixture = new IndexedPresentationFixture(state, items);
             await fixture.StartAsync();
             using var host = WidgetTestHost.CreateIndexedCollectionHost(fixture, "browse.ranges");

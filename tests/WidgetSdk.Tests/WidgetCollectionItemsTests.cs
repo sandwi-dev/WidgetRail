@@ -13,12 +13,12 @@ internal static class WidgetCollectionItemsTests
     {
         var rendered = 0;
         var fail = false;
-        var cache = new WidgetCollectionItems<Row>(row => new(row.Key), row =>
+        var cache = new WidgetCollectionItems<Row>(row => new(row.Key), (row, _) =>
         {
             rendered++;
             if (fail && row.Key == "three") throw new InvalidOperationException("factory failure");
             return UI.Button(row.Label, "play." + row.Key, row.Key).Selected(row.Playing).Classes("song");
-        });
+        }, cursorItems: true);
         Row[] inputs = [new("one", "One"), new("two", "Two"), new("three", "Three")];
         var first = cache.Capture(inputs);
         Check(rendered == 3, "first capture renders each item");
@@ -56,18 +56,18 @@ internal static class WidgetCollectionItemsTests
         cache.Capture(inputs);
         Check(rendered == beforeClear + 3, "clear invalidates reuse without invalidating old snapshots");
         Throws<ArgumentOutOfRangeException>(() => cache.Capture(Enumerable.Range(0, 257).Select(i => new Row("key" + i, "Item")).ToArray()));
-        var wrongKey = new WidgetCollectionItems<Row>(row => new(row.Key), row =>
+        var wrongKey = new WidgetCollectionItems<Row>(row => new(row.Key), (row, _) =>
             UI.Button(row.Label, "play", row.Key).CollectionItem(new("other")));
         Throws<ArgumentException>(() => wrongKey.Capture(inputs));
         WidgetCollectionItems<Row>? recursive = null;
-        recursive = new(row => new(row.Key), row => { recursive!.Clear(); return UI.Button(row.Label, "play", row.Key); });
+        recursive = new(row => new(row.Key), (row, _) => { recursive!.Clear(); return UI.Button(row.Label, "play", row.Key); });
         Throws<InvalidOperationException>(() => recursive.Capture(inputs));
         var backing = new List<ViewNode> { new() { Id = "copy", Kind = ViewNodeKind.Text, Text = "Before" } };
-        var frozen = new WidgetCollectionItems<Row>(row => new(row.Key), row => new WireElement(new ViewNode
+        var frozen = new WidgetCollectionItems<Row>(row => new(row.Key), (row, _) => new WireElement(new ViewNode
         {
             Id = row.Key, Kind = ViewNodeKind.ActionSurface, ActionId = "play", AccessibilityLabel = row.Label,
             ActionSurfaceOrientation = ActionSurfaceOrientation.Vertical, Children = backing,
-        }));
+        }), cursorItems: true);
         var frozenCapture = frozen.Capture([inputs[0]]);
         backing[0] = backing[0] with { Text = "After" };
         backing.Add(new() { Id = "extra", Kind = ViewNodeKind.Text, Text = "Extra" });

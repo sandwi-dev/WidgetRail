@@ -32,7 +32,7 @@ public sealed partial class MusicLibraryWidget
                     data.Add((file.Name, bytes));
                 }
                 var parsed = await Task.Run(() => ServiceExport.Parse(data,token), token).ConfigureAwait(false);
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || origin.Revision != navigation.Value.Revision || !CheckAccount()) return;
                     if (parsed.Length == 1) ShowReview(parsed[0].Provider, parsed[0].Collection, "exports");
@@ -49,7 +49,7 @@ public sealed partial class MusicLibraryWidget
             catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException
                 or System.Text.Json.JsonException or WidgetCapabilityException or WidgetCapabilityUnavailableException)
             {
-                lock (gate)
+                using (EnterState())
                     if (context.IsCurrent && origin.Revision == navigation.Value.Revision)
                         message = "Select Spotify library or playlist JSON, or Takeout song or playlist CSV. Limit 16 MB total and 20,000 entries per list.";
             }
@@ -77,7 +77,7 @@ public sealed partial class MusicLibraryWidget
     {
         if (feedback.Request.ContractId is not ("music.spotify.choose" or "music.ytmusic.choose"))
             return base.OnIntentCompletedAsync(feedback,cancellationToken);
-        lock (gate)
+        using (EnterState())
         {
             if (feedback.Status is not (WidgetIntentStatus.Accepted or WidgetIntentStatus.Cancelled))
             {
@@ -96,7 +96,7 @@ public sealed partial class MusicLibraryWidget
             request.Payload.GetProperty("sourcePackageId").GetString() is not { } provider ||
             provider is not (MusicTransfer.Spotify or MusicTransfer.YouTube)) return WidgetIntentResult.Rejected;
         var origin = navigation.Value;
-        lock (gate)
+        using (EnterState())
             if (!initialized || !writable || pendingUnlink != null || origin.Route is not (Page.Add or Page.Home or Page.List) ||
                 origin.Route == Page.List && SelectedList?.Link == null || Operations.IsBusy("import"))
                 return WidgetIntentResult.Rejected;
@@ -104,7 +104,7 @@ public sealed partial class MusicLibraryWidget
         {
             var data = await MusicTransfer.ReceiveAsync(HostServices.Files,request.Payload.GetProperty("offerId").GetString()!,
                 cancellationToken).ConfigureAwait(false);
-            lock (gate)
+            using (EnterState())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (origin.Revision != navigation.Value.Revision || !CheckAccount()) return WidgetIntentResult.Rejected;
@@ -121,7 +121,7 @@ public sealed partial class MusicLibraryWidget
         catch (Exception error) when (error is InvalidDataException or IOException or WidgetCapabilityException
             or WidgetCapabilityUnavailableException or System.Text.Json.JsonException)
         {
-            lock (gate)
+            using (EnterState())
             {
                 if (origin.Revision == navigation.Value.Revision && !cancellationToken.IsCancellationRequested)
                 {
@@ -185,7 +185,7 @@ public sealed partial class MusicLibraryWidget
     {
         playlist = id;
         filter = "Playlists";
-        navigation.Navigate(Page.Library);
+        navigation.RestoreRoot(Page.Library);
         navigation.Push(Page.List, "filter.Playlists");
     }
 }

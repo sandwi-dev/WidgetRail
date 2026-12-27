@@ -1,9 +1,13 @@
 namespace WidgetRail.WidgetProtocol;
 
 /// <summary>A bounded worker-owned semantic range, independent of native container realization.</summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record IndexedCollectionLease(string LeaseId, IndexedCollectionRange Range);
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record IndexedCollectionItemReference(string LeaseId, string ItemKey);
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record IndexedCollectionInputContext(string InputScopeId, long SnapshotSequence, long Sequence = 0, long MonotonicTimestampMicroseconds = 0);
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record IndexedCollectionInputRequest(IndexedCollectionItemReference Item,
     ControllerButton Button, ControllerEventPhase Phase = ControllerEventPhase.Pressed,
     string? ContextActionOwnerId = null, string? ContextActionId = null)
@@ -14,9 +18,11 @@ public sealed record IndexedCollectionInputRequest(IndexedCollectionItemReferenc
 }
 
 /// <summary>An explicit action inside the exact leased reading group, independent of preview ownership.</summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record IndexedCollectionInlineAction(string OwnerId, string ActionId);
 
 /// <summary>An action declared inside the exact leased row's interactive preview.</summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed record IndexedCollectionPreviewAction(string OwnerId, string ActionId)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -26,6 +32,7 @@ public sealed record IndexedCollectionPreviewAction(string OwnerId, string Actio
 internal sealed record IndexedInputBinding(string ActionId, string OwnerId, ViewNodeKind OwnerKind, bool IsItem);
 
 /// <summary>Logical ancestry shared by trusted host admission and worker revalidation.</summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public static class IndexedCollectionInputContract
 {
     public static void ValidateReference(IndexedCollectionItemReference reference)

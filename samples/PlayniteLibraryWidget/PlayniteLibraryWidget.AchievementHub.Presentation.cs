@@ -114,9 +114,9 @@ public sealed partial class PlayniteLibraryWidget
         {
             Appearance = WidgetSurfaceAppearance.DesktopAcrylic, Mode = WidgetSurfaceMode.Wide, PreferredWidth = 1180, PreferredHeight = 760, MinimumWidth = 520, MinimumHeight = 560,
         });
-        if (local.SearchFocusPending && local.ContentEntryRequestId > 0 && local.ContentEntryScopeId == _navigation.Value.InputScopeId && data?.Availability == "ready")
-            return view with { FocusGroupEntryRequest = new() { RequestId = local.ContentEntryRequestId, GroupId = Hub + ".search.group" } };
-        if (local.DetailsItem is null && local.ContentEntryRequestId > 0 && local.ContentEntryScopeId == _navigation.Value.InputScopeId &&
+        if (local.SearchFocusPending && local.ContentEntryRequest is not null && local.ContentEntryScopeId == _navigation.Value.InputScopeId && data?.Availability == "ready")
+            return view with { FocusGroupEntryRequest = local.ContentEntryRequest.EnterGroup(Hub + ".search.group") };
+        if (local.DetailsItem is null && local.ContentEntryRequest is not null && local.ContentEntryScopeId == _navigation.Value.InputScopeId &&
             controls.ReturnTarget is { } target)
         {
             FocusGroupEntryRequest? entry = null;
@@ -126,18 +126,18 @@ public sealed partial class PlayniteLibraryWidget
                 // the current ordered snapshot; never reuse a retired query target.
                 if (controls.ReturnCollection == Hub + ".recent" && recentAchievements is { } recentSource)
                 {
-                    var index = recentSource.Items.ToList().FindIndex(item => RecentKey(item) == target.ItemKey);
-                    if (index >= 0) entry = recentSource.Enter(Hub + ".recent", local.ContentEntryRequestId,
+                    var index = recentSource.IndexOf(new(target.ItemKey), target.Index);
+                    if (index >= 0) entry = local.ContentEntryRequest.EnterCollection(recentSource, Hub + ".recent",
                         recentSource.FocusTarget(Hub + ".recent", new(target.ItemKey), index));
                 }
                 else if (achievementGames is { } gameSource)
                 {
-                    var index = gameSource.Items.ToList().FindIndex(item => item.Id == target.ItemKey);
-                    if (index >= 0) entry = gameSource.Enter(Hub + ".games", local.ContentEntryRequestId,
+                    var index = gameSource.IndexOf(new(target.ItemKey), target.Index);
+                    if (index >= 0) entry = local.ContentEntryRequest.EnterCollection(gameSource, Hub + ".games",
                         gameSource.FocusTarget(Hub + ".games", new(target.ItemKey), index));
                 }
             }
-            if (data?.Availability == "ready") entry ??= new() { RequestId = local.ContentEntryRequestId, GroupId = Hub + ".search.group" };
+            if (data?.Availability == "ready") entry ??= local.ContentEntryRequest.EnterGroup(Hub + ".search.group");
             view = view with { FocusGroupEntryRequest = entry };
         }
         return view;

@@ -568,7 +568,7 @@ being written are retried. Unsupported media stays in its original folder.
 A linked item's `SourceId` is non-null. Query, thumbnail, preview, favorite,
 metadata, reveal and copy operations work on linked items. The original Delete
 and `RecycleAsync` contracts reject them with `capture_library_read_only_source`.
-`HideAsync` (the compatible `RemoveLinkAsync` alias) hides a linked entry from
+`HideAsync` hides a linked entry from
 normal discovery without changing its original or revoking known-ID reads.
 Capture Library opens with `AvailableOnly`, as do Playnite's linked galleries and Game Help's attachment picker. Filters > Type > Unavailable uses `UnavailableOnly` to browse missing originals. Both options are optional on the wire and are mutually exclusive. The same filter applies to paging, counts, groups and position lookup. Hidden captures remain accessible through the separate Hidden filter.
 

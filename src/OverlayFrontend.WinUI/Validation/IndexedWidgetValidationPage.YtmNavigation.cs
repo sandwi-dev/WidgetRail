@@ -71,7 +71,7 @@ internal sealed partial class IndexedWidgetValidationPage
         {
             // The same recording also occurs at index 1. A wrong key, a second
             // header-focus request or a late animation reset must fail here.
-            var visits = Environment.GetCommandLineArgs().Contains("--queue-pointer") ? 3 : 2;
+            var visits = Environment.GetCommandLineArgs().Contains("--queue-pointer") ? 4 : 2;
             for (var visit = 0; visit < visits; ++visit)
             {
                 if (visit == 0) await presenter.HandleControllerButtonAsync(ControllerButton.LeftTrigger);
@@ -86,7 +86,8 @@ internal sealed partial class IndexedWidgetValidationPage
                 {
                     await Until(() => Nodes(Snapshot().Root).Any(n => n.ActionId == "tab.queue" &&
                         presenter.FocusHostTarget(n.Id)), "queue tab focus");
-                    await presenter.HandleControllerButtonAsync(ControllerButton.A);
+                    if (visit == 3) NativeContextProbeInput.PressKey(Windows.System.VirtualKey.Enter);
+                    else await presenter.HandleControllerButtonAsync(ControllerButton.A);
                 }
                 await Until(() => Collection()?.Id == "music.scroll.queue" && View()?.Items.Count == 180 &&
                     FocusIndex() == index, "queue occurrence focus");
@@ -134,6 +135,89 @@ internal sealed partial class IndexedWidgetValidationPage
                 }
             }
         }
+        async Task CheckQueueReturn()
+        {
+            const int playing = 9;
+            await presenter.HandleControllerButtonAsync(ControllerButton.LeftTrigger);
+            await Until(() => Collection()?.Id == "music.scroll.queue" && FocusIndex() == playing, "paused queue entry");
+            await SettleViewport();
+            for (int visit = 0; visit < 3; visit++)
+            {
+                var request = Snapshot().FocusGroupEntryRequest?.RequestId;
+                if (visit == 0)
+                {
+                    presenter.MoveFocus(FocusNavigationDirection.Down);
+                    await Until(() => FocusIndex() == playing + 1, "nearby focus");
+                }
+                else
+                {
+                    var height = Scroll().ViewportHeight;
+                    for (int step = 0; step < 32; step++)
+                    {
+                        presenter.ScrollBy(0, height / 4);
+                        await Task.Delay(32, lifetime.Token);
+                    }
+                    await Until(() => presenter.SettleScrollFocus() && FocusIndex() > playing + 12, "distant focus");
+                    await SettleViewport();
+                    // WinUI can retain the previous focus container beyond the cache.
+                    // A second gesture after focus settles lets it recycle normally.
+                    if (visit == 2)
+                    {
+                        for (int step = 0; step < 30; step++)
+                        {
+                            presenter.ScrollBy(0, height / 3);
+                            await Task.Delay(25, lifetime.Token);
+                        }
+                        await Until(() => presenter.SettleScrollFocus() && FocusIndex() > playing + 35, "second distant focus");
+                        await SettleViewport();
+                    }
+                    var previous = View()!.ContainerFromIndex(playing) as FrameworkElement;
+                    observations.Add(new { phase = "offscreen", visit, realized = previous?.IsLoaded == true });
+                    Check(previous?.IsLoaded != true || RowY(playing) + previous.ActualHeight < 0,
+                        "playing row outside viewport before return " + visit);
+                }
+                observations.Add(new { phase = "depart", visit, focus = FocusIndex(), offset = Scroll().VerticalOffset });
+                await presenter.HandleControllerButtonAsync(ControllerButton.LeftTrigger);
+                await Until(() => Collection()?.Id.StartsWith("music.scroll.library.", StringComparison.Ordinal) == true &&
+                    FocusIndex() >= 0, "Library ready");
+                await SettleViewport();
+                await presenter.HandleControllerButtonAsync(ControllerButton.RightTrigger);
+                await Until(() => Collection()?.Id == "music.scroll.queue" && View()?.Items.Count == 180, "Queue returned");
+                var entry = Snapshot().FocusGroupEntryRequest;
+                Check(entry?.IndexedItem?.Index == playing && entry.RequestId > request, "new playing target " + visit);
+                observations.Add(new { phase = "entry", visit, request = entry?.RequestId, index = entry?.IndexedItem?.Index,
+                    focus = FocusIndex(), offset = Scroll().VerticalOffset });
+                if (visit == 1) await Task.Delay(3000, lifetime.Token);
+                await SettleViewport();
+                var scroll = Scroll();
+                var clip = Presentation.WidgetScrollViewport.ContentBounds(scroll);
+                var row = View()!.ContainerFromIndex(playing) as FrameworkElement;
+                var bounds = row?.TransformToVisual(scroll).TransformBounds(new(0, 0, row.ActualWidth, row.ActualHeight));
+                observations.Add(new { phase = "settled", visit, focus = FocusIndex(), offset = scroll.VerticalOffset,
+                    top = bounds?.Top, bottom = bounds?.Bottom, clipTop = clip.Top, clipBottom = clip.Bottom });
+                Check(FocusIndex() == playing && bounds?.Top >= clip.Top - 1 && bounds?.Bottom <= clip.Bottom + 1,
+                    "current occurrence visible without extra input " + visit);
+                presenter.MoveFocus(FocusNavigationDirection.Down);
+                await Until(() => FocusIndex() == playing + 1, "first Down follows playing row");
+                if (visit == 2)
+                {
+                    // A temporary focus handoff must not replay the consumed
+                    // Queue entry. This exercises the presenter, not shell chrome.
+                    presenter.SetAutomaticFocusEnabled(false);
+                    presenter.SetPresentationInputEnabled(false);
+                    await SettleViewport();
+                    presenter.SetPresentationInputEnabled(true);
+                    presenter.SetAutomaticFocusEnabled(true);
+                    presenter.Enter(restoreNativeFocus: true);
+                    await SettleViewport();
+                    Check(FocusIndex() == playing + 1, "restore the user's row after a focus handoff");
+                }
+                presenter.MoveFocus(FocusNavigationDirection.Up);
+                await Until(() => FocusIndex() == playing, "Up returns to playing row");
+                await SettleViewport();
+            }
+        }
+
         async Task CheckQueueChanges()
         {
             var live = session!;
@@ -289,6 +373,7 @@ internal sealed partial class IndexedWidgetValidationPage
         {
             await Until(() => Collection()?.Id == "music.scroll.home" && Shown("Artists") && View()?.Items.Count == 100, "home loaded");
             if (mode is "queue" or "queue-last") await CheckQueue(mode == "queue" ? 120 : 179);
+            else if (mode == "queue-return") await CheckQueueReturn();
             else if (mode == "queue-changing") await CheckQueueChanges();
             else await CheckBrowse();
         }

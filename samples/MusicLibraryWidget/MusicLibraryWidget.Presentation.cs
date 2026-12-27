@@ -10,7 +10,7 @@ public sealed partial class MusicLibraryWidget
 
     public override WidgetView Render()
     {
-        lock (gate)
+        using (EnterState())
         {
             var nav = navigation.Value;
             var page = nav.Route;
@@ -353,7 +353,7 @@ public sealed partial class MusicLibraryWidget
             }
             if (page == Page.Search)
             {
-                body.Add(UI.TextEntry(search, "Song, artist, album or playlist", "search", "search", 160).Classes("entry"));
+                body.Add(UI.TextEntry(search, "Song, artist, album or playlist", CommitSearch, "search", 160).Classes("entry"));
                 body.Add(FilterBar("search.kinds",SearchKinds,"type.",searchKind));
                 body.Add(UI.Row("search.options",
                     UI.Select("Source", SearchSources().Select(s => new SelectOption("source." + s.Key,

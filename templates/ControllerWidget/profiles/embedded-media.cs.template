@@ -41,7 +41,7 @@ public sealed class {{WidgetName}} : Widget
                             ? $"{Sources[_sourceIndex].Title} remains resident"
                             : "Open the player to begin",
                             "media.library.status"),
-                        UI.Button("Return to player", "media.route.player", "media.library.open"))
+                        UI.Button("Return to player", () => ShowPlayer(true), "media.library.open"))
                         .InputScope("media.library.root"),
                     "media.library.open", ActiveInputScopeId: "media.library.root")
                 {
@@ -89,7 +89,7 @@ public sealed class {{WidgetName}} : Widget
                         UI.Stack("media.heading",
                             UI.Text(Sources[_sourceIndex].Title, "media.title"),
                             UI.Text(status, "media.status")),
-                        UI.Button("Library", "media.route.library", "media.library")),
+                        UI.Button("Library", () => ShowPlayer(false), "media.library")),
                     UI.MediaViewport(media, "media.viewport"),
                     timeline,
                     UI.Row("media.transport", previous, play, next),
@@ -119,26 +119,23 @@ public sealed class {{WidgetName}} : Widget
         return ValueTask.CompletedTask;
     }
 
+    private void ShowPlayer(bool show)
+    {
+        lock (_gate)
+        {
+            _showPlayer = show;
+            if (show && !_sessionResident && _pendingCommand is null)
+                QueueCommand(EmbeddedMediaPlaybackCommandKind.Load, _mediaKey);
+            Invalidate();
+        }
+    }
+
     public override ValueTask OnActionAsync(
         WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (action.ActionId == "media.route.library")
-            {
-                _showPlayer = false;
-                Invalidate();
-                return ValueTask.CompletedTask;
-            }
-            if (action.ActionId == "media.route.player")
-            {
-                _showPlayer = true;
-                if (!_sessionResident && _pendingCommand is null)
-                    QueueCommand(EmbeddedMediaPlaybackCommandKind.Load, _mediaKey);
-                Invalidate();
-                return ValueTask.CompletedTask;
-            }
             if (_pendingCommand is not null) return ValueTask.CompletedTask;
 
             switch (action.ActionId)

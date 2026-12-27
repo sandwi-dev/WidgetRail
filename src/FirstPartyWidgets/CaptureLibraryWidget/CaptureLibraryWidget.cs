@@ -30,7 +30,7 @@ public sealed partial class CaptureLibraryWidget : Widget
         refreshNotice = CreateToastSlot();
         feedback = CreateNotificationPublisher("capture-library.feedback", "capture-result", debounce: TimeSpan.Zero);
         InitializeRecordingChoices();
-        galleryNavigation = CreateNavigatorWithOptions("capture-library.navigation", GalleryRoute.Gallery, new WidgetNavigatorOptions<GalleryRoute>
+        galleryNavigation = CreateNavigator("capture-library.navigation", GalleryRoute.Gallery, new WidgetNavigatorOptions<GalleryRoute>
         {
             SharedRootScopeId = "capture-library.page", RootRoutes = [GalleryRoute.Gallery],
             RouteScopeIds = new Dictionary<GalleryRoute, string> { [GalleryRoute.Preview] = "capture-library.preview-page" },

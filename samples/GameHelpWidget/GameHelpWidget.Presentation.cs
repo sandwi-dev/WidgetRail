@@ -209,14 +209,14 @@ public sealed partial class GameHelpWidget
         return messages;
     }
 
-    private static WidgetElement Composer(State state)
+    private WidgetElement Composer(State state)
     {
         var controls = new List<WidgetElement>();
         if (state.Error is { } error) controls.Add(ErrorPanel(error));
         if (state.Preview is not null && !state.Capturing)
             controls.Add(UI.Button("Review attached capture", "preview.open", "help.preview-open").Classes("help-attachment"));
         var entry = UI.Stack("help.compose-focus",
-            (UI.TextEntry(state.Draft, state.RequestedGame is { } title ? $"Ask about {title}…" : "Ask about the game…", "draft", "help.composer", 2048) with{InputKind=TextEntryInputKind.Prose}).Classes("help-composer"))
+            (UI.TextEntry(state.Draft, state.RequestedGame is { } title ? $"Ask about {title}…" : "Ask about the game…", value => model.Update(s => s with { Draft = value }), "help.composer", 2048) with{InputKind=TextEntryInputKind.Prose}).Classes("help-composer"))
             .RememberChildFocus("help.composer");
         var compose = UI.Grid("help.composer-row", [GridTrack.Auto()], [GridTrack.Star(), GridTrack.Auto()], entry,
             UI.Button("Review and send", "ask", "help.send").Busy(state.Busy || state.Capturing).InGrid(0, 1)).Spacing(0, 12);

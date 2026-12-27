@@ -335,6 +335,28 @@ public sealed class WidgetTestPrivateState
 /// </summary>
 public static class WidgetTestHost
 {
+    /// <summary>Commit text to a declared field. Wait for queued work separately.</summary>
+    public static WidgetOperationAdmission EnterText(Widget widget, ViewSnapshot snapshot, string id, string text) =>
+        widget.AdmitTestEdit(snapshot, id, ViewNodeKind.TextEntry, text, null);
+
+    /// <summary>Select an enabled option by ID, using its declared action.</summary>
+    public static WidgetOperationAdmission SelectOption(Widget widget, ViewSnapshot snapshot, string id, string optionId) =>
+        widget.AdmitTestEdit(snapshot, id, ViewNodeKind.Select, optionId, null);
+
+    /// <summary>Request a value on the slider's declared range and step.</summary>
+    public static WidgetOperationAdmission SetSlider(Widget widget, ViewSnapshot snapshot, string id, double value) =>
+        widget.AdmitTestEdit(snapshot, id, ViewNodeKind.Slider, null, value);
+
+    /// <summary>Simulate worker admission after RenderSnapshot. The caller supplies the
+    /// host event, including text or slider values. This does not simulate native focus,
+    /// validate a host gesture or grant capabilities. Await WaitForActionsAsync to drain.</summary>
+    public static WidgetOperationAdmission AdmitAction(Widget widget, WidgetActionEvent action)
+    {
+        ArgumentNullException.ThrowIfNull(widget);
+        return widget.AdmitAction(action);
+    }
+
+
     /// <summary>Exercise a command against the worker's current local player.
     /// Broker identity, consent and process lifetime require integration tests.</summary>
     public static ValueTask<bool> InvokePlayerCommandAsync(Widget widget, WidgetPlayerRequest request, CancellationToken token = default) =>
@@ -571,4 +593,72 @@ public sealed class WidgetPinnedLayoutTestHost
         IsPinnedLayoutSelected = selected,
         PinnedSelectionId = _testSelectionId,
     };
+}
+
+internal sealed class WidgetTestInputException(string message) : ArgumentException(message);
+
+public abstract partial class Widget
+{
+    internal bool? PreviewButton(ControllerInputEvent input)
+    {
+        var frame = Volatile.Read(ref _latestSnapshot);
+        if (frame is null || input.SnapshotSequence != frame.Sequence || input.ActiveInputScopeId != frame.ActiveInputScopeId ||
+            input.Context != ControllerInputContext.OpenWidget || input.Button != ControllerButton.A ||
+            input.Phase != ControllerEventPhase.Pressed || input.FocusedElementId is not { } id ||
+            FindInputScope(frame.Root, frame.ActiveInputScopeId, true) is not { } root ||
+            FindEditable(root, id, true) is not { Kind: ViewNodeKind.Button or ViewNodeKind.ActionSurface,
+                Intent: null, PlaybackBinding: null, ActionId: not null } node) return null;
+        return node.LocalCommand is not null;
+    }
+
+    // Test input follows the same ordinary surface as Press. Preview fragments,
+    // pinned actions and indexed leases have independent admission contracts.
+    internal WidgetOperationAdmission AdmitTestEdit(ViewSnapshot frame, string id, ViewNodeKind kind,
+        string? text, double? number)
+    {
+        if (frame is null || !ReferenceEquals(frame, Volatile.Read(ref _latestSnapshot)))
+            throw new WidgetTestInputException("Supply the latest snapshot published by this widget.");
+        var root = FindInputScope(frame.Root, frame.ActiveInputScopeId, true);
+        if (root is null || FindEditable(root, id, true) is not { } node)
+            throw new WidgetTestInputException("Control not found in the active scope.");
+        if (node.Kind != kind) throw new WidgetTestInputException($"Expected {kind}, found {node.Kind}.");
+        var actionId = node.ActionId;
+        switch (kind)
+        {
+            case ViewNodeKind.TextEntry:
+                if (text is null || text.Length > node.TextEntryMaximumLength || text.Any(char.IsControl))
+                    throw new WidgetTestInputException("Invalid text commit for this field.");
+                break;
+            case ViewNodeKind.Select:
+                var option = node.SelectOptions.SingleOrDefault(option => option.Id == text);
+                if (option is null || option.IsDisabled || option.IsBusy)
+                    throw new WidgetTestInputException("Selection option is missing, disabled or busy.");
+                actionId = option.ActionId;
+                break;
+            case ViewNodeKind.Slider:
+                if (node.PlaybackBinding is not null || number is not { } value ||
+                    node.Minimum is not { } min || node.Maximum is not { } max || node.Step is not { } step ||
+                    !SliderMath.IsValidRequestedValue(value, min, max, step))
+                    throw new WidgetTestInputException("Expected a worker slider value within its range and step.");
+                actionId = node.ValueChangedActionId;
+                break;
+        }
+        if (string.IsNullOrEmpty(actionId)) throw new WidgetTestInputException("No worker action was declared.");
+        return AdmitAction(new(actionId, node.Id, kind == ViewNodeKind.Slider ? null : ControllerButton.A,
+            RequestedValue: number, InputScopeId: frame.ActiveInputScopeId)
+            { FocusedElementId = node.Id, CommittedText = kind == ViewNodeKind.TextEntry ? text : null });
+
+    }
+
+    private static ViewNode? FindEditable(ViewNode current, string id, bool first)
+    {
+        if (!first && current.InputScopeId is not null) return null;
+        ViewNode? match = current.Id == id ? current : null;
+        if (match is null)
+            foreach (var child in current.Children)
+                if ((match = FindEditable(child, id, false)) is not null) break;
+        if (match is not null && !ControllerShortcutResolutionContract.OwnerAvailable(current))
+            throw new WidgetTestInputException("Control or its parent is disabled or busy.");
+        return match;
+    }
 }

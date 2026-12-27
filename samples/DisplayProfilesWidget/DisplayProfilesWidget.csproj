@@ -4,5 +4,4 @@
   <ItemGroup>
     <None Update="manifest.json;styles/default.wrss;assets/icons/display.svg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup><Compile Include="../../src/Shared/WidgetPermissionAction.cs" Link="WidgetPermissionAction.cs" /></ItemGroup>
 </Project>

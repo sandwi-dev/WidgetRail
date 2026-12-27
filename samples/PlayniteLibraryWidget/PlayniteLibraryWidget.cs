@@ -310,7 +310,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
             if (timeline?.Id == TimelineId && timelineRows is { } journal && local.DetailsExtras.TimelineFocus is { } request &&
                 local.DetailsExtras.TimelineFocusKey is { } key && !local.DetailsExtras.ChoosingCompletion && !local.DetailsExtras.ConfirmUninstall)
             {
-                var index = journal.Items.ToList().FindIndex(entry => entry.Key == key);
+                var index = journal.IndexOf(new(key));
                 if (index >= 0) detailsPage = detailsPage with { FocusGroupEntryRequest = request.EnterCollection(journal, TimelineId,
                     journal.FocusTarget(TimelineId, new(key), index)) };
             }
@@ -336,8 +336,8 @@ public sealed partial class PlayniteLibraryWidget : Widget
             state = CapturePresentationStateLocked(navigation.Route, local);
             state = state with
             {
-                ContentEntryRequestId = LifecycleState == WidgetLifecycleState.Interactive &&
-                    local.ContentEntryScopeId == navigation.InputScopeId ? local.ContentEntryRequestId : 0,
+                ContentEntryRequest = LifecycleState == WidgetLifecycleState.Interactive &&
+                    local.ContentEntryScopeId == navigation.InputScopeId ? local.ContentEntryRequest : null,
             };
         }
         CursorDiagnostic("render", "snapshot", navigation.Route);
@@ -952,7 +952,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
             case PlayniteLibraryActions.HomeOpen:
                 if (LifecycleState != WidgetLifecycleState.Interactive ||
                     _navigation.Value.Route is not (PlayniteLibraryRoute.Library or PlayniteLibraryRoute.Browse or PlayniteLibraryRoute.Achievements)) return;
-                var homeNavigation = _navigation.Navigate(PlayniteLibraryRoute.Library, action.SourceElementId);
+                var homeNavigation = _navigation.RestoreRoot(PlayniteLibraryRoute.Library, action.SourceElementId);
                 RequestContentEntry();
                 if (homeNavigation == WidgetNavigationResult.Changed)
                 {
@@ -964,7 +964,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
                 if (LifecycleState != WidgetLifecycleState.Interactive ||
                     _navigation.Value.Route is not (PlayniteLibraryRoute.Library or PlayniteLibraryRoute.Browse or PlayniteLibraryRoute.Achievements)) return;
                 if (_navigation.Value.Route != PlayniteLibraryRoute.Browse &&
-                    _navigation.Navigate(PlayniteLibraryRoute.Browse, action.SourceElementId) ==
+                    _navigation.RestoreRoot(PlayniteLibraryRoute.Browse, action.SourceElementId) ==
                     WidgetNavigationResult.Changed)
                 {
                     _model.Update(state => state with
@@ -1188,8 +1188,8 @@ public sealed partial class PlayniteLibraryWidget : Widget
         var scope = _navigation.Value.InputScopeId;
         _model.Update(state =>
         {
-            var request = CreateFocusRequest().Id;
-            return state with { ContentEntryRequestId = request, ContentEntryScopeId = scope };
+            var request = CreateFocusRequest();
+            return state with { ContentEntryRequest = request, ContentEntryScopeId = scope };
         });
     }
 
@@ -1200,7 +1200,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
         if (LifecycleState != WidgetLifecycleState.Interactive) return false;
         if (_navigation.Value.Route == PlayniteLibraryRoute.Browse) return true;
         if (_navigation.Value.Route != PlayniteLibraryRoute.Library) return false;
-        return _navigation.Navigate(PlayniteLibraryRoute.Browse, sourceElementId) ==
+        return _navigation.RestoreRoot(PlayniteLibraryRoute.Browse, sourceElementId) ==
             WidgetNavigationResult.Changed;
     }
 
@@ -2290,7 +2290,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
         }
         if (_navigation.Value.Route != PlayniteLibraryRoute.Categories) return;
         if (_navigation.Back(sourceElementId) != WidgetNavigationResult.Changed) return;
-        if (_navigation.Navigate(PlayniteLibraryRoute.Browse, sourceElementId) is not
+        if (_navigation.RestoreRoot(PlayniteLibraryRoute.Browse, sourceElementId) is not
             (WidgetNavigationResult.Changed or WidgetNavigationResult.Unchanged)) return;
         SelectBrowseCategory(categoryId, sourceElementId);
     }
@@ -2497,7 +2497,7 @@ public sealed partial class PlayniteLibraryWidget : Widget
                 return ValueTask.CompletedTask;
         if (route == PlayniteLibraryRoute.Library)
         {
-            if (_navigation.Navigate(PlayniteLibraryRoute.Browse, sourceElementId) !=
+            if (_navigation.RestoreRoot(PlayniteLibraryRoute.Browse, sourceElementId) !=
                     WidgetNavigationResult.Changed)
                 return ValueTask.CompletedTask;
         }

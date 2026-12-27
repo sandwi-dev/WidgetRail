@@ -397,6 +397,9 @@ internal sealed partial class WidgetIndexedCollectionView : ContentControl, IAsy
         if (view is not null) { view.IsTabStop = false; view.IsItemClickEnabled = false; }
         foreach (var container in containers.Keys) container.IsTabStop = false;
     }
+    internal void PrepareLoadedContainer(SelectorItem container) =>
+        ConfigureContainerLayout(container, axis ?? ScrollAxis.Vertical, 0);
+
     internal static void ConfigureContainerLayout(SelectorItem container, ScrollAxis axis, double placeholderExtent)
     {
         container.HorizontalContentAlignment = HorizontalAlignment.Stretch;

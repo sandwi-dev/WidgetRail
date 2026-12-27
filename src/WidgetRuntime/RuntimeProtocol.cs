@@ -24,6 +24,7 @@ internal static class MessageTypes
     public const string Hello = "hello";
     public const string HelloAccepted = "hello-accepted";
     public const string Render = "render";
+    public const string PreviewAction = "scenario-preview-action";
     public const string AcquireIndexedRange = "acquire-indexed-range";
     public const string IndexedLease = "indexed-lease";
     public const string ReleaseIndexedRange = "release-indexed-range";
@@ -154,6 +155,8 @@ internal sealed record DashboardGestureActivationResultPayload(
     long ActivationId,
     bool Authorized);
 
+internal sealed record PreviewActionStep(int ElapsedMs, string Event);
+internal sealed record PreviewActionTrace(bool Bound, bool Handled, int Before, int After, PreviewActionStep[] Steps);
 internal sealed record EmptyReply;
 
 internal static class RuntimeJson

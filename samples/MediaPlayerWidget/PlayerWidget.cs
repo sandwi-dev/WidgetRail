@@ -36,33 +36,37 @@ public sealed partial class PlayerWidget : Widget
                 model.Update(s => s with { Focus = CreateFocusRequest().FocusElement("main", returning ? state.ReturnId! : target),
                     ReturnId = returning ? null : action.FocusedElementId });
                 break;
-            case "sources" when state.Current != null && state.Panel == Panel.None:
-                Show(Panel.Sources);
-                break;
-            case "samples" when state.Current == null && state.Panel == Panel.None:
-                Show(Panel.Samples);
-                break;
             case "dismiss" when state.Panel != Panel.None:
                 Show(Panel.None);
-                break;
-            case "demo.audio" when state.Panel != Panel.None:
-                Select(Audio);
-                break;
-            case "demo.video" when state.Panel != Panel.None:
-                Select(Video);
-                break;
-            case "stop" when state.Panel == Panel.Sources:
-                Select(null);
-                break;
-            case "file" when CanOpen(state):
-                Operations.RunLatest(Picker, operation => ChooseAsync(state, operation));
-                break;
-            case "open" when CanOpen(state) && action.CommittedText is { } input:
-                Open(state, input);
                 break;
         }
         return ValueTask.CompletedTask;
     }
+
+    private void OpenSources()
+    {
+        if (model.Value is { Current: not null, Panel: Panel.None }) Show(Panel.Sources);
+    }
+
+    private void OpenSamples()
+    {
+        if (model.Value is { Current: null, Panel: Panel.None }) Show(Panel.Samples);
+    }
+
+    private void PickFile()
+    {
+        var state = model.Value;
+        if (CanOpen(state)) Operations.RunLatest(Picker, operation => ChooseAsync(state, operation));
+    }
+
+    private ValueTask PlayAudio(CancellationToken _) =>
+        model.Value.Panel != Panel.None ? SelectAsync(Audio) : ValueTask.CompletedTask;
+
+    private ValueTask PlayVideo(CancellationToken _) =>
+        model.Value.Panel != Panel.None ? SelectAsync(Video) : ValueTask.CompletedTask;
+
+    private ValueTask StopPlayback(CancellationToken _) =>
+        model.Value.Panel == Panel.Sources ? SelectAsync(null) : ValueTask.CompletedTask;
 
     private static bool CanOpen(State state) => state.Panel == Panel.Sources ||
         state is { Current: null, Panel: Panel.None };
@@ -73,7 +77,13 @@ public sealed partial class PlayerWidget : Widget
         model.Update(s => s with { Panel = panel, Error = null, Focus = null, ReturnId = null });
     }
 
-    private void Open(State origin, string input)
+    private ValueTask OpenLinkAsync(string input, CancellationToken token)
+    {
+        var state = model.Value;
+        return !token.IsCancellationRequested && CanOpen(state) ? OpenAsync(state, input) : ValueTask.CompletedTask;
+    }
+
+    private async ValueTask OpenAsync(State origin, string input)
     {
         var text = input.Trim().Trim('"');
         if (text.Length == 0) return;
@@ -85,7 +95,7 @@ public sealed partial class PlayerWidget : Widget
             {
                 var error = await Task.Run(() => CheckLocalFile(text), operation.CancellationToken).ConfigureAwait(false);
                 if (error != null) SelectionError(origin, operation, error);
-                else CommitSelection(origin, operation, new(MediaPlayerSource.LocalFile(text), TitleFor(text), "Local file", IsAudio(text)));
+                else await CommitSelectionAsync(origin, operation, new(MediaPlayerSource.LocalFile(text), TitleFor(text), "Local file", IsAudio(text)));
             });
             return;
         }
@@ -102,7 +112,7 @@ public sealed partial class PlayerWidget : Widget
             Reject("Link to an audio or video file or a DASH manifest (.mpd). Web pages cannot play here.");
             return;
         }
-        Select(new(dash ? MediaPlayerSource.PublicDash(text) : MediaPlayerSource.PublicFile(text),
+        await SelectAsync(new(dash ? MediaPlayerSource.PublicDash(text) : MediaPlayerSource.PublicFile(text),
             TitleFor(Uri.UnescapeDataString(path)), uri.IdnHost, IsAudio(path)));
 
         void Reject(string message)
@@ -133,15 +143,15 @@ public sealed partial class PlayerWidget : Widget
     }
 
     private void SelectionError(State origin, WidgetOperationContext operation, string message) =>
-        model.Update(s => ReferenceEquals(s, origin) && operation.IsCurrent ? s with { Error = message } : s);
+        model.UpdateIfCurrent(operation, s => ReferenceEquals(s, origin) ? s with { Error = message } : s);
 
-    private bool CommitSelection(State origin, WidgetOperationContext operation, Item item)
+    private async ValueTask<bool> CommitSelectionAsync(State origin, WidgetOperationContext operation, Item item)
     {
         // Stop, dismissal or a newer selection may win while the file opens.
-        var update = model.Update(s => ReferenceEquals(s, origin) && operation.IsCurrent
+        var update = model.UpdateIfCurrent(operation, s => ReferenceEquals(s, origin)
             ? new State(item, s.Revision + 1) : s);
         if (!update.Changed) return false;
-        Retire(update.Previous.Current);
+        await RetireAsync(update.Previous.Current);
         return true;
     }
 
@@ -193,7 +203,7 @@ public sealed partial class PlayerWidget : Widget
                 catch (Exception e) when (OptionalMetadataFailure(e)) { }
                 operation.CancellationToken.ThrowIfCancellationRequested();
             }
-            if (CommitSelection(origin, operation, item)) file = null;
+            if (await CommitSelectionAsync(origin, operation, item)) file = null;
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is WidgetCapabilityException or WidgetCapabilityUnavailableException
@@ -226,18 +236,17 @@ public sealed partial class PlayerWidget : Widget
         catch (Exception e) when (OptionalMetadataFailure(e)) { return null; }
     }
 
-    private void Select(Item? item)
+    private ValueTask SelectAsync(Item? item)
     {
         Operations.Cancel(Picker);
         var change = model.Update(s => new State(item, s.Revision + 1));
-        Retire(change.Previous.Current);
+        return RetireAsync(change.Previous.Current);
     }
 
-    private void Retire(Item? item)
+    private ValueTask RetireAsync(Item? item)
     {
-        if (item?.File is not { } file || model.Value.Current?.File?.Id == file.Id) return;
-        Operations.RunSerial("player.release", operation => ReleaseAsync(file, operation.CancellationToken),
-            WidgetOperationLifetime.Widget);
+        if (item?.File is not { } file || model.Value.Current?.File?.Id == file.Id) return ValueTask.CompletedTask;
+        return QueueReleaseAsync("player.release", token => ReleaseAsync(file, token));
     }
 
     private async ValueTask ReleaseAsync(WidgetFileReference file, CancellationToken token)

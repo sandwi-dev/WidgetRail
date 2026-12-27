@@ -210,7 +210,7 @@ internal static class SpotifyResponsiveLayoutTests
             SpotifyRoute.Playlists, SpotifyRoute.Playlists, 0,
             "spotify.window", null, null, 1, CancellationToken.None);
         return new(
-            new(1, 1, 0, null), SpotifyWidgetViewState.Ready,
+            new(1, 1, 0, null), SpotifyWidgetViewState.Ready, static (_, _) => ValueTask.CompletedTask,
             new SpotifyPlaybackSummary(true, true, 60_000, 240_000, 1,
                 SpotifyRepeatState.Off, false,
                 new SpotifyPlaybackItemSummary(SpotifyPlaybackItemType.Track,

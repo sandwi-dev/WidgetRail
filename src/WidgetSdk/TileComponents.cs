@@ -283,6 +283,7 @@ public sealed record ActionSurfaceElement : WidgetElement
     {
         Id = Id,
         Kind = ViewNodeKind.ActionSurface,
+        LocalCommand = Command,
         AccessibilityLabel = AccessibilityLabel,
         ActionId = ActionId,
         Intent = Intent,

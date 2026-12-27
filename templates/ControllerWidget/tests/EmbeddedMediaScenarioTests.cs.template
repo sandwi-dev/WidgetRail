@@ -87,16 +87,14 @@ public sealed class EmbeddedMediaScenarioTests
             mediaKey: load.MediaKey, EmbeddedMediaPlaybackState.Playing,
             position: 18));
 
-        await widget.OnActionAsync(new WidgetActionEvent(
-            "media.route.library", "media.library"));
+        await Press(widget, "media.library");
         var hidden = widget.RenderSnapshot("embedded.template", 3);
         Assert.IsNotNull(hidden.EmbeddedMediaSession);
         Assert.IsFalse(ContainsKind(hidden.Root, ViewNodeKind.MediaViewport));
         Assert.IsNull(hidden.EmbeddedMediaSession.PendingCommand);
         Assert.AreEqual(0, ViewSnapshotValidator.Validate(hidden).Count);
 
-        await widget.OnActionAsync(new WidgetActionEvent(
-            "media.route.player", "media.library.open"));
+        await Press(widget, "media.library.open");
         var returned = widget.RenderSnapshot("embedded.template", 4);
         Assert.IsNotNull(returned.EmbeddedMediaSession);
         Assert.IsTrue(ContainsKind(returned.Root, ViewNodeKind.MediaViewport));
@@ -124,9 +122,16 @@ public sealed class EmbeddedMediaScenarioTests
         Assert.IsNull(errored.EmbeddedMediaSession!.PendingCommand);
         StringAssert.Contains(Find(errored.Root, "media.status")?.Text,
             "media-unavailable");
-        await widget.OnActionAsync(new WidgetActionEvent(
-            "media.route.library", "media.library"));
+        await Press(widget, "media.library");
         Assert.IsNotNull(widget.Render().EmbeddedMediaSession);
+    }
+
+    private static async Task Press({{WidgetName}} widget, string id)
+    {
+        var frame = widget.RenderSnapshot("embedded.template", widget.Revision + 1);
+        Assert.IsTrue(await widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+            ControllerInputContext.OpenWidget, id, SnapshotSequence: frame.Sequence, ActiveInputScopeId: frame.ActiveInputScopeId)));
+        await WidgetTestHost.WaitForActionsAsync(widget);
     }
 
     private static async Task<{{WidgetName}}> Activated()

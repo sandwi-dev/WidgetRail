@@ -94,3 +94,13 @@ media contract—do not author a second pinned control tree.
 The original starter code is MIT-licensed. Keep `WIDGETRAIL-NOTICES.txt` when
 redistributing substantial copied portions; choose the license for your own
 widget. Referenced SDK/bootstrap libraries retain their MIT notices.
+
+## Diagnose a control
+
+The local SDK includes compiler warnings WR1001–WR1006. A click that acts on a
+displayed item should use `Bind(item.Id, Save)` with a stable method. Capturing
+a render-local variable can discard a queued click when the widget redraws.
+
+In a scenario test, use `Press`, `EnterText`, `SelectOption` or `SetSlider` with
+the control ID. Wait for the queue using `WaitForActions` before checking the
+result. A separate wait may be needed for external work.

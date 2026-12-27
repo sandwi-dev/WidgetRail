@@ -33,31 +33,31 @@ internal static class WebSessionMicrophoneTests
             if (!notification.Remembered || notification.State!=WebSessionPermissionState.Granted ||
                 observed?.Operation!=WebSessionOperation.RequestPermission || observed.PermissionKind!=WebSessionPermissionKind.Notifications ||
                 observed.Session!=session.Reference) throw new Exception("Typed notification request lost authority or receipt");
-            var result=await session.RequestMicrophoneAsync();
-            if(result.State!=WebSessionMicrophoneState.Granted || observed?.Operation!=WebSessionOperation.RequestMicrophone || observed.Session!=session.Reference || observed.Destination is not null)
+            var result=await session.RequestPermissionAsync(WebSessionPermissionKind.Microphone);
+            if(result.State!=WebSessionPermissionState.Granted || observed?.Operation!=WebSessionOperation.RequestMicrophone || observed.Session!=session.Reference || observed.Destination is not null)
                 throw new Exception("SDK microphone request lost its owned session or supplied an origin");
             foreach(var code in new[]{"lifecycle_denied","request_canceled"})
             {
                 failure=code;
-                if((await session.RequestMicrophoneAsync()).State!=WebSessionMicrophoneState.Cancelled)
+                if((await session.RequestPermissionAsync(WebSessionPermissionKind.Microphone)).State!=WebSessionPermissionState.Cancelled)
                     throw new Exception("Interactive ownership loss became a user-facing error");
             }
             foreach(var code in new[]{"session_closed","unsupported_operation"})
             {
                 failure=code;
-                try{await session.RequestMicrophoneAsync();throw new Exception("Incompatible/closed session was masked as cancellation");}
+                try{await session.RequestPermissionAsync(WebSessionPermissionKind.Microphone);throw new Exception("Incompatible/closed session was masked as cancellation");}
                 catch(WidgetCapabilityException error)when(error.ErrorCode==code) { }
             }
             using(var alreadyCancelled=new CancellationTokenSource())
             {
                 alreadyCancelled.Cancel();failure="lifecycle_denied";
-                try{await session.RequestMicrophoneAsync(alreadyCancelled.Token);throw new Exception("Explicit cancellation became a receipt");}
+                try{await session.RequestPermissionAsync(WebSessionPermissionKind.Microphone, alreadyCancelled.Token);throw new Exception("Explicit cancellation became a receipt");}
                 catch(OperationCanceledException) { }
             }
             failure=null;
             block=true;
             using var cancellation=new CancellationTokenSource(50);
-            try{await session.RequestMicrophoneAsync(cancellation.Token);throw new Exception("Cancelled microphone wait completed");}catch(OperationCanceledException){}
+            try{await session.RequestPermissionAsync(WebSessionPermissionKind.Microphone, cancellation.Token);throw new Exception("Cancelled microphone wait completed");}catch(OperationCanceledException){}
         }
         await WidgetTestHost.DestroyAsync(widget);
     }

@@ -40,6 +40,15 @@
     <EmbeddedResource Include="..\..\src\WidgetSdk\EmbeddedMediaAdapterRuntime.js"
                       LogicalName="WidgetRail.WrailCli.EmbeddedMediaAdapterRuntime.js" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../WidgetSdk.Analyzers/WidgetSdk.Analyzers.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="WidgetAuthorAnalyzer" Private="false" />
+  </ItemGroup>
+  <Target Name="IncludeWidgetAnalyzer" BeforeTargets="CreateManifestResourceNames" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <EmbeddedResource Include="@(WidgetAuthorAnalyzer)" Type="Non-Resx" WithCulture="false" ManifestResourceName="WidgetRail.WidgetSdk.Analyzers.dll" LogicalName="WidgetRail.WidgetSdk.Analyzers.dll" />
+    </ItemGroup>
+  </Target>
   <Target Name="RemoveRetiredControllerWidgetTemplateOutput"
           AfterTargets="CopyFilesToOutputDirectory">
     <Delete Files="$(OutDir)templates\ControllerWidget\gbar.scenarios.json.template;

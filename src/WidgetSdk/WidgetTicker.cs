@@ -1,5 +1,13 @@
 namespace WidgetRail.WidgetSdk;
 
+public enum WidgetTickSchedule
+{
+    /// <summary>Use a periodic timer, coalescing ticks during slow work.</summary>
+    Periodic,
+    /// <summary>Wait the full interval after each read. Suitable for service polling.</summary>
+    AfterCompletion
+}
+
 /// <summary>
 /// Runs bounded, non-overlapping update work for the lifetime of an active
 /// widget. The host-provided activation token is the authority for stopping
@@ -18,13 +26,15 @@ public static class WidgetTicker
     /// is cancelled. Normal lifetime cancellation completes successfully.
     /// Callback failures are not swallowed and fault the returned task.
     /// </summary>
-    public static async Task RunWhileActiveAsync(
+    public static async Task RunAsync(
         TimeSpan interval,
         Func<CancellationToken, ValueTask> tickAsync,
         CancellationToken activeLifetime,
         bool tickImmediately = false,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        WidgetTickSchedule schedule = WidgetTickSchedule.Periodic)
     {
+        if (!Enum.IsDefined(schedule)) throw new ArgumentOutOfRangeException(nameof(schedule));
         ArgumentNullException.ThrowIfNull(tickAsync);
         if (interval < MinimumInterval || interval > MaximumInterval)
             throw new ArgumentOutOfRangeException(
@@ -39,6 +49,17 @@ public static class WidgetTicker
             if (tickImmediately)
                 await tickAsync(activeLifetime).ConfigureAwait(false);
 
+            if (schedule == WidgetTickSchedule.AfterCompletion)
+            {
+                while (!activeLifetime.IsCancellationRequested)
+                {
+                    await Task.Delay(interval, timeProvider ?? TimeProvider.System, activeLifetime).ConfigureAwait(false);
+                    activeLifetime.ThrowIfCancellationRequested();
+                    await tickAsync(activeLifetime).ConfigureAwait(false);
+                }
+                return;
+            }
+
             using var timer = new PeriodicTimer(interval, timeProvider ?? TimeProvider.System);
             while (await timer.WaitForNextTickAsync(activeLifetime).ConfigureAwait(false))
                 await tickAsync(activeLifetime).ConfigureAwait(false);
@@ -48,47 +69,4 @@ public static class WidgetTicker
             // Deactivation is the normal completion path.
         }
     }
-}
-
-public abstract partial class Widget
-{
-    /// <summary>
-    /// Starts serial update work tied to the current active lifetime. After a
-    /// successful tick, the widget is invalidated unless explicitly disabled.
-    /// Store or observe the returned task so callback failures remain visible.
-    /// </summary>
-    protected Task RunPeriodicUpdatesWhileActiveAsync(
-        TimeSpan interval,
-        Func<CancellationToken, ValueTask> updateAsync,
-        bool tickImmediately = false,
-        bool invalidateAfterTick = true)
-    {
-        if (!IsActive)
-            throw new InvalidOperationException(
-                "Periodic updates can only be started from an active widget lifecycle.");
-
-        return WidgetTicker.RunWhileActiveAsync(
-            interval,
-            async activeLifetime =>
-            {
-                await updateAsync(activeLifetime).ConfigureAwait(false);
-                if (invalidateAfterTick && !activeLifetime.IsCancellationRequested)
-                    Invalidate();
-            },
-            ActiveCancellationToken,
-            tickImmediately);
-    }
-
-    /// <summary>
-    /// Invalidates the view periodically while active without performing
-    /// additional update work. Useful for clocks and locally interpolated
-    /// playback progress.
-    /// </summary>
-    protected Task InvalidatePeriodicallyWhileActiveAsync(
-        TimeSpan interval,
-        bool tickImmediately = false) =>
-        RunPeriodicUpdatesWhileActiveAsync(
-            interval,
-            static _ => ValueTask.CompletedTask,
-            tickImmediately);
 }

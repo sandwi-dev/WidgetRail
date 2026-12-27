@@ -88,8 +88,7 @@ public sealed partial class PlayniteLibraryWidget
         var route = navigation.RouteCancellationToken;
         Operations.RunSingleFlight(RelatedCaptureWatch + "." + navigation.Revision, async context=>
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, route);
-            var token = lifetime.Token;
+            var token = context.CancellationToken;
             try
             {
                 var permissions=await HostServices.Permissions.CheckAsync([WidgetCaptureLibraryCapabilities.ReadPermission],token);
@@ -121,7 +120,7 @@ public sealed partial class PlayniteLibraryWidget
             catch(OperationCanceledException){ }
             catch(WidgetCapabilityException){ }
             catch(WidgetCapabilityUnavailableException){ }
-        },WidgetOperationLifetime.Active);
+        },WidgetOperationLifetime.Active, owner: route);
     }
     private void ResumeHomeCaptureLinks(CancellationToken stateLifetime)
     {
@@ -131,9 +130,8 @@ public sealed partial class PlayniteLibraryWidget
         var route = _navigation.Value.RouteCancellationToken;
         Operations.RunLatest(RelatedCapturePrefix + ".resume-home", async context =>
         {
-            using var scope = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, stateLifetime, route);
-            await RefreshHomeCaptureViewsAsync(scope.Token);
-        });
+            await RefreshHomeCaptureViewsAsync(context.CancellationToken);
+        }, owner: WidgetOperationScope.Combine(stateLifetime, route));
     }
 
     private async Task RefreshHomeCaptureViewsAsync(CancellationToken token)
@@ -235,7 +233,7 @@ public sealed partial class PlayniteLibraryWidget
         cancellationToken.ThrowIfCancellationRequested();
         if(!IsActive||current?.ConnectionId!=integration.ConnectionId||current.ProfileId!=integration.ProfileId||
             _model.Value.DetailsOpening!=beforeOpening||_navigation.Value.InputScopeId!=beforeScope)return WidgetIntentResult.Rejected;
-        _navigation.Navigate(PlayniteLibraryRoute.Library);
+        _navigation.RestoreRoot(PlayniteLibraryRoute.Library);
         var item=PlayniteLibraryItem.From(full.Item);var opening=_model.Value.DetailsOpening+1;
         OpenDetails(item,capturedTarget:new(item,()=>IsActive&&_model.Value.DetailsOpening==opening&&_model.Value.DetailsItem?.Value.SavedId==id));
         if(selected is not null&&achievements is not null)

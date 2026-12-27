@@ -146,12 +146,13 @@ public sealed partial class ControllerMapperWidget
 
     public override WidgetView Render()
     {
-        var s = model.Value;
+        var snapshot = model.Snapshot;
+        var s = snapshot.Value;
         if (s.Data is not { } data || s.Editor is not { } draft)
             return new(UI.Stack("mapper.start",
                 UI.Text("Controller mapper", "title").Classes("mapper-title"),
                 UI.Text(s.Message ?? "Loading profiles…", "start.message"),
-                UI.Button("Retry", "refresh", "start.retry").Busy(s.Busy))
+                UI.Button("Retry", RefreshProfiles, "start.retry").Busy(s.Busy))
                 .Classes("mapper"), "start.retry", Surface: Size);
         var dirty = draft.Dirty(data);
         var current = data.Waiting ? "Waiting" : data.PausedForXboxMode ? "Paused" : !data.Exclusive ? "Unavailable" :
@@ -273,7 +274,7 @@ public sealed partial class ControllerMapperWidget
             .InputScope("mapper.scope")
             .Shortcut(Button.Menu, "profiles", "Profiles").Classes("mapper");
         var view = new WidgetView(root, "row." + s.Source, Surface: Size);
-        return s.Panel is Panel.None ? view : view.WithModal(Dialog(s, data, draft));
+        return s.Panel is Panel.None ? view : view.WithModal(Dialog(s, data, draft, snapshot.Revision));
     }
 
     private static string Label(ControllerMappingSnapshot data, Guid id)
@@ -285,11 +286,11 @@ public sealed partial class ControllerMapperWidget
             ? profile.Name + " (custom)" : profile.Name;
     }
 
-    private static ButtonElement PrimaryAction(State state, bool dirty)
+    private ButtonElement PrimaryAction(State state, bool dirty)
     {
         if (state.Stale) return UI.Button("Save a copy", "copy", "mapper.copy");
         if (dirty && !state.NeedsRefresh) return UI.Button("Review changes", "review", "mapper.review").Classes("map-primary", "map-review");
-        return UI.IconButton(WidgetGlyph.Refresh, "refresh", "mapper.refresh", "Refresh profiles");
+        return UI.IconButton(WidgetGlyph.Refresh, RefreshProfiles, "mapper.refresh", "Refresh profiles");
     }
 
     private static WidgetModal ProfileDialog(State state, ControllerMappingSnapshot data, Draft draft)
@@ -350,7 +351,22 @@ public sealed partial class ControllerMapperWidget
         return apps switch { 0 => "No assigned apps", 1 => "Used by 1 app", _ => $"Used by {apps} apps" };
     }
 
-    private static WidgetModal Dialog(State s, ControllerMappingSnapshot data, Draft draft)
+    private readonly WidgetCollectionItems<AssignmentRow> mappingRows = new(
+        row => new("mapping." + row.Id.ToString("N")), (row, actions) =>
+        {
+            var id = "dialog.mappings.mapping." + row.Id.ToString("N");
+            return UI.ActionSurface(actions.Bind("mapping"), id, $"{row.App}, {row.Profile}",
+                ActionSurfaceOrientation.Vertical, UI.Text(row.App, id + ".app").Classes("map-key-name"),
+                UI.Text(row.Profile + (row.Current ? " · Current app" : ""), id + ".profile").Classes("profile-detail"))
+                .Classes("profile-choice");
+        });
+
+    private readonly WidgetCollectionItems<ProfileChoice> profileChoices = new(
+        row => new("bind." + row.Id.ToString("N")), (row, actions) =>
+            UI.Button(row.Name, actions.Bind("bind"), "dialog.assign.bind." + row.Id.ToString("N"))
+                .Selected(row.Selected).Disabled(row.Selected), eligible: (row, _) => !row.Selected);
+
+    private WidgetModal Dialog(State s, ControllerMappingSnapshot data, Draft draft, long revision)
     {
         var id = "dialog." + s.Panel.ToString().ToLowerInvariant();
         var rows = new List<WidgetElement>();
@@ -386,15 +402,7 @@ public sealed partial class ControllerMapperWidget
                     data.DetectionFailed ? "No apps assigned. Close this dialog and use Task switcher to select an app." :
                     "No apps assigned. Open the app you want to map, then reopen WidgetRail over it.";
                 rows.Add(UI.Text(hint, id + ".hint").Classes("mapper-muted"));
-                foreach (var app in data.Assignments.OrderBy(a => a.AppName, StringComparer.CurrentCultureIgnoreCase))
-                {
-                    var action = "mapping." + app.Id.ToString("N");
-                    var profileName = Label(data, app.ProfileId);
-                    rows.Add(UI.ActionSurface(action, id + "." + action, $"{app.AppName}, {profileName}",
-                        ActionSurfaceOrientation.Vertical, UI.Text(app.AppName, id + "." + action + ".app").Classes("map-key-name"),
-                        UI.Text(profileName + (app.MatchesTarget ? " · Current app" : ""), id + "." + action + ".profile")
-                            .Classes("profile-detail")).Classes("profile-choice"));
-                }
+                rows.AddRange(mappingRows.Capture(MappingRows(data), revision));
                 break;
             case Panel.Assign:
                 var existing = Assignment(s, data);
@@ -405,11 +413,10 @@ public sealed partial class ControllerMapperWidget
                 rows.Add(UI.Text(target + " · " + Label(data, existing?.ProfileId ?? Guid.Empty), id + ".target").Classes("map-key-name"));
                 rows.Add(UI.Text(AssignmentHint(data), id + ".hint").Classes("mapper-muted"));
                 if (s.AssignmentId is null) rows.Add(Option("Create profile for " + target, "new.app"));
-                if (existing is not null) rows.Add(Option("Remove assignment", "bind." + Guid.Empty.ToString("N")));
+                var choices = profileChoices.Capture(ProfileChoices(data, existing), revision);
+                if (existing is not null) rows.Add(choices[0]);
                 rows.Add(UI.Text("Saved profiles", id + ".saved").Classes("map-key-name"));
-                foreach (var profile in data.Profiles)
-                    rows.Add(Option(Label(data, profile.Id), "bind." + profile.Id.ToString("N"))
-                        .Selected(existing?.ProfileId == profile.Id).Disabled(existing?.ProfileId == profile.Id));
+                rows.AddRange(existing is null ? choices : choices.Skip(1));
                 break;
             case Panel.Edit:
                 title = "Profile options";

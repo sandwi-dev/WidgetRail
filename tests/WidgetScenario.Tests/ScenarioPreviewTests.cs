@@ -28,6 +28,30 @@ public sealed class ScenarioPreviewTests
     }
 
     [TestMethod]
+    public async Task IsolatedActionTraceIncludesOnlyClosedOutcomes()
+    {
+        var fixture = Required(_basic);
+        foreach (var (id, code, disposition) in new[] {
+            ("activate", 0, "terminal.executed"), ("load", 0, "terminal.executed"), ("unknown", 1, "terminal.unhandled"),
+            ("failure", 1, "terminal.failed"), ("missing", 1, ""), ("blocked", 1, "") })
+        {
+            var result = await RunCliAsync(["preview", fixture.Path, "--scenario", "stable", "--trace-action", id]);
+            Assert.AreEqual(code, result.Code, result.Error + result.Output);
+            if (disposition.Length > 0)
+            {
+                StringAssert.Contains(result.Output, disposition);
+                Assert.IsTrue(result.Output.IndexOf("admission.enqueued", StringComparison.Ordinal) <
+                    result.Output.IndexOf("dequeue.started", StringComparison.Ordinal));
+            }
+            if (id == "load") StringAssert.Contains(result.Output, "Tracked operations: 0 -> 1");
+            Assert.IsFalse((result.Output + result.Error).Contains("private-example", StringComparison.Ordinal));
+            Assert.IsFalse(result.Output.Contains("outside-denied", StringComparison.Ordinal));
+        }
+        var invalid = await RunCliAsync(["preview", fixture.Path, "--trace-action", "activate"]);
+        Assert.AreEqual(2, invalid.Code);
+    }
+
+    [TestMethod]
     public async Task GeneratedBasicScenarioRunsOutsideCliAndPinsExactContent()
     {
         var fixture = Required(_basic);
@@ -322,9 +346,16 @@ public sealed class ScenarioPreviewTests
                 var id = "pid-" + Environment.ProcessId;
                 return new WidgetView(
                     UI.Stack("root", UI.Text(_active ? "active" : "created", "state"),
-                        UI.Text(outside, "outside"), UI.Button("Ready", "ready", id)),
+                        UI.Text(outside, "outside"), UI.Button("Ready", "ready", id),
+                        UI.Button("private-example", Invalidate, "activate"),
+                        UI.Button("Load", Load, "load"),
+                        UI.Button("Fallback", "unused", "unknown"),
+                        UI.Button("Disabled", Invalidate, "blocked").Disabled(),
+                        UI.Button("Fail", (Action)(() => throw new InvalidOperationException("private-example")), "failure")),
                     InitialFocusId: id);
             }
+            private void Load() => Operations.RunLatest("private-example", async context =>
+                await Task.Delay(Timeout.Infinite, context.CancellationToken));
         }
 
         public sealed class ChangingWidget : Widget

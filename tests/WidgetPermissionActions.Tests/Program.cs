@@ -1,6 +1,5 @@
 using WidgetRail.WidgetProtocol;
 using WidgetRail.WidgetSdk;
-using WidgetRail.Widgets;
 
 var count = 0;
 foreach (var outcome in new[] { WidgetPermissionOutcome.Granted, WidgetPermissionOutcome.Denied, WidgetPermissionOutcome.Cancelled, WidgetPermissionOutcome.Unavailable })
@@ -33,8 +32,35 @@ foreach (var outcome in new[] { WidgetPermissionOutcome.Granted, WidgetPermissio
 }
 {
     var fixture = new Fixture(); var widget = await fixture.Open();
+    try
+    {
+        await widget.Act(request: ["system.audio.output.read.v1"]);
+        throw new Exception("An unrelated grant could resume a different action");
+    }
+    catch (ArgumentException error) when (error.ParamName == "requestCapabilities") { }
     await widget.Act([]); Check(widget.Executions == 1 && fixture.Checks == 0, "Local navigation requested permission");
     await WidgetTestHost.DestroyAsync(widget); Console.WriteLine("PASS local navigation bypasses consent"); count++;
+}
+{
+    var fixture = new Fixture(); var widget = await fixture.Open();
+    await widget.Act();
+    await Until(() => fixture.Requests == 1);
+    widget.Current = false;
+    fixture.Outcome = WidgetPermissionOutcome.Granted;
+    await Until(() => !widget.Busy);
+    Check(widget.Executions == 0 && widget.Feedback is null, "Obsolete action resumed after consent");
+    await widget.Act();
+    Check(fixture.Checks == 1, "Dismissed control checked permission again");
+    await WidgetTestHost.DestroyAsync(widget);
+    Console.WriteLine("PASS dismissed target during consent"); count++;
+}
+{
+    var fixture = new Fixture { Legacy = true }; var widget = await fixture.Open();
+    await widget.Act();
+    Check(widget.Executions == 0 && widget.Feedback == WidgetPermissionIssue.CheckFailed.DefaultMessage(), "Missing approval service allowed action");
+    Check(fixture.Requests == 0, "Missing permission service attempted a prompt");
+    await WidgetTestHost.DestroyAsync(widget);
+    Console.WriteLine("PASS missing permission service fails closed"); count++;
 }
 Console.WriteLine($"Passed: {count}, Failed: 0");
 static void Check(bool result, string message) { if (!result) throw new Exception(message); }
@@ -45,7 +71,7 @@ static async Task Until(Func<bool> ready)
 }
 sealed class Fixture
 {
-    internal volatile bool Granted;
+    internal volatile bool Granted, Legacy;
     internal volatile WidgetPermissionOutcome Outcome = WidgetPermissionOutcome.Pending;
     internal int Checks, Requests, Cancellations;
     private readonly string ticket = new('a', 32);
@@ -54,6 +80,7 @@ sealed class Fixture
         var services = new WidgetTestHostServicesBuilder()
             .WithHandler(WidgetPermissionCapabilities.Check, (query, _) => {
                 Interlocked.Increment(ref Checks);
+                if (Legacy) throw new WidgetCapabilityException("unsupported_capability", "Fixture");
                 return ValueTask.FromResult(new WidgetPermissionStatuses(query.CapabilityIds.Select(id => new WidgetPermissionStatus(id,
                     Granted ? WidgetPermissionState.Granted : WidgetPermissionState.NotDecided)).ToArray())); })
             .WithHandler(WidgetPermissionCapabilities.Request, (_, _) => { Interlocked.Increment(ref Requests); return ValueTask.FromResult(new WidgetPermissionRequestState(WidgetPermissionOutcome.Pending, ticket)); })
@@ -67,11 +94,11 @@ sealed class Fixture
 }
 sealed class Probe : Widget
 {
+    internal volatile bool Current = true;
     internal int Executions;
     internal string? Feedback;
-    internal bool Busy => Operations.IsBusy("permissions.action");
+    internal bool Busy => PermissionRequestPending;
     public override WidgetView Render() => new(UI.Text("Permission fixture", "permission.fixture"));
-    internal ValueTask Act(string[]? ids = null) => WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations,
-        ids ?? ["system.performance.fps.control.v1"], _ => { Interlocked.Increment(ref Executions); return ValueTask.CompletedTask; },
-        text => Feedback = text, default);
+    internal ValueTask Act(string[]? ids = null, string[]? request = null) => RunPermissionActionAsync(ids ?? ["system.performance.fps.control.v1"], _ => { Interlocked.Increment(ref Executions); return ValueTask.CompletedTask; },
+        issue => Feedback = issue.DefaultMessage(), default, requestCapabilities: request, isCurrent: () => Current);
 }

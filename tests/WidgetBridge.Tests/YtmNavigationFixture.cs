@@ -12,7 +12,7 @@ internal static class YtmNavigationFixture
 {
     internal static async Task ServeAsync(string pipe, string mode, string? settingsRoot = null)
     {
-        if (mode is not ("reordered" or "removed" or "ambiguous" or "performance" or "queue" or "queue-last" or "queue-changing" or "dock" or "wave")) throw new ArgumentException("Unknown navigation case.", nameof(mode));
+        if (mode is not ("reordered" or "removed" or "ambiguous" or "performance" or "queue" or "queue-last" or "queue-return" or "queue-changing" or "dock" or "wave")) throw new ArgumentException("Unknown navigation case.", nameof(mode));
         if (mode == "wave") ArgumentException.ThrowIfNullOrWhiteSpace(settingsRoot);
         var packageRoot = Path.Combine(AppContext.BaseDirectory, "fixture/ytm");
         var manifestBytes = await File.ReadAllBytesAsync(Path.Combine(packageRoot, "manifest.json"));
@@ -63,8 +63,8 @@ internal static class YtmNavigationFixture
         public MusicState State { get; private set; } = InitialState(mode);
         private static MusicState InitialState(string mode)
         {
-            if (mode is not ("queue" or "queue-last" or "queue-changing" or "dock" or "wave")) return MusicState.Empty with { Connected = true };
-            var current = mode == "queue-last" ? 179 : 120;
+            if (mode is not ("queue" or "queue-last" or "queue-return" or "queue-changing" or "dock" or "wave")) return MusicState.Empty with { Connected = true };
+            var current = mode == "queue-last" ? 179 : mode == "queue-return" ? 9 : 120;
             var queue = Enumerable.Range(0, 180).Select(i => new MusicItem("song" + i, "song", "Song " + i, "Mock artist")).ToArray();
             if (mode == "wave")
                 queue[current] = new("sample", "song", "After the Rain", "Midnight Orchestra", "https://example.invalid/cover.png");
@@ -111,6 +111,7 @@ internal static class YtmNavigationFixture
                     "song", title, "Midnight Orchestra · Tidal Lines", "https://example.invalid/cover.png")).ToArray());
             }
             if (kind == "home") return new("Artists", Enumerable.Range(0, mode == "performance" ? 10000 : 100).Select(index => new MusicItem("artist" + index, "artist", "Artist " + index)).ToArray());
+            if (kind == "library" && mode == "queue-return") return new("Your playlists", Enumerable.Range(0, 20).Select(i => new MusicItem("list" + i, "playlist", "Playlist " + i)).ToArray());
             if (kind == "artist")
             {
                 var items = Enumerable.Range(0, 100).Select(index => new MusicItem("album" + index, "album", "Album " + index)).ToArray();

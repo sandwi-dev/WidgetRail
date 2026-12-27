@@ -91,6 +91,21 @@ public sealed partial class WidgetLoadedCollection<TContext, TItem> : IWidgetInd
     public TContext Context { get { lock (gate) return current.Context; } }
 
     /// <summary>
+    /// Locate a current occurrence without copying items or realizing rows.
+    /// A previous index is only a hint. Returns -1 when the occurrence is gone.
+    /// The caller remains responsible for the collection and query scope.
+    /// </summary>
+    public int IndexOf(WidgetCollectionItemKey key, int previousIndex = -1)
+    {
+        IReadOnlyList<WidgetCollectionItemKey> keys;
+        lock (gate) keys = current.Keys;
+        if ((uint)previousIndex < (uint)keys.Count && keys[previousIndex] == key) return previousIndex;
+        for (int i = 0; i < keys.Count; i++)
+            if (keys[i] == key) return i;
+        return -1;
+    }
+
+    /// <summary>
     /// Classifies a new immutable list. Equal identity/context/items is a no-op;
     /// identical ordered occurrence keys update content; other changes retire the
     /// query. forceReset explicitly retires even otherwise identical input.
@@ -170,8 +185,8 @@ public sealed partial class WidgetLoadedCollection<TContext, TItem> : IWidgetInd
     }
 
     public IndexedCollectionFocusTarget FocusTarget(string collectionId, WidgetCollectionItemKey key, int index) => source.FocusTarget(collectionId, key, index);
-    public FocusGroupEntryRequest Enter(string collectionId, long requestId, IndexedCollectionFocusTarget? item = null) => source.Enter(collectionId, requestId, item);
-    public ScrollRevealRequest Reveal(string collectionId, long requestId, IndexedCollectionFocusTarget item) => source.Reveal(collectionId, requestId, item);
+    internal FocusGroupEntryRequest Enter(string collectionId, long requestId, IndexedCollectionFocusTarget? item = null) => source.Enter(collectionId, requestId, item);
+    internal ScrollRevealRequest Reveal(string collectionId, long requestId, IndexedCollectionFocusTarget item) => source.Reveal(collectionId, requestId, item);
     internal (IndexedCollectionDescriptor Source, IReadOnlyList<string>? Keys) CaptureDeclaration() => source.CaptureDeclaration();
     ValueTask<WidgetIndexedRead> IWidgetIndexedCollection.ReadAsync(IndexedCollectionRangeRequest request, CancellationToken cancellationToken) =>
         ((IWidgetIndexedCollection)source).ReadAsync(request, cancellationToken);

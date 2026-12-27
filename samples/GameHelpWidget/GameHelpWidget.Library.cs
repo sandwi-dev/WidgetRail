@@ -11,7 +11,7 @@ public sealed partial class GameHelpWidget
         if (!action.ActionId.StartsWith("library.", StringComparison.Ordinal)) return false;
         if (action.ActionId == "library.close")
         {
-            Operations.Cancel("library"); model.Update(s => s with { LibraryOpen = false, LibraryBusy = false }); return true;
+            Operations.Cancel("library"); Operations.Cancel("library.selection"); model.Update(s => s with { LibraryOpen = false, LibraryBusy = false }); return true;
         }
         if (state.Busy || state.Capturing || state.LibraryBusy && action.ActionId == "library.refresh") return true;
         if (action.ActionId is "library.open" or "library.next" or "library.previous" or "library.refresh")
@@ -35,7 +35,10 @@ public sealed partial class GameHelpWidget
             if (!string.IsNullOrWhiteSpace(state.Draft)) AddQuestion(state.Draft, true);
             else if (state.PendingQuestion is null || state.Messages.LastOrDefault()?.Role == "assistant") AddQuestion("Help me understand this part of the game.", true);
             model.Update(s => s with { LibraryBusy = true, Error = null });
-            Operations.RunLatest("library", async context =>
+            // Reading the list is active-lifetime polling. Opening a selected
+            // attachment owns a separate grant and can finish while hidden.
+            Operations.Cancel("library");
+            var selection = Operations.RunLatest("library.selection", async context =>
             {
                 CaptureAttachment? opened = null;
                 try
@@ -45,20 +48,22 @@ public sealed partial class GameHelpWidget
                     if (!context.IsCurrent) return;
                     if (opened.ByteLength > CaptureLimits.MaximumContextBytes)
                     { model.Update(s => s with { Error = "This clip is too large for game context. Choose a shorter clip or a screenshot. Your question is kept." }); return; }
-                    var old = model.Value.Preview;
-                    model.Update(s => s with { Preview = opened, PreviewReadOnly = false, SkipPriorCapture = false, Context = s.Context == old ? null : s.Context,
+                    var update = model.UpdateIfCurrent(context, s => !s.LibraryOpen ? s : s with { Preview = opened, PreviewReadOnly = false, SkipPriorCapture = false, Context = s.Context == s.Preview ? null : s.Context,
                         LibraryOpen = false, OfferContext = false, CaptureOptions = false });
+                    if (!update.Changed) return;
+                    var old = update.Previous.Preview;
                     opened = null;
                     if (old is not null) try { await HostServices.Capture.DiscardAsync(old, context.CancellationToken); } catch (WidgetCapabilityException) { }
                 }
                 catch (OperationCanceledException) { }
-                catch (WidgetCapabilityException) { if (context.IsCurrent) model.Update(s => s with { Error = "This saved capture could not be opened. It may have been removed or its permissions changed. Your question is kept." }); }
+                catch (WidgetCapabilityException) { model.UpdateIfCurrent(context, s => s with { Error = "This saved capture could not be opened. It may have been removed or its permissions changed. Your question is kept." }); }
                 finally
                 {
                     if (opened is not null) try { using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2)); await HostServices.CaptureLibrary.ReleaseAsync(opened, cleanup.Token); } catch (Exception) { }
-                    if (context.IsCurrent) model.Update(s => s with { LibraryBusy = false });
+                    model.UpdateIfCurrent(context, s => s with { LibraryBusy = false });
                 }
             }, WidgetOperationLifetime.Widget);
+            if (!selection.IsAccepted) model.Update(s => s with { LibraryBusy = false, Error = "Couldn’t open the capture. Try again." });
         }
         return true;
     }
@@ -66,7 +71,8 @@ public sealed partial class GameHelpWidget
         bool requestAccess = true)
     {
         model.Update(s => s with { LibraryOpen = true, LibraryBusy = true, LibraryQuery = query, CaptureOptions = false, Error = null, LibraryError = null });
-        Operations.RunLatest("library", async context =>
+        Operations.Cancel("library.selection");
+        var load = Operations.RunLatest("library", async context =>
         {
             IWidgetCapabilitySubscription<CaptureLibraryChanged>? subscription = null;
             try
@@ -97,7 +103,7 @@ public sealed partial class GameHelpWidget
             finally
             {
                 if (subscription is not null) await subscription.DisposeAsync();
-                if (context.IsCurrent) model.Update(s => s with { LibraryBusy = false });
+                model.UpdateIfCurrent(context, s => s with { LibraryBusy = false });
             }
             async Task ReadPage(int pageOffset, string? expectedRevision, bool focus)
             {
@@ -108,10 +114,11 @@ public sealed partial class GameHelpWidget
                 if (page.TotalCount > 0 && page.Items.Count == 0 && page.Offset > 0)
                     page = await HostServices.CaptureLibrary.QueryAsync(query, (page.TotalCount - 1) / CaptureLibraryLimits.PageSize * CaptureLibraryLimits.PageSize,
                         CaptureLibraryLimits.PageSize, page.Revision, context.CancellationToken);
-                if (context.IsCurrent) model.Update(s => s with { LibraryPage = page, LibraryBusy = false, LibraryAccessRequired = false,
+                model.UpdateIfCurrent(context, s => s with { LibraryPage = page, LibraryBusy = false, LibraryAccessRequired = false,
                     LibraryFocusRequest = focus ? CreateFocusRequest().Id : 0 });
             }
         }, WidgetOperationLifetime.Active);
+        if (!load.IsAccepted) model.Update(s => s with { LibraryBusy = false, LibraryError = "Couldn’t load captures. Try again." });
     }
 
     private static bool FitsLibraryContext(CaptureLibraryItem item) => item.Media.ContentType != "video/mp4" || item.Media.ByteLength <= CaptureLimits.MaximumContextBytes;

@@ -331,19 +331,12 @@ public sealed partial class SettingsWidget : Widget
             _settingsStatusTask = PollSettingsStatusAsync(ActiveCancellationToken);
     }
 
-    private async Task PollSettingsStatusAsync(CancellationToken cancellationToken)
-    {
-        try
+    private Task PollSettingsStatusAsync(CancellationToken cancellationToken) =>
+        WidgetTicker.RunAsync(TimeSpan.FromSeconds(1), async token =>
         {
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                await Task.Delay(1_000, cancellationToken).ConfigureAwait(false);
-                await ReadPackageNotificationAsync(cancellationToken).ConfigureAwait(false);
-                await RefreshPageStatusAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-    }
+            await ReadPackageNotificationAsync(token).ConfigureAwait(false);
+            await RefreshPageStatusAsync(token).ConfigureAwait(false);
+        }, cancellationToken, schedule: WidgetTickSchedule.AfterCompletion);
 
     private long pageStatusRevision;
 

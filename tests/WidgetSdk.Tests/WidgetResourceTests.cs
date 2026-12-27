@@ -100,7 +100,7 @@ internal static partial class WidgetResourceTests
 
         fail = false;
         Equal(WidgetOperationStatus.Succeeded,
-            (await widget.Resource.Retry().Completion).Status);
+            (await widget.Resource.Refresh().Completion).Status);
         Equal("value-3", widget.Resource.Snapshot.Value!.Name);
         await StopAsync(widget);
     }

@@ -55,7 +55,7 @@ public sealed partial class PobWidget
                 var retry=savedTradeUrl??tradeListing?.Url??websiteUrl;
                 if(retry is not null)Work(token=>OpenWebsiteAsync(retry,token),"Restoring trade results…");
             }
-            else{websiteVisible=true;websiteFocus="pob.website.browser";websiteFocusSequence=(lastFocusRequestId = CreateFocusRequest().Id);Invalidate();}
+            else{websiteVisible=true;websiteFocus="pob.website.browser";websiteRequest=(lastFocusRequest = CreateFocusRequest());Invalidate();}
             return true;
         }
         if(overlayWebsites&&websiteActions.TryGetValue(action.ActionId,out var url))
@@ -109,8 +109,8 @@ public sealed partial class PobWidget
                     ?new[]{Button("Show comparison","trade-review-show","website.review-shortcut"),Button("Close","website-close","website.close")}
                     :new[]{Button("Close","website-close","website.close")}).Cast<WidgetElement>().ToArray()).Classes("pob-toolbar")
         });
-        if(!busy&&websiteFocusSequence>0)
-            modal=modal with{FocusGroupEntryRequest=new(){RequestId=websiteFocusSequence,GroupId=reviewing||ranking?websiteFocus:"pob.website.browser"}};
+        if(!busy&&websiteRequest is not null)
+            modal=modal with{FocusGroupEntryRequest=websiteRequest.EnterGroup(reviewing||ranking?websiteFocus:"pob.website.browser")};
         return modal;
     }
 }

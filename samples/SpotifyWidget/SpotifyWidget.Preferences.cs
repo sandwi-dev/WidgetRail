@@ -34,10 +34,14 @@ public sealed partial class SpotifyWidget
         }
     }
 
-    private async ValueTask TogglePinnedWaveformAsync(CancellationToken token)
+    private async ValueTask SetWaveformAsync(bool enabled, CancellationToken token)
     {
         PlayerPreferences next;
-        lock (_gate) next = _playerPreferences with { WaveformInPins = !_playerPreferences.WaveformInPins };
+        lock (_gate)
+        {
+            if (_navigation.Value.Route != SpotifyRoute.Setup || _playerPreferences.WaveformInPins == enabled) return;
+            next = _playerPreferences with { WaveformInPins = enabled };
+        }
         try
         {
             await HostServices.PrivateState.WriteAsync(next, serializerOptions: PreferencesJson.Default.Options,

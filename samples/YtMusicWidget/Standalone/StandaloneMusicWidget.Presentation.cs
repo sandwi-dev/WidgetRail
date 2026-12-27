@@ -10,7 +10,7 @@ public sealed partial class StandaloneMusicWidget
         lock (_gate)
         {
             var state = _service.State;
-            if (_dockSelection.IsCancellationRequested || !ReferenceEquals(state.Queue, _dockQueue)) _dockQueue = null;
+            if (state.Current == null) _dockRows.Clear();
             var panel = _panel;
             var compact = panel is not null;
             var content = panel == "setup" ? Setup(state) : Browse(state);
@@ -138,7 +138,7 @@ public sealed partial class StandaloneMusicWidget
             children.Add(UI.Row("setup.secondary", secondary.ToArray()).Classes("music-controls"));
         }
         children.Add(UI.Switch("Waveform in pins and flyouts", notificationSettings.WaveformInPins,
-            "setup.waveform", "setup.waveform", isDisabled: !notificationSettingsReady));
+            SetWaveformAsync, "setup.waveform", isDisabled: !notificationSettingsReady));
         children.Add(UI.Stack("setup.notifications", (WidgetElement[])[
             UI.Text("Song notifications", "notifications.heading").Classes("music-section-title"),
             UI.Button("Manage song notifications", "notifications.configure", "notifications.configure").Classes("music-secondary"),
@@ -362,32 +362,27 @@ public sealed partial class StandaloneMusicWidget
         }
     }
 
+    private static DockTarget[] DockTargets(MusicState state) =>
+        Upcoming(state).Select(index => new DockTarget(index, state.Queue[index])).ToArray();
+
+    private static WidgetElement DockRow(DockTarget target, WidgetItemActions actions)
+    {
+        var item = target.Item;
+        var id = actions.ElementId("music.dock.row") + "." + target.Index;
+        WidgetElement image = item.Artwork.StartsWith("https://", StringComparison.Ordinal)
+            ? UI.Image(item.Artwork, id + ".art", item.Title, ImageFit.Cover).Classes("music-row-art")
+            : UI.Icon(WidgetGlyph.Music, id + ".art", "No artwork").Classes("music-row-art", "music-row-icon");
+        var copy = UI.Stack(id + ".copy",
+            UI.Text(item.Title, id + ".title").Classes("music-row-title"),
+            UI.Text(item.Subtitle, id + ".artist").Classes("music-row-artist")).Classes("music-grow");
+        return UI.ActionSurface(actions.Bind("dock.play"), id,
+            WidgetPlayerTimeline.Label("Play " + item.Title + ". " + item.Subtitle),
+            ActionSurfaceOrientation.Horizontal, image, copy).Classes("music-track", "music-dock-track");
+    }
+
     private WidgetElement DockPlayer(MusicState state)
     {
-        // A new flyout can be selected without an intervening unselected render.
-        // Keep row identities stable only within this selection and queue order.
-        var selection = _playerPin.SelectionCancellationToken;
-        if (selection != _dockSelection || !ReferenceEquals(_dockQueue, state.Queue))
-        {
-            _dockSelection = selection;
-            _dockQueue = state.Queue;
-            _dockGeneration++;
-        }
-        var entries = new List<WidgetElement>();
-        foreach (var index in Upcoming(state))
-        {
-            var item = state.Queue[index];
-            var id = $"music.dock.row.{_dockGeneration}.{index}";
-            WidgetElement image = item.Artwork.StartsWith("https://", StringComparison.Ordinal)
-                ? UI.Image(item.Artwork, id + ".art", item.Title, ImageFit.Cover).Classes("music-row-art")
-                : UI.Icon(WidgetGlyph.Music, id + ".art", "No artwork").Classes("music-row-art", "music-row-icon");
-            var copy = UI.Stack(id + ".copy",
-                UI.Text(item.Title, id + ".title").Classes("music-row-title"),
-                UI.Text(item.Subtitle, id + ".artist").Classes("music-row-artist")).Classes("music-grow");
-            entries.Add(UI.ActionSurface($"dock.play.{_dockGeneration}.{index}", id,
-                WidgetPlayerTimeline.Label("Play " + item.Title + ". " + item.Subtitle),
-                ActionSurfaceOrientation.Horizontal, image, copy).Classes("music-track", "music-dock-track"));
-        }
+        var entries = _dockRows.Capture(DockTargets(state), state.Queue);
         var body = new List<WidgetElement> { Player(state, "pinned", showWaveform: notificationSettings.WaveformInPins, dock: true) };
         if (entries.Count == 0)
             body.Add(UI.Text("End of queue", "music.dock.end").Classes("music-player-subtitle"));

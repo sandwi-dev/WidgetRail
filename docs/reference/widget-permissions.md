@@ -72,3 +72,23 @@ Capture Library uses this flow for capture/save/manage actions and explicit acce
 recovery. Game Help requests capture or saved-library access from its context
 actions. Neither widget requests access from ordinary background reads. SDK Gallery
 offers separate Check access and Request access buttons in its Capture demo.
+
+## Resume an explicit action
+
+The preview.52 SDK exposes `RunPermissionActionAsync` on `Widget`. Use it
+inside a deliberate action with a short eligibility check. For example, the
+[Library recipe](../../.agents/skills/widgetrail-widget/examples/Library.cs.txt)
+uses the current details route as its owner. Declare the requested IDs in
+the manifest. HostServices.Permissions remains the low-level API for workflows
+that need their own consent sequencing.
+
+Granted access continues directly. A prompt runs as active single-flight work.
+Use `PermissionRequestPending` for a busy indicator. Report `WidgetPermissionIssue`
+with your own recovery text or `DefaultMessage()`. A superseded target gets no
+continuation. Recheck account, selection and action eligibility at the actual
+write. A successful prompt only authorizes access. Destructive actions still
+need their own confirmation.
+
+The optional request set can include related declarations. It must cover the
+required permissions. An unavailable permission service fails closed. The broker still
+checks each protected operation.

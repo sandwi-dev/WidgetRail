@@ -70,7 +70,7 @@ public sealed class PinnedLayoutHandle
     /// </summary>
     public PinnedPresentationLayout Present(WidgetElement? root) =>
         WidgetView.PinnedLayout(
-            Id, Name, Surface, Interaction, root, InitialFocusId, ActiveInputScopeId);
+            Id, Name, Surface, root, InitialFocusId, ActiveInputScopeId, Interaction);
 
     /// <summary>
     /// Presents this handle's current immutable root with a focus target chosen
@@ -81,7 +81,7 @@ public sealed class PinnedLayoutHandle
         WidgetElement? root,
         string? initialFocusId) =>
         WidgetView.PinnedLayout(
-            Id, Name, Surface, Interaction, root, initialFocusId, ActiveInputScopeId);
+            Id, Name, Surface, root, initialFocusId, ActiveInputScopeId, Interaction);
 
     /// <summary>The current close target, or null when this host has supplied no selection identity.</summary>
     public WidgetPinCloseRequest? Selection { get { lock (_gate) return _selection; } }

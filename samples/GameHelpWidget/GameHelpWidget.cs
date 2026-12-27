@@ -72,7 +72,6 @@ public sealed partial class GameHelpWidget : Widget
         if (HandleLibraryAction(action, state)) return ValueTask.CompletedTask;
         switch(action.ActionId)
         {
-            case "draft": model.Update(s=>s with {Draft=action.CommittedText ?? ""}); break;
             case "settings": model.Update(s=>s with {Settings=true, CaptureOptions=false}); break;
             case "context.open": model.Update(s=>s with {CaptureOptions=true, Settings=false, Error=null}); break;
             case "context.close": model.Update(s=>s with {CaptureOptions=false}); break;
@@ -112,13 +111,13 @@ public sealed partial class GameHelpWidget : Widget
             case "capture.video" when !state.Busy && !state.Capturing: Capture(WindowCaptureKind.Video); break;
             case "capture.cancel": Operations.Cancel("capture"); model.Update(s=>s with {Capturing=false,Ticket=null,CaptureEpoch=Interlocked.Increment(ref nextOperation)}); break;
             case "preview.send" when state.Preview is not null && !state.PreviewReadOnly && !state.ReviewingDraft && !state.Busy && !string.IsNullOrWhiteSpace(state.PendingQuestion): Answer(state.Preview); break;
-            case "preview.discard" when !state.Busy: DiscardPreview(); break;
+            case "preview.discard" when !state.Busy: return DiscardPreviewAsync();
             case "preview.retry" when !state.Busy: Capture(state.Preview?.ContentType=="video/mp4" ? WindowCaptureKind.Video : WindowCaptureKind.Screenshot); break;
             case "grounding.on": SetPreferences(grounding: true); break;
             case "grounding.off": SetPreferences(grounding: false); break;
             case "new": model.Update(s => s with { ConfirmNew = true }); break;
             case "new.cancel": model.Update(s => s with { ConfirmNew = false }); break;
-            case "new.confirm": NewConversation(); break;
+            case "new.confirm": return NewConversationAsync();
             default:
                 var disclosureParts = action.ActionId.Split('.');
                 if (disclosureParts.Length == 3 && disclosureParts[0] is "solution" or "sources" &&
@@ -172,7 +171,7 @@ public sealed partial class GameHelpWidget : Widget
                     if (key is not null) _ = OnActivatedAsync(ActiveCancellationToken);
                 }
             }
-            catch(Exception error) when(error is not OperationCanceledException) {if(context.IsCurrent)model.Update(s=>s with {Error=Friendly(error)});}
+            catch(Exception error) when(error is not OperationCanceledException) {model.UpdateIfCurrent(context, s => s with {Error=Friendly(error)});}
         });
     }
     private void Capture(WindowCaptureKind kind)
@@ -183,7 +182,7 @@ public sealed partial class GameHelpWidget : Widget
             AddQuestion(state.PendingQuestion ?? "Help me understand this part of the game.", true);
         var epoch=Interlocked.Increment(ref nextOperation);
         model.Update(s=>s with {Capturing=true,Error=null,PreviewReadOnly=false,CaptureEpoch=epoch,CaptureOptions=false});
-        Operations.RunLatest("capture",async context=>
+        var work = Operations.RunLatest("capture",async context=>
         {
             WindowCaptureTicket? ticket=null; var complete=false;
             try
@@ -203,25 +202,34 @@ public sealed partial class GameHelpWidget : Widget
                     Recording = recording,
                     Preparation = new(5), MaximumBytes = CaptureLimits.MaximumContextBytes,
                 }, context.CancellationToken);
-                if(context.IsCurrent) model.Update(s=>s with {Ticket=ticket,Preview=null});
+                model.UpdateIfCurrent(context, s => s with {Ticket=ticket,Preview=null});
                 while(true)
                 {
                     await Task.Delay(300,context.CancellationToken);
                     var result=await HostServices.Capture.GetStatusAsync(ticket,context.CancellationToken);
                     if(result.Phase==WindowCapturePhase.Ready)
-                    {complete=true;if(context.IsCurrent)model.Update(s=>s with {Capturing=false,Preview=result.Attachment,SkipPriorCapture=false,OfferContext=false,Ticket=null});break;}
+                    {
+                        complete = true;
+                        var update = model.UpdateIfCurrent(context, s => s.CaptureEpoch != epoch ? s :
+                            s with { Capturing = false, Preview = result.Attachment, SkipPriorCapture = false, OfferContext = false, Ticket = null });
+                        if (!update.Changed && result.Attachment is { } retired)
+                            await HostServices.Capture.DiscardAsync(retired, WidgetLifetimeToken);
+                        break;
+                    }
                     if(result.Phase is WindowCapturePhase.Failed or WindowCapturePhase.Cancelled)
                         throw new GameHelpException(result.ErrorCode??"capture_failed",result.Phase==WindowCapturePhase.Cancelled?"Capture cancelled.":"Capture could not finish. Bring your game to the foreground before the countdown ends and keep its window visible during recording, then retry.");
                 }
             }
             catch(OperationCanceledException) when(context.CancellationToken.IsCancellationRequested) { }
-            catch(Exception error) {if(context.IsCurrent)model.Update(s=>s with {Error=Friendly(error)});}
+            catch(Exception error) {model.UpdateIfCurrent(context, s => s with {Error=Friendly(error)});}
             finally
             {
                 if(!complete && ticket is not null) {try{await HostServices.Capture.CancelAsync(ticket,WidgetLifetimeToken);}catch(Exception){}}
                 model.Update(s=>s.CaptureEpoch==epoch ? s with {Capturing=false,Ticket=null} : s);
             }
         },WidgetOperationLifetime.Widget);
+        if (!work.IsAccepted)
+            model.Update(s => s.CaptureEpoch == epoch ? s with { Capturing = false, Error = "Couldn’t start. Try again." } : s);
     }
     private void Answer(CaptureAttachment? attachment)
     {
@@ -235,7 +243,7 @@ public sealed partial class GameHelpWidget : Widget
         model.Update(s=>s with {Busy=true,OfferContext=false,PreviewReadOnly=true,Error=null,AnswerEpoch=epoch,Context=contextAttachment,
             Reveal = s.Messages.LastOrDefault(message => message.Role == "user") is { } latest
                 ? (CreateFocusRequest(), latest.Id) : null });
-        Operations.RunLatest("answer",async context=>
+        var work = Operations.RunLatest("answer",async context=>
         {
             var phase = "conversation-preparation";
             try
@@ -258,10 +266,10 @@ public sealed partial class GameHelpWidget : Widget
                 phase = "answer-presentation";
                 if(context.IsCurrent)
                 {
-                    if(!context.IsCurrent)return;
                     var resultId = Interlocked.Increment(ref nextMessage);
-                    model.Update(s=>s with {Messages=s.Messages.Append(new Message(resultId,"assistant",answer.Answer,answer)).TakeLast(20).ToArray(),
+                    var result = model.UpdateIfCurrent(context, s => s.AnswerEpoch != epoch ? s : s with {Messages=s.Messages.Append(new Message(resultId,"assistant",answer.Answer,answer)).TakeLast(20).ToArray(),
                         Context=contextAttachment,SkipPriorCapture=false,Preview=null,Busy=false,Error=null});
+                    if (!result.Changed) return;
                     await NotifyResultAsync(resultId, context.CancellationToken);
                     var retained = model.Value.Messages.Select(message => message.Answer?.Attribution).OfType<ProviderDocumentReference>().ToHashSet();
                     foreach (var reference in state.Messages.Select(message => message.Answer?.Attribution).OfType<ProviderDocumentReference>().Where(reference => !retained.Contains(reference)))
@@ -279,30 +287,37 @@ public sealed partial class GameHelpWidget : Widget
                         diagnostics.SetStage(phase);
                         error = diagnostics.Failed(error);
                     }
-                    model.Update(s=>s with {Error=Friendly(error)});
+                    model.UpdateIfCurrent(context, s => s with {Error=Friendly(error)});
                 }
             }
             finally {model.Update(s=>s.AnswerEpoch==epoch ? s with {Busy=false} : s);}
         },WidgetOperationLifetime.Widget);
+        if (!work.IsAccepted)
+            model.Update(s => s.AnswerEpoch == epoch ? s with { Busy = false, Error = "Couldn’t start. Try again." } : s);
     }
-    private void DiscardPreview()
+    private ValueTask DiscardPreviewAsync()
     {
         var attachment=model.Value.Preview;
         model.Update(s=>s with {Preview=null,Context=s.Context==attachment?null:s.Context,PreviewReadOnly=false,OfferContext=s.PendingQuestion is not null});
-        if(attachment is not null)Operations.RunSingleFlight("discard",async context=> {try{await HostServices.Capture.DiscardAsync(attachment,context.CancellationToken);}catch(Exception){}},WidgetOperationLifetime.Widget);
+        if (attachment is null) return ValueTask.CompletedTask;
+        return QueueReleaseAsync("discard", async token =>
+        {
+            try { await HostServices.Capture.DiscardAsync(attachment, token); }
+            catch (WidgetCapabilityException) { }
+        });
     }
-    private void NewConversation()
+    private ValueTask NewConversationAsync()
     {
-        Operations.Cancel("answer");Operations.Cancel("capture");Operations.Cancel("library");
+        Operations.Cancel("answer");Operations.Cancel("capture");Operations.Cancel("library");Operations.Cancel("library.selection");
         var state=model.Value;
         model.Update(s=>new State {HasKey=s.HasKey,KeyReady=s.KeyReady,Spoilers=s.Spoilers,Grounding=s.Grounding});
         var attachments=new[]{state.Preview,state.Context}.OfType<CaptureAttachment>().Distinct().ToArray();
-        Operations.RunSingleFlight("discard",async context=>
+        return QueueReleaseAsync("discard", async token =>
         {
-            foreach(var attachment in attachments){try{await HostServices.Capture.DiscardAsync(attachment,context.CancellationToken);}catch(WidgetCapabilityException){}}
+            foreach(var attachment in attachments){try{await HostServices.Capture.DiscardAsync(attachment,token);}catch(WidgetCapabilityException){}}
             foreach(var reference in state.Messages.Select(message => message.Answer?.Attribution).OfType<ProviderDocumentReference>())
-                try { await HostServices.Documents.DiscardAsync(reference, context.CancellationToken); } catch (WidgetCapabilityException) { }
-        },WidgetOperationLifetime.Widget);
+                try { await HostServices.Documents.DiscardAsync(reference, token); } catch (WidgetCapabilityException) { }
+        });
     }
     protected override ValueTask OnDestroyingAsync(CancellationToken shutdownToken) { if(service is IDisposable disposable)disposable.Dispose();return ValueTask.CompletedTask; }
     private static string Friendly(Exception error)=>error switch

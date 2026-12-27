@@ -7,10 +7,31 @@ namespace WidgetRail.Samples.SpotifyWidget;
 internal static class SpotifyPresentation
 {
     internal const int PinnedUpNextMaximumItems = 10;
-    // Stable row identity preserves focus while the action is bound to the
-    // specific panel lifetime and complete queue from which it was offered.
-    internal static string UpNextAction((long Lifetime, long Query) target, WidgetCollectionItemKey key) =>
-        $"spotify.queue.play.{target.Lifetime:x}.{target.Query:x}.{key.Value}";
+    internal readonly record struct UpcomingTrack(SpotifyMediaCollectionItem Item, string? Previous, string? Next);
+
+    internal static UpcomingTrack[] Upcoming(IReadOnlyList<SpotifyMediaCollectionItem> items)
+    {
+        var rows = new UpcomingTrack[Math.Min(PinnedUpNextMaximumItems, items.Count)];
+        for (int i = 0; i < rows.Length; i++)
+            rows[i] = new(items[i], i > 0 ? UpcomingId(items[i - 1]) : null,
+                i + 1 < rows.Length ? UpcomingId(items[i + 1]) : null);
+        return rows;
+    }
+
+    private static string UpcomingId(SpotifyMediaCollectionItem item) =>
+        SpotifyCollectionIdentity.FocusId("spotify.queue.item", "pinned-up-next", item.Key);
+
+    internal static WidgetElement UpcomingRow(UpcomingTrack track, WidgetItemActions actions)
+    {
+        var row = MediaRow(track.Item.Value, actions.Bind("spotify.queue.play"), UpcomingId(track.Item),
+            SpotifyCollectionIdentity.FocusId("spotify.queue.persist", "shared", track.Item.Key),
+            track.Previous == null ? "Next track" : "Play from here")
+            .FocusLeft("spotify.player.pinned-up-next.play-toggle");
+        if (track.Previous != null) row = row.FocusUp(track.Previous);
+        if (track.Next != null) row = row.FocusDown(track.Next);
+        return row.AddClasses("spotify-pinned-next-row");
+    }
+
     internal const string InputScope = "spotify.window";
     private static readonly WidgetIcon SpotifyFullLogo = WidgetIcon.PackageSvg(
         "spotify.brand.full-green", WidgetPackageIconColorMode.OriginalColor,
@@ -57,9 +78,7 @@ internal static class SpotifyPresentation
     {
         var view = presentation.Navigation.Route == SpotifyRoute.Setup &&
             presentation.ViewState != SpotifyWidgetViewState.Ready
-            ? RenderSetup(
-                presentation.Status, presentation.SetupViewGeneration,
-                presentation.SetupBusy, presentation.WaveformInPins)
+            ? RenderSetup(presentation)
             : presentation.ViewState switch
             {
                 SpotifyWidgetViewState.Unconfigured => RenderUnconfigured(
@@ -128,7 +147,7 @@ internal static class SpotifyPresentation
             var content = includeUpNext
                 ? UI.Grid($"spotify.{mode}.shell", [GridTrack.Star()], [GridTrack.Star(), GridTrack.Star()],
                         player.InGrid(column: 0),
-                        PinnedUpNext(presentation.Queue, presentation.UpNextTarget, mode, playerFocusId, dock).InGrid(column: 1))
+                        PinnedUpNext(presentation.Queue, presentation.UpNextRows, mode, dock).InGrid(column: 1))
                     .Spacing(0, 10).Classes("spotify-pinned-shell")
                 : player;
             var root = UI.Stack($"spotify.{mode}.root", content)
@@ -147,37 +166,14 @@ internal static class SpotifyPresentation
 
     private static WidgetElement PinnedUpNext(
         WidgetCursorResourceSnapshot<SpotifyMediaCollectionItem> queue,
-        (long Lifetime, long Query) target,
+        IReadOnlyList<WidgetElement> rows,
         string mode,
-        string playerFocusId,
         bool dock)
     {
         WidgetElement content;
-        if (queue.Items.Count != 0)
+        if (rows.Count != 0)
         {
-            var items = queue.Items.Take(PinnedUpNextMaximumItems).ToArray();
-            var rows = items.Select((item, index) =>
-            {
-                var itemId = SpotifyCollectionIdentity.FocusId(
-                    "spotify.queue.item", mode, item.Key);
-                var row = MediaRow(item.Value,
-                        UpNextAction(target, item.Key), itemId,
-                        SpotifyCollectionIdentity.FocusId(
-                            "spotify.queue.persist", "shared", item.Key),
-                        index == 0 ? "Next track" : "Play from here")
-                    .FocusLeft(playerFocusId);
-                if (index != 0)
-                    row = row.FocusUp(SpotifyCollectionIdentity.FocusId(
-                        "spotify.queue.item", mode, items[index - 1].Key));
-                if (index + 1 != items.Length)
-                    row = row.FocusDown(SpotifyCollectionIdentity.FocusId(
-                        "spotify.queue.item", mode, items[index + 1].Key));
-                // IDs, persistence IDs and action IDs already encode the exact
-                // occurrence. CollectionItem would imply a legacy cursor here.
-                return row.AddClasses("spotify-pinned-next-row");
-            }).ToArray();
-            // A finite preview needs no virtual window or cursor anchor.
-            content = UI.VerticalScroll($"spotify.{mode}.scroll", rows)
+            content = UI.VerticalScroll($"spotify.{mode}.scroll", rows.ToArray())
                 .Classes("spotify-pinned-queue-scroll");
             if (dock) content = content.AddClasses("spotify-dock-queue-scroll");
         }
@@ -292,25 +288,17 @@ internal static class SpotifyPresentation
             .InputScope(InputScope).Classes("spotify-widget"),
         InitialFocusId: "spotify.refresh", Surface: StandardSurface);
 
-    private static WidgetView RenderSetup(
-        string status,
-        long setupViewGeneration,
-        bool setupBusy, bool waveformInPins)
+    private static WidgetView RenderSetup(SpotifyPresentationState presentation)
     {
-        var setupScroll = SetupContent(
-            setupViewGeneration, setupBusy, waveformInPins, includeDisconnect: false);
+        var setupScroll = SetupContent(presentation, includeDisconnect: false);
         var root = UI.Stack("spotify.setup-root",
-                Header(status, SpotifyWidgetViewState.Unconfigured),
+                Header(presentation.Status, SpotifyWidgetViewState.Unconfigured),
                 setupScroll)
             .Classes("spotify-widget", "spotify-setup");
         return new WidgetView(root, "spotify.setup.dashboard", Surface: StandardSurface);
     }
 
-    private static ScrollElement SetupContent(
-        long setupViewGeneration,
-        bool setupBusy,
-        bool waveformInPins,
-        bool includeDisconnect)
+    private static ScrollElement SetupContent(SpotifyPresentationState presentation, bool includeDisconnect)
     {
         var actions = new List<WidgetElement>
         {
@@ -324,14 +312,14 @@ internal static class SpotifyPresentation
                 .OpenIntent(WidgetIntentContracts.Web,
                     WidgetIntentPayload.Web(SpotifyApplicationContract.DeveloperDashboardUri),
                     WidgetIntentRouting.Windows)
-                .Busy(setupBusy)
+                .Busy(presentation.SetupBusy)
                 .FocusDown("spotify.setup.copy-redirect")
                 .Classes("spotify-secondary", "spotify-setup-action"),
             UI.Text($"2. Add this exact redirect URI: {SpotifyApplicationContract.ExactRedirectUri}",
                     "spotify.setup-step-2").Classes("spotify-setup-step"),
             UI.Button("Copy redirect URI", "spotify.setup.copy-redirect",
                     "spotify.setup.copy-redirect")
-                .Busy(setupBusy)
+                .Busy(presentation.SetupBusy)
                 .FocusUp("spotify.setup.dashboard")
                 .FocusDown("spotify.setup.client-id")
                 .Classes("spotify-secondary", "spotify-setup-action"),
@@ -340,13 +328,13 @@ internal static class SpotifyPresentation
             (UI.TextEntry(string.Empty, "Enter public Spotify Client ID",
                     "spotify.setup.client-id", "spotify.setup.client-id",
                     SpotifyApplicationContract.MaximumClientIdInputCharacters) with { InputKind = TextEntryInputKind.Ordinary })
-                .Disabled(setupBusy)
+                .Disabled(presentation.SetupBusy)
                 .FocusUp("spotify.setup.copy-redirect")
                 .FocusDown("spotify.setup.done")
                 .Classes("spotify-setup-input"),
             UI.Button("Check configuration", "spotify.setup.done",
                     "spotify.setup.done")
-                .Busy(setupBusy)
+                .Busy(presentation.SetupBusy)
                 .FocusUp("spotify.setup.client-id")
                 .Classes("spotify-primary", "spotify-setup-action"),
         };
@@ -357,7 +345,7 @@ internal static class SpotifyPresentation
                 .FocusDown("spotify.disconnect.setup");
             actions.Add(UI.Button("Disconnect account", "spotify.disconnect",
                     "spotify.disconnect.setup")
-                .Busy(setupBusy)
+                .Busy(presentation.SetupBusy)
                 .FocusUp("spotify.setup.done")
                 .FocusDown("spotify.notifications.configure")
                 .Classes("spotify-secondary", "spotify-setup-action", "is-quiet"));
@@ -369,7 +357,7 @@ internal static class SpotifyPresentation
         actions.Add(UI.Text("Song-change banners start on for new installations. Turn them off or adjust banner opacity in notification preferences.", "spotify.notifications.description").Classes("spotify-setup-step"));
         actions.Add(UI.Button("Manage song notifications", "spotify.notifications.configure", "spotify.notifications.configure")
             .FocusUp(closeFocusUp).FocusDown("spotify.setup.waveform").Classes("spotify-secondary", "spotify-setup-action"));
-        actions.Add(UI.Switch("Waveform in pins and flyouts", waveformInPins, "spotify.setup.waveform", "spotify.setup.waveform")
+        actions.Add(UI.Switch("Waveform in pins and flyouts", presentation.WaveformInPins, presentation.SetWaveformAsync, "spotify.setup.waveform")
             .FocusUp("spotify.notifications.configure").FocusDown("spotify.setup.close"));
         closeFocusUp = "spotify.setup.waveform";
         actions.Add(UI.Button("Close setup", "spotify.setup.close",
@@ -379,7 +367,7 @@ internal static class SpotifyPresentation
         var instructions = UI.Stack("spotify.setup-card", actions.ToArray())
             .Classes("spotify-setup-card");
         return UI.VerticalScroll(
-                $"spotify.setup-scroll.{setupViewGeneration}", instructions)
+                $"spotify.setup-scroll.{presentation.SetupViewGeneration}", instructions)
             .Classes("spotify-setup-scroll");
     }
 
@@ -396,11 +384,7 @@ internal static class SpotifyPresentation
             ? presentation.PlaylistDetail : null;
         var setup = route.Route == SpotifyRoute.Setup;
         var page = setup
-            ? SetupContent(
-                presentation.SetupViewGeneration,
-                presentation.SetupBusy,
-                presentation.WaveformInPins,
-                includeDisconnect: true)
+            ? SetupContent(presentation, includeDisconnect: true)
             : route.Route == SpotifyRoute.LikedSongs && presentation.LikedSongs is { } liked ? LikedSongsPage(liked)
             : destination == SpotifyDestination.Search ? SearchPage(presentation.Search)
             : DestinationPage(destination, presentation.Queue, playlists,

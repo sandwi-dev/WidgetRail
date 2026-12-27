@@ -24,6 +24,13 @@ internal static class MusicNotificationTests
         Check(policy.Observe(state with { Player = state.Player with { Duration = 192 } }, true) is { UpdateOnly: true }, "Duration only updates existing content");
 
         Check(policy.Observe(state with { Queue = [next with { Title = "Updated title" }] }, true) is { UpdateOnly: true }, "Recreated metadata for the same song stays quiet");
+        static async Task ToggleWaveform(StandaloneMusicWidget player)
+        {
+            var frame = player.RenderSnapshot("settings", 1);
+            WidgetTestHost.AdmitAction(player, new("setup.waveform", "setup.waveform", InputScopeId: frame.ActiveInputScopeId));
+            await WidgetTestHost.WaitForActionsAsync(player);
+        }
+
         var service = new FakeService();
         var store = new WidgetTestPrivateState();
         var published = new List<WidgetNotificationCommand>();
@@ -49,7 +56,7 @@ internal static class MusicNotificationTests
             lock (published) Check(published.Any(n => n.Notification?.CategoryId == "song-changes" && !n.UpdateOnly), "Track uses declared category");
             Check(Nodes(widget.Render().CreateSnapshot("test", 2).Root).Single(n => n.Id == "setup.waveform").IsSelected == true,
                 "Waveforms default on");
-            await widget.OnActionAsync(new("setup.waveform", "setup.waveform"));
+            await ToggleWaveform(widget);
             var plain = widget.Render().CreateSnapshot("test", 3).PinnedLayouts.Single().Root!;
             Check(Nodes(plain).All(n => n.Drawing?.SliderTrack == null) &&
                 Nodes(plain).Single(n => n.Id == "player.pinned.seek.slider").ValueChangedActionId == "player.seek",
@@ -79,7 +86,7 @@ internal static class MusicNotificationTests
             Check(Nodes(restored.Render().CreateSnapshot("restored", 2).Root).Any(n => n.Text == "Manage song notifications"), "Preferences remain discoverable");
             Check(Nodes(restored.Render().CreateSnapshot("restored", 3).Root).Single(n => n.Id == "setup.waveform").IsSelected != true,
                 "Waveform choice survives restart alongside setup completion");
-            await restored.OnActionAsync(new("setup.waveform", "setup.waveform"));
+            await ToggleWaveform(restored);
             Check(store.Json is { } json &&
                 System.Text.Json.JsonSerializer.Deserialize<StandaloneMusicWidget.NotificationSettings>(json)
                     is { SetupSeen: true, WaveformInPins: true }, "Returning from setup does not race the switch");
@@ -99,7 +106,7 @@ internal static class MusicNotificationTests
             await Until(() => Nodes(failed.Render().CreateSnapshot("failed", 1).Root).Any(n => n.Id == "setup.waveform"));
             Check(Nodes(failed.Render().CreateSnapshot("failed", 1).Root).Single(n => n.Id == "setup.waveform").IsSelected == true,
                 "Older setup-only records should use the enabled default");
-            await failed.OnActionAsync(new("setup.waveform", "setup.waveform"));
+            await ToggleWaveform(failed);
             var settings = Nodes(failed.Render().CreateSnapshot("failed", 2).Root).ToArray();
             var toggle = settings.Single(n => n.Id == "setup.waveform");
             var status = settings.Single(n => n.Id == "music.status");

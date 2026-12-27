@@ -286,7 +286,7 @@ public sealed partial class PlayniteLibraryLayoutTests
             Items = [new("saved-offline-theme", "Cached game", "Steam")],
         };
         var state = State(Snapshot(WidgetPagedResourceStatus.Error, []), organization,
-            PlayniteLibraryRoute.Library, []) with { ContentEntryRequestId = 1, SetupRequired = canStart };
+            PlayniteLibraryRoute.Library, []) with { ContentEntryRequest = new FocusFixture().NewRequest(), SetupRequired = canStart };
         await using var fixture = new IndexedPresentationFixture(state, [], warmDisplayOnly: true);
         await fixture.StartAsync();
         using var host = WidgetTestHost.CreateIndexedCollectionHost(fixture, "playnite-library.offline-theme");
@@ -307,7 +307,7 @@ public sealed partial class PlayniteLibraryLayoutTests
             Items = [new("saved-warm-theme", "Previously seen game", "Steam")],
         };
         var state = State(Snapshot(WidgetPagedResourceStatus.Loading, []), organization,
-            PlayniteLibraryRoute.Library, []) with { ContentEntryRequestId = 1 };
+            PlayniteLibraryRoute.Library, []) with { ContentEntryRequest = new FocusFixture().NewRequest() };
         await using var fixture = new IndexedPresentationFixture(state, [], warmDisplayOnly: true);
         await fixture.StartAsync();
         using var host = WidgetTestHost.CreateIndexedCollectionHost(fixture, "playnite-library.warm-theme");
@@ -342,7 +342,7 @@ public sealed partial class PlayniteLibraryLayoutTests
                     error: phase == WidgetPagedResourceStatus.Error ? new("unavailable", "Start Playnite and try again.") : null),
                     organization, route, []) with
                 {
-                    ContentEntryRequestId = 1,
+                    ContentEntryRequest = new FocusFixture().NewRequest(),
                     HiddenRows = items,
                     Organization = route == PlayniteLibraryRoute.Hidden
                         ? organization with { ExcludedSavedIds = items.Select(item => item.Value.SavedId).ToArray() }

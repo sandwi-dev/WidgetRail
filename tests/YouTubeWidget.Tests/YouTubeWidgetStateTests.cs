@@ -6,13 +6,19 @@ using WidgetRail.WidgetSdk;
 namespace WidgetRail.YouTubeWidget.Tests;
 
 /// <summary>
-/// Transition coverage that constructs no widget. Every case here is a pure
+/// Transition coverage without a running worker. Every case here is a pure
 /// function of the previous state, so the rules the rendered view depends on are
 /// pinned without a host, a lifecycle, or a rendered snapshot.
 /// </summary>
 [TestClass]
 public sealed class YouTubeWidgetStateTests
 {
+    private readonly FocusFixture focus = new();
+    private sealed class FocusFixture : Widget
+    {
+        public WidgetFocusRequest Next() => CreateFocusRequest();
+        public override WidgetView Render() => throw new NotSupportedException();
+    }
     private const string VideoId = "M7lc1UVf-VE";
     private const string OtherVideoId = "dQw4w9WgXcQ";
 
@@ -450,7 +456,7 @@ public sealed class YouTubeWidgetStateTests
 
         var opened = searching.WithSelectedResult(
             "youtube.result." + VideoId, VideoId, sequence: 1,
-            playerFocusGroupId: "youtube.player.page", focusRequestId: 1);
+            playerFocusGroupId: "youtube.player.page", focusRequest: focus.Next());
         Assert.AreEqual(YouTubeRoute.Player, opened.Route);
         Assert.AreEqual("youtube.result." + VideoId, opened.Search.ReturnFocusId);
         Assert.AreEqual(VideoId, opened.Playback.VideoId);
@@ -460,7 +466,7 @@ public sealed class YouTubeWidgetStateTests
         Assert.AreEqual("synthwave", opened.Search.QueryDraft,
             "Opening a result leaves the query that produced it intact.");
         Assert.AreEqual("youtube.player.page", opened.RootFocusGroupId);
-        Assert.AreEqual(1L, opened.RootFocusRequestId);
+        Assert.AreEqual(1L, opened.RootFocusRequest!.Id);
     }
 
     [TestMethod]
@@ -470,14 +476,14 @@ public sealed class YouTubeWidgetStateTests
         Assert.AreEqual(YouTubeRootSection.Discover, search.RootSection);
 
         var player = search.WithRootSection(
-            YouTubeRootSection.Player, "youtube.player.page", focusRequestId: 1);
+            YouTubeRootSection.Player, "youtube.player.page", focusRequest: focus.Next());
         Assert.AreEqual(YouTubeRoute.Link, player.Route);
         Assert.AreEqual(YouTubeRootSection.Player, player.RootSection);
         Assert.AreEqual(1L, player.RootFocusGroupEntryRequest!.RequestId);
         Assert.AreEqual("youtube.player.page", player.RootFocusGroupEntryRequest.GroupId);
 
         var discover = player.WithRootSection(
-            YouTubeRootSection.Discover, "youtube.search.page", focusRequestId: 2);
+            YouTubeRootSection.Discover, "youtube.search.page", focusRequest: focus.Next());
         Assert.AreEqual(YouTubeRoute.Search, discover.Route);
         Assert.AreEqual(2L, discover.RootFocusGroupEntryRequest!.RequestId);
         Assert.AreEqual("youtube.search.page", discover.RootFocusGroupEntryRequest.GroupId);
@@ -551,11 +557,8 @@ public sealed class YouTubeWidgetLifecycleTests
 
         await WidgetTestHost.InitializeAsync(widget);
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Visible);
-        await widget.OnActionAsync(new WidgetActionEvent(
-            "youtube.setup.key.commit", "youtube.setup.key")
-        {
-            CommittedText = "deterministic-test-key",
-        });
+        var frame = widget.RenderSnapshot("youtube-lifecycle-test", 1);
+        WidgetTestHost.EnterText(widget, frame, "youtube.setup.key", "deterministic-test-key");
         await application.ConfigureStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         var busy = widget.RenderSnapshot("youtube-lifecycle-test", 1);

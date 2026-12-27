@@ -19,6 +19,12 @@ public sealed class CompatibilityTests
         SHA256.HashData(File.ReadAllBytes(BaselinePath)));
 
     [TestMethod]
+    public void ManagedWorkerContractMatchesTheSdkAssembly()
+    {
+        Assert.AreEqual(WidgetEntrypointRuntimes.ManagedSdkLine, typeof(Widget).Assembly.GetName().Version!.ToString(2));
+    }
+
+    [TestMethod]
     public void CurrentPublicApiMatchesReviewedBaseline()
     {
         var current = WidgetSdkBaselineContract.GenerateCurrent();
@@ -148,6 +154,36 @@ public sealed class CompatibilityTests
             binder: null,
             types: parameterTypes,
             modifiers: null));
+    }
+
+    [TestMethod]
+    public void ExternalSubclassContractIncludesProtectedFactoriesAndDefaults()
+    {
+        var api = WidgetSdkBaselineContract.GenerateCurrent();
+        Assert.IsTrue(api.Any(line => line.StartsWith("protected method WidgetRail.WidgetSdk.Widget.CreateModel<", StringComparison.Ordinal)));
+        Assert.IsTrue(api.Any(line => line.Contains("Widget.HostServices { protected get; }", StringComparison.Ordinal)));
+        Assert.IsTrue(api.Any(line => line.StartsWith("protected internal method virtual WidgetRail.WidgetSdk.Widget.PrepareTrayActionAsync(", StringComparison.Ordinal)));
+        var factory = api.Single(line => line.Contains("Widget.CreateTimedMutation(", StringComparison.Ordinal));
+        StringAssert.Contains(factory, "WidgetOperationLifetime.Active");
+        Assert.IsFalse(api.Any(line => line.Contains(".PrintMembers(", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public void WireOnlyTypesStayOutOfAuthorCompletionWithoutChangingTheProtocol()
+    {
+        Type[] wireTypes = [typeof(IndexedCollectionLease), typeof(IndexedCollectionItemReference),
+            typeof(IndexedCollectionInputContext), typeof(IndexedCollectionInputRequest),
+            typeof(IndexedCollectionInlineAction), typeof(IndexedCollectionPreviewAction),
+            typeof(IndexedCollectionInputContract), typeof(PresentationPropertyImpact),
+            typeof(PresentationProperty), typeof(PresentationUpdateOperationKind),
+            typeof(PresentationUpdateCapabilities), typeof(PresentationPropertyChange),
+            typeof(PresentationUpdateOperation), typeof(PresentationUpdateBatch),
+            typeof(PresentationPropertyMetadata), typeof(PresentationUpdateJson),
+            typeof(PresentationUpdateValidator), typeof(PresentationUpdateMaterializer)];
+        foreach (var type in wireTypes)
+            Assert.AreEqual(System.ComponentModel.EditorBrowsableState.Never,
+                type.GetCustomAttribute<System.ComponentModel.EditorBrowsableAttribute>()?.State, type.Name);
+        Assert.IsNull(typeof(ViewSnapshotValidator).GetCustomAttribute<System.ComponentModel.EditorBrowsableAttribute>());
     }
 
     [TestMethod]

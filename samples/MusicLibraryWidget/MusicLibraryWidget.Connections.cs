@@ -104,7 +104,7 @@ public sealed partial class MusicLibraryWidget
             try
             {
                 var addon = await Eclipse.InspectAsync(link, operation.CancellationToken).ConfigureAwait(false);
-                lock (gate)
+                using (EnterState())
                 {
                     if (!operation.IsCurrent || !settingsOpen) return;
                     if (providers.Any(p => p.BaseUrl == addon.BaseUrl)) setupMessage = "That source is already connected.";
@@ -113,13 +113,29 @@ public sealed partial class MusicLibraryWidget
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                lock (gate) if (operation.IsCurrent)
+                using (EnterState()) if (operation.IsCurrent)
                     setupMessage = "Couldn’t read an Eclipse music source. Check the private HTTPS install link and its music features.";
             }
         });
     }
 
     private MusicAddon? pendingRemoval;
+
+    private void UpdatePlaybackSettings(Func<LibraryPreferences, LibraryPreferences> change)
+    {
+        using var state = EnterState();
+        if (!IsActive || !initialized || !CheckAccount() || !settingsOpen || locked || !writable ||
+            pendingRemoval != null || pendingUnlink != null || preferencesPage != null ||
+            inspecting != null || configuring != null) return;
+        setupMessage = null;
+        var previous = library.Preferences;
+        var next = change(previous);
+        library.Preferences = next;
+        if (next.VisualizeAudio != previous.VisualizeAudio) PublishIcon();
+        if (next.PrepareNext != previous.PrepareNext) ScheduleNext();
+        Save();
+        Invalidate();
+    }
 
     private void SetupAction(string id, string? value)
     {
@@ -157,24 +173,7 @@ public sealed partial class MusicLibraryWidget
             PreferencesAction(id);
         else if (!locked && settingsOpen)
         {
-            if (id == "source.waveform" && writable && inspecting == null && configuring == null)
-            {
-                library.Preferences = library.Preferences with { WaveformInPins = !library.Preferences.WaveformInPins };
-                Save();
-            }
-            else if (id == "source.visualize" && writable && inspecting == null && configuring == null)
-            {
-                library.Preferences = library.Preferences with { VisualizeAudio = !library.Preferences.VisualizeAudio };
-                PublishIcon();
-                Save();
-            }
-            else if (id == "source.ahead" && writable && inspecting == null && configuring == null)
-            {
-                library.Preferences = library.Preferences with { PrepareNext = !library.Preferences.PrepareNext };
-                ScheduleNext();
-                Save();
-            }
-            else if (id.StartsWith("source.wait.",StringComparison.Ordinal) && writable && inspecting == null && configuring == null &&
+            if (id.StartsWith("source.wait.",StringComparison.Ordinal) && writable && inspecting == null && configuring == null &&
                 int.TryParse(id.AsSpan(12),out int seconds) && LibraryPreferences.SourceLimits.Contains(seconds))
             {
                 library.Preferences = library.Preferences with { SourceSeconds = seconds };
@@ -371,9 +370,12 @@ public sealed partial class MusicLibraryWidget
             if (providers.Any(p => p.Enabled && p.Shelves.Length > 0))
                 fields.Add(UI.Text("Choose Show on Home in Discover. Use Move first on Home to arrange those shelves.", "order.home").Classes("dialog-copy"));
             fields.Add(UI.Text("Playback","playback.title").Classes("heading"));
-            fields.Add(UI.Switch("Waveform in pins and flyouts",preferences.WaveformInPins,"source.waveform","source.waveform").Disabled(!writable));
-            fields.Add(UI.Switch("Animate with the music",preferences.VisualizeAudio,"source.visualize","source.visualize").Disabled(!writable));
-            fields.Add(UI.Switch("Prepare next song",library.Preferences.PrepareNext,"source.ahead","source.ahead").Disabled(!writable));
+            fields.Add(UI.Switch("Waveform in pins and flyouts",preferences.WaveformInPins,
+                enabled => UpdatePlaybackSettings(p => p with { WaveformInPins = enabled }), "source.waveform").Disabled(!writable));
+            fields.Add(UI.Switch("Animate with the music",preferences.VisualizeAudio,
+                enabled => UpdatePlaybackSettings(p => p with { VisualizeAudio = enabled }), "source.visualize").Disabled(!writable));
+            fields.Add(UI.Switch("Prepare next song",library.Preferences.PrepareNext,
+                enabled => UpdatePlaybackSettings(p => p with { PrepareNext = enabled }), "source.ahead").Disabled(!writable));
             fields.Add(UI.Text("Start 90 seconds before the end. Add-ons may cache the next song on your account.", "ahead.help").Classes("dialog-copy"));
             fields.Add(UI.Select("Add-on time limit", LibraryPreferences.SourceLimits.Select(n =>
                 new SelectOption("source.wait."+n, n+" seconds", "source.wait."+n, n==library.Preferences.SourceSeconds)).ToArray(),

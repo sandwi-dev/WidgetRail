@@ -9,6 +9,58 @@ namespace WidgetRail.GameHelpWidget.Tests;
 [TestClass]
 public sealed class GameHelpTests
 {
+    private static async Task Compose(Widget widget, string text)
+    {
+        var frame = widget.RenderSnapshot("game.help", widget.Revision + 1);
+        WidgetTestHost.EnterText(widget, frame, "help.composer", text);
+        await WidgetTestHost.WaitForActionsAsync(widget);
+    }
+
+    [TestMethod]
+    public async Task ReleasingOnePreviewCannotSwallowTheNext()
+    {
+        var ticket = new WindowCaptureTicket(new string('a', 32));
+        int captures = 0, releases = 0;
+        var permit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = new WidgetTestHostServicesBuilder()
+            .WithResponse(WidgetPermissionCapabilities.Request, new WidgetPermissionRequestState(WidgetPermissionOutcome.Granted))
+            .WithResponse(WidgetCaptureCapabilities.Start, ticket)
+            .WithHandler(WidgetCaptureCapabilities.Status, (_, _) =>
+            {
+                var attachment = new CaptureAttachment((++captures).ToString("x32"), "image/png", 64, 48, 32, 0,
+                    DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeMilliseconds()) { Properties = new(64, 48) };
+                return ValueTask.FromResult(new WindowCaptureStatus(ticket.RequestId, WindowCapturePhase.Ready, attachment));
+            })
+            .WithHandler(WidgetCaptureCapabilities.Discard, async (_, token) =>
+            {
+                if (Interlocked.Increment(ref releases) == 1) await permit.Task.WaitAsync(token);
+                return new WidgetCapabilityAcknowledgement(true);
+            }).Build();
+        var widget = WidgetTestHost.Attach(new WidgetRail.Samples.GameHelp.GameHelpWidget(new FakeService()), host);
+        try
+        {
+            await WidgetTestHost.InitializeAsync(widget);
+            await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
+            await Until(() => Walk(Snapshot(widget).Root).Any(n => n.Id == "help.composer"));
+            await widget.OnActionAsync(new("starter.0", "help.starter.0"));
+            for (int i = 0; i < 2; i++)
+            {
+                await widget.OnActionAsync(new("capture.image", "help.capture-image"));
+                await Until(() => Snapshot(widget).Root.Kind == ViewNodeKind.ModalLayer);
+                await widget.OnActionAsync(new("preview.discard", "help.preview-discard"));
+            }
+            Assert.AreEqual(2, captures);
+            Assert.AreEqual(1, Volatile.Read(ref releases));
+            permit.SetResult();
+            await Until(() => Volatile.Read(ref releases) == 2);
+        }
+        finally
+        {
+            permit.TrySetResult();
+            await WidgetTestHost.DestroyAsync(widget);
+        }
+    }
+
     [TestMethod]
     public async Task EmptyComposerCanReviewEditCancelAndSendOnlyOnce()
     {
@@ -46,7 +98,7 @@ public sealed class GameHelpTests
             await WidgetTestHost.InitializeAsync(widget);
             await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
             await Until(() => Walk(Snapshot(widget).Root).Any(n => n.Id == "help.composer"));
-            await widget.OnActionAsync(new("draft", "help.composer") { CommittedText = "Where should I go?" });
+            await Compose(widget, "Where should I go?");
             var request = WidgetIntentRequest.Create(WidgetIntentContracts.GameHelp,
                 JsonSerializer.SerializeToElement(new { gameName = "Hollow Knight: Silksong" }), WidgetIntentPresentation.OpenWidget);
             Assert.AreEqual(WidgetIntentResult.Accepted, await widget.OnIntentAsync(request));
@@ -151,11 +203,12 @@ public sealed class GameHelpTests
     public async Task SavedCaptureSelectionOpensContextPreviewAndWaitsForExplicitSend()
     {
         var service = new FakeService();
+        var changes = System.Threading.Channels.Channel.CreateUnbounded<CaptureLibraryChanged>();
         var media = new CaptureAttachment(new string('A', 32), "image/png", 1920, 1080, 1000, 0, long.MaxValue) { Origin = CaptureAttachmentOrigin.SavedLibrary };
         var id = new string('B', 32); var requested = CaptureImageResolution.Original;
         var widget = WidgetTestHost.Attach(new WidgetRail.Samples.GameHelp.GameHelpWidget(service), new WidgetTestHostServicesBuilder()
             .WithResponse(WidgetPermissionCapabilities.Request, new WidgetPermissionRequestState(WidgetPermissionOutcome.Granted))
-            .WithEvents(WidgetCaptureLibraryCapabilities.Changed, Array.Empty<CaptureLibraryChanged>())
+            .WithEventStream(WidgetCaptureLibraryCapabilities.Changed, token => changes.Reader.ReadAllAsync(token))
             .WithResponse(WidgetCaptureLibraryCapabilities.Query, new CaptureLibraryQueryPage([new(id, media, 1)], 0, 1, 1000,"aa-1"))
             .WithHandler(WidgetCaptureLibraryCapabilities.Open, (request, _) => { requested = request.Resolution; return ValueTask.FromResult(media); })
             .WithResponse(WidgetCaptureLibraryCapabilities.Release, new WidgetCapabilityAcknowledgement(true)).Build());
@@ -163,7 +216,7 @@ public sealed class GameHelpTests
         {
             await WidgetTestHost.InitializeAsync(widget); await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
             await Until(() => Walk(Snapshot(widget).Root).Any(n => n.Id == "help.composer"));
-            await widget.OnActionAsync(new("draft", "help.composer") { CommittedText = "How do I get past this boss?" });
+            await Compose(widget, "How do I get past this boss?");
             await widget.OnActionAsync(new("library.open", "help.add-library"));
             await Until(() => Walk(Snapshot(widget).Root).Any(n => n.Id == "help.library.item." + id && n.IsBusy != true));
             Assert.AreEqual(0, ViewSnapshotValidator.Validate(Snapshot(widget)).Count);
@@ -233,7 +286,7 @@ public sealed class GameHelpTests
         {
             await WidgetTestHost.InitializeAsync(widget); await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
             await Until(() => Walk(Snapshot(widget).Root).Any(n => n.Id == "help.composer"));
-            await widget.OnActionAsync(new("draft", "help.composer") { CommittedText = "Private unsent question" });
+            await Compose(widget, "Private unsent question");
             await widget.OnActionAsync(new("library.open", "help.add-library"));
             await Until(() => Walk(Snapshot(widget).Root).Any(n => n.Text?.Contains("Initial capture") == true));
             await widget.OnActionAsync(new("library.search", "help.library.search") { CommittedText = "boss" });
@@ -749,7 +802,7 @@ public sealed class GameHelpTests
             await WidgetTestHost.InitializeAsync(widget);
             await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Interactive);
             await Until(() => Walk(Snapshot(widget).Root).Any(node => node.Id == "help.composer"));
-            await widget.OnActionAsync(new("draft", "help.composer") { CommittedText = "Synthetic question" });
+            await Compose(widget, "Synthetic question");
             await widget.OnActionAsync(new("ask", "help.send"));
             await widget.OnActionAsync(new("review.send", "help.preview-send"));
             await Until(() => service.Requests.Count == 1);
@@ -789,7 +842,7 @@ public sealed class GameHelpTests
             for (var turn = 1; turn <= 11; turn++)
             {
                 if (turn == 11) service.Reply = _ => delayed.Task;
-                await widget.OnActionAsync(new("draft", "help.composer") { CommittedText = $"Question {turn}" });
+                await Compose(widget, $"Question {turn}");
                 await widget.OnActionAsync(new("ask", "help.send"));
                 await widget.OnActionAsync(new("review.send", "help.preview-send"));
                 if (turn < 11)

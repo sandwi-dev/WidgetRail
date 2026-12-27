@@ -7,6 +7,12 @@ namespace WidgetRail.Tests.PlayniteLibrary;
 
 public sealed partial class PlayniteLibraryLayoutTests
 {
+    private sealed class FocusFixture : Widget
+    {
+        internal WidgetFocusRequest NewRequest() => CreateFocusRequest();
+        public override WidgetView Render() => throw new NotSupportedException();
+    }
+
     private sealed record CapturedPresentation(WidgetView View, ViewSnapshot Snapshot,
         IReadOnlyList<IndexedCollectionRange> Ranges)
     {

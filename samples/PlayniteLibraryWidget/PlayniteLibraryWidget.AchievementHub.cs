@@ -44,7 +44,7 @@ public sealed partial class PlayniteLibraryWidget
         {
             if (LifecycleState != WidgetLifecycleState.Interactive || _navigation.Value.Route is not
                 (PlayniteLibraryRoute.Library or PlayniteLibraryRoute.Browse or PlayniteLibraryRoute.Achievements)) return true;
-            _navigation.Navigate(PlayniteLibraryRoute.Achievements, action.SourceElementId);
+            _navigation.RestoreRoot(PlayniteLibraryRoute.Achievements, action.SourceElementId);
             _ = achievementHub.Refresh(); RequestContentEntry(); return true;
         }
         if (!action.ActionId.StartsWith(Hub + ".", StringComparison.Ordinal)) return false;
@@ -138,9 +138,8 @@ public sealed partial class PlayniteLibraryWidget
         var route = _navigation.Value.RouteCancellationToken;
         var operation = Operations.RunLatest(Hub + ".open", async context =>
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, route, context.CancellationToken);
-            var details = await _application.GetGameDetailsAsync(id, lifetime.Token).ConfigureAwait(false);
-            lifetime.Token.ThrowIfCancellationRequested();
+            var details = await _application.GetGameDetailsAsync(id, context.CancellationToken).ConfigureAwait(false);
+            context.CancellationToken.ThrowIfCancellationRequested();
             if (!context.IsCurrent || !HubCurrent(owner, id) || !HubQueryCurrent(query) || details is null || details.Item.SavedId != id) return;
             var key = new WidgetCollectionItemKey(recent is null ? id : RecentKey(recent));
             var index = recent is null ? query!.Rows.ToList().FindIndex(game => game.Id == id) : owner.Recent.ToList().FindIndex(item => item == recent);
@@ -150,7 +149,7 @@ public sealed partial class PlayniteLibraryWidget
             OpenDetails(item, capturedTarget: new(item, () => _navigation.Value.RootRoute == PlayniteLibraryRoute.Achievements &&
                 achievementHub.Snapshot.Value is { } current && current.ConnectionId == owner.ConnectionId && current.Games.Any(game => game.Id == id)),
                 initialDetails: new() { Tab = PlayniteDetailsTab.Achievements, Full = details });
-        }, WidgetOperationLifetime.Active);
+        }, WidgetOperationLifetime.Active, owner: WidgetOperationScope.Combine(token, route));
         await operation.Completion.WaitAsync(token).ConfigureAwait(false);
     }
 

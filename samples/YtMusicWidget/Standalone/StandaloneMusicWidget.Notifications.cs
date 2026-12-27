@@ -34,14 +34,19 @@ public sealed partial class StandaloneMusicWidget
     // Persist explicit preferences before advertising a changed slider. Setup
     // completion shares this record, so leaving setup must not replay an old
     // value or spend a write on an already acknowledged preference.
-    private async ValueTask SaveMusicPreferencesAsync(bool toggleWaveform, CancellationToken token)
+    private ValueTask SetWaveformAsync(bool enabled, CancellationToken token) =>
+        SaveMusicPreferencesAsync(enabled, token);
+
+    private async ValueTask SaveMusicPreferencesAsync(bool? waveform, CancellationToken token)
     {
         NotificationSettings next;
         lock (_gate)
         {
-            if (!notificationSettingsReady || !toggleWaveform && notificationSettings.SetupSeen) return;
-            next = toggleWaveform
-                ? notificationSettings with { WaveformInPins = !notificationSettings.WaveformInPins }
+            if (!notificationSettingsReady || (waveform is null
+                ? notificationSettings.SetupSeen
+                : _panel != "setup" || notificationSettings.WaveformInPins == waveform)) return;
+            next = waveform is bool enabled
+                ? notificationSettings with { WaveformInPins = enabled }
                 : notificationSettings with { SetupSeen = true };
         }
         try

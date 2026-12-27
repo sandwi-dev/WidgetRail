@@ -194,7 +194,13 @@ internal sealed partial class WidgetViewPresenter
             collectionMemory.TryGetValue(new(binding.Identity, query.SourceId, query.QueryGeneration), out var target);
             if(requestId is null && declarations[binding.Identity.Id].Node.IndexedPreferredEntryKey is {} preferred)
                 return collection.EnterPreferred(preferred,target,direction);
-            return collection.Enter(target, allowFallback: true,requestId:requestId,direction:direction);
+            // A preview may have restored the exact semantic viewport before
+            // automatic focus is enabled. WinUI's posted reveal adds a scroll
+            // margin even if the remembered container is already fully visible.
+            var keepViewport = requestId is null && direction == FocusNavigationDirection.None &&
+                target is not null && collection.RetainedFocusTarget(target, requireVisible: true) is not null;
+            return collection.Enter(target, allowFallback: true, requestId: requestId,
+                preserveViewport: keepViewport, direction: direction);
         }
         return binding.Element is Control control && control.Focus(FocusState.Keyboard);
     }

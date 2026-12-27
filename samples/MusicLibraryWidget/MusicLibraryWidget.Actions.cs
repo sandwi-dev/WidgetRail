@@ -32,7 +32,7 @@ public sealed partial class MusicLibraryWidget
     private ValueTask HandleRow(Query query, Row row, WidgetActionEvent action, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        lock (gate)
+        using (EnterState())
         {
             if (!IsActive || settingsOpen || navigation.Value.Route != query.Page || !CheckAccount()) return ValueTask.CompletedTask;
             var list = lists[query.Page];
@@ -243,11 +243,24 @@ public sealed partial class MusicLibraryWidget
             { PlaylistRow = row.PlaylistIndex >= 0 ? row.Key : null }), index - start);
     }
 
+    private void CommitSearch(string value)
+    {
+        using var state = EnterState();
+        if (!IsActive || !initialized || !CheckAccount() || settingsOpen || pendingUnlink != null ||
+            navigation.Value.Route != Page.Search) return;
+        jumpRequest = null;
+        jump = null;
+        message = null;
+        search = WidgetPlayerTimeline.Label(value.Trim());
+        SearchOnline(search);
+        Refresh();
+    }
+
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsActive || action.Phase != ControllerEventPhase.Pressed) return ValueTask.CompletedTask;
-        lock (gate)
+        using (EnterState())
         {
             if (!initialized)
             {
@@ -484,11 +497,6 @@ public sealed partial class MusicLibraryWidget
                     SaveImport(preview);
                     break;
                 case "sync": Sync(); break;
-                case "search" when nav.Route == Page.Search:
-                    search = WidgetPlayerTimeline.Label(text);
-                    SearchOnline(search);
-
-                    break;
                 case "retry.search" when nav.Route == Page.Search && online.Problem != null && !Operations.IsBusy("online"):
                     SearchOnline(search, retryFailed: true);
                     break;

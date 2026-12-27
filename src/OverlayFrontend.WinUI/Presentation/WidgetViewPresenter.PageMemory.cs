@@ -60,8 +60,15 @@ internal sealed partial class WidgetViewPresenter
         // Reserve indexed restoration before yielding to native layout. A new
         // list's temporary top offset must not request an older provider page.
         foreach (var viewport in memories.SelectMany(memory => memory.Indexed))
-            if (Matches(viewport.Element) && !pendingIndexedViewports.Any(pending => pending.Memory.Element == viewport.Element))
-                pendingIndexedViewports.Add(new(viewport));
+        {
+            if (!Matches(viewport.Element) || pendingIndexedViewports.Any(pending => pending.Memory.Element == viewport.Element)) continue;
+            // An explicit item entry owns reveal. Restoring the section's old
+            // offset after focus settles can scroll the new target out of view.
+            // ReturnToCollection has its own occurrence-specific viewport.
+            if (pendingGroupEntry is { IndexedItem: { } item } entry && entry.Group == viewport.Element &&
+                bindings[entry.Group.Id].Element is WidgetIndexedCollectionView collection && collection.MatchesQuery(item)) continue;
+            pendingIndexedViewports.Add(new(viewport));
+        }
         if (HasPendingMemoryRestore && frame is not null)
         {
             memoryIntent = intent;

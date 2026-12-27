@@ -25,7 +25,7 @@ published release's bytes: advance its version before distributing a correction.
 ## The version a widget author builds against
 
 The **SDK and CLI** are a coordinated developer release unit. Their source is
-`eng/WidgetSdkRelease.props`; the current unit is `0.5.1-dev`. It includes matching
+`eng/WidgetSdkRelease.props`; the current unit is `0.6.0-dev`. It includes matching
 templates and the author-facing application bootstrap.
 
 The scaffold bundles an exact SDK package in a local feed. Its version adds a
@@ -34,6 +34,14 @@ is an offline developer workflow, not evidence of a published NuGet feed.
 
 During `0.x`, breaking SDK changes advance the minor version and need migration
 notes. Compatible fixes or additions advance the patch/prerelease version.
+See the [0.6 migration table](../../.agents/skills/widgetrail-widget/references/migration.md) for preview source breaks.
+Generic managed workers share WidgetSdk with the loader. The CLI records the referenced major.minor in
+`hostApi.managedSdk` before packaging. Preview.51 rejects this new field during manifest inspection.
+Update WidgetRail first, then install rebuilt managed packages. A new host reports an older SDK
+reference before constructing the widget. Authors should rebuild using the matching local feed.
+Self-contained full-trust applications and Native AOT workers carry their own code. They continue
+to negotiate the existing protocol and are outside this managed binding rule.
+
 After `1.0`, use the usual SemVer major/minor/patch rules. See
 [SDK evolution](../developers/widget-sdk-evolution.md) for the detailed policy.
 

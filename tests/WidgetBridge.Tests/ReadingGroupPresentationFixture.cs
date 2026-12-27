@@ -60,7 +60,7 @@ internal static class ReadingGroupPresentationFixture
         internal Probe()
         {
             state=CreateModel(new State());
-            navigation=CreateNavigatorWithOptions("reading.navigation","home",new WidgetNavigatorOptions<string>
+            navigation=CreateNavigator("reading.navigation","home",new WidgetNavigatorOptions<string>
                 {RouteScopeIds=new Dictionary<string,string>{{"home","reading.scope"},{"modal","reading.modal.scope"}}});
             rows=CreateIndexedCollection<bool,int>("reading.source",false,12,new()
             {

@@ -73,6 +73,14 @@ const string xml = """
 <MappingSet><Row Target="ButtonX" CombineMode="AND"><Source Descriptor="Button 3"/></Row></MappingSet>
 </ProfileSlotMappingSets><ProfileMacros><Macro/></ProfileMacros></ProfileData>
 """;
+static async Task Refresh(Widget mapper)
+{
+    var frame = mapper.RenderSnapshot("mapper.test", mapper.Revision + 1);
+    var id = Nodes(frame.Root).Single(n => n.Id is "mapper.refresh" or "start.retry").Id;
+    WidgetTestHost.AdmitAction(mapper, new(id, id, InputScopeId: frame.ActiveInputScopeId));
+    await WidgetTestHost.WaitForActionsAsync(mapper);
+}
+
 static IEnumerable<ViewNode> Nodes(ViewNode node) => new[] { node }.Concat(node.Children.SelectMany(Nodes));
 await OptionsFlow();
 async Task OptionsFlow()
@@ -110,7 +118,8 @@ async Task OptionsFlow()
     ViewNode[] View() => Nodes(mapper.Render().CreateSnapshot("mapper.test", 1).Root).ToArray();
     async Task Act(string action, string? name = null)
     {
-        await mapper.OnActionAsync(new(action, "mapper.test") { CommittedText = name });
+        if (action == "refresh") await Refresh(mapper);
+        else await mapper.OnActionAsync(new(action, "mapper.test") { CommittedText = name });
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         while (View().Any(n => n.Text is "Working…" or "Loading profiles…")) await Task.Delay(10, deadline.Token);
     }
@@ -169,11 +178,17 @@ async Task OptionsFlow()
         View().Any(n => n.Id == "mapper.review") && View().Any(n => n.Id == "undo"), "Save lost draft or invented output");
     await Act("mode.Default");
     await Act("assign");
-    await Act("bind." + id.ToString("N"));
+    var retired = View().Single(n => n.Id == "dialog.assign.bind." + id.ToString("N")).ActionId!;
+    await Act("dismiss");
+    await Act("assign");
+    await Act(retired);
+    Check(View().Any(n => n.Id == "dialog.assign.new.app") && calls.Count == 4,
+        "An old profile click escaped into a reopened assignment.");
+    await Act(View().Single(n => n.Id == "dialog.assign.bind." + id.ToString("N")).ActionId!);
     Check(calls.Count == 4 && View().Any(n => n.Id == "dialog.replace.replace"), "Reassignment skipped review");
     await Act("dismiss");
     Check(View().Any(n => n.Id == "dialog.assign.new.app"), "Replacement Back did not return to assignments");
-    await Act("bind." + id.ToString("N"));
+    await Act(View().Single(n => n.Id == "dialog.assign.bind." + id.ToString("N")).ActionId!);
     await Act("replace");
     Check(calls.Count == 5 && calls[^1].TargetTicket == ticket && calls[^1].ProfileId == id &&
         data.Mode == ControllerMappingMode.Default && View().Any(n => n.Id == "undo"), "Assignment changed mode or lost undo");
@@ -244,7 +259,8 @@ async Task AssignmentFlow()
     ViewNode[] View() => Nodes(mapper.Render().CreateSnapshot("mapper.test", 1).Root).ToArray();
     async Task Act(string action, string? name = null)
     {
-        await mapper.OnActionAsync(new(action, "mapper.test") { CommittedText = name });
+        if (action == "refresh") await Refresh(mapper);
+        else await mapper.OnActionAsync(new(action, "mapper.test") { CommittedText = name });
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         while (View().Any(n => n.Text is "Working…" or "Loading profiles…")) await Task.Delay(10, deadline.Token);
     }
@@ -293,9 +309,9 @@ async Task AssignmentFlow()
         await Act("dismiss");
         await Act("dismiss");
         await Act("mappings");
-        await Act("mapping." + other.Id.ToString("N"));
+        await Act(View().Single(n => n.Id == "dialog.mappings.mapping." + other.Id.ToString("N")).ActionId!);
         Check(View().All(n => n.ActionId != "new.app"), "A saved app handle must not stand in for a live ticket");
-        await Act("bind." + desktop.Id.ToString("N"));
+        await Act(View().Single(n => n.Id == "dialog.assign.bind." + desktop.Id.ToString("N")).ActionId!);
         await Act("replace");
         Check(calls[^1].AssignmentId == other.Id && calls[^1].TargetTicket == null &&
             data.Assignments.Single(a => a.MatchesTarget).ProfileId == game.Id, "Wrong app reassigned");
@@ -393,7 +409,8 @@ foreach (var sony in new[] {false, true})
     }
     async Task<ViewSnapshot> Act(string id, string? text = null)
     {
-        await widget.OnActionAsync(new(id, "test"){ CommittedText = text });
+        if (id == "refresh") await Refresh(widget);
+        else await widget.OnActionAsync(new(id, "test"){ CommittedText = text });
         return View(id);
     }
     async Task WaitReady()

@@ -31,12 +31,12 @@ internal static class WebCaptureServiceTests
                 throw new Exception("Source/audio/quality result did not retain the host choice independently of preferred settings.");
             WebCaptureStreamOptions[] choices = [new(720,30),new(1080,60)];
             response = expected with { Quality = choices[1] };
-            var restricted = await widget.Capture.PrepareAsync(session,choices[0],choices,default);
+            var restricted = await widget.Capture.PrepareAsync(session,choices[0],choices);
             choices[1] = new(1440,60);
             if (!constrained || prepared?.AllowedQualities?.Count != 2 || prepared.AllowedQualities[1] != new WebCaptureStreamOptions(1080,60) || restricted.Quality != new WebCaptureStreamOptions(1080,60))
                 throw new Exception("Constrained preparation did not use its distinct operation and immutable choices.");
             response=expected with{Quality=new(1080,60){ContentPreference=WebCaptureContentPreference.Motion}};
-            var motion=await widget.Capture.PrepareAsync(session,new(720,30){ContentPreference=WebCaptureContentPreference.Motion},[new(720,30),new(1080,60)],default);
+            var motion=await widget.Capture.PrepareAsync(session,new(720,30){ContentPreference=WebCaptureContentPreference.Motion},[new(720,30),new(1080,60)]);
             if(prepared?.Options.ContentPreference!=WebCaptureContentPreference.Motion||motion.Quality?.ContentPreference!=WebCaptureContentPreference.Motion)
                 throw new Exception("Content preference must survive preparation and the host's actual selected result independently of provider mode restrictions.");
             response = expected with { Quality = new(1080,60) };
@@ -45,7 +45,7 @@ internal static class WebCaptureServiceTests
             response = expected with {Quality=new(1080,60){ContentPreference=WebCaptureContentPreference.Motion}};
             await Malformed(async()=>{await widget.Capture.PrepareAsync(session,new(720,30),[new(720,30),new(1080,60)],allowContentPreferenceSelection:false);});
             response = expected with { Quality = new(1440,60) };
-            await Malformed(async () => { await widget.Capture.PrepareAsync(session,new(720,30),[new(720,30),new(1080,60)],default); });
+            await Malformed(async () => { await widget.Capture.PrepareAsync(session,new(720,30),[new(720,30),new(1080,60)]); });
             await Malformed(async () => { await widget.Capture.PrepareAsync(session); });
             response = expected;
             await widget.Capture.StopAsync(ticket);

@@ -77,7 +77,7 @@ public sealed partial class MusicLibraryWidget
         retryWakeAt = wake;
         retryFeedback.ScheduleLatest(shortest, () =>
         {
-            lock (gate)
+            using (EnterState())
             {
                 UpdateRetryAvailability();
                 Invalidate();
@@ -279,7 +279,7 @@ public sealed partial class MusicLibraryWidget
         // An unrelated user action can still publish the current pending state.
         void PublishOpening()
         {
-            lock (gate)
+            using (EnterState())
             {
                 if (selectedRevision != revision || pendingFile == null) return;
                 if (queueStarted) PublishIcon();
@@ -297,7 +297,7 @@ public sealed partial class MusicLibraryWidget
             bool parallel = choices.Count(c => c.File == null) > 1;
             void Preparing(string name)
             {
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || selectedRevision != revision || preparing != null) return;
                     preparing = parallel ? "connected sources" : name;
@@ -310,7 +310,7 @@ public sealed partial class MusicLibraryWidget
                 try { prepared = await AdoptAsync(ahead,sourceSeconds,total.Token).ConfigureAwait(false); }
                 catch (TimeoutException)
                 {
-                    lock (gate)
+                    using (EnterState())
                     {
                         if (!context.IsCurrent || revision!=selectedRevision) return;
                         Operations.Cancel("upcoming");
@@ -405,7 +405,7 @@ public sealed partial class MusicLibraryWidget
                         ? LyricSheet.Parse(await LocalMusic.LyricsAsync(file, token).ConfigureAwait(false), file.Tags)
                         : LyricSheet.Empty;
                     token.ThrowIfCancellationRequested();
-                    lock (gate)
+                    using (EnterState())
                     {
                         if (!context.IsCurrent || selectedRevision != revision || library.CurrentId != target.Id) return;
                         if (file.Cloud != null && !CheckAccount()) return;
@@ -433,7 +433,7 @@ public sealed partial class MusicLibraryWidget
                 }
                 catch (Exception error) when (error is not OutOfMemoryException)
                 {
-                    lock (gate)
+                    using (EnterState())
                     {
                         if (!context.IsCurrent || selectedRevision != revision) return;
                         var name = ShortName(provider.Name);
@@ -453,7 +453,7 @@ public sealed partial class MusicLibraryWidget
                     }
                 }
             }
-            lock (gate)
+            using (EnterState())
             {
                 if (!context.IsCurrent || selectedRevision != revision) return;
                 pendingFile = null;
@@ -476,7 +476,7 @@ public sealed partial class MusicLibraryWidget
     {
         cancellationToken.ThrowIfCancellationRequested();
         Task? resolving = null;
-        lock (gate)
+        using (EnterState())
         {
             if (loaded is not { } active || playback.ElementId != Viewport || playback.Revision != active.Revision ||
                 !playback.IsWellFormed() || library.CurrentId == null || library.Index < 0 ||
@@ -599,8 +599,8 @@ public sealed partial class MusicLibraryWidget
                 else lines.Add(UI.Text(PlaybackRailIcon.Line(detail, ""), prefix+".status").Classes("rail-credit").InGrid(last));
                 return UI.Grid(prefix+".lines", rows.ToArray(), [GridTrack.Star()], lines.ToArray()).Classes("rail-lines");
             }
-            await rail.SetDockIconAsync(icon, Lines("rail", false), Lines("dock", true),
-                label, null, 172, 58, 66, context.CancellationToken).ConfigureAwait(false);
+            await rail.SetIconAsync(icon, label, context.CancellationToken,
+                layout: new(Lines("rail", false), 172) { Tall = Lines("dock", true), MinimumHeight = 58, PreferredHeight = 66 }).ConfigureAwait(false);
         }, WidgetOperationLifetime.Widget, invalidateOnBusy: false);
     }
 
@@ -618,7 +618,7 @@ public sealed partial class MusicLibraryWidget
     {
         token.ThrowIfCancellationRequested();
         Task<bool> resolving;
-        lock (gate)
+        using (EnterState())
         {
             var direction = offer.Id == "next" ? 1 : -1;
             if (!CheckAccount() || offer != Offer(direction,Destination(direction)) || library.Adjacent(direction) is not { } next)

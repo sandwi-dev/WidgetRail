@@ -12,11 +12,9 @@ public sealed partial class YouTubeVideoWidget
     internal const string SearchScrollId = "youtube.search.results";
     internal const string SearchFocusActionId = "youtube.search.focus";
     internal const string SearchFieldGroupId = "youtube.search.field";
-    private const string SearchCommitActionId = "youtube.search.query.commit";
     private const string SearchSubmitActionId = "youtube.search.submit";
     private const string SearchOpenActionId = "youtube.search.open";
     private const string SearchRetryActionId = "youtube.search.retry";
-    private const string SetupKeyActionId = "youtube.setup.key.commit";
     private const string SetupOpenConsoleActionId = "youtube.setup.console";
     private const string SetupDeleteActionId = "youtube.setup.delete";
     private const string SetupRouteActionId = "youtube.setup.open";
@@ -222,7 +220,7 @@ public sealed partial class YouTubeVideoWidget
             : "Play a link";
         var keyEntry = UI.SensitiveTextEntry(
                 configured ? "Enter a replacement Google API key" : "Enter your Google API key",
-                SetupKeyActionId,
+                secret => _setupCommand.Run(new(YouTubeSetupOperation.Configure, secret)),
                 "youtube.setup.key",
                 96)
             .Disabled(busy)
@@ -294,11 +292,12 @@ public sealed partial class YouTubeVideoWidget
         var hasQuery = search.ActiveQuery.Length != 0 && snapshot.QueryGeneration == search.Revision + 1;
         var hasResults = hasQuery && snapshot.Count > 0;
         var resultsEntry = hasQuery && snapshot.Count > 0 ? SearchScrollId : null;
-        var query = UI.TextEntry(draft, "Title, channel, or topic", SearchCommitActionId,
+        var query = UI.TextEntry(draft, "Title, channel, or topic",
+                query => _model.Update(current => current.WithQueryDraft(query)),
                 "youtube.search.query", 96)
             .FocusRight(SearchSubmitActionId)
             .Classes("youtube-entry", "youtube-search-entry");
-        var submit = UI.Button("Search", SearchSubmitActionId, SearchSubmitActionId)
+        var submit = UI.Button("Search", StartSearch, SearchSubmitActionId)
             .Disabled(string.IsNullOrWhiteSpace(draft) || snapshot.Discovery?.Status == DiscoveredCollectionStatus.Loading)
             .FocusLeft("youtube.search.query")
             .Classes("youtube-primary", "youtube-search-submit");
@@ -341,9 +340,9 @@ public sealed partial class YouTubeVideoWidget
         })
         {
             EmbeddedMediaSession = ParkedMediaSession(state.Playback),
-            FocusGroupEntryRequest = state.RootFocusGroupEntryRequest is { GroupId: SearchFocusGroupId } enter &&
+            FocusGroupEntryRequest = state.RootFocusGroupId == SearchFocusGroupId && state.RootFocusRequest is { } enter &&
                 hasQuery && search.ReturnCollectionItem is { } target && target.QueryGeneration == snapshot.QueryGeneration
-                ? _searchResults.Enter(SearchScrollId, enter.RequestId, target) : state.RootFocusGroupEntryRequest,
+                ? enter.EnterCollection(_searchResults, SearchScrollId, target) : state.RootFocusGroupEntryRequest,
         };
     }
 
@@ -534,9 +533,6 @@ public sealed partial class YouTubeVideoWidget
     {
         switch (action.ActionId)
         {
-            case SetupKeyActionId when action.CommittedText is { } secret:
-                _setupCommand.Run(new(YouTubeSetupOperation.Configure, secret));
-                return true;
             case SetupDeleteActionId:
                 _setupCommand.Run(new(YouTubeSetupOperation.Delete));
                 return true;
@@ -544,7 +540,7 @@ public sealed partial class YouTubeVideoWidget
                 _model.Update(state => state.WithSetupRoute(action.FocusedElementId, action.FocusedCollectionItem));
                 return true;
             case SetupBackActionId:
-                _model.Update(state => state.WithSetupReturnRoute(CreateFocusRequest().Id));
+                _model.Update(state => state.WithSetupReturnRoute(CreateFocusRequest()));
                 return true;
             case SearchRouteActionId:
                 _model.Update(state => state.Setup.Configured
@@ -553,8 +549,8 @@ public sealed partial class YouTubeVideoWidget
                 return true;
             case SearchFocusActionId:
                 if (IsActive)
-                    _model.Update(state => state.Route == YouTubeRoute.Search && state.RootFocusRequestId < ProtocolConstants.MaximumFocusGroupEntryRequestId
-                        ? state with { RootFocusRequestId = CreateFocusRequest().Id, RootFocusGroupId = SearchFieldGroupId,
+                    _model.Update(state => state.Route == YouTubeRoute.Search
+                        ? state with { RootFocusRequest = CreateFocusRequest(), RootFocusGroupId = SearchFieldGroupId,
                             RootInitialFocusId = "youtube.search.query" } : state);
                 return true;
             case LinkRouteActionId:
@@ -586,13 +582,7 @@ public sealed partial class YouTubeVideoWidget
                 return true;
             case "youtube.player.return":
                 _model.Update(state => state.WithRootSection(
-                    YouTubeRootSection.Player, PlayerFocusGroupId, CreateFocusRequest().Id));
-                return true;
-            case SearchCommitActionId when action.CommittedText is { } query:
-                _model.Update(state => state.WithQueryDraft(query));
-                return true;
-            case SearchSubmitActionId:
-                StartSearch();
+                    YouTubeRootSection.Player, PlayerFocusGroupId, CreateFocusRequest()));
                 return true;
             case SearchRetryActionId:
                 // Continuation retry is owned by the native discovered footer;
@@ -653,7 +643,7 @@ public sealed partial class YouTubeVideoWidget
             var groupId = destination == YouTubeRootSection.Discover
                 ? SearchFocusGroupId
                 : PlayerFocusGroupId;
-            return state.WithRootSection(destination, groupId, CreateFocusRequest().Id);
+            return state.WithRootSection(destination, groupId, CreateFocusRequest());
         });
     }
 

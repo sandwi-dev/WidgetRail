@@ -92,7 +92,7 @@ public sealed class WidgetDiscoveredCollection<TQuery, TItem> : IWidgetIndexedCo
         previous.Lifetime.Cancel(); previous.Lifetime.Dispose();
     }
     public IndexedCollectionFocusTarget FocusTarget(string collectionId, WidgetCollectionItemKey key, int index) => indexed.FocusTarget(collectionId, key, index);
-    public FocusGroupEntryRequest Enter(string collectionId, long requestId, IndexedCollectionFocusTarget? item = null) => indexed.Enter(collectionId, requestId, item);
+    internal FocusGroupEntryRequest Enter(string collectionId, long requestId, IndexedCollectionFocusTarget? item = null) => indexed.Enter(collectionId, requestId, item);
 
     ValueTask<WidgetIndexedRead> IWidgetIndexedCollection.ReadAsync(IndexedCollectionRangeRequest request, CancellationToken token) =>
         ((IWidgetIndexedCollection)indexed).ReadAsync(request, token);

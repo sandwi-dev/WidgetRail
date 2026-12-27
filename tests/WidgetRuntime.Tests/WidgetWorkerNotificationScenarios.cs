@@ -648,6 +648,8 @@ internal sealed class DiagnosticCursorNotificationWidget : Widget
 {
     internal const string CursorForwardAction = "diagnostic.cursor.forward";
     internal const string SingleInvalidationAction = "diagnostic.single.invalidate";
+    internal const string BatchAction = "diagnostic.batch";
+    private int _track, _selected, _renders;
     private readonly WidgetCursorResource<DiagnosticCursorItem> _items;
     private readonly bool _loadOnActivation;
     private readonly TaskCompletionSource<DiagnosticCursorCompletion> _cursorForwardCompleted =
@@ -714,6 +716,9 @@ internal sealed class DiagnosticCursorNotificationWidget : Widget
 
     public override WidgetView Render()
     {
+        using var state = EnterState();
+        if (_track != 0)
+            return new(UI.Text($"{_track}/{_selected}/{++_renders}", "diagnostic.state"));
         var capture = _items.Capture();
         var rows = capture.Snapshot.Items.Select(item => capture.PresentItem(
             item,
@@ -731,6 +736,18 @@ internal sealed class DiagnosticCursorNotificationWidget : Widget
         WidgetActionEvent action,
         CancellationToken cancellationToken = default)
     {
+        if (action.ActionId == BatchAction)
+        {
+            using var state = EnterState();
+            ++_track;
+            Invalidate();
+            using (EnterState())
+            {
+                _selected = _track;
+                Invalidate();
+            }
+            return;
+        }
         if (action.ActionId == SingleInvalidationAction)
         {
             Invalidate();

@@ -53,12 +53,8 @@ public sealed partial class MusicLibraryWidget
                     rails.FirstOrDefault(r => r.Descriptor.SourceId == item.SourceId);
                 if (source != null && source.Descriptor.SourceId == item.SourceId && source.Items.Count != 0)
                 {
-                    int index = item.Index;
-                    if (source.Descriptor.QueryGeneration != item.QueryGeneration)
-                    {
-                        index = source.Items.ToList().FindIndex(row => row.Key == item.ItemKey);
-                        if (index < 0) index = Math.Min(item.Index, source.Items.Count - 1);
-                    }
+                    int index = source.IndexOf(new(item.ItemKey), item.Index);
+                    if (index < 0) index = Math.Min(item.Index, source.Items.Count - 1);
                     if (index < source.Items.Count)
                         jumpRequest = request.ReturnToCollection(source, item.CollectionId,
                             source.FocusTarget(item.CollectionId, new(source.Items[index].Key), index));

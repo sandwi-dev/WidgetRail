@@ -32,7 +32,7 @@ internal static class PackageSvgIconTests
                 UI.Alert(tinted, "Attention", "Check playback", AlertTone.Warning,
                     "icons.alert"),
                 UI.EmptyState(tinted, "Nothing queued", "Choose a track", "icons.empty"),
-                UI.ToastWithIcon(tinted, "Saved", "Playback setting saved",
+                UI.Toast(tinted, "Saved", "Playback setting saved",
                     ToastTone.Success, "icons.toast")),
             InitialFocusId: "icons.play");
         var snapshot = view.CreateSnapshot("icons.instance", 1);

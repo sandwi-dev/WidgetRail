@@ -11,8 +11,7 @@ available value and loading/error state.
 | Method | Use |
 |---|---|
 | `EnsureLoaded()` | Load when needed, respecting the cache |
-| `Refresh()` | Request a fresh result |
-| `Retry()` | Retry after failure |
+| `Refresh()` | Request a fresh result or retry a failed read. Cursor and page resources retain `Retry()` for the failed request. |
 | `Publish(value)` | Accept a value from another source, such as an event |
 | `TryPublishUpdate(update)` | Atomically merge a confirmed partial observation into the latest value |
 | `Cancel()` | Stop the current read while retaining its previous value/cache |
@@ -121,7 +120,7 @@ handler sooner.
 
 ## Timers and externally confirmed commands
 
-`WidgetTicker.RunWhileActiveAsync` runs non-overlapping periodic work under an
+`WidgetTicker.RunAsync` runs non-overlapping periodic work under an
 activation token. Its 250 ms minimum interval is a maximum tick rate, not a
 recommendation to call a provider four times per second. Prefer events when available.
 
@@ -149,3 +148,72 @@ cancellation. A subsequent load queues behind that provider; repeated resets ret
 only the latest pending read. Ordinary duplicate loads still join one completion.
 Use an immutable captured request for provider identity and keep domain cache keys
 explicit; this resource is not a general multi-key cache.
+
+## Ownership and cadence in the preview.52 SDK
+
+Use `Operations.RunLatest(key, work, owner: owner)` for replaceable operations
+that also belong to a route or pin. Take the owner from the navigator snapshot
+or selected layout at admission. `RouteCancellationToken` expires when the
+page changes, including a return to an identically named page.
+`RootRouteCancellationToken` lets a search complete under a child.
+`SelectionCancellationToken` distinguishes consecutive selections of the
+same pin. A previously cancelled owner returns rejected admission. Check
+`IsAccepted` and leave a usable action. Use `CreateQueryResource` instead
+for reads with normal query caching and retry behavior.
+
+```csharp
+var owner = navigation.Value.RouteCancellationToken;
+var work = Operations.RunLatest("details", async context =>
+{
+    var details = await ReadAsync(id, context.CancellationToken);
+    model.UpdateIfCurrent(context, state =>
+        state.SelectedId == id ? state with { Details = details } : state);
+}, owner: owner);
+```
+
+`UpdateIfCurrent` checks the operation under the model lock before and after computing a replacement.
+The updater must be quick and pure. Preserve domain checks and reconcile
+writes independently. Do not replace ordered Next actions or irreversible
+operations with latest-wins work.
+
+`WidgetTicker.RunAsync` uses a periodic timer. For services that
+need a full quiet interval after each read, pass `schedule: WidgetTickSchedule.AfterCompletion`.
+The ticker accepts the activation token, an optional immediate first tick and a test
+clock. The interval bounds are the same. Neither cadence merges unrelated
+subscriptions. Avoid polling when there is a suitable event stream.
+
+## Coordinating multiple surfaces
+
+Prefer one immutable model when the entire edit can be calculated as a single
+replacement. When a player, its queue and a dialog share mutable state, use
+`using (EnterState())` in the widget for **every** short read and mutation,
+including render, callback handling and admission of replacement work. Compute
+expensive results outside. A widget-local reentrant lock serializes only these
+regions. It adds no dispatcher, background thread or work queue.
+
+```csharp
+var owners = WidgetOperationScope.Combine(accountToken, route.RouteCancellationToken);
+var load = Operations.RunLatest("cover", async context =>
+{
+    var result = await service.LoadAsync(song, context.CancellationToken);
+    TryCommitState(context, () =>
+    {
+        if (current != song || cover == result) return false;
+        cover = result;
+        return true;
+    });
+}, owner: owners);
+```
+
+Either owner's retirement invalidates the operation. Shared playback needs
+different policy. Keep it alive until its last consumer leaves. Never perform
+I/O or wait for a task under the lock. Currency is tested **after** acquisition.
+A change accepted before cancellation finishes. Domain checks still belong in
+the callback. Check `load.IsAccepted` before assuming work started.
+
+Nested invalidations by the owner raise one widget event after outer exit.
+A no-op must return false and avoid any other invalidating write. Already
+committed changes publish even on exceptional exit. Individual model change
+observers remain immediate. For all-or-nothing edits, make a pure immutable
+replacement first. An exception while calculating it leaves the model unchanged.
+This mechanism doesn't undo external writes or combine unrelated worker messages.

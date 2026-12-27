@@ -365,7 +365,7 @@ internal sealed record YouTubeWidgetState
     public YouTubeSetupState Setup { get; init; } = YouTubeSetupState.Initial;
     public YouTubeSearchState Search { get; init; } = YouTubeSearchState.Initial;
     public YouTubePlaybackState Playback { get; init; } = YouTubePlaybackState.Initial;
-    public long RootFocusRequestId { get; init; }
+    public WidgetFocusRequest? RootFocusRequest { get; init; }
     public string? RootFocusGroupId { get; init; }
 
     public YouTubeRootSection RootSection => Route == YouTubeRoute.Search
@@ -428,7 +428,7 @@ internal sealed record YouTubeWidgetState
 
     public YouTubeWidgetState WithRootSection(
         YouTubeRootSection section,
-        string? focusGroupId = null, long focusRequestId = 0)
+        string? focusGroupId = null, WidgetFocusRequest? focusRequest = null)
     {
         var route = section == YouTubeRootSection.Discover
             ? YouTubeRoute.Search
@@ -443,12 +443,11 @@ internal sealed record YouTubeWidgetState
                 RootFocusGroupId = null,
                 RootInitialFocusId = null,
             };
-        if (focusRequestId is <= 0 or > ProtocolConstants.MaximumFocusGroupEntryRequestId)
-            throw new ArgumentOutOfRangeException(nameof(focusRequestId));
+        ArgumentNullException.ThrowIfNull(focusRequest);
         return this with
         {
             Route = route,
-            RootFocusRequestId = focusRequestId,
+            RootFocusRequest = focusRequest,
             RootFocusGroupId = focusGroupId,
             RootInitialFocusId = null,
         };
@@ -456,11 +455,7 @@ internal sealed record YouTubeWidgetState
 
     public FocusGroupEntryRequest? RootFocusGroupEntryRequest =>
         RootFocusGroupId is { } groupId
-            ? new FocusGroupEntryRequest
-            {
-                RequestId = RootFocusRequestId,
-                GroupId = groupId,
-            }
+            ? RootFocusRequest?.EnterGroup(groupId)
             : null;
 
     public YouTubeWidgetState WithPlayerSettingsRoute() => this with
@@ -491,19 +486,18 @@ internal sealed record YouTubeWidgetState
         Setup = Setup with { Error = null },
     };
 
-    public YouTubeWidgetState WithSetupReturnRoute(long focusRequestId = 0)
+    public YouTubeWidgetState WithSetupReturnRoute(WidgetFocusRequest? focusRequest = null)
     {
         if (SetupReturnRoute is not { } route) return this;
         var item = route == YouTubeRoute.Search ? SetupReturnCollectionItem : null;
-        if (item is not null && focusRequestId is <= 0 or > ProtocolConstants.MaximumFocusGroupEntryRequestId)
-            throw new ArgumentOutOfRangeException(nameof(focusRequestId));
+        if (item is not null) ArgumentNullException.ThrowIfNull(focusRequest);
         return this with
         {
             Route = route,
             // Lazy item IDs are not nodes in the page tree. Restore through the
             // collection's generation/key/index contract, never InitialFocusId.
             RootFocusGroupId = item is null ? null : YouTubeVideoWidget.SearchFocusGroupId,
-            RootFocusRequestId = item is null ? RootFocusRequestId : focusRequestId,
+            RootFocusRequest = item is null ? RootFocusRequest : focusRequest,
             RootInitialFocusId = item is null ? SetupReturnFocusId : null,
             Search = item is null ? Search : Search with { ReturnCollectionItem = item },
         };
@@ -598,7 +592,7 @@ internal sealed record YouTubeWidgetState
         string videoId,
         long sequence,
         string playerFocusGroupId,
-        IndexedCollectionFocusTarget? returnCollectionItem = null, long focusRequestId = 0, string? videoTitle = null)
+        IndexedCollectionFocusTarget? returnCollectionItem = null, WidgetFocusRequest? focusRequest = null, string? videoTitle = null)
     {
         var selected = this with
         {
@@ -606,7 +600,7 @@ internal sealed record YouTubeWidgetState
             Playback = Playback.WithSelectedVideo(videoId, sequence) with { VideoTitle = videoTitle },
         };
         return selected.WithRootSection(
-            YouTubeRootSection.Player, playerFocusGroupId, focusRequestId);
+            YouTubeRootSection.Player, playerFocusGroupId, focusRequest);
     }
 
     public YouTubeWidgetState WithPlayback(

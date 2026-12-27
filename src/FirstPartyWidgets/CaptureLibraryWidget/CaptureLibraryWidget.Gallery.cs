@@ -257,12 +257,12 @@ public sealed partial class CaptureLibraryWidget
                     // This read can still publish current library data, but may
                     // remap only the exact return intent it captured on entry.
                     if (ownsSelection && navigation.CollectionReturnFocus is { } returning &&
-                        (galleryReturn is null || galleryReturn.RequestId == returning.RequestId) &&
+                        (galleryReturn is null || galleryReturn.RequestId == returning.Request.Id) &&
                         ReferenceEquals(galleryNavigation.Value.CollectionReturnFocus, returning))
                         galleryReturn = returnIndex is { } index
-                            ? gallery.Enter(GalleryId, returning.RequestId, gallery.FocusTarget(GalleryId,new(returnKey!),index))
+                            ? returning.Request.EnterCollection(gallery, GalleryId, gallery.FocusTarget(GalleryId,new(returnKey!),index))
                                 with { RestoreViewport = returnKey == returning.Item.ItemKey }
-                            : new() { RequestId = returning.RequestId, GroupId = "capture-library.search-row", TargetId = "capture-library.search" };
+                            : returning.Request.FocusElement("capture-library.search-row", "capture-library.search");
                     model.Update(s => s with { Page = new(page.TotalCount, page.StoredBytes), LibraryAccessRequired = false,
                         Message = ownsPreview ? notice ?? s.Message : s.Message,
                         PermissionRequired = ownsPreview && notice is not null ? false : s.PermissionRequired });
@@ -647,7 +647,7 @@ public sealed partial class CaptureLibraryWidget
             UI.Text(activeFilters==0?"":activeFilters.ToString(CultureInfo.CurrentCulture), "capture-library.filters.label")).Classes("capture-filter-trigger")
             .PresentOnFocus(filterPanel);
         var controls=UI.Row("capture-library.search-row",
-            UI.TextEntry(filter.Search ?? "", "Search captures", "capture-library.search", "capture-library.search", 160).Classes("capture-search"),
+            UI.TextEntry(filter.Search ?? "", "Search captures", SearchCaptures, "capture-library.search", 160).Classes("capture-search"),
             HomeCaptureActions(state),
             UI.FocusPresentationSurface(filterButton, UI.Text("", "capture-library.filters.empty"), "capture-library.filters.preview") with
             { Preview = new(420, 580, AnchorPlacement.Below) { EnterButton = ControllerButton.A, SizeToContentHeight = true } },
@@ -834,7 +834,6 @@ public sealed partial class CaptureLibraryWidget
             var changed = true;
             switch(action.ActionId)
             {
-                case "capture-library.search": filter=filter with{Search=action.CommittedText?.Trim()}; break;
                 case "capture-library.application.all": filter=filter with{Application=null}; break;
                 case "capture-library.folder-filter.all": filter=filter with{SourceId=null}; break;
                 case "capture-library.clear": filter=DefaultGalleryFilter;dateFilter="all";break;
@@ -864,10 +863,36 @@ public sealed partial class CaptureLibraryWidget
                     break;
             }
             if(!changed)return false;
-            if(!filter.IsWellFormed())return true;
-            galleryQuery=galleryQuery with{Filter=filter,Revision=null,RelatedLabel=filter.Reference is null?null:galleryQuery.RelatedLabel,
-                FolderLabel=filter.SourceId is null?null:galleryQuery.Folders.FirstOrDefault(folder=>folder.SourceId==filter.SourceId)?.Label??galleryQuery.FolderLabel};selectedCapture=null;galleryReturn=null;
+            if (!TryApplyFilter(filter)) return true;
         }
-        QueueGalleryRefresh();return true;
+        QueueGalleryRefresh();
+        return true;
+    }
+
+    private void SearchCaptures(string text)
+    {
+        if (model.Value is not { Busy: false, Detail: false, Preview: null, Settings: false }) return;
+        lock (galleryGate)
+        {
+            if (!TryApplyFilter(galleryQuery.Filter with { Search = text.Trim() })) return;
+        }
+        QueueGalleryRefresh();
+    }
+
+    // Called under galleryGate for both search and the filter menu.
+    private bool TryApplyFilter(CaptureLibraryQuery filter)
+    {
+        if (!filter.IsWellFormed()) return false;
+        galleryQuery = galleryQuery with
+        {
+            Filter = filter,
+            Revision = null,
+            RelatedLabel = filter.Reference is null ? null : galleryQuery.RelatedLabel,
+            FolderLabel = filter.SourceId is null ? null :
+                galleryQuery.Folders.FirstOrDefault(folder => folder.SourceId == filter.SourceId)?.Label ?? galleryQuery.FolderLabel
+        };
+        selectedCapture = null;
+        galleryReturn = null;
+        return true;
     }
 }

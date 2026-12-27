@@ -50,7 +50,7 @@ public sealed partial class MusicLibraryWidget
                     .Select(line => WidgetPlayerTimeline.Label(line)).Where(line => line.Length != 0).ToArray();
                 if (lines.Length is 0 or > 500) throw new InvalidDataException();
                 var sheet = LyricSheet.Parse(lines);
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || loaded?.Revision != active.Revision) return;
                     if (sheet.Lines.Length == 0 || !sheet.Fits(durationMs > 0 ? durationMs : active.File.Tags.DurationMs))
@@ -61,7 +61,7 @@ public sealed partial class MusicLibraryWidget
             }
             catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException))
             {
-                lock (gate) if (context.IsCurrent && loaded?.Revision == active.Revision)
+                using (EnterState()) if (context.IsCurrent && loaded?.Revision == active.Revision)
                     message = "Choose a matching UTF-8 LRC or text file up to 128 KB and 500 lines.";
             }
             finally

@@ -64,7 +64,7 @@ public sealed partial class MusicLibraryWidget
         return null;
     }
 
-    // The caller holds gate until the first await. Re-evaluate the live queue
+    // The caller holds state until the first await. Re-evaluate the live queue
     // after each failed attempt, including edits, shuffle and repeat changes.
     private async Task<bool> AdvanceAsync(Occurrence target, QueueWalk walk, bool native = false,
         Session? renew = null, long resume = 0, bool failed = false)
@@ -91,7 +91,7 @@ public sealed partial class MusicLibraryWidget
                 else await attempt.ConfigureAwait(false);
             }
             catch (TimeoutException) { timedOut = true; }
-            lock (gate)
+            using (EnterState())
             {
                 if (revision != expected || library.CurrentId != target.Id) return false;
                 if (loaded != null)

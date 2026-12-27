@@ -69,7 +69,7 @@ public sealed partial class DiscordWebViewWidget
 
     private void ResumeVoiceControls()
     {
-        if(voiceControls.Value.Dialog is { } dialog&&VoiceDialogCurrent(dialog))voiceSettings.EnsureLoaded(forceRefresh:true);
+        if(voiceControls.Value.Dialog is { } dialog&&VoiceDialogCurrent(dialog))voiceSettings.Refresh();
     }
 
     private async ValueTask<VoiceSettingsObservation> ReadVoiceSettingsAsync(CancellationToken token)
@@ -115,7 +115,7 @@ public sealed partial class DiscordWebViewWidget
             navigation.Back();voiceSettings.Reset();voiceControls.Update(current=>new(Participants:current.Participants));navigation.Push(Route.Account,"discord.account.open");return true;
         }
         if(action.ActionId==VoiceAction("voiceRefresh",dialog))
-        {voiceControls.Update(current=>current with{Notice=""});voiceSettings.EnsureLoaded(forceRefresh:true);return true;}
+        {voiceControls.Update(current=>current with{Notice=""});voiceSettings.Refresh();return true;}
         if(voiceSettings.Snapshot is not {HasValue:true,Value: { } observed}||!ReferenceEquals(observed.Owner,dialog))return true;
         var settings=observed.Settings;
         foreach(var (method,devices,available) in new[]{("voiceInputDevice",settings.InputDevices,settings.InputAvailable),("voiceOutputDevice",settings.OutputDevices,settings.OutputAvailable)})
@@ -152,7 +152,7 @@ public sealed partial class DiscordWebViewWidget
             // reply is in flight. Never replace that newer inventory with an
             // old full snapshot; reconcile once without replaying the write.
             if(!voiceSettings.TryPublishUpdate(current=>ReferenceEquals(current,before)?(true,new VoiceSettingsObservation(dialog,settings)):(false,current)))
-                voiceSettings.EnsureLoaded(forceRefresh:true);
+                voiceSettings.Refresh();
         }
         catch(Exception) when(!token.IsCancellationRequested)
         {if(VoiceDialogCurrent(dialog))voiceControls.Update(current=>current with{Notice="Discord could not confirm the device change. Refresh devices and try again."});}

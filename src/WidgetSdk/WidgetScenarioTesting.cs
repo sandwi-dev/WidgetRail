@@ -134,13 +134,67 @@ public sealed class WidgetScenario
                 _definition.Widget, WidgetLifecycleState.Background, cancellationToken);
         });
 
-    public WidgetScenario Action(
+    /// <summary>Call the handler directly. This bypasses the input resolver and action queue.</summary>
+    public WidgetScenario InvokeHandler(
         string stepId,
         WidgetActionEvent action) => Add(
         stepId,
         cancellationToken => _definition.Widget.IsActive
             ? _definition.Widget.OnActionAsync(action, cancellationToken)
             : ValueTask.CompletedTask);
+
+    /// <summary>
+    /// Route a controller press against the widget's current main snapshot.
+    /// The supplied focus ID is a test input, not evidence of native focus.
+    /// Use WaitForActions to observe completion separately from admission.
+    /// </summary>
+    public WidgetScenario Press(string stepId, string focusedElementId,
+        ControllerButton button = ControllerButton.A, bool expectedAccepted = true) =>
+        Add(stepId, async cancellationToken =>
+        {
+            var snapshot = Snapshot();
+            var accepted = await _definition.Widget.OnControllerInputAsync(new ControllerInputEvent(
+                button, ControllerEventPhase.Pressed, ControllerInputContext.OpenWidget, focusedElementId,
+                ActiveInputScopeId: snapshot.ActiveInputScopeId, SnapshotSequence: snapshot.Sequence),
+                cancellationToken).ConfigureAwait(false);
+            if (accepted != expectedAccepted)
+                throw new WidgetScenarioAssertionException($"Expected accepted={expectedAccepted}, received {accepted}.");
+        });
+
+    public WidgetScenario EnterText(string stepId, string id, string text) =>
+        Edit(stepId, frame => WidgetTestHost.EnterText(_definition.Widget, frame, id, text));
+
+    public WidgetScenario SelectOption(string stepId, string id, string optionId) =>
+        Edit(stepId, frame => WidgetTestHost.SelectOption(_definition.Widget, frame, id, optionId));
+
+    public WidgetScenario SetSlider(string stepId, string id, double value) =>
+        Edit(stepId, frame => WidgetTestHost.SetSlider(_definition.Widget, frame, id, value));
+
+    private WidgetScenario Edit(string stepId, Func<ViewSnapshot, WidgetOperationAdmission> send) =>
+        Add(stepId, _ =>
+        {
+            var admission = send(Snapshot());
+            if (admission is not (WidgetOperationAdmission.Enqueued or WidgetOperationAdmission.Replaced))
+                throw new WidgetScenarioAssertionException($"Edit rejected ({admission}).");
+            return ValueTask.CompletedTask;
+        });
+
+    /// <summary>Publish and enqueue a worker event such as a text commit. Wait separately for completion.</summary>
+    public WidgetScenario AdmitAction(string stepId, WidgetActionEvent action,
+        WidgetOperationAdmission expected = WidgetOperationAdmission.Enqueued) =>
+        Add(stepId, _ =>
+        {
+            var snapshot = Snapshot();
+            var admission = WidgetTestHost.AdmitAction(_definition.Widget, action with
+                { InputScopeId = action.InputScopeId ?? snapshot.ActiveInputScopeId });
+            if (admission != expected)
+                throw new WidgetScenarioAssertionException($"Expected admission {expected}, received {admission}.");
+            return ValueTask.CompletedTask;
+        });
+
+    /// <summary>Wait for the serial input queue. Background operations need their own barrier.</summary>
+    public WidgetScenario WaitForActions(string stepId) =>
+        Add(stepId, token => new ValueTask(WidgetTestHost.WaitForActionsAsync(_definition.Widget, token)));
 
     public WidgetScenario Wait(
         string stepId,
@@ -161,7 +215,8 @@ public sealed class WidgetScenario
             ? null
             : $"Expected busy={expected}, received {node.IsBusy == true}.");
 
-    public WidgetScenario ExpectFocus(string stepId, string nodeId) => Add(
+    /// <summary>Assert the requested initial focus ID, independently of native focus and visibility.</summary>
+    public WidgetScenario ExpectInitialFocus(string stepId, string nodeId) => Add(
         stepId,
         _ =>
         {
@@ -192,6 +247,9 @@ public sealed class WidgetScenario
         var results = new List<WidgetScenarioStepResult>(_steps.Count + 1);
         ViewSnapshot? finalSnapshot = null;
         WidgetTestHost.Attach(_definition.Widget, _definition.HostServices);
+        int failedActions = 0;
+        void Failed(object? sender, WidgetActionFailedEventArgs args) => Interlocked.Increment(ref failedActions);
+        _definition.Widget.ActionFailed += Failed;
         try
         {
             await WidgetTestHost.InitializeAsync(_definition.Widget, cancellationToken);
@@ -207,7 +265,7 @@ public sealed class WidgetScenario
                         cancellationToken.IsCancellationRequested))
                 {
                     results.Add(new(step.Id, false,
-                        exception is WidgetScenarioAssertionException
+                        exception is WidgetScenarioAssertionException or WidgetTestInputException
                             ? "semantic_mismatch"
                             : exception is WidgetCapabilityException capability
                                 ? capability.ErrorCode
@@ -226,6 +284,9 @@ public sealed class WidgetScenario
             {
                 results.Add(new("destroy", false, "destroy_failed", Bounded(exception.Message)));
             }
+            finally { _definition.Widget.ActionFailed -= Failed; }
+            if (Volatile.Read(ref failedActions) != 0)
+                results.Add(new("queue", false, "action_failed", "An admitted action failed."));
         }
         var passed = results.Count == _steps.Count && results.All(result => result.Passed);
         return new(CaseId, passed, results.ToArray(), passed ? finalSnapshot : null);

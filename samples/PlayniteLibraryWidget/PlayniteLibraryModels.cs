@@ -122,7 +122,7 @@ internal sealed record PlayniteLibraryRenderState
     internal bool SearchFocusPending { get; init; }
     internal bool SearchExpanded { get; init; }
     internal string? BrowseInitialFocusId { get; init; }
-    internal long ContentEntryRequestId { get; init; }
+    internal WidgetFocusRequest? ContentEntryRequest { get; init; }
     internal string? ContentEntryScopeId { get; init; }
     internal PlayniteLibraryBrowseReload? ActiveBrowseReload { get; init; }
     internal PlayniteLibraryQueryCount? HomeGameCount { get; init; }

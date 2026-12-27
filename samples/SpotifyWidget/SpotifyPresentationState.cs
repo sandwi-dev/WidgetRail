@@ -38,6 +38,7 @@ internal readonly record struct SpotifyPresentationRevision(
 internal sealed record SpotifyPresentationState(
     SpotifyPresentationRevision Revision,
     SpotifyWidgetViewState ViewState,
+    Func<bool, CancellationToken, ValueTask> SetWaveformAsync,
     SpotifyPlaybackSummary? Playback,
     SpotifyPlaybackOperation? PendingOperation,
     string Status,
@@ -62,7 +63,7 @@ internal sealed record SpotifyPresentationState(
     internal string? PlaybackAccount { get; init; }
     internal bool WaveformInPins { get; init; } = true;
     internal bool RecheckTrayToggle { get; init; }
-    internal (long Lifetime, long Query) UpNextTarget { get; init; }
+    internal IReadOnlyList<WidgetElement> UpNextRows { get; init; } = [];
     internal IndexedCollectionElement? IndexedQueue { get; init; }
     internal FocusGroupEntryRequest? CollectionEntry { get; init; }
 }

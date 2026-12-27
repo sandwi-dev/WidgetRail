@@ -237,7 +237,7 @@ banner preferences.
 
 ### Microphone admission
 
-For a backend session, `await backend.RequestMicrophoneAsync(token)` (protocol 103)
+For a backend session, `await backend.RequestPermissionAsync(WebSessionPermissionKind.Microphone, token)` (protocol 103)
 opens the host's microphone consent flow for the current document origin and
 browser profile. Request it from an explicit interactive user action, before the
 provider's Join/unmute operation, rather than from a polling loop. Run long consent

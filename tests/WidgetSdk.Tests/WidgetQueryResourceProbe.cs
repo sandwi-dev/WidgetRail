@@ -22,7 +22,7 @@ internal static class WidgetQueryResourceProbe
                 {
                     if (scenario == "snapshot") { _ = widget.Plain.Snapshot; return; }
                     if (scenario == "replace") widget.Plain.Reset(false);
-                    widget.Plain.EnsureLoaded(scenario == "refresh").Completion.GetAwaiter().GetResult();
+                    (scenario == "refresh" ? widget.Plain.Refresh() : widget.Plain.EnsureLoaded()).Completion.GetAwaiter().GetResult();
                 }
                 void Query(int index)
                 {

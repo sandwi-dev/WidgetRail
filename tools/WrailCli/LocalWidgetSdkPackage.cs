@@ -16,11 +16,13 @@ internal sealed record LocalWidgetSdkBundle(
 
 internal static class LocalWidgetSdkPackage
 {
+    internal const string AnalyzerPath = "analyzers/dotnet/cs/WidgetSdk.Analyzers.dll";
     internal const string LicenseExpression = "MIT";
     private const int MaximumAssemblyBytes = 16 * 1024 * 1024;
-    private const int MaximumAdapterRuntimeBytes = 256 * 1024;
+    private const int MaximumAssetBytes = 256 * 1024;
     internal const string AdapterRuntimePackagePath =
         "contentFiles/any/any/WidgetRail/EmbeddedMediaAdapterRuntime.js";
+    internal const string CompileAssets = "ref/net10.0/WidgetSdk.dll|WidgetProtocol.dll|WidgetApplicationRuntime.dll";
     internal const string AdapterRuntimeContentFilesContract =
         "any/any/WidgetRail/EmbeddedMediaAdapterRuntime.js|None|false|false";
     internal const string WebSessionRuntimePackagePath = "contentFiles/any/any/WidgetRail/WebSessionRuntime.js";
@@ -41,18 +43,22 @@ internal static class LocalWidgetSdkPackage
         var brokerTransport = ReadAssembly(
             typeof(WidgetRail.PlatformBroker.BrokerPipeClient).Assembly.Location,
             "WidgetBrokerTransport.dll");
-        var adapterRuntime = ReadRuntime(AdapterRuntimeResourceName);
-        var webSessionRuntime = ReadRuntime("WidgetRail.WrailCli.WebSessionRuntime.js");
+        var analyzer = ReadAsset("WidgetRail.WidgetSdk.Analyzers.dll");
+        StripCodeViewPath(analyzer);
+        var adapterRuntime = ReadAsset(AdapterRuntimeResourceName);
+        var webSessionRuntime = ReadAsset("WidgetRail.WrailCli.WebSessionRuntime.js");
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(sdk);
         hash.AppendData(protocol);
         hash.AppendData(applicationRuntime);
         hash.AppendData(brokerTransport);
+        hash.AppendData(analyzer);
         hash.AppendData(adapterRuntime);
         hash.AppendData(webSessionRuntime);
         hash.AppendData(Encoding.UTF8.GetBytes(AdapterRuntimeContentFilesContract));
         hash.AppendData(Encoding.UTF8.GetBytes(WebSessionRuntimeContentFilesContract));
         hash.AppendData(Encoding.UTF8.GetBytes(LicenseExpression));
+        hash.AppendData(Encoding.UTF8.GetBytes(CompileAssets));
         var suffix = Convert.ToHexString(hash.GetHashAndReset())[..16]
             .ToLowerInvariant();
         var contract = WidgetSdkReleaseContract.Current;
@@ -63,11 +69,17 @@ internal static class LocalWidgetSdkPackage
             WriteText(archive, $"{contract.PackageId}.nuspec", Nuspec(contract.PackageId, version));
             WriteText(archive, "[Content_Types].xml", ContentTypes);
             WriteText(archive, "_rels/.rels", Relationships(contract.PackageId));
+            // Only the three author assemblies are compile assets. The bootstrap
+            // still needs the broker transport in the runtime dependency closure.
+            WriteBytes(archive, "ref/net10.0/WidgetSdk.dll", sdk);
+            WriteBytes(archive, "ref/net10.0/WidgetProtocol.dll", protocol);
+            WriteBytes(archive, "ref/net10.0/WidgetApplicationRuntime.dll", applicationRuntime);
             WriteBytes(archive, "lib/net10.0/WidgetSdk.dll", sdk);
             WriteBytes(archive, "lib/net10.0/WidgetProtocol.dll", protocol);
             WriteBytes(archive, "lib/net10.0/WidgetApplicationRuntime.dll",
                 applicationRuntime);
             WriteBytes(archive, "lib/net10.0/WidgetBrokerTransport.dll", brokerTransport);
+            WriteBytes(archive, AnalyzerPath, analyzer);
             WriteBytes(archive, AdapterRuntimePackagePath, adapterRuntime);
             WriteBytes(archive, WebSessionRuntimePackagePath, webSessionRuntime);
         }
@@ -78,16 +90,16 @@ internal static class LocalWidgetSdkPackage
             output.ToArray());
     }
 
-    private static byte[] ReadRuntime(string resourceName)
+    private static byte[] ReadAsset(string resourceName)
     {
         using var stream = typeof(LocalWidgetSdkPackage).Assembly
             .GetManifestResourceStream(resourceName)
             ?? throw new CliUsageException(
-                "The bundled web runtime required for offline scaffolding " +
+                "The bundled development asset required for offline scaffolding " +
                 "is unavailable. Rebuild or reinstall wrail; no scaffold files were created.");
-        if (stream.Length is <= 0 or > MaximumAdapterRuntimeBytes)
+        if (stream.Length is <= 0 or > MaximumAssetBytes)
             throw new CliUsageException(
-                "The bundled web runtime is outside the supported size bound. " +
+                "The bundled development asset is outside the supported size bound. " +
                 "Rebuild or reinstall wrail; no scaffold files were created.");
         using var output = new MemoryStream((int)stream.Length);
         stream.CopyTo(output);

@@ -1355,6 +1355,7 @@ public sealed partial class YouTubeWidgetTests
             new YouTubeVideoWidget(), new WidgetTestHostServicesBuilder().Build());
         await WidgetTestHost.InitializeAsync(widget);
         await WidgetTestHost.SetLifecycleStateAsync(widget, WidgetLifecycleState.Visible);
+        await widget.OnActionAsync(new("youtube.link.open", "youtube.link.open"));
         await CommitAsync(widget, $"https://youtu.be/{VideoId}");
         var load = widget.RenderSnapshot("youtube-test", 1).EmbeddedMediaSession!.PendingCommand!;
         await ObserveAsync(widget, load, EmbeddedMediaPlaybackState.Ready, 1);
@@ -1576,9 +1577,12 @@ public sealed partial class YouTubeWidgetTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private static async Task CommitAsync(YouTubeVideoWidget widget, string link) =>
-        await widget.OnActionAsync(new WidgetActionEvent(
-            YouTubeVideoWidget.LinkActionId, "youtube.link") { CommittedText = link });
+    private static async Task CommitAsync(YouTubeVideoWidget widget, string link)
+    {
+        var frame = widget.RenderSnapshot("youtube.test", widget.Revision + 1);
+        WidgetTestHost.EnterText(widget, frame, "youtube.link", link);
+        await WidgetTestHost.WaitForActionsAsync(widget);
+    }
 
     private static async Task<YouTubeVideoWidget> CreateConfiguredLinkWidgetAsync()
     {

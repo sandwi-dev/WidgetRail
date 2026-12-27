@@ -22,24 +22,24 @@ public sealed class {{WidgetName}} : Widget
         var route = navigation.Route == Route.Home ? "Home route" : "Library route";
         var content = UI.Stack("content",
             UI.Text(route, "status"),
-            UI.Button("Open other page", "primary", "primary"));
+            UI.Button("Open other page", OpenOtherPage, "primary"));
         return new(_navigation.Scope(navigation,
             UI.NavigationShell("shell", navigation.Route == Route.Home ? "home" : "library",
                 "primary", content, Destinations)),
             InitialFocusId: "primary", ActiveInputScopeId: navigation.InputScopeId);
     }
 
+    private void OpenOtherPage() =>
+        _navigation.RestoreRoot(_navigation.Value.Route == Route.Home ? Route.Library : Route.Home, "primary");
+
     public override ValueTask OnActionAsync(WidgetActionEvent action,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (action.ActionId == "primary")
-            _navigation.Navigate(_navigation.Value.Route == Route.Home ? Route.Library : Route.Home,
-                action.SourceElementId);
-        else if (action.ActionId == "open-library")
-            _navigation.Navigate(Route.Library, action.SourceElementId);
+        if (action.ActionId == "open-library")
+            _navigation.RestoreRoot(Route.Library, action.SourceElementId);
         else if (action.ActionId == "open-home")
-            _navigation.Navigate(Route.Home, action.SourceElementId);
+            _navigation.RestoreRoot(Route.Home, action.SourceElementId);
         return ValueTask.CompletedTask;
     }
 }

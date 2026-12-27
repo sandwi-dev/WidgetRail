@@ -171,7 +171,7 @@ public sealed class WidgetNavigator<TRoute> : IDisposable where TRoute : notnull
     /// Selects a root destination and clears nested history. The supplied focus
     /// belongs to the route being left; revisiting that route restores it.
     /// </summary>
-    public WidgetNavigationResult Navigate(TRoute route, string? sourceFocusId = null)
+    public WidgetNavigationResult RestoreRoot(TRoute route, string? sourceFocusId = null)
     {
         ArgumentNullException.ThrowIfNull(route);
         ValidateOptionalFocus(sourceFocusId);
@@ -337,7 +337,7 @@ public sealed class WidgetNavigator<TRoute> : IDisposable where TRoute : notnull
             retired = Advance(
                 removed.ReturnFocusId, replaceRootLifetime: false,
                 focusGroupEntryRequest: null,
-                collectionReturnFocus: request is null ? null : new(request.Id, removed.ReturnItem!));
+                collectionReturnFocus: request is null ? null : new(request, removed.ReturnItem!));
         }
         Publish(retired);
         return WidgetNavigationResult.Changed;
@@ -371,7 +371,7 @@ public sealed class WidgetNavigator<TRoute> : IDisposable where TRoute : notnull
             retired = Advance(
                 removed.ReturnFocusId, replaceRootLifetime: false,
                 focusGroupEntryRequest: null,
-                collectionReturnFocus: request is null ? null : new(request.Id, removed.ReturnItem!));
+                collectionReturnFocus: request is null ? null : new(request, removed.ReturnItem!));
         }
         Publish(retired);
         return true;
@@ -421,11 +421,12 @@ public sealed class WidgetNavigator<TRoute> : IDisposable where TRoute : notnull
     /// concrete immutable container type at runtime. Use the returned scope and
     /// <see cref="Value"/> together when constructing a <see cref="WidgetView"/>.
     /// </summary>
-    public ContainerElement Scope(ContainerElement root) => Scope(Value, root);
+    public TContainer Scope<TContainer>(TContainer root) where TContainer : ContainerElement =>
+        Scope(Value, root);
 
-    public ContainerElement Scope(
-        WidgetNavigationSnapshot<TRoute> snapshot,
-        ContainerElement root) => ApplyScope(snapshot, root);
+    /// <summary>Apply the captured scope to a layout, retaining its concrete type.</summary>
+    public TContainer Scope<TContainer>(WidgetNavigationSnapshot<TRoute> snapshot, TContainer root)
+        where TContainer : ContainerElement => (TContainer)ApplyScope(snapshot, root);
 
     /// <summary>
     /// Validates a dynamically supplied page root before applying navigator
@@ -444,32 +445,6 @@ public sealed class WidgetNavigator<TRoute> : IDisposable where TRoute : notnull
                 nameof(root));
         return Scope(snapshot, container);
     }
-
-    // Keep concrete overloads for source and binary compatibility. Every
-    // container type delegates to the one shared ContainerElement owner above.
-    public StackElement Scope(StackElement root) => Scope(Value, root);
-
-    public StackElement Scope(
-        WidgetNavigationSnapshot<TRoute> snapshot,
-        StackElement root) => (StackElement)Scope(snapshot, (ContainerElement)root);
-
-    public RowElement Scope(RowElement root) => Scope(Value, root);
-
-    public RowElement Scope(
-        WidgetNavigationSnapshot<TRoute> snapshot,
-        RowElement root) => (RowElement)Scope(snapshot, (ContainerElement)root);
-
-    public ScrollElement Scope(ScrollElement root) => Scope(Value, root);
-
-    public ScrollElement Scope(
-        WidgetNavigationSnapshot<TRoute> snapshot,
-        ScrollElement root) => (ScrollElement)Scope(snapshot, (ContainerElement)root);
-
-    public GridElement Scope(GridElement root) => Scope(Value, root);
-
-    public GridElement Scope(
-        WidgetNavigationSnapshot<TRoute> snapshot,
-        GridElement root) => (GridElement)Scope(snapshot, (ContainerElement)root);
 
     public void Dispose()
     {
@@ -747,30 +722,11 @@ public abstract partial class Widget
     protected WidgetNavigator<TRoute> CreateNavigator<TRoute>(
         string id,
         TRoute initialRoute,
-        int maximumDepth = WidgetNavigator<TRoute>.DefaultMaximumDepth,
-        int maximumRoutes = WidgetNavigator<TRoute>.DefaultMaximumRoutes,
-        IEqualityComparer<TRoute>? comparer = null) where TRoute : notnull =>
-        new(id, initialRoute, maximumDepth, maximumRoutes, comparer,
-            WidgetLifetimeToken, () =>
-            {
-                if (LifecycleState != WidgetLifecycleState.Destroying) Invalidate();
-            }, focusRequests: focusRequestAllocator);
-
-    /// <summary>
-    /// Creates a navigator with an optional shared root scope and authored
-    /// route scopes. Existing widgets can continue using
-    /// <see cref="CreateNavigator{TRoute}(string, TRoute, int, int, IEqualityComparer{TRoute}?)"/>
-    /// with unchanged generated-scope behavior.
-    /// </summary>
-    protected WidgetNavigator<TRoute> CreateNavigatorWithOptions<TRoute>(
-        string id,
-        TRoute initialRoute,
-        WidgetNavigatorOptions<TRoute> options,
+        WidgetNavigatorOptions<TRoute>? options = null,
         int maximumDepth = WidgetNavigator<TRoute>.DefaultMaximumDepth,
         int maximumRoutes = WidgetNavigator<TRoute>.DefaultMaximumRoutes,
         IEqualityComparer<TRoute>? comparer = null) where TRoute : notnull
     {
-        ArgumentNullException.ThrowIfNull(options);
         return new(id, initialRoute, maximumDepth, maximumRoutes, comparer,
             WidgetLifetimeToken, () =>
             {

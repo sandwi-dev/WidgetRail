@@ -85,11 +85,10 @@ ctor WidgetRail.WidgetSdk.WidgetCapabilityQuery()
 ctor WidgetRail.WidgetSdk.WidgetCapabilityUnavailableException(string message)
 ctor WidgetRail.WidgetSdk.WidgetCollectionCursor(string value)
 ctor WidgetRail.WidgetSdk.WidgetCollectionItemKey(string value)
-ctor WidgetRail.WidgetSdk.WidgetCollectionItems<TItem>(System.Func<TItem,WidgetRail.WidgetSdk.WidgetCollectionItemKey> itemKey, System.Func<TItem,WidgetRail.WidgetSdk.WidgetElement> renderItem, System.Collections.Generic.IEqualityComparer<TItem>? comparer = null)
+ctor WidgetRail.WidgetSdk.WidgetCollectionItems<TItem>(System.Func<TItem,WidgetRail.WidgetSdk.WidgetCollectionItemKey> itemKey, System.Func<TItem,WidgetRail.WidgetSdk.WidgetItemActions,WidgetRail.WidgetSdk.WidgetElement> renderItem, WidgetRail.WidgetSdk.PinnedLayoutHandle? selection = null, bool requirePosition = false, System.Func<TItem,string,bool>? eligible = null, bool cursorItems = false, System.Collections.Generic.IEqualityComparer<TItem>? comparer = null)
 ctor WidgetRail.WidgetSdk.WidgetCollectionViewportState(int ActiveViews, bool FollowsEnd, bool Recovering)
 ctor WidgetRail.WidgetSdk.WidgetCommandError(string code, string message)
 ctor WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>(TState State, TExecution Execution, bool ShouldExecute = true)
-ctor WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs(WidgetRail.WidgetSdk.WidgetActionEvent Action, System.Exception Exception)
 ctor WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate(WidgetRail.WidgetSdk.WidgetCollectionCursor? Before, WidgetRail.WidgetSdk.WidgetCollectionCursor? After)
 ctor WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem>(System.Comparison<TItem> Compare, System.Func<TItem,WidgetRail.WidgetSdk.WidgetCollectionCursor> BoundaryCursor)
 ctor WidgetRail.WidgetSdk.WidgetCursorMutation<TItem>(WidgetRail.WidgetSdk.WidgetCollectionItemKey Key, TItem? Value, bool IsRemoval = false)
@@ -115,6 +114,7 @@ ctor WidgetRail.WidgetSdk.WidgetFocusPreviewOptions<TContext>()
 ctor WidgetRail.WidgetSdk.WidgetFocusTargetResult(string? Id, WidgetRail.WidgetSdk.WidgetFocusTargetState State)
 ctor WidgetRail.WidgetSdk.WidgetIndexedCollectionOptions<TQuery,TItem>()
 ctor WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs(long Revision)
+ctor WidgetRail.WidgetSdk.WidgetItemAction<TItem>(string Command, TItem? Item, int Index)
 ctor WidgetRail.WidgetSdk.WidgetLaunchHandoffResult(string? WindowId)
 ctor WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget(string Ticket, uint ProcessId, long CreatedFileTime, long WindowHandle)
 ctor WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket(string Ticket)
@@ -161,6 +161,7 @@ ctor WidgetRail.WidgetSdk.WidgetPrivateStateMutation(long Revision)
 ctor WidgetRail.WidgetSdk.WidgetPrivateStateSnapshot(bool Exists, string? Json, long Revision)
 ctor WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>(bool Exists, T? Value, long Revision)
 ctor WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>()
+ctor WidgetRail.WidgetSdk.WidgetRailLayout(WidgetRail.WidgetSdk.WidgetElement Wide, int PreferredWidth = 160)
 ctor WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged(System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetRecentActivity> Activities)
 ctor WidgetRail.WidgetSdk.WidgetRecentActivity(string ActivityId, string DisplayName, WidgetRail.WidgetSdk.WidgetRecentActivityKind Kind, bool IsRunning, bool IsMostRecent)
 ctor WidgetRail.WidgetSdk.WidgetResourceError(string code, string message)
@@ -420,6 +421,11 @@ enum WidgetRail.WidgetSdk.WidgetPagedResourceStatus.LoadingAdjacent = WidgetRail
 enum WidgetRail.WidgetSdk.WidgetPagedResourceStatus.NotLoaded = WidgetRail.WidgetSdk.WidgetPagedResourceStatus.NotLoaded
 enum WidgetRail.WidgetSdk.WidgetPagedResourceStatus.Ready = WidgetRail.WidgetSdk.WidgetPagedResourceStatus.Ready
 enum WidgetRail.WidgetSdk.WidgetPagedResourceStatus.Refreshing = WidgetRail.WidgetSdk.WidgetPagedResourceStatus.Refreshing
+enum WidgetRail.WidgetSdk.WidgetPermissionIssue.Cancelled = WidgetRail.WidgetSdk.WidgetPermissionIssue.Cancelled
+enum WidgetRail.WidgetSdk.WidgetPermissionIssue.CheckFailed = WidgetRail.WidgetSdk.WidgetPermissionIssue.CheckFailed
+enum WidgetRail.WidgetSdk.WidgetPermissionIssue.Denied = WidgetRail.WidgetSdk.WidgetPermissionIssue.Denied
+enum WidgetRail.WidgetSdk.WidgetPermissionIssue.Inactive = WidgetRail.WidgetSdk.WidgetPermissionIssue.Inactive
+enum WidgetRail.WidgetSdk.WidgetPermissionIssue.Unavailable = WidgetRail.WidgetSdk.WidgetPermissionIssue.Unavailable
 enum WidgetRail.WidgetSdk.WidgetRecentActivityKind.Application = WidgetRail.WidgetSdk.WidgetRecentActivityKind.Application
 enum WidgetRail.WidgetSdk.WidgetRecentActivityKind.Game = WidgetRail.WidgetSdk.WidgetRecentActivityKind.Game
 enum WidgetRail.WidgetSdk.WidgetRecentActivityKind.Unknown = WidgetRail.WidgetSdk.WidgetRecentActivityKind.Unknown
@@ -428,6 +434,8 @@ enum WidgetRail.WidgetSdk.WidgetResourceStatus.Loading = WidgetRail.WidgetSdk.Wi
 enum WidgetRail.WidgetSdk.WidgetResourceStatus.NotLoaded = WidgetRail.WidgetSdk.WidgetResourceStatus.NotLoaded
 enum WidgetRail.WidgetSdk.WidgetResourceStatus.Ready = WidgetRail.WidgetSdk.WidgetResourceStatus.Ready
 enum WidgetRail.WidgetSdk.WidgetResourceStatus.Refreshing = WidgetRail.WidgetSdk.WidgetResourceStatus.Refreshing
+enum WidgetRail.WidgetSdk.WidgetTickSchedule.AfterCompletion = WidgetRail.WidgetSdk.WidgetTickSchedule.AfterCompletion
+enum WidgetRail.WidgetSdk.WidgetTickSchedule.Periodic = WidgetRail.WidgetSdk.WidgetTickSchedule.Periodic
 enum WidgetRail.WidgetSdk.WidgetViewportRecoveryResult.NotFound = WidgetRail.WidgetSdk.WidgetViewportRecoveryResult.NotFound
 enum WidgetRail.WidgetSdk.WidgetViewportRecoveryResult.Recovered = WidgetRail.WidgetSdk.WidgetViewportRecoveryResult.Recovered
 enum WidgetRail.WidgetSdk.WidgetWifiRadioState.HardwareDisabled = WidgetRail.WidgetSdk.WidgetWifiRadioState.HardwareDisabled
@@ -445,7 +453,6 @@ enum WidgetRail.WidgetSdk.WidgetWifiSecurityKind.Open = WidgetRail.WidgetSdk.Wid
 enum WidgetRail.WidgetSdk.WidgetWifiSecurityKind.Personal = WidgetRail.WidgetSdk.WidgetWifiSecurityKind.Personal
 enum WidgetRail.WidgetSdk.WidgetWifiSecurityKind.Unknown = WidgetRail.WidgetSdk.WidgetWifiSecurityKind.Unknown
 event System.EventHandler<WidgetRail.WidgetSdk.WidgetActionFailedEventArgs>? WidgetRail.WidgetSdk.Widget.ActionFailed
-event System.EventHandler<WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs>? WidgetRail.WidgetSdk.Widget.ControllerActionFailed
 event System.EventHandler<WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs>? WidgetRail.WidgetSdk.Widget.Invalidated
 event System.EventHandler<WidgetRail.WidgetSdk.WidgetModelChangedEventArgs<TState>>? WidgetRail.WidgetSdk.WidgetModel<TState>.Changed
 event System.EventHandler<WidgetRail.WidgetSdk.WidgetOperationBusyChangedEventArgs>? WidgetRail.WidgetSdk.WidgetOperations.BusyChanged
@@ -463,7 +470,6 @@ field const int WidgetRail.WidgetSdk.UI.MaximumTileTitleCharacters = 160
 field const int WidgetRail.WidgetSdk.UI.MaximumToastMessageCharacters = 512
 field const int WidgetRail.WidgetSdk.UI.MaximumToastTitleCharacters = 120
 field const int WidgetRail.WidgetSdk.Widget.ActionQueueCapacity = 16
-field const int WidgetRail.WidgetSdk.Widget.ControllerActionQueueCapacity = 16
 field const int WidgetRail.WidgetSdk.WidgetAppLibraryItem.CurrentPresentationVersion = 1
 field const int WidgetRail.WidgetSdk.WidgetAppLibraryQuery.MaximumFavoriteSavedIds = 128
 field const int WidgetRail.WidgetSdk.WidgetAppLibraryQuery.MaximumSearchTextLength = 96
@@ -992,8 +998,7 @@ method WidgetRail.WidgetSdk.WebBrowserElement.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WebBrowserElement.ToString() -> string
 method WidgetRail.WidgetSdk.WebSessionPageActionBatchReader.Reset() -> void
 method WidgetRail.WidgetSdk.WebSessionPageActionBatchReader.TryRead(System.Text.Json.JsonElement payload, out System.Text.Json.JsonElement batchContext, out System.Text.Json.JsonElement[] batchItems) -> bool
-method WidgetRail.WidgetSdk.Widget.CreatePinnedLayoutHandle(string id, string name, WidgetRail.WidgetProtocol.WidgetSurfaceHints surface, WidgetRail.WidgetProtocol.PinnedInteractionMode interaction, string? initialFocusId = null, string? activeInputScopeId = null) -> WidgetRail.WidgetSdk.PinnedLayoutHandle
-method WidgetRail.WidgetSdk.Widget.CreatePinnedLayoutHandle(string id, string name, WidgetRail.WidgetProtocol.WidgetSurfaceHints surface, string? initialFocusId = null, string? activeInputScopeId = null) -> WidgetRail.WidgetSdk.PinnedLayoutHandle
+method WidgetRail.WidgetSdk.Widget.CreatePinnedLayoutHandle(string id, string name, WidgetRail.WidgetProtocol.WidgetSurfaceHints surface, string? initialFocusId = null, string? activeInputScopeId = null, WidgetRail.WidgetProtocol.PinnedInteractionMode interaction = WidgetRail.WidgetProtocol.PinnedInteractionMode.Interactive) -> WidgetRail.WidgetSdk.PinnedLayoutHandle
 method WidgetRail.WidgetSdk.Widget.RenderSnapshot(string widgetInstanceId, long sequence) -> WidgetRail.WidgetProtocol.ViewSnapshot
 method WidgetRail.WidgetSdk.WidgetActionEvent.<Clone>$() -> WidgetRail.WidgetSdk.WidgetActionEvent
 method WidgetRail.WidgetSdk.WidgetActionEvent.Deconstruct(out string ActionId, out string SourceElementId, out WidgetRail.WidgetProtocol.ControllerButton? ControllerButton, out WidgetRail.WidgetProtocol.ControllerEventPhase Phase, out long Sequence, out long MonotonicTimestampMicroseconds, out double? RequestedValue, out string? InputScopeId) -> void
@@ -1145,10 +1150,6 @@ method WidgetRail.WidgetSdk.WidgetAudioService.SetOutputVolumeAsync(double volum
 method WidgetRail.WidgetSdk.WidgetAudioService.SetSessionMutedAsync(string sessionId, bool isMuted, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetAudioService.SetSessionVolumeAsync(string sessionId, double volume, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetAudioService.SetSpatialFormatAsync(string deviceId, string formatId, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
-method WidgetRail.WidgetSdk.WidgetAudioService.WatchDevicesAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetAudioDevicesChanged>
-method WidgetRail.WidgetSdk.WidgetAudioService.WatchInputAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetAudioInputChanged>
-method WidgetRail.WidgetSdk.WidgetAudioService.WatchOutputAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetAudioOutputChanged>
-method WidgetRail.WidgetSdk.WidgetAudioService.WatchSessionsAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetAudioSessionsChanged>
 method WidgetRail.WidgetSdk.WidgetAudioSession.<Clone>$() -> WidgetRail.WidgetSdk.WidgetAudioSession
 method WidgetRail.WidgetSdk.WidgetAudioSession.Deconstruct(out string SessionId, out string DisplayName, out double Volume, out bool IsMuted, out bool IsActive) -> void
 method WidgetRail.WidgetSdk.WidgetAudioSession.Equals(object? obj) -> bool
@@ -1267,7 +1268,6 @@ method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.RecycleAsync(System.Coll
 method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.RecycleLinkedAsync(System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.CaptureLibraryMutationReference> items, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.CaptureLibraryBatchResult>
 method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.RefreshAsync(int offset = 0, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.CaptureLibraryPage>
 method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.ReleaseAsync(WidgetRail.WidgetProtocol.CaptureAttachment attachment, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
-method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.RemoveLinkAsync(WidgetRail.WidgetProtocol.CaptureLibraryMutationReference item, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.RemoveSourceAsync(string sourceId, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.RemoveUnavailableAsync(WidgetRail.WidgetProtocol.CaptureLibraryMutationReference reference, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetCaptureLibraryService.RevealAsync(string id, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
@@ -1313,8 +1313,9 @@ method WidgetRail.WidgetSdk.WidgetCollectionCursor.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetCollectionItemKey.Equals(object obj) -> bool
 method WidgetRail.WidgetSdk.WidgetCollectionItemKey.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetCollectionItemKey.ToString() -> string
-method WidgetRail.WidgetSdk.WidgetCollectionItems<TItem>.Capture(System.Collections.Generic.IReadOnlyList<TItem> items) -> System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetElement>
+method WidgetRail.WidgetSdk.WidgetCollectionItems<TItem>.Capture(System.Collections.Generic.IReadOnlyList<TItem> items, object? revision = null, System.Threading.CancellationToken owner = null) -> System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetElement>
 method WidgetRail.WidgetSdk.WidgetCollectionItems<TItem>.Clear() -> void
+method WidgetRail.WidgetSdk.WidgetCollectionItems<TItem>.TryResolve(string actionId, System.Collections.Generic.IReadOnlyList<TItem> currentItems, out WidgetRail.WidgetSdk.WidgetItemAction<TItem> action, object? revision = null) -> bool
 method WidgetRail.WidgetSdk.WidgetCollectionReturnFocus.Resolve(string collectionId, WidgetRail.WidgetProtocol.IndexedCollectionDescriptor source) -> WidgetRail.WidgetProtocol.FocusGroupEntryRequest?
 method WidgetRail.WidgetSdk.WidgetCollectionViewportState.<Clone>$() -> WidgetRail.WidgetSdk.WidgetCollectionViewportState
 method WidgetRail.WidgetSdk.WidgetCollectionViewportState.Deconstruct(out int ActiveViews, out bool FollowsEnd, out bool Recovering) -> void
@@ -1329,11 +1330,6 @@ method WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.Deconstru
 method WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.Equals(object obj) -> bool
 method WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.ToString() -> string
-method WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.Deconstruct(out WidgetRail.WidgetSdk.WidgetActionEvent Action, out System.Exception Exception) -> void
-method WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.Equals(WidgetRail.WidgetSdk.WidgetActionFailedEventArgs? other) -> bool
-method WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.Equals(object? obj) -> bool
-method WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.GetHashCode() -> int
-method WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate.<Clone>$() -> WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate
 method WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate.Deconstruct(out WidgetRail.WidgetSdk.WidgetCollectionCursor? Before, out WidgetRail.WidgetSdk.WidgetCollectionCursor? After) -> void
 method WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate.Equals(object? obj) -> bool
@@ -1393,7 +1389,6 @@ method WidgetRail.WidgetSdk.WidgetCursorViewport<TItem>.Deconstruct(out string S
 method WidgetRail.WidgetSdk.WidgetCursorViewport<TItem>.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetCursorViewport<TItem>.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetCursorViewport<TItem>.ToString() -> string
-method WidgetRail.WidgetSdk.WidgetDiscoveredCollection<TQuery,TItem>.Enter(string collectionId, long requestId, WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget? item = null) -> WidgetRail.WidgetProtocol.FocusGroupEntryRequest
 method WidgetRail.WidgetSdk.WidgetDiscoveredCollection<TQuery,TItem>.FocusTarget(string collectionId, WidgetRail.WidgetSdk.WidgetCollectionItemKey key, int index) -> WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget
 method WidgetRail.WidgetSdk.WidgetDiscoveredCollection<TQuery,TItem>.ReplaceQuery(TQuery query) -> void
 method WidgetRail.WidgetSdk.WidgetDiscoveredCollectionOptions<TQuery,TItem>.<Clone>$() -> WidgetRail.WidgetSdk.WidgetDiscoveredCollectionOptions<TQuery,TItem>
@@ -1518,12 +1513,10 @@ method WidgetRail.WidgetSdk.WidgetIdScope.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.BeginSelection() -> void
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.ClearSelection() -> void
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.EndSelection() -> void
-method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.Enter(string collectionId, long requestId, WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget? item = null) -> WidgetRail.WidgetProtocol.FocusGroupEntryRequest
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.FocusTarget(string collectionId, WidgetRail.WidgetSdk.WidgetCollectionItemKey key, int index) -> WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.PublishQuery(TQuery query, int count) -> void
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.PublishRefresh(TQuery query, int count) -> void
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.ReadSelectedAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<TItem>>
-method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.Reveal(string collectionId, long requestId, WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget item) -> WidgetRail.WidgetProtocol.ScrollRevealRequest
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.SelectAll() -> bool
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.SelectFirst(int count) -> void
 method WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>.TryPublishRefresh(TQuery query, int count, System.Collections.Generic.IReadOnlyDictionary<WidgetRail.WidgetSdk.WidgetCollectionItemKey,int?> positions) -> bool
@@ -1551,6 +1544,12 @@ method WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs.Deconstruct(out long Revi
 method WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs.ToString() -> string
+method WidgetRail.WidgetSdk.WidgetItemAction<TItem>.Deconstruct(out string Command, out TItem? Item, out int Index) -> void
+method WidgetRail.WidgetSdk.WidgetItemAction<TItem>.Equals(object obj) -> bool
+method WidgetRail.WidgetSdk.WidgetItemAction<TItem>.GetHashCode() -> int
+method WidgetRail.WidgetSdk.WidgetItemAction<TItem>.ToString() -> string
+method WidgetRail.WidgetSdk.WidgetItemActions.Bind(string command) -> string
+method WidgetRail.WidgetSdk.WidgetItemActions.ElementId(string prefix) -> string
 method WidgetRail.WidgetSdk.WidgetLaunchHandoffResult.<Clone>$() -> WidgetRail.WidgetSdk.WidgetLaunchHandoffResult
 method WidgetRail.WidgetSdk.WidgetLaunchHandoffResult.Deconstruct(out string? WindowId) -> void
 method WidgetRail.WidgetSdk.WidgetLaunchHandoffResult.Equals(object? obj) -> bool
@@ -1566,10 +1565,9 @@ method WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket.Deconstruct(out string Tic
 method WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket.ToString() -> string
-method WidgetRail.WidgetSdk.WidgetLoadedCollection<TContext,TItem>.Enter(string collectionId, long requestId, WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget? item = null) -> WidgetRail.WidgetProtocol.FocusGroupEntryRequest
 method WidgetRail.WidgetSdk.WidgetLoadedCollection<TContext,TItem>.FocusTarget(string collectionId, WidgetRail.WidgetSdk.WidgetCollectionItemKey key, int index) -> WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget
+method WidgetRail.WidgetSdk.WidgetLoadedCollection<TContext,TItem>.IndexOf(WidgetRail.WidgetSdk.WidgetCollectionItemKey key, int previousIndex = -1) -> int
 method WidgetRail.WidgetSdk.WidgetLoadedCollection<TContext,TItem>.Publish(string queryIdentity, TContext context, System.Collections.Generic.IReadOnlyList<TItem> values, bool forceReset = false) -> WidgetRail.WidgetSdk.WidgetLoadedCollectionChange
-method WidgetRail.WidgetSdk.WidgetLoadedCollection<TContext,TItem>.Reveal(string collectionId, long requestId, WidgetRail.WidgetProtocol.IndexedCollectionFocusTarget item) -> WidgetRail.WidgetProtocol.ScrollRevealRequest
 method WidgetRail.WidgetSdk.WidgetLoadedCollectionOptions<TContext,TItem>.<Clone>$() -> WidgetRail.WidgetSdk.WidgetLoadedCollectionOptions<TContext,TItem>
 method WidgetRail.WidgetSdk.WidgetLoadedCollectionOptions<TContext,TItem>.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetLoadedCollectionOptions<TContext,TItem>.GetHashCode() -> int
@@ -1599,7 +1597,6 @@ method WidgetRail.WidgetSdk.WidgetMarketplaceService.ExecuteAsync(WidgetRail.Wid
 method WidgetRail.WidgetSdk.WidgetMediaService.ControlAsync(string sessionId, WidgetRail.WidgetSdk.WidgetMediaSessionCommand command, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetMediaService.GetSessionsAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetMediaSession>>
 method WidgetRail.WidgetSdk.WidgetMediaService.OpenSubscriptionAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetSdk.IWidgetCapabilitySubscription<WidgetRail.WidgetSdk.WidgetMediaSessionsChanged>>
-method WidgetRail.WidgetSdk.WidgetMediaService.WatchAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetMediaSessionsChanged>
 method WidgetRail.WidgetSdk.WidgetMediaSession.<Clone>$() -> WidgetRail.WidgetSdk.WidgetMediaSession
 method WidgetRail.WidgetSdk.WidgetMediaSession.Deconstruct(out string SessionId, out string AppName, out string Title, out string Artist, out WidgetRail.WidgetSdk.WidgetMediaPlaybackStatus PlaybackStatus, out long PositionMilliseconds, out long DurationMilliseconds, out long CapturedAtUnixMilliseconds, out double PlaybackRate, out bool IsCurrent, out bool CanPlay, out bool CanPause, out bool CanTogglePlayPause, out bool CanPrevious, out bool CanNext) -> void
 method WidgetRail.WidgetSdk.WidgetMediaSession.Equals(object? obj) -> bool
@@ -1618,6 +1615,7 @@ method WidgetRail.WidgetSdk.WidgetModal.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetModel<TState>.Set(TState value) -> WidgetRail.WidgetSdk.WidgetModelUpdate<TState>
 method WidgetRail.WidgetSdk.WidgetModel<TState>.Update(System.Func<TState,TState> updater) -> WidgetRail.WidgetSdk.WidgetModelUpdate<TState>
 method WidgetRail.WidgetSdk.WidgetModel<TState>.Update<TResult>(System.Func<TState,System.ValueTuple<TState,TResult>> updater) -> WidgetRail.WidgetSdk.WidgetModelUpdate<TState,TResult>
+method WidgetRail.WidgetSdk.WidgetModel<TState>.UpdateIfCurrent(WidgetRail.WidgetSdk.WidgetOperationContext context, System.Func<TState,TState> updater) -> WidgetRail.WidgetSdk.WidgetModelUpdate<TState>
 method WidgetRail.WidgetSdk.WidgetModelSnapshot<TState>.Deconstruct(out TState Value, out long Revision) -> void
 method WidgetRail.WidgetSdk.WidgetModelSnapshot<TState>.Equals(object obj) -> bool
 method WidgetRail.WidgetSdk.WidgetModelSnapshot<TState>.GetHashCode() -> int
@@ -1636,25 +1634,17 @@ method WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.Equals(object? obj)
 method WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Back(string? sourceFocusId = null) -> WidgetRail.WidgetSdk.WidgetNavigationResult
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Navigate(TRoute route, string? sourceFocusId = null) -> WidgetRail.WidgetSdk.WidgetNavigationResult
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.NavigateRoot(TRoute route) -> WidgetRail.WidgetSdk.WidgetNavigationResult
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.NavigateRoot(TRoute route, string focusGroupId) -> WidgetRail.WidgetSdk.WidgetNavigationResult
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Push(TRoute route, string? sourceFocusId = null) -> WidgetRail.WidgetSdk.WidgetNavigationResult
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.PushFromAction(TRoute route, WidgetRail.WidgetSdk.WidgetActionEvent action, string? returnFocusOverrideId = null) -> WidgetRail.WidgetSdk.WidgetNavigationResult
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.PushFromCollectionAction(TRoute route, WidgetRail.WidgetSdk.WidgetActionEvent action, WidgetRail.WidgetProtocol.IndexedCollectionDescriptor source) -> WidgetRail.WidgetSdk.WidgetNavigationResult
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.ReplaceCurrent(TRoute route) -> WidgetRail.WidgetSdk.WidgetNavigationResult
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.ContainerElement root) -> WidgetRail.WidgetSdk.ContainerElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.GridElement root) -> WidgetRail.WidgetSdk.GridElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.RowElement root) -> WidgetRail.WidgetSdk.RowElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.ScrollElement root) -> WidgetRail.WidgetSdk.ScrollElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.StackElement root) -> WidgetRail.WidgetSdk.StackElement
+method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.RestoreRoot(TRoute route, string? sourceFocusId = null) -> WidgetRail.WidgetSdk.WidgetNavigationResult
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.WidgetElement root) -> WidgetRail.WidgetSdk.ContainerElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute> snapshot, WidgetRail.WidgetSdk.ContainerElement root) -> WidgetRail.WidgetSdk.ContainerElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute> snapshot, WidgetRail.WidgetSdk.GridElement root) -> WidgetRail.WidgetSdk.GridElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute> snapshot, WidgetRail.WidgetSdk.RowElement root) -> WidgetRail.WidgetSdk.RowElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute> snapshot, WidgetRail.WidgetSdk.ScrollElement root) -> WidgetRail.WidgetSdk.ScrollElement
-method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute> snapshot, WidgetRail.WidgetSdk.StackElement root) -> WidgetRail.WidgetSdk.StackElement
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope(WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute> snapshot, WidgetRail.WidgetSdk.WidgetElement root) -> WidgetRail.WidgetSdk.ContainerElement
+method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope<TContainer>(TContainer root) -> TContainer where TContainer : WidgetRail.WidgetSdk.ContainerElement
+method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.Scope<TContainer>(WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute> snapshot, TContainer root) -> TContainer where TContainer : WidgetRail.WidgetSdk.ContainerElement
 method WidgetRail.WidgetSdk.WidgetNavigator<TRoute>.TryHandleBack(WidgetRail.WidgetSdk.WidgetActionEvent action, string? sourceFocusId = null) -> bool
 method WidgetRail.WidgetSdk.WidgetNetworkConnectionDetails.<Clone>$() -> WidgetRail.WidgetSdk.WidgetNetworkConnectionDetails
 method WidgetRail.WidgetSdk.WidgetNetworkConnectionDetails.Deconstruct(out long Revision, out WidgetRail.WidgetSdk.WidgetNetworkConnectionDetailsState State, out WidgetRail.WidgetSdk.WidgetNetworkConnectionDetailsConnectivity Connectivity, out WidgetRail.WidgetSdk.WidgetNetworkTransportKind Transport, out System.Collections.Generic.IReadOnlyList<string> IpAddresses, out System.Collections.Generic.IReadOnlyList<string> DefaultGateways, out System.Collections.Generic.IReadOnlyList<string> DnsServers) -> void
@@ -1689,11 +1679,6 @@ method WidgetRail.WidgetSdk.WidgetNetworkService.SetWifiAutoConnectAsync(string 
 method WidgetRail.WidgetSdk.WidgetNetworkService.SetWifiRadioAsync(bool enabled, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetNetworkService.SwitchSavedProfileAsync(string profileId, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetNetworkService.UnpairBluetoothDeviceAsync(string deviceId, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetSdk.WidgetBluetoothUnpairingResult>
-method WidgetRail.WidgetSdk.WidgetNetworkService.WatchAvailableWifiAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetAvailableWifiNetworksChanged>
-method WidgetRail.WidgetSdk.WidgetNetworkService.WatchBluetoothAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetBluetoothChanged>
-method WidgetRail.WidgetSdk.WidgetNetworkService.WatchConnectionDetailsAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetNetworkConnectionDetailsChanged>
-method WidgetRail.WidgetSdk.WidgetNetworkService.WatchStatusAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetNetworkStatusChanged>
-method WidgetRail.WidgetSdk.WidgetNetworkService.WatchWifiRadioAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetWifiRadioChanged>
 method WidgetRail.WidgetSdk.WidgetNetworkStatus.<Clone>$() -> WidgetRail.WidgetSdk.WidgetNetworkStatus
 method WidgetRail.WidgetSdk.WidgetNetworkStatus.Deconstruct(out WidgetRail.WidgetSdk.WidgetNetworkConnectivity Connectivity, out WidgetRail.WidgetSdk.WidgetNetworkTransportKind Transport, out WidgetRail.WidgetSdk.WidgetNetworkWirelessAvailability WirelessAvailability, out WidgetRail.WidgetSdk.WidgetNetworkDetailsAccess DetailsAccess, out WidgetRail.WidgetSdk.WidgetNetworkConnectionAttemptState ConnectionAttemptState, out string? AttemptProfileId, out string? ActiveProfileId, out string? ActiveProfileName, out int? SignalPercent) -> void
 method WidgetRail.WidgetSdk.WidgetNetworkStatus.Equals(object? obj) -> bool
@@ -1720,10 +1705,9 @@ method WidgetRail.WidgetSdk.WidgetOperationResult.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetOperationResult.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetOperations.Cancel(string key) -> bool
 method WidgetRail.WidgetSdk.WidgetOperations.IsBusy(string key) -> bool
-method WidgetRail.WidgetSdk.WidgetOperations.RunLatest(string key, System.Func<WidgetRail.WidgetSdk.WidgetOperationContext,System.Threading.Tasks.ValueTask> operation, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active) -> WidgetRail.WidgetSdk.WidgetOperationHandle
-method WidgetRail.WidgetSdk.WidgetOperations.RunLatest(string key, System.Func<WidgetRail.WidgetSdk.WidgetOperationContext,System.Threading.Tasks.ValueTask> operation, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime, bool invalidateOnBusy) -> WidgetRail.WidgetSdk.WidgetOperationHandle
-method WidgetRail.WidgetSdk.WidgetOperations.RunSerial(string key, System.Func<WidgetRail.WidgetSdk.WidgetOperationContext,System.Threading.Tasks.ValueTask> operation, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active) -> WidgetRail.WidgetSdk.WidgetOperationHandle
-method WidgetRail.WidgetSdk.WidgetOperations.RunSingleFlight(string key, System.Func<WidgetRail.WidgetSdk.WidgetOperationContext,System.Threading.Tasks.ValueTask> operation, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active) -> WidgetRail.WidgetSdk.WidgetOperationHandle
+method WidgetRail.WidgetSdk.WidgetOperations.RunLatest(string key, System.Func<WidgetRail.WidgetSdk.WidgetOperationContext,System.Threading.Tasks.ValueTask> operation, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active, bool invalidateOnBusy = true, WidgetRail.WidgetSdk.WidgetOperationScope owner = null) -> WidgetRail.WidgetSdk.WidgetOperationHandle
+method WidgetRail.WidgetSdk.WidgetOperations.RunSerial(string key, System.Func<WidgetRail.WidgetSdk.WidgetOperationContext,System.Threading.Tasks.ValueTask> operation, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active, WidgetRail.WidgetSdk.WidgetOperationScope owner = null) -> WidgetRail.WidgetSdk.WidgetOperationHandle
+method WidgetRail.WidgetSdk.WidgetOperations.RunSingleFlight(string key, System.Func<WidgetRail.WidgetSdk.WidgetOperationContext,System.Threading.Tasks.ValueTask> operation, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active, WidgetRail.WidgetSdk.WidgetOperationScope owner = null) -> WidgetRail.WidgetSdk.WidgetOperationHandle
 method WidgetRail.WidgetSdk.WidgetOperations.WhenAllIdleAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.Task
 method WidgetRail.WidgetSdk.WidgetOperations.WhenIdleAsync(string key, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.Task
 method WidgetRail.WidgetSdk.WidgetOptimisticCommand<TState,TRequest,TExecution,TResult>.Run(TRequest request) -> WidgetRail.WidgetSdk.WidgetOperationHandle
@@ -1870,12 +1854,13 @@ method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.<Clone>$()
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.ToString() -> string
+method WidgetRail.WidgetSdk.WidgetRailLayout.<Clone>$() -> WidgetRail.WidgetSdk.WidgetRailLayout
+method WidgetRail.WidgetSdk.WidgetRailLayout.Deconstruct(out WidgetRail.WidgetSdk.WidgetElement Wide, out int PreferredWidth) -> void
+method WidgetRail.WidgetSdk.WidgetRailLayout.Equals(object? obj) -> bool
+method WidgetRail.WidgetSdk.WidgetRailLayout.GetHashCode() -> int
+method WidgetRail.WidgetSdk.WidgetRailLayout.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetRailService.ClearIconAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
-method WidgetRail.WidgetSdk.WidgetRailService.SetAdaptiveIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, string accessibleName, int preferredWidth = 160, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
-method WidgetRail.WidgetSdk.WidgetRailService.SetAdaptiveIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, string accessibleName, string? toolTip, int preferredWidth = 160, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
-method WidgetRail.WidgetSdk.WidgetRailService.SetDockIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, WidgetRail.WidgetSdk.WidgetElement tall, string accessibleName, string? toolTip, bool useArtworkBackground, int preferredWidth, int minimumHeight, int preferredHeight, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
-method WidgetRail.WidgetSdk.WidgetRailService.SetDockIconAsync(WidgetRail.WidgetSdk.WidgetElement compact, WidgetRail.WidgetSdk.WidgetElement wide, WidgetRail.WidgetSdk.WidgetElement tall, string accessibleName, string? toolTip, int preferredWidth, int minimumHeight, int preferredHeight, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
-method WidgetRail.WidgetSdk.WidgetRailService.SetIconAsync(WidgetRail.WidgetSdk.WidgetElement content, string accessibleName, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
+method WidgetRail.WidgetSdk.WidgetRailService.SetIconAsync(WidgetRail.WidgetSdk.WidgetElement content, string accessibleName, System.Threading.CancellationToken cancellationToken = null, bool advanceProgressInSeconds = false, WidgetRail.WidgetSdk.WidgetRailLayout? layout = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WidgetActivityReceipt>
 method WidgetRail.WidgetSdk.WidgetRailService.WithActivity(string source, WidgetRail.WidgetProtocol.WidgetActivity status) -> WidgetRail.WidgetSdk.WidgetRailService
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.<Clone>$() -> WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged
 method WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.Deconstruct(out System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetRecentActivity> Activities) -> void
@@ -1889,13 +1874,11 @@ method WidgetRail.WidgetSdk.WidgetRecentActivity.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetRecentActivity.ToString() -> string
 method WidgetRail.WidgetSdk.WidgetRecentActivityService.GetRecentAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetRecentActivity>>
 method WidgetRail.WidgetSdk.WidgetRecentActivityService.OpenSubscriptionAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetSdk.IWidgetCapabilitySubscription<WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged>>
-method WidgetRail.WidgetSdk.WidgetRecentActivityService.WatchAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged>
 method WidgetRail.WidgetSdk.WidgetResource<TValue>.Cancel(bool invalidate = true) -> void
-method WidgetRail.WidgetSdk.WidgetResource<TValue>.EnsureLoaded(bool forceRefresh = false) -> WidgetRail.WidgetSdk.WidgetOperationHandle
+method WidgetRail.WidgetSdk.WidgetResource<TValue>.EnsureLoaded() -> WidgetRail.WidgetSdk.WidgetOperationHandle
 method WidgetRail.WidgetSdk.WidgetResource<TValue>.Publish(TValue value, bool invalidate = true) -> void
 method WidgetRail.WidgetSdk.WidgetResource<TValue>.Refresh() -> WidgetRail.WidgetSdk.WidgetOperationHandle
 method WidgetRail.WidgetSdk.WidgetResource<TValue>.Reset(bool invalidate = true) -> void
-method WidgetRail.WidgetSdk.WidgetResource<TValue>.Retry() -> WidgetRail.WidgetSdk.WidgetOperationHandle
 method WidgetRail.WidgetSdk.WidgetResource<TValue>.TryPublishUpdate(System.Func<TValue,System.ValueTuple<bool,TValue>> update, bool invalidate = true) -> bool
 method WidgetRail.WidgetSdk.WidgetResource<TValue>.WhenIdleAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.Task
 method WidgetRail.WidgetSdk.WidgetResourceError.<Clone>$() -> WidgetRail.WidgetSdk.WidgetResourceError
@@ -1926,15 +1909,21 @@ method WidgetRail.WidgetSdk.WidgetSavedNetworkProfile.Deconstruct(out string Pro
 method WidgetRail.WidgetSdk.WidgetSavedNetworkProfile.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetSavedNetworkProfile.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetSavedNetworkProfile.ToString() -> string
-method WidgetRail.WidgetSdk.WidgetScenario.Action(string stepId, WidgetRail.WidgetSdk.WidgetActionEvent action) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenario.Activate(string stepId = "activate") -> WidgetRail.WidgetSdk.WidgetScenario
+method WidgetRail.WidgetSdk.WidgetScenario.AdmitAction(string stepId, WidgetRail.WidgetSdk.WidgetActionEvent action, WidgetRail.WidgetSdk.WidgetOperationAdmission expected = WidgetRail.WidgetSdk.WidgetOperationAdmission.Enqueued) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenario.Deactivate(string stepId = "deactivate") -> WidgetRail.WidgetSdk.WidgetScenario
+method WidgetRail.WidgetSdk.WidgetScenario.EnterText(string stepId, string id, string text) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenario.ExpectBusy(string stepId, string nodeId, bool expected) -> WidgetRail.WidgetSdk.WidgetScenario
-method WidgetRail.WidgetSdk.WidgetScenario.ExpectFocus(string stepId, string nodeId) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenario.ExpectIdle<TRequest,TResponse>(string stepId, WidgetRail.WidgetSdk.WidgetScenarioOperationBarrier<TRequest?,TResponse?> barrier) -> WidgetRail.WidgetSdk.WidgetScenario
+method WidgetRail.WidgetSdk.WidgetScenario.ExpectInitialFocus(string stepId, string nodeId) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenario.ExpectText(string stepId, string nodeId, string expected) -> WidgetRail.WidgetSdk.WidgetScenario
+method WidgetRail.WidgetSdk.WidgetScenario.InvokeHandler(string stepId, WidgetRail.WidgetSdk.WidgetActionEvent action) -> WidgetRail.WidgetSdk.WidgetScenario
+method WidgetRail.WidgetSdk.WidgetScenario.Press(string stepId, string focusedElementId, WidgetRail.WidgetProtocol.ControllerButton button = WidgetRail.WidgetProtocol.ControllerButton.A, bool expectedAccepted = true) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenario.RunAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.Task<WidgetRail.WidgetSdk.WidgetScenarioRunResult>
+method WidgetRail.WidgetSdk.WidgetScenario.SelectOption(string stepId, string id, string optionId) -> WidgetRail.WidgetSdk.WidgetScenario
+method WidgetRail.WidgetSdk.WidgetScenario.SetSlider(string stepId, string id, double value) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenario.Wait(string stepId, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> barrier) -> WidgetRail.WidgetSdk.WidgetScenario
+method WidgetRail.WidgetSdk.WidgetScenario.WaitForActions(string stepId) -> WidgetRail.WidgetSdk.WidgetScenario
 method WidgetRail.WidgetSdk.WidgetScenarioDefinition.<Clone>$() -> WidgetRail.WidgetSdk.WidgetScenarioDefinition
 method WidgetRail.WidgetSdk.WidgetScenarioDefinition.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetScenarioDefinition.GetHashCode() -> int
@@ -1961,6 +1950,7 @@ method WidgetRail.WidgetSdk.WidgetScenarioStepResult.Deconstruct(out string Step
 method WidgetRail.WidgetSdk.WidgetScenarioStepResult.Equals(object? obj) -> bool
 method WidgetRail.WidgetSdk.WidgetScenarioStepResult.GetHashCode() -> int
 method WidgetRail.WidgetSdk.WidgetScenarioStepResult.ToString() -> string
+method WidgetRail.WidgetSdk.WidgetStateScope.Dispose() -> void
 method WidgetRail.WidgetSdk.WidgetTaskSwitcherService.BeginLaunchAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket>
 method WidgetRail.WidgetSdk.WidgetTaskSwitcherService.ChooseWindowAsync(string title, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<string?>
 method WidgetRail.WidgetSdk.WidgetTaskSwitcherService.CloseAsync(string windowId, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
@@ -2003,9 +1993,7 @@ method WidgetRail.WidgetSdk.WidgetViewportRecovery.TryCommit(System.Func<bool> u
 method WidgetRail.WidgetSdk.WidgetViewportRecovery.TryCommit(WidgetRail.WidgetSdk.WidgetCollectionItemKey anchor, System.Func<bool> update) -> bool
 method WidgetRail.WidgetSdk.WidgetViewportRecovery.TryCommit<T>(WidgetRail.WidgetSdk.WidgetCursorResource<T> resource, WidgetRail.WidgetSdk.WidgetCursorRecoveryScope scope, WidgetRail.WidgetSdk.WidgetCursorPage<T> page) -> bool
 method WidgetRail.WidgetSdk.WidgetWebCaptureService.GetStatusAsync(WidgetRail.WidgetProtocol.WebCaptureStreamTicket ticket, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebCaptureStreamStatus>
-method WidgetRail.WidgetSdk.WidgetWebCaptureService.PrepareAsync(WidgetRail.WidgetProtocol.WebSessionReference session, WidgetRail.WidgetProtocol.WebCaptureStreamOptions preferred, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.WebCaptureStreamOptions> allowedQualities, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebCaptureStreamStatus>
-method WidgetRail.WidgetSdk.WidgetWebCaptureService.PrepareAsync(WidgetRail.WidgetProtocol.WebSessionReference session, WidgetRail.WidgetProtocol.WebCaptureStreamOptions preferred, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.WebCaptureStreamOptions> allowedQualities, bool allowContentPreferenceSelection, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebCaptureStreamStatus>
-method WidgetRail.WidgetSdk.WidgetWebCaptureService.PrepareAsync(WidgetRail.WidgetProtocol.WebSessionReference session, WidgetRail.WidgetProtocol.WebCaptureStreamOptions? options = null, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebCaptureStreamStatus>
+method WidgetRail.WidgetSdk.WidgetWebCaptureService.PrepareAsync(WidgetRail.WidgetProtocol.WebSessionReference session, WidgetRail.WidgetProtocol.WebCaptureStreamOptions? preferred = null, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.WebCaptureStreamOptions>? allowedQualities = null, bool allowContentPreferenceSelection = true, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebCaptureStreamStatus>
 method WidgetRail.WidgetSdk.WidgetWebCaptureService.StopAsync(WidgetRail.WidgetProtocol.WebCaptureStreamTicket ticket, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetWebSession.AuthorizeLocalResourceAsync(System.Uri resource, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method WidgetRail.WidgetSdk.WidgetWebSession.NavigateAsync(string destination, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
@@ -2013,7 +2001,6 @@ method WidgetRail.WidgetSdk.WidgetWebSession.PostMessageAsync<T>(T? message, Sys
 method WidgetRail.WidgetSdk.WidgetWebSession.ReadMessagesAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<System.Text.Json.JsonElement>
 method WidgetRail.WidgetSdk.WidgetWebSession.RequestAsync<TRequest,TResponse>(string method, TRequest? payload, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<TResponse?>
 method WidgetRail.WidgetSdk.WidgetWebSession.RequestJsonAsync(string method, System.Text.Json.Nodes.JsonNode? payload, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement>
-method WidgetRail.WidgetSdk.WidgetWebSession.RequestMicrophoneAsync(System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebSessionMicrophoneResult>
 method WidgetRail.WidgetSdk.WidgetWebSession.RequestPermissionAsync(WidgetRail.WidgetProtocol.WebSessionPermissionKind kind, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.WebSessionPermissionResult>
 method WidgetRail.WidgetSdk.WidgetWebSessionService.OpenAsync(WidgetRail.WidgetProtocol.WebSessionDefinition definition, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetSdk.WidgetWebSession>
 method WidgetRail.WidgetSdk.WidgetWifiRadio.<Clone>$() -> WidgetRail.WidgetSdk.WidgetWifiRadio
@@ -2208,6 +2195,9 @@ method static WidgetRail.WidgetSdk.TileArtwork.FromPackageSvg(string assetId, Wi
 method static WidgetRail.WidgetSdk.ToastElement.op_Equality(WidgetRail.WidgetSdk.ToastElement? left, WidgetRail.WidgetSdk.ToastElement? right) -> bool
 method static WidgetRail.WidgetSdk.ToastElement.op_Inequality(WidgetRail.WidgetSdk.ToastElement? left, WidgetRail.WidgetSdk.ToastElement? right) -> bool
 method static WidgetRail.WidgetSdk.UI.ActionSheet(string title, string id, string scopeId, string backAction, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.ActionSheetItem> items, string? description = null) -> WidgetRail.WidgetSdk.StackElement
+method static WidgetRail.WidgetSdk.UI.ActionSurface(System.Action action, string id, string accessibilityLabel, WidgetRail.WidgetProtocol.ActionSurfaceOrientation orientation, params WidgetRail.WidgetSdk.WidgetElement[] children) -> WidgetRail.WidgetSdk.ActionSurfaceElement
+method static WidgetRail.WidgetSdk.UI.ActionSurface(System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, string id, string accessibilityLabel, WidgetRail.WidgetProtocol.ActionSurfaceOrientation orientation, params WidgetRail.WidgetSdk.WidgetElement[] children) -> WidgetRail.WidgetSdk.ActionSurfaceElement
+method static WidgetRail.WidgetSdk.UI.ActionSurface(System.Func<System.Threading.Tasks.Task> action, string id, string accessibilityLabel, WidgetRail.WidgetProtocol.ActionSurfaceOrientation orientation, params WidgetRail.WidgetSdk.WidgetElement[] children) -> WidgetRail.WidgetSdk.ActionSurfaceElement
 method static WidgetRail.WidgetSdk.UI.ActionSurface(string action, string id, string accessibilityLabel, WidgetRail.WidgetProtocol.ActionSurfaceOrientation orientation, params WidgetRail.WidgetSdk.WidgetElement[] children) -> WidgetRail.WidgetSdk.ActionSurfaceElement
 method static WidgetRail.WidgetSdk.UI.Alert(WidgetRail.WidgetSdk.WidgetIcon icon, string title, string message, WidgetRail.WidgetSdk.AlertTone tone, string id, WidgetRail.WidgetSdk.ComponentAction? action = null) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.Alert(string title, string message, WidgetRail.WidgetSdk.AlertTone tone, string id, WidgetRail.WidgetSdk.ComponentAction? action = null, WidgetRail.WidgetProtocol.WidgetGlyph? glyph = null) -> WidgetRail.WidgetSdk.StackElement
@@ -2215,6 +2205,9 @@ method static WidgetRail.WidgetSdk.UI.Animation(string url, string id, string ac
 method static WidgetRail.WidgetSdk.UI.Artwork(WidgetRail.WidgetSdk.WidgetArtworkHandle handle, string id, string accessibilityLabel, WidgetRail.WidgetProtocol.ImageFit fit = WidgetRail.WidgetProtocol.ImageFit.Cover) -> WidgetRail.WidgetSdk.ImageElement
 method static WidgetRail.WidgetSdk.UI.AudioVisualizer(WidgetRail.WidgetSdk.MediaPlayerElement player, string id, WidgetRail.WidgetSdk.AudioVisualizerOptions? options = null) -> WidgetRail.WidgetSdk.DrawingElement
 method static WidgetRail.WidgetSdk.UI.BackgroundSurface(WidgetRail.WidgetSdk.WidgetElement content, string id, WidgetRail.WidgetSdk.BackgroundSurfaceArtwork? artwork = null) -> WidgetRail.WidgetSdk.BackgroundSurfaceElement
+method static WidgetRail.WidgetSdk.UI.Button(string label, System.Action action, string id) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.Button(string label, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, string id) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.Button(string label, System.Func<System.Threading.Tasks.Task> action, string id) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.Button(string label, string action, string id) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.CaptureStrip(string id, string accessibleName, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.CaptureStripItem> items, string? selectedCaptureId, bool expanded, string closeActionId) -> WidgetRail.WidgetSdk.ActionSurfaceElement
 method static WidgetRail.WidgetSdk.UI.CapturedMedia(WidgetRail.WidgetProtocol.CaptureAttachment attachment, string id, string accessibleName = "Captured game context") -> WidgetRail.WidgetSdk.CapturedMediaElement
@@ -2247,7 +2240,13 @@ method static WidgetRail.WidgetSdk.UI.Grid(string id, System.Collections.Generic
 method static WidgetRail.WidgetSdk.UI.HorizontalScroll(string id, params WidgetRail.WidgetSdk.WidgetElement[] children) -> WidgetRail.WidgetSdk.ScrollElement
 method static WidgetRail.WidgetSdk.UI.Icon(WidgetRail.WidgetProtocol.WidgetGlyph glyph, string id, string accessibilityLabel) -> WidgetRail.WidgetSdk.IconElement
 method static WidgetRail.WidgetSdk.UI.Icon(WidgetRail.WidgetSdk.WidgetIcon icon, string id, string accessibilityLabel) -> WidgetRail.WidgetSdk.IconElement
+method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetProtocol.WidgetGlyph glyph, System.Action action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetProtocol.WidgetGlyph glyph, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetProtocol.WidgetGlyph glyph, System.Func<System.Threading.Tasks.Task> action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetProtocol.WidgetGlyph glyph, string action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetSdk.WidgetIcon icon, System.Action action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetSdk.WidgetIcon icon, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetSdk.WidgetIcon icon, System.Func<System.Threading.Tasks.Task> action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.IconButton(WidgetRail.WidgetSdk.WidgetIcon icon, string action, string id, string accessibilityLabel, WidgetRail.WidgetSdk.IconButtonVariant variant = WidgetRail.WidgetSdk.IconButtonVariant.Default, WidgetRail.WidgetSdk.IconButtonSize size = WidgetRail.WidgetSdk.IconButtonSize.Medium) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.Image(string source, string id, string accessibilityLabel, WidgetRail.WidgetProtocol.ImageFit fit = WidgetRail.WidgetProtocol.ImageFit.Cover) -> WidgetRail.WidgetSdk.ImageElement
 method static WidgetRail.WidgetSdk.UI.InlineLink(string text, string id, WidgetRail.WidgetProtocol.WidgetIntentRequest intent, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.ButtonElement
@@ -2259,10 +2258,8 @@ method static WidgetRail.WidgetSdk.UI.MediaGallery(System.Collections.Generic.IR
 method static WidgetRail.WidgetSdk.UI.MediaGallery(System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.MediaPlayerGalleryItem> items, string id, string accessibleName = "Media gallery", WidgetRail.WidgetProtocol.MediaPlayerOptions? options = null, long revision = 1) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method static WidgetRail.WidgetSdk.UI.MediaPlayer(WidgetRail.WidgetProtocol.MediaPlayerSource source, string id, string accessibleName = "Media player", WidgetRail.WidgetProtocol.MediaPlayerOptions? options = null, long revision = 1) -> WidgetRail.WidgetSdk.MediaPlayerElement
 method static WidgetRail.WidgetSdk.UI.MediaViewport(WidgetRail.WidgetProtocol.EmbeddedMediaSession session, string id) -> WidgetRail.WidgetSdk.MediaViewportElement
-method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selectedDestinationId, WidgetRail.WidgetSdk.NavigationShellContentEntry contentEntry, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null) -> WidgetRail.WidgetSdk.StackElement
-method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selectedDestinationId, WidgetRail.WidgetSdk.NavigationShellContentEntry contentEntry, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane, string? expandedPaneEntryFocusId, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment) -> WidgetRail.WidgetSdk.StackElement
-method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selectedDestinationId, string contentEntryFocusId, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null) -> WidgetRail.WidgetSdk.StackElement
-method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selectedDestinationId, string contentEntryFocusId, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane, string? expandedPaneEntryFocusId, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment) -> WidgetRail.WidgetSdk.StackElement
+method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selectedDestinationId, WidgetRail.WidgetSdk.NavigationShellContentEntry contentEntry, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment = null, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment = null) -> WidgetRail.WidgetSdk.StackElement
+method static WidgetRail.WidgetSdk.UI.NavigationShell(string id, string selectedDestinationId, string contentEntryFocusId, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment = null, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment = null) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.NavigationShellParts(string id, string selectedDestinationId, WidgetRail.WidgetSdk.NavigationShellContentEntry contentEntry, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment = null, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment = null) -> WidgetRail.WidgetSdk.NavigationShellParts
 method static WidgetRail.WidgetSdk.UI.NavigationShellParts(string id, string selectedDestinationId, string contentEntryFocusId, WidgetRail.WidgetSdk.WidgetElement content, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.NavigationShellDestination> destinations, WidgetRail.WidgetSdk.WidgetElement? expandedPane = null, string? expandedPaneEntryFocusId = null, WidgetRail.WidgetSdk.WidgetElement? compactLeadingAdornment = null, WidgetRail.WidgetSdk.WidgetElement? compactTrailingAdornment = null) -> WidgetRail.WidgetSdk.NavigationShellParts
 method static WidgetRail.WidgetSdk.UI.PersistentMediaPlayer(WidgetRail.WidgetProtocol.MediaPlayerSource source, string id, string accessibleName = "Media player", WidgetRail.WidgetProtocol.MediaPlayerOptions? options = null, long revision = 1) -> WidgetRail.WidgetSdk.MediaPlayerElement
@@ -2285,11 +2282,20 @@ method static WidgetRail.WidgetSdk.UI.Scroll(string id, WidgetRail.WidgetProtoco
 method static WidgetRail.WidgetSdk.UI.Scrubber(System.TimeSpan position, System.TimeSpan duration, System.TimeSpan step, string valueChangedAction, string id, string accessibilityLabel = "Playback position", string? elapsedLabel = null, string? durationLabel = null, string? activationAction = null) -> WidgetRail.WidgetSdk.ScrubberElement
 method static WidgetRail.WidgetSdk.UI.SectionHeader(string title, string id, string? eyebrow = null, string? description = null, WidgetRail.WidgetSdk.WidgetElement? trailing = null) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.SegmentedTabs(string id, string selectedTabId, params WidgetRail.WidgetSdk.SegmentedTab[] tabs) -> WidgetRail.WidgetSdk.RowElement
+method static WidgetRail.WidgetSdk.UI.Select(string label, System.Collections.Generic.IReadOnlyList<System.ValueTuple<string,string>> options, string selectedId, System.Action<string> changed, string id, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.SelectElement
+method static WidgetRail.WidgetSdk.UI.Select(string label, System.Collections.Generic.IReadOnlyList<System.ValueTuple<string,string>> options, string selectedId, System.Func<string,System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> changed, string id, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.SelectElement
+method static WidgetRail.WidgetSdk.UI.Select(string label, System.Collections.Generic.IReadOnlyList<System.ValueTuple<string,string>> options, string selectedId, System.Func<string,System.Threading.Tasks.Task> changed, string id, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.SelectElement
 method static WidgetRail.WidgetSdk.UI.Select(string label, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.SelectOption> options, string id, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.SelectElement
+method static WidgetRail.WidgetSdk.UI.SensitiveTextEntry(string placeholder, System.Action<string> action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
+method static WidgetRail.WidgetSdk.UI.SensitiveTextEntry(string placeholder, System.Func<string,System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
+method static WidgetRail.WidgetSdk.UI.SensitiveTextEntry(string placeholder, System.Func<string,System.Threading.Tasks.Task> action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
 method static WidgetRail.WidgetSdk.UI.SensitiveTextEntry(string placeholder, string action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
 method static WidgetRail.WidgetSdk.UI.SettingsField(string id, string label, WidgetRail.WidgetSdk.WidgetElement control, string? description = null, double minimumColumnWidth = 280) -> WidgetRail.WidgetSdk.GridElement
 method static WidgetRail.WidgetSdk.UI.SettingsRow(WidgetRail.WidgetSdk.WidgetIcon icon, string label, WidgetRail.WidgetSdk.ComponentAction action, string id, string? description = null, string? value = null, string? status = null, WidgetRail.WidgetSdk.StatusTone statusTone = WidgetRail.WidgetSdk.StatusTone.Neutral, bool isDisabled = false, bool isBusy = false) -> WidgetRail.WidgetSdk.StackElement
 method static WidgetRail.WidgetSdk.UI.SettingsRow(string label, WidgetRail.WidgetSdk.ComponentAction action, string id, string? description = null, string? value = null, string? status = null, WidgetRail.WidgetSdk.StatusTone statusTone = WidgetRail.WidgetSdk.StatusTone.Neutral, bool isDisabled = false, bool isBusy = false, WidgetRail.WidgetProtocol.WidgetGlyph? glyph = null) -> WidgetRail.WidgetSdk.StackElement
+method static WidgetRail.WidgetSdk.UI.Slider(double value, double minimum, double maximum, double step, System.Action<double> valueChanged, string id, string accessibilityLabel, string? accessibilityValue = null) -> WidgetRail.WidgetSdk.SliderElement
+method static WidgetRail.WidgetSdk.UI.Slider(double value, double minimum, double maximum, double step, System.Func<double,System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> valueChanged, string id, string accessibilityLabel, string? accessibilityValue = null) -> WidgetRail.WidgetSdk.SliderElement
+method static WidgetRail.WidgetSdk.UI.Slider(double value, double minimum, double maximum, double step, System.Func<double,System.Threading.Tasks.Task> valueChanged, string id, string accessibilityLabel, string? accessibilityValue = null) -> WidgetRail.WidgetSdk.SliderElement
 method static WidgetRail.WidgetSdk.UI.Slider(double value, double minimum, double maximum, double step, string valueChangedAction, string id, string accessibilityLabel, string? accessibilityValue = null, string? activationAction = null) -> WidgetRail.WidgetSdk.SliderElement
 method static WidgetRail.WidgetSdk.UI.Spacer(string id) -> WidgetRail.WidgetSdk.SpacerElement
 method static WidgetRail.WidgetSdk.UI.Stack(string id, params WidgetRail.WidgetSdk.WidgetElement[] children) -> WidgetRail.WidgetSdk.StackElement
@@ -2297,13 +2303,19 @@ method static WidgetRail.WidgetSdk.UI.StatusBadge(WidgetRail.WidgetSdk.WidgetIco
 method static WidgetRail.WidgetSdk.UI.StatusBadge(string label, WidgetRail.WidgetSdk.StatusTone tone, string id, WidgetRail.WidgetProtocol.WidgetGlyph? glyph = null) -> WidgetRail.WidgetSdk.RowElement
 method static WidgetRail.WidgetSdk.UI.Stepper(string label, string value, string decrementAction, string incrementAction, string id, bool canDecrement = true, bool canIncrement = true) -> WidgetRail.WidgetSdk.RowElement
 method static WidgetRail.WidgetSdk.UI.Stepper(string label, string value, string decrementAction, string incrementAction, string id, bool canDecrement, bool canIncrement, bool showLabel) -> WidgetRail.WidgetSdk.RowElement
+method static WidgetRail.WidgetSdk.UI.Switch(string label, bool isOn, System.Action<bool> action, string id, bool isDisabled = false, bool showLabel = true) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.Switch(string label, bool isOn, System.Func<bool,System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, string id, bool isDisabled = false, bool showLabel = true) -> WidgetRail.WidgetSdk.ButtonElement
+method static WidgetRail.WidgetSdk.UI.Switch(string label, bool isOn, System.Func<bool,System.Threading.Tasks.Task> action, string id, bool isDisabled = false, bool showLabel = true) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.Switch(string label, bool isOn, string action, string id, bool isDisabled = false) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.Switch(string label, bool isOn, string action, string id, bool isDisabled, bool showLabel) -> WidgetRail.WidgetSdk.ButtonElement
 method static WidgetRail.WidgetSdk.UI.Text(string text, string id, string? accessibilityLabel = null) -> WidgetRail.WidgetSdk.TextElement
+method static WidgetRail.WidgetSdk.UI.TextEntry(string value, string placeholder, System.Action<string> action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
+method static WidgetRail.WidgetSdk.UI.TextEntry(string value, string placeholder, System.Func<string,System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
+method static WidgetRail.WidgetSdk.UI.TextEntry(string value, string placeholder, System.Func<string,System.Threading.Tasks.Task> action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
 method static WidgetRail.WidgetSdk.UI.TextEntry(string value, string placeholder, string action, string id, int maximumLength = 96) -> WidgetRail.WidgetSdk.TextEntryElement
 method static WidgetRail.WidgetSdk.UI.Tile(string title, string stateLabel, string action, string id, string? subtitle = null, string? metadata = null, WidgetRail.WidgetSdk.TileArtwork? artwork = null, string? accessibilityLabel = null, WidgetRail.WidgetProtocol.ActionSurfaceOrientation orientation = WidgetRail.WidgetProtocol.ActionSurfaceOrientation.Horizontal) -> WidgetRail.WidgetSdk.ActionSurfaceElement
+method static WidgetRail.WidgetSdk.UI.Toast(WidgetRail.WidgetSdk.WidgetIcon icon, string title, string message, WidgetRail.WidgetSdk.ToastTone tone, string id, System.TimeSpan? duration = null) -> WidgetRail.WidgetSdk.ToastElement
 method static WidgetRail.WidgetSdk.UI.Toast(string title, string message, WidgetRail.WidgetSdk.ToastTone tone, string id, System.TimeSpan? duration = null, WidgetRail.WidgetProtocol.WidgetGlyph? glyph = null) -> WidgetRail.WidgetSdk.ToastElement
-method static WidgetRail.WidgetSdk.UI.ToastWithIcon(WidgetRail.WidgetSdk.WidgetIcon icon, string title, string message, WidgetRail.WidgetSdk.ToastTone tone, string id, System.TimeSpan? duration = null) -> WidgetRail.WidgetSdk.ToastElement
 method static WidgetRail.WidgetSdk.UI.ValueRow(WidgetRail.WidgetSdk.WidgetIcon icon, string label, string value, string id, string? description = null, string? valueAccessibilityLabel = null) -> WidgetRail.WidgetSdk.RowElement
 method static WidgetRail.WidgetSdk.UI.ValueRow(string label, string value, string id, string? description = null, WidgetRail.WidgetProtocol.WidgetGlyph? glyph = null, string? valueAccessibilityLabel = null) -> WidgetRail.WidgetSdk.RowElement
 method static WidgetRail.WidgetSdk.UI.VerticalScroll(string id, params WidgetRail.WidgetSdk.WidgetElement[] children) -> WidgetRail.WidgetSdk.ScrollElement
@@ -2407,8 +2419,6 @@ method static WidgetRail.WidgetSdk.WidgetCommandError.op_Equality(WidgetRail.Wid
 method static WidgetRail.WidgetSdk.WidgetCommandError.op_Inequality(WidgetRail.WidgetSdk.WidgetCommandError? left, WidgetRail.WidgetSdk.WidgetCommandError? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.op_Equality(WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution> left, WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution> right) -> bool
 method static WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.op_Inequality(WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution> left, WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution> right) -> bool
-method static WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.op_Equality(WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs? left, WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs? right) -> bool
-method static WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.op_Inequality(WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs? left, WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate.op_Equality(WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate? left, WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate.op_Inequality(WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate? left, WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem>.op_Equality(WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem>? left, WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem>? right) -> bool
@@ -2467,6 +2477,8 @@ method static WidgetRail.WidgetSdk.WidgetIndexedCollectionOptions<TQuery,TItem>.
 method static WidgetRail.WidgetSdk.WidgetIndexedCollectionOptions<TQuery,TItem>.op_Inequality(WidgetRail.WidgetSdk.WidgetIndexedCollectionOptions<TQuery,TItem>? left, WidgetRail.WidgetSdk.WidgetIndexedCollectionOptions<TQuery,TItem>? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs.op_Equality(WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs? left, WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs.op_Inequality(WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs? left, WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs? right) -> bool
+method static WidgetRail.WidgetSdk.WidgetItemAction<TItem>.op_Equality(WidgetRail.WidgetSdk.WidgetItemAction<TItem> left, WidgetRail.WidgetSdk.WidgetItemAction<TItem> right) -> bool
+method static WidgetRail.WidgetSdk.WidgetItemAction<TItem>.op_Inequality(WidgetRail.WidgetSdk.WidgetItemAction<TItem> left, WidgetRail.WidgetSdk.WidgetItemAction<TItem> right) -> bool
 method static WidgetRail.WidgetSdk.WidgetLaunchHandoffResult.op_Equality(WidgetRail.WidgetSdk.WidgetLaunchHandoffResult? left, WidgetRail.WidgetSdk.WidgetLaunchHandoffResult? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetLaunchHandoffResult.op_Inequality(WidgetRail.WidgetSdk.WidgetLaunchHandoffResult? left, WidgetRail.WidgetSdk.WidgetLaunchHandoffResult? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget.op_Equality(WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget? left, WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget? right) -> bool
@@ -2514,6 +2526,8 @@ method static WidgetRail.WidgetSdk.WidgetOperationHandle.op_Equality(WidgetRail.
 method static WidgetRail.WidgetSdk.WidgetOperationHandle.op_Inequality(WidgetRail.WidgetSdk.WidgetOperationHandle left, WidgetRail.WidgetSdk.WidgetOperationHandle right) -> bool
 method static WidgetRail.WidgetSdk.WidgetOperationResult.op_Equality(WidgetRail.WidgetSdk.WidgetOperationResult left, WidgetRail.WidgetSdk.WidgetOperationResult right) -> bool
 method static WidgetRail.WidgetSdk.WidgetOperationResult.op_Inequality(WidgetRail.WidgetSdk.WidgetOperationResult left, WidgetRail.WidgetSdk.WidgetOperationResult right) -> bool
+method static WidgetRail.WidgetSdk.WidgetOperationScope.Combine(System.Threading.CancellationToken first, System.Threading.CancellationToken second, System.ReadOnlySpan<System.Threading.CancellationToken> others) -> WidgetRail.WidgetSdk.WidgetOperationScope
+method static WidgetRail.WidgetSdk.WidgetOperationScope.op_Implicit(System.Threading.CancellationToken token) -> WidgetRail.WidgetSdk.WidgetOperationScope
 method static WidgetRail.WidgetSdk.WidgetOptimisticCommandOptions<TState,TRequest,TExecution,TResult>.op_Equality(WidgetRail.WidgetSdk.WidgetOptimisticCommandOptions<TState,TRequest,TExecution,TResult>? left, WidgetRail.WidgetSdk.WidgetOptimisticCommandOptions<TState,TRequest,TExecution,TResult>? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetOptimisticCommandOptions<TState,TRequest,TExecution,TResult>.op_Inequality(WidgetRail.WidgetSdk.WidgetOptimisticCommandOptions<TState,TRequest,TExecution,TResult>? left, WidgetRail.WidgetSdk.WidgetOptimisticCommandOptions<TState,TRequest,TExecution,TResult>? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetOutOfBandCommandOptions<TState,TRequest,TObservation,TAuthority>.op_Equality(WidgetRail.WidgetSdk.WidgetOutOfBandCommandOptions<TState,TRequest,TObservation,TAuthority>? left, WidgetRail.WidgetSdk.WidgetOutOfBandCommandOptions<TState,TRequest,TObservation,TAuthority>? right) -> bool
@@ -2538,6 +2552,7 @@ method static WidgetRail.WidgetSdk.WidgetPerformanceSnapshot.op_Equality(WidgetR
 method static WidgetRail.WidgetSdk.WidgetPerformanceSnapshot.op_Inequality(WidgetRail.WidgetSdk.WidgetPerformanceSnapshot? left, WidgetRail.WidgetSdk.WidgetPerformanceSnapshot? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetPerformanceTarget.op_Equality(WidgetRail.WidgetSdk.WidgetPerformanceTarget? left, WidgetRail.WidgetSdk.WidgetPerformanceTarget? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetPerformanceTarget.op_Inequality(WidgetRail.WidgetSdk.WidgetPerformanceTarget? left, WidgetRail.WidgetSdk.WidgetPerformanceTarget? right) -> bool
+method static WidgetRail.WidgetSdk.WidgetPermissionFeedback.DefaultMessage(WidgetRail.WidgetSdk.WidgetPermissionIssue issue) -> string
 method static WidgetRail.WidgetSdk.WidgetPlayerTimeline.Label(string? value, string fallback = "") -> string
 method static WidgetRail.WidgetSdk.WidgetPowerAvailability.op_Equality(WidgetRail.WidgetSdk.WidgetPowerAvailability? left, WidgetRail.WidgetSdk.WidgetPowerAvailability? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetPowerAvailability.op_Inequality(WidgetRail.WidgetSdk.WidgetPowerAvailability? left, WidgetRail.WidgetSdk.WidgetPowerAvailability? right) -> bool
@@ -2555,6 +2570,8 @@ method static WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>.op_Equality(Widget
 method static WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>.op_Inequality(WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>? left, WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.op_Equality(WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>? left, WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.op_Inequality(WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>? left, WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>? right) -> bool
+method static WidgetRail.WidgetSdk.WidgetRailLayout.op_Equality(WidgetRail.WidgetSdk.WidgetRailLayout? left, WidgetRail.WidgetSdk.WidgetRailLayout? right) -> bool
+method static WidgetRail.WidgetSdk.WidgetRailLayout.op_Inequality(WidgetRail.WidgetSdk.WidgetRailLayout? left, WidgetRail.WidgetSdk.WidgetRailLayout? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.op_Equality(WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged? left, WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.op_Inequality(WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged? left, WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetRecentActivity.op_Equality(WidgetRail.WidgetSdk.WidgetRecentActivity? left, WidgetRail.WidgetSdk.WidgetRecentActivity? right) -> bool
@@ -2587,19 +2604,23 @@ method static WidgetRail.WidgetSdk.WidgetTaskWindow.op_Equality(WidgetRail.Widge
 method static WidgetRail.WidgetSdk.WidgetTaskWindow.op_Inequality(WidgetRail.WidgetSdk.WidgetTaskWindow? left, WidgetRail.WidgetSdk.WidgetTaskWindow? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetTaskWindowRequest.op_Equality(WidgetRail.WidgetSdk.WidgetTaskWindowRequest? left, WidgetRail.WidgetSdk.WidgetTaskWindowRequest? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetTaskWindowRequest.op_Inequality(WidgetRail.WidgetSdk.WidgetTaskWindowRequest? left, WidgetRail.WidgetSdk.WidgetTaskWindowRequest? right) -> bool
+method static WidgetRail.WidgetSdk.WidgetTestHost.AdmitAction(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetSdk.WidgetActionEvent action) -> WidgetRail.WidgetSdk.WidgetOperationAdmission
 method static WidgetRail.WidgetSdk.WidgetTestHost.Attach<TWidget>(TWidget widget, WidgetRail.WidgetSdk.WidgetHostServices services) -> TWidget where TWidget : WidgetRail.WidgetSdk.Widget
 method static WidgetRail.WidgetSdk.WidgetTestHost.CreateIndexedCollectionHost(WidgetRail.WidgetSdk.Widget widget, string widgetInstanceId, long initialSequence = 1) -> WidgetRail.WidgetSdk.WidgetIndexedCollectionTestHost
 method static WidgetRail.WidgetSdk.WidgetTestHost.CreatePinnedLayoutHost(WidgetRail.WidgetSdk.Widget widget, string widgetInstanceId, long initialSequence = 1) -> WidgetRail.WidgetSdk.WidgetPinnedLayoutTestHost
 method static WidgetRail.WidgetSdk.WidgetTestHost.DestroyAsync(WidgetRail.WidgetSdk.Widget widget, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
+method static WidgetRail.WidgetSdk.WidgetTestHost.EnterText(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetProtocol.ViewSnapshot snapshot, string id, string text) -> WidgetRail.WidgetSdk.WidgetOperationAdmission
 method static WidgetRail.WidgetSdk.WidgetTestHost.InitializeAsync(WidgetRail.WidgetSdk.Widget widget, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
 method static WidgetRail.WidgetSdk.WidgetTestHost.InvokePlayerCommandAsync(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetProtocol.WidgetPlayerRequest request, System.Threading.CancellationToken token = null) -> System.Threading.Tasks.ValueTask<bool>
 method static WidgetRail.WidgetSdk.WidgetTestHost.InvokeTrayActionAsync(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetProtocol.ViewSnapshot snapshot, WidgetRail.WidgetProtocol.WidgetQuickAction action, System.Threading.CancellationToken token = null) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.TrayActionResult>
+method static WidgetRail.WidgetSdk.WidgetTestHost.SelectOption(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetProtocol.ViewSnapshot snapshot, string id, string optionId) -> WidgetRail.WidgetSdk.WidgetOperationAdmission
 method static WidgetRail.WidgetSdk.WidgetTestHost.SetLifecycleStateAsync(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetSdk.WidgetLifecycleState state, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.ValueTask
+method static WidgetRail.WidgetSdk.WidgetTestHost.SetSlider(WidgetRail.WidgetSdk.Widget widget, WidgetRail.WidgetProtocol.ViewSnapshot snapshot, string id, double value) -> WidgetRail.WidgetSdk.WidgetOperationAdmission
 method static WidgetRail.WidgetSdk.WidgetTestHost.ValidateWinUiPresentation(WidgetRail.WidgetProtocol.ViewSnapshot snapshot) -> System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetProtocol.ProtocolValidationError>
 method static WidgetRail.WidgetSdk.WidgetTestHost.WaitForActionsAsync(WidgetRail.WidgetSdk.Widget widget, System.Threading.CancellationToken cancellationToken = null) -> System.Threading.Tasks.Task
 method static WidgetRail.WidgetSdk.WidgetTextChunks.NextLength(string text, int offset, int maximumLength, bool preferWhitespace = false) -> int
 method static WidgetRail.WidgetSdk.WidgetTextChunks.Split(string text, int maximumLength, bool preferWhitespace = false) -> System.Collections.Generic.IEnumerable<string>
-method static WidgetRail.WidgetSdk.WidgetTicker.RunWhileActiveAsync(System.TimeSpan interval, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> tickAsync, System.Threading.CancellationToken activeLifetime, bool tickImmediately = false, System.TimeProvider? timeProvider = null) -> System.Threading.Tasks.Task
+method static WidgetRail.WidgetSdk.WidgetTicker.RunAsync(System.TimeSpan interval, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> tickAsync, System.Threading.CancellationToken activeLifetime, bool tickImmediately = false, System.TimeProvider? timeProvider = null, WidgetRail.WidgetSdk.WidgetTickSchedule schedule = WidgetRail.WidgetSdk.WidgetTickSchedule.Periodic) -> System.Threading.Tasks.Task
 method static WidgetRail.WidgetSdk.WidgetTransitionExtensions.TransitionContent(WidgetRail.WidgetSdk.WidgetElement element, string groupId, string sectionKey, int sectionOrder) -> WidgetRail.WidgetSdk.WidgetElement
 method static WidgetRail.WidgetSdk.WidgetTransitionExtensions.TransitionContent(WidgetRail.WidgetSdk.WidgetElement element, string groupId, string sectionKey, int sectionOrder, WidgetRail.WidgetProtocol.WidgetTransitionMotion? motion) -> WidgetRail.WidgetSdk.WidgetElement
 method static WidgetRail.WidgetSdk.WidgetTransitionExtensions.TransitionLayout(WidgetRail.WidgetSdk.WidgetElement element, string groupId, string sectionKey, int sectionOrder) -> WidgetRail.WidgetSdk.WidgetElement
@@ -2608,8 +2629,7 @@ method static WidgetRail.WidgetSdk.WidgetTransitionExtensions.TransitionPage(Wid
 method static WidgetRail.WidgetSdk.WidgetTransitionExtensions.TransitionPage(WidgetRail.WidgetSdk.WidgetElement element, string groupId, string pageKey, WidgetRail.WidgetProtocol.WidgetNavigationOperation operation, WidgetRail.WidgetProtocol.WidgetTransitionMotion motion) -> WidgetRail.WidgetSdk.WidgetElement
 method static WidgetRail.WidgetSdk.WidgetTransitionExtensions.TransitionSelection(WidgetRail.WidgetSdk.WidgetElement element, string groupId, string sectionKey, int sectionOrder) -> WidgetRail.WidgetSdk.WidgetElement
 method static WidgetRail.WidgetSdk.WidgetTransitionExtensions.TransitionSelection(WidgetRail.WidgetSdk.WidgetElement element, string groupId, string sectionKey, int sectionOrder, WidgetRail.WidgetProtocol.WidgetTransitionMotion motion) -> WidgetRail.WidgetSdk.WidgetElement
-method static WidgetRail.WidgetSdk.WidgetView.PinnedLayout(string id, string name, WidgetRail.WidgetProtocol.WidgetSurfaceHints surface, WidgetRail.WidgetProtocol.PinnedInteractionMode interaction, WidgetRail.WidgetSdk.WidgetElement? root = null, string? initialFocusId = null, string? activeInputScopeId = null) -> WidgetRail.WidgetProtocol.PinnedPresentationLayout
-method static WidgetRail.WidgetSdk.WidgetView.PinnedLayout(string id, string name, WidgetRail.WidgetProtocol.WidgetSurfaceHints surface, WidgetRail.WidgetSdk.WidgetElement? root = null, string? initialFocusId = null, string? activeInputScopeId = null) -> WidgetRail.WidgetProtocol.PinnedPresentationLayout
+method static WidgetRail.WidgetSdk.WidgetView.PinnedLayout(string id, string name, WidgetRail.WidgetProtocol.WidgetSurfaceHints surface, WidgetRail.WidgetSdk.WidgetElement? root = null, string? initialFocusId = null, string? activeInputScopeId = null, WidgetRail.WidgetProtocol.PinnedInteractionMode interaction = WidgetRail.WidgetProtocol.PinnedInteractionMode.Interactive) -> WidgetRail.WidgetProtocol.PinnedPresentationLayout
 method static WidgetRail.WidgetSdk.WidgetView.op_Equality(WidgetRail.WidgetSdk.WidgetView? left, WidgetRail.WidgetSdk.WidgetView? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetView.op_Inequality(WidgetRail.WidgetSdk.WidgetView? left, WidgetRail.WidgetSdk.WidgetView? right) -> bool
 method static WidgetRail.WidgetSdk.WidgetWifiRadio.op_Equality(WidgetRail.WidgetSdk.WidgetWifiRadio? left, WidgetRail.WidgetSdk.WidgetWifiRadio? right) -> bool
@@ -2659,7 +2679,6 @@ method virtual WidgetRail.WidgetSdk.GridElement.<Clone>$() -> WidgetRail.WidgetS
 method virtual WidgetRail.WidgetSdk.GridElement.Equals(WidgetRail.WidgetSdk.GridElement? other) -> bool
 method virtual WidgetRail.WidgetSdk.GridLayoutElement.<Clone>$() -> WidgetRail.WidgetSdk.GridLayoutElement
 method virtual WidgetRail.WidgetSdk.GridLayoutElement.Equals(WidgetRail.WidgetSdk.GridLayoutElement? other) -> bool
-method virtual WidgetRail.WidgetSdk.IWidgetCapabilityClient.SubscribeAsync<TPayload>(WidgetRail.WidgetSdk.WidgetCapabilityEvent<TPayload?> platformEvent, System.Threading.CancellationToken cancellationToken = null) -> System.Collections.Generic.IAsyncEnumerable<TPayload?>
 method virtual WidgetRail.WidgetSdk.IconElement.<Clone>$() -> WidgetRail.WidgetSdk.IconElement
 method virtual WidgetRail.WidgetSdk.IconElement.Equals(WidgetRail.WidgetSdk.IconElement? other) -> bool
 method virtual WidgetRail.WidgetSdk.ImageElement.<Clone>$() -> WidgetRail.WidgetSdk.ImageElement
@@ -2789,8 +2808,6 @@ method virtual WidgetRail.WidgetSdk.WidgetCollectionItemKey.Equals(WidgetRail.Wi
 method virtual WidgetRail.WidgetSdk.WidgetCollectionViewportState.Equals(WidgetRail.WidgetSdk.WidgetCollectionViewportState? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetCommandError.Equals(WidgetRail.WidgetSdk.WidgetCommandError? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.Equals(WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution> other) -> bool
-method virtual WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.<Clone>$() -> WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs
-method virtual WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs.Equals(WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate.Equals(WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem>.Equals(WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem>? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetCursorMutation<TItem>.Equals(WidgetRail.WidgetSdk.WidgetCursorMutation<TItem>? other) -> bool
@@ -2819,6 +2836,7 @@ method virtual WidgetRail.WidgetSdk.WidgetIndexedCollectionOptions<TQuery,TItem>
 method virtual WidgetRail.WidgetSdk.WidgetIndexedCollectionTestHost.Dispose() -> void
 method virtual WidgetRail.WidgetSdk.WidgetIndexedCollectionTestLease.Dispose() -> void
 method virtual WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs.Equals(WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs? other) -> bool
+method virtual WidgetRail.WidgetSdk.WidgetItemAction<TItem>.Equals(WidgetRail.WidgetSdk.WidgetItemAction<TItem> other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetLaunchHandoffResult.Equals(WidgetRail.WidgetSdk.WidgetLaunchHandoffResult? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget.Equals(WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket.Equals(WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket? other) -> bool
@@ -2861,6 +2879,7 @@ method virtual WidgetRail.WidgetSdk.WidgetPrivateStateMutation.Equals(WidgetRail
 method virtual WidgetRail.WidgetSdk.WidgetPrivateStateSnapshot.Equals(WidgetRail.WidgetSdk.WidgetPrivateStateSnapshot? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>.Equals(WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.Equals(WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>? other) -> bool
+method virtual WidgetRail.WidgetSdk.WidgetRailLayout.Equals(WidgetRail.WidgetSdk.WidgetRailLayout? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged.Equals(WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetRecentActivity.Equals(WidgetRail.WidgetSdk.WidgetRecentActivity? other) -> bool
 method virtual WidgetRail.WidgetSdk.WidgetResourceError.Equals(WidgetRail.WidgetSdk.WidgetResourceError? other) -> bool
@@ -3005,6 +3024,9 @@ property System.Func<WidgetRail.WidgetSdk.WidgetCollectionCursor?,WidgetRail.Wid
 property System.Func<int,int,System.Threading.CancellationToken,System.Threading.Tasks.ValueTask<WidgetRail.WidgetSdk.WidgetPage<TItem>>> WidgetRail.WidgetSdk.WidgetPagedResourceOptions<TItem>.LoadPage { get; set; }
 property System.ReadOnlyMemory<byte> WidgetRail.WidgetSdk.WidgetEncodedArtwork.Bytes { get; }
 property System.Threading.CancellationToken WidgetRail.WidgetSdk.PinnedLayoutHandle.SelectionCancellationToken { get; }
+property System.Threading.CancellationToken WidgetRail.WidgetSdk.Widget.ActiveCancellationToken { protected get; }
+property System.Threading.CancellationToken WidgetRail.WidgetSdk.Widget.StateLifetimeToken { protected get; }
+property System.Threading.CancellationToken WidgetRail.WidgetSdk.Widget.WidgetLifetimeToken { protected get; }
 property System.Threading.CancellationToken WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.RootRouteCancellationToken { get; set; }
 property System.Threading.CancellationToken WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.RouteCancellationToken { get; set; }
 property System.Threading.CancellationToken WidgetRail.WidgetSdk.WidgetOperationContext.CancellationToken { get; }
@@ -3033,6 +3055,7 @@ property TAuthority WidgetRail.WidgetSdk.WidgetOutOfBandCommandProjection<TState
 property TContext WidgetRail.WidgetSdk.WidgetLoadedCollection<TContext,TItem>.Context { get; }
 property TExecution WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>.Execution { get; set; }
 property TItem? WidgetRail.WidgetSdk.WidgetCursorMutation<TItem>.Value { get; set; }
+property TItem? WidgetRail.WidgetSdk.WidgetItemAction<TItem>.Item { get; set; }
 property TRequest? WidgetRail.WidgetSdk.WidgetScenarioOperationInvocation<TRequest,TResponse>.Request { get; }
 property TResult? WidgetRail.WidgetSdk.WidgetModelUpdate<TState,TResult>.Result { get; set; }
 property TRoute WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.RootRoute { get; set; }
@@ -3237,10 +3260,14 @@ property WidgetRail.WidgetSdk.WidgetElement WidgetRail.WidgetSdk.NavigationShell
 property WidgetRail.WidgetSdk.WidgetElement WidgetRail.WidgetSdk.NavigationShellParts.CompactNavigation { get; set; }
 property WidgetRail.WidgetSdk.WidgetElement WidgetRail.WidgetSdk.ResponsiveBranchElement.Child { get; set; }
 property WidgetRail.WidgetSdk.WidgetElement WidgetRail.WidgetSdk.WidgetModal.Content { get; set; }
+property WidgetRail.WidgetSdk.WidgetElement WidgetRail.WidgetSdk.WidgetRailLayout.Wide { get; set; }
 property WidgetRail.WidgetSdk.WidgetElement WidgetRail.WidgetSdk.WidgetView.Root { get; set; }
 property WidgetRail.WidgetSdk.WidgetElement? WidgetRail.WidgetSdk.WidgetModal.HeaderActions { get; set; }
+property WidgetRail.WidgetSdk.WidgetElement? WidgetRail.WidgetSdk.WidgetRailLayout.Tall { get; set; }
 property WidgetRail.WidgetSdk.WidgetFileService WidgetRail.WidgetSdk.WidgetHostServices.Files { get; }
+property WidgetRail.WidgetSdk.WidgetFocusRequest WidgetRail.WidgetSdk.WidgetCollectionReturnFocus.Request { get; }
 property WidgetRail.WidgetSdk.WidgetFocusTargetState WidgetRail.WidgetSdk.WidgetFocusTargetResult.State { get; set; }
+property WidgetRail.WidgetSdk.WidgetHostServices WidgetRail.WidgetSdk.Widget.HostServices { protected get; }
 property WidgetRail.WidgetSdk.WidgetHostServices WidgetRail.WidgetSdk.WidgetScenarioDefinition.HostServices { get; }
 property WidgetRail.WidgetSdk.WidgetIcon? WidgetRail.WidgetSdk.ActionSheetItem.Icon { get; set; }
 property WidgetRail.WidgetSdk.WidgetIcon? WidgetRail.WidgetSdk.ComponentAction.Icon { get; set; }
@@ -3249,6 +3276,7 @@ property WidgetRail.WidgetSdk.WidgetIcon? WidgetRail.WidgetSdk.PickerOption.Icon
 property WidgetRail.WidgetSdk.WidgetIcon? WidgetRail.WidgetSdk.SelectOption.Icon { get; set; }
 property WidgetRail.WidgetSdk.WidgetIcon? WidgetRail.WidgetSdk.ToastElement.Icon { get; }
 property WidgetRail.WidgetSdk.WidgetIndexedSelectionFailure WidgetRail.WidgetSdk.WidgetIndexedSelectionException.Reason { get; }
+property WidgetRail.WidgetSdk.WidgetLifecycleState WidgetRail.WidgetSdk.Widget.LifecycleState { protected get; }
 property WidgetRail.WidgetSdk.WidgetLoopbackHttpService WidgetRail.WidgetSdk.WidgetHostServices.Loopback { get; }
 property WidgetRail.WidgetSdk.WidgetMarketplaceService WidgetRail.WidgetSdk.WidgetHostServices.Marketplace { get; }
 property WidgetRail.WidgetSdk.WidgetMediaPlaybackStatus WidgetRail.WidgetSdk.WidgetMediaSession.PlaybackStatus { get; set; }
@@ -3278,6 +3306,7 @@ property WidgetRail.WidgetSdk.WidgetOperationLifetime WidgetRail.WidgetSdk.Widge
 property WidgetRail.WidgetSdk.WidgetOperationLifetime WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.Lifetime { get; set; }
 property WidgetRail.WidgetSdk.WidgetOperationLifetime WidgetRail.WidgetSdk.WidgetResourceOptions<TValue>.Lifetime { get; set; }
 property WidgetRail.WidgetSdk.WidgetOperationStatus WidgetRail.WidgetSdk.WidgetOperationResult.Status { get; set; }
+property WidgetRail.WidgetSdk.WidgetOperations WidgetRail.WidgetSdk.Widget.Operations { protected get; }
 property WidgetRail.WidgetSdk.WidgetOutOfBandCommandAdmission WidgetRail.WidgetSdk.WidgetOutOfBandCommandRun.Admission { get; set; }
 property WidgetRail.WidgetSdk.WidgetPage<TItem>? WidgetRail.WidgetSdk.WidgetPagedResourceSnapshot<TItem>.Page { get; set; }
 property WidgetRail.WidgetSdk.WidgetPagedResourceSnapshot<TItem> WidgetRail.WidgetSdk.WidgetPagedResource<TItem>.Snapshot { get; }
@@ -3339,6 +3368,7 @@ property bool WidgetRail.WidgetSdk.SetWidgetWifiRadioRequest.Enabled { get; set;
 property bool WidgetRail.WidgetSdk.TextElement.AnnounceChanges { get; set; }
 property bool WidgetRail.WidgetSdk.TextEntryElement.IsDisabled { get; set; }
 property bool WidgetRail.WidgetSdk.Widget.IsActive { get; }
+property bool WidgetRail.WidgetSdk.Widget.PermissionRequestPending { protected get; }
 property bool WidgetRail.WidgetSdk.WidgetAppLaunchObservation.SupportsEnded { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAppLaunchObservation.SupportsRunning { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetAppLibraryAvailability.IsLaunchable { get; set; }
@@ -3410,6 +3440,7 @@ property bool WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.CanGoBack { 
 property bool WidgetRail.WidgetSdk.WidgetOperationBusyChangedEventArgs.IsBusy { get; }
 property bool WidgetRail.WidgetSdk.WidgetOperationContext.IsCurrent { get; }
 property bool WidgetRail.WidgetSdk.WidgetOperationHandle.IsAccepted { get; }
+property bool WidgetRail.WidgetSdk.WidgetOperationScope.IsCancellationRequested { get; }
 property bool WidgetRail.WidgetSdk.WidgetOptimisticCommand<TState,TRequest,TExecution,TResult>.IsBusy { get; }
 property bool WidgetRail.WidgetSdk.WidgetOutOfBandCommand<TState,TRequest,TObservation,TAuthority>.IsPending { get; }
 property bool WidgetRail.WidgetSdk.WidgetOutOfBandCommandProjection<TState,TAuthority>.ShouldStart { get; set; }
@@ -3427,6 +3458,7 @@ property bool WidgetRail.WidgetSdk.WidgetPrivateSecretMetadata.Exists { get; set
 property bool WidgetRail.WidgetSdk.WidgetPrivateStateSnapshot.Exists { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>.Exists { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>.RetainLastGoodValue { get; set; }
+property bool WidgetRail.WidgetSdk.WidgetRailLayout.UseArtworkBackground { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetRecentActivity.IsMostRecent { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetRecentActivity.IsRunning { get; set; }
 property bool WidgetRail.WidgetSdk.WidgetResource<TValue>.IsBusy { get; }
@@ -3503,6 +3535,7 @@ property int WidgetRail.WidgetSdk.WidgetDisplayProfileMonitor.Width { get; set; 
 property int WidgetRail.WidgetSdk.WidgetDisplayProfileMonitor.X { get; set; }
 property int WidgetRail.WidgetSdk.WidgetDisplayProfileMonitor.Y { get; set; }
 property int WidgetRail.WidgetSdk.WidgetIndexedItemContext.Index { get; }
+property int WidgetRail.WidgetSdk.WidgetItemAction<TItem>.Index { get; set; }
 property int WidgetRail.WidgetSdk.WidgetLoopbackJsonRequest.TimeoutMilliseconds { get; set; }
 property int WidgetRail.WidgetSdk.WidgetLoopbackJsonResponse.StatusCode { get; set; }
 property int WidgetRail.WidgetSdk.WidgetNavigationSnapshot<TRoute>.Depth { get; set; }
@@ -3515,6 +3548,9 @@ property int WidgetRail.WidgetSdk.WidgetPagedResourceOptions<TItem>.MaximumCache
 property int WidgetRail.WidgetSdk.WidgetPagedResourceOptions<TItem>.MaximumCachedPages { get; set; }
 property int WidgetRail.WidgetSdk.WidgetPagedResourceOptions<TItem>.PageSize { get; set; }
 property int WidgetRail.WidgetSdk.WidgetPagedResourceOptions<TItem>.PaginationThreshold { get; set; }
+property int WidgetRail.WidgetSdk.WidgetRailLayout.MinimumHeight { get; set; }
+property int WidgetRail.WidgetSdk.WidgetRailLayout.PreferredHeight { get; set; }
+property int WidgetRail.WidgetSdk.WidgetRailLayout.PreferredWidth { get; set; }
 property int WidgetRail.WidgetSdk.WidgetScenarioDefinition.Version { get; }
 property int WidgetRail.WidgetSdk.WidgetScenarioOperationBarrier<TRequest,TResponse>.ActiveInvocations { get; }
 property int WidgetRail.WidgetSdk.WidgetScenarioResult.Version { get; }
@@ -3531,7 +3567,6 @@ property long WidgetRail.WidgetSdk.WidgetActionEvent.MonotonicTimestampMicroseco
 property long WidgetRail.WidgetSdk.WidgetActionEvent.Sequence { get; set; }
 property long WidgetRail.WidgetSdk.WidgetAppLibraryMetadataAttribution.RetrievedAtUnixMilliseconds { get; set; }
 property long WidgetRail.WidgetSdk.WidgetAppLibrarySource.Revision { get; set; }
-property long WidgetRail.WidgetSdk.WidgetCollectionReturnFocus.RequestId { get; }
 property long WidgetRail.WidgetSdk.WidgetCursorResourceSnapshot<TItem>.ResetGeneration { get; set; }
 property long WidgetRail.WidgetSdk.WidgetCursorResourceSnapshot<TItem>.Revision { get; set; }
 property long WidgetRail.WidgetSdk.WidgetCursorResourceSnapshot<TItem>.StartIndex { get; set; }
@@ -3892,6 +3927,7 @@ property string WidgetRail.WidgetSdk.WidgetFileArtwork.Path { get; }
 property string WidgetRail.WidgetSdk.WidgetFileArtwork.Revision { get; }
 property string WidgetRail.WidgetSdk.WidgetIdScope.Prefix { get; }
 property string WidgetRail.WidgetSdk.WidgetIndexedCollectionTestLease.LeaseId { get; }
+property string WidgetRail.WidgetSdk.WidgetItemAction<TItem>.Command { get; set; }
 property string WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget.Ticket { get; set; }
 property string WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket.Ticket { get; set; }
 property string WidgetRail.WidgetSdk.WidgetLoopbackHttpHeader.Name { get; set; }
@@ -4023,6 +4059,7 @@ property string? WidgetRail.WidgetSdk.WidgetPerformanceRequest.TargetId { get; s
 property string? WidgetRail.WidgetSdk.WidgetPerformanceSnapshot.SelectedTargetId { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetPinnedLayoutTestHost.SelectedLayoutId { get; }
 property string? WidgetRail.WidgetSdk.WidgetPrivateStateSnapshot.Json { get; set; }
+property string? WidgetRail.WidgetSdk.WidgetRailLayout.ToolTip { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetScenarioStepResult.Message { get; set; }
 property string? WidgetRail.WidgetSdk.WidgetTestPrivateState.Json { get; }
 property string? WidgetRail.WidgetSdk.WidgetView.ActiveInputScopeId { get; set; }
@@ -4031,6 +4068,44 @@ property string? WidgetRail.WidgetSdk.WidgetWindowChoice.Match { get; set; }
 property uint WidgetRail.WidgetSdk.WidgetDisplayControlMode.RefreshDenominator { get; set; }
 property uint WidgetRail.WidgetSdk.WidgetDisplayControlMode.RefreshNumerator { get; set; }
 property uint WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget.ProcessId { get; set; }
+protected ctor WidgetRail.WidgetSdk.ContainerElement(string id, System.Collections.Generic.IReadOnlyList<WidgetRail.WidgetSdk.WidgetElement> children)
+protected ctor WidgetRail.WidgetSdk.Widget()
+protected ctor WidgetRail.WidgetSdk.WidgetElement(string Id)
+protected internal method virtual WidgetRail.WidgetSdk.Widget.PrepareTrayActionAsync(string actionId, System.Threading.CancellationToken token) -> System.Threading.Tasks.ValueTask
+protected method WidgetRail.WidgetSdk.ContainerElement.ToContainerProtocolNode(WidgetRail.WidgetProtocol.ViewNodeKind kind) -> WidgetRail.WidgetProtocol.ViewNode
+protected method WidgetRail.WidgetSdk.Widget.CreateCursorResource<TItem>(string operationKey, WidgetRail.WidgetSdk.WidgetCursorResourceOptions<TItem> options) -> WidgetRail.WidgetSdk.WidgetCursorResource<TItem>
+protected method WidgetRail.WidgetSdk.Widget.CreateDiscoveredCollection<TQuery,TItem>(string sourceId, TQuery initialQuery, WidgetRail.WidgetSdk.WidgetDiscoveredCollectionOptions<TQuery,TItem> options) -> WidgetRail.WidgetSdk.WidgetDiscoveredCollection<TQuery,TItem>
+protected method WidgetRail.WidgetSdk.Widget.CreateFocusPreviewSource<TContext>(string id, TContext context, WidgetRail.WidgetSdk.WidgetFocusPreviewOptions<TContext> options) -> WidgetRail.WidgetSdk.WidgetFocusPreviewSource<TContext>
+protected method WidgetRail.WidgetSdk.Widget.CreateFocusRequest() -> WidgetRail.WidgetSdk.WidgetFocusRequest
+protected method WidgetRail.WidgetSdk.Widget.CreateIndexedCollection<TQuery,TItem>(string sourceId, TQuery initialQuery, int count, WidgetRail.WidgetSdk.WidgetIndexedCollectionOptions<TQuery,TItem> options) -> WidgetRail.WidgetSdk.WidgetIndexedCollection<TQuery,TItem>
+protected method WidgetRail.WidgetSdk.Widget.CreateLoadedCollection<TContext,TItem>(string sourceId, string queryIdentity, TContext context, System.Collections.Generic.IReadOnlyList<TItem> items, WidgetRail.WidgetSdk.WidgetLoadedCollectionOptions<TContext,TItem> options) -> WidgetRail.WidgetSdk.WidgetLoadedCollection<TContext,TItem>
+protected method WidgetRail.WidgetSdk.Widget.CreateModel<TState>(TState initialValue, System.Collections.Generic.IEqualityComparer<TState>? comparer = null) -> WidgetRail.WidgetSdk.WidgetModel<TState>
+protected method WidgetRail.WidgetSdk.Widget.CreateNavigator<TRoute>(string id, TRoute initialRoute, WidgetRail.WidgetSdk.WidgetNavigatorOptions<TRoute>? options = null, int maximumDepth = 8, int maximumRoutes = 32, System.Collections.Generic.IEqualityComparer<TRoute>? comparer = null) -> WidgetRail.WidgetSdk.WidgetNavigator<TRoute>
+protected method WidgetRail.WidgetSdk.Widget.CreateNotificationPublisher(string operationKey, string notificationKey, string? categoryId = null, System.TimeSpan? debounce = null, WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Widget, System.TimeProvider? timeProvider = null) -> WidgetRail.WidgetSdk.WidgetNotificationPublisher
+protected method WidgetRail.WidgetSdk.Widget.CreateOptimisticCommand<TState,TRequest,TExecution,TResult>(string key, WidgetRail.WidgetSdk.WidgetModel<TState> model, WidgetRail.WidgetSdk.WidgetOptimisticCommandOptions<TState,TRequest,TExecution,TResult?> options) -> WidgetRail.WidgetSdk.WidgetOptimisticCommand<TState,TRequest,TExecution,TResult?>
+protected method WidgetRail.WidgetSdk.Widget.CreateOutOfBandCommand<TState,TRequest,TObservation,TAuthority>(WidgetRail.WidgetSdk.WidgetModel<TState> model, WidgetRail.WidgetSdk.WidgetOutOfBandCommandOptions<TState,TRequest,TObservation,TAuthority> options) -> WidgetRail.WidgetSdk.WidgetOutOfBandCommand<TState,TRequest,TObservation,TAuthority>
+protected method WidgetRail.WidgetSdk.Widget.CreatePagedResource<TItem>(string operationKey, WidgetRail.WidgetSdk.WidgetPagedResourceOptions<TItem> options) -> WidgetRail.WidgetSdk.WidgetPagedResource<TItem>
+protected method WidgetRail.WidgetSdk.Widget.CreateQueryResource<TQuery,TValue>(string operationKey, WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue> options) -> WidgetRail.WidgetSdk.WidgetQueryResource<TQuery,TValue>
+protected method WidgetRail.WidgetSdk.Widget.CreateResource<TValue>(string operationKey, WidgetRail.WidgetSdk.WidgetResourceOptions<TValue> options) -> WidgetRail.WidgetSdk.WidgetResource<TValue>
+protected method WidgetRail.WidgetSdk.Widget.CreateTimedMutation(WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active, System.TimeProvider? timeProvider = null) -> WidgetRail.WidgetSdk.WidgetTimedMutation
+protected method WidgetRail.WidgetSdk.Widget.CreateToastSlot(WidgetRail.WidgetSdk.WidgetOperationLifetime lifetime = WidgetRail.WidgetSdk.WidgetOperationLifetime.Active, System.TimeProvider? timeProvider = null) -> WidgetRail.WidgetSdk.WidgetToastSlot
+protected method WidgetRail.WidgetSdk.Widget.EnterState() -> WidgetRail.WidgetSdk.WidgetStateScope
+protected method WidgetRail.WidgetSdk.Widget.Invalidate() -> void
+protected method WidgetRail.WidgetSdk.Widget.QueueReleaseAsync(string key, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> release) -> System.Threading.Tasks.ValueTask
+protected method WidgetRail.WidgetSdk.Widget.RunPermissionActionAsync(System.Collections.Generic.IReadOnlyList<string> capabilities, System.Func<System.Threading.CancellationToken,System.Threading.Tasks.ValueTask> action, System.Action<WidgetRail.WidgetSdk.WidgetPermissionIssue> feedback, System.Threading.CancellationToken cancellationToken = null, System.Action? granted = null, System.Collections.Generic.IReadOnlyList<string>? requestCapabilities = null, System.Func<bool>? isCurrent = null) -> System.Threading.Tasks.ValueTask
+protected method WidgetRail.WidgetSdk.Widget.TryCommitState(WidgetRail.WidgetSdk.WidgetOperationContext context, System.Func<bool> change) -> bool
+protected method static WidgetRail.WidgetSdk.ContainerElement.RequireInitialChildFocusId(string id) -> string
+protected method static WidgetRail.WidgetSdk.Widget.Bind<T>(T target, System.Action<T> handler, System.Threading.CancellationToken owner = null) -> System.Action
+protected method static WidgetRail.WidgetSdk.Widget.Bind<T>(T target, System.Func<T,System.Threading.Tasks.Task> handler, System.Threading.CancellationToken owner = null) -> System.Func<System.Threading.Tasks.Task>
+protected method static WidgetRail.WidgetSdk.WidgetElement.RequireId(string id) -> string
+protected method virtual WidgetRail.WidgetSdk.Widget.OnActionDiagnostic(WidgetRail.WidgetSdk.WidgetActionEvent action, string stage, string code) -> void
+protected method virtual WidgetRail.WidgetSdk.Widget.OnActivatedAsync(System.Threading.CancellationToken activeLifetime) -> System.Threading.Tasks.ValueTask
+protected method virtual WidgetRail.WidgetSdk.Widget.OnCreatedAsync(System.Threading.CancellationToken widgetLifetime) -> System.Threading.Tasks.ValueTask
+protected method virtual WidgetRail.WidgetSdk.Widget.OnDeactivatedAsync(System.Threading.CancellationToken transitionToken) -> System.Threading.Tasks.ValueTask
+protected method virtual WidgetRail.WidgetSdk.Widget.OnDestroyingAsync(System.Threading.CancellationToken shutdownToken) -> System.Threading.Tasks.ValueTask
+protected method virtual WidgetRail.WidgetSdk.Widget.OnLifecycleStateChangedAsync(WidgetRail.WidgetSdk.WidgetLifecycleState previous, WidgetRail.WidgetSdk.WidgetLifecycleState current, System.Threading.CancellationToken stateLifetime) -> System.Threading.Tasks.ValueTask
+protected method virtual WidgetRail.WidgetSdk.Widget.OnPlayerCommandAsync(WidgetRail.WidgetProtocol.WidgetPlayerRequest request, System.Threading.CancellationToken token) -> System.Threading.Tasks.ValueTask<bool>
+protected method virtual WidgetRail.WidgetSdk.Widget.OnTrayActionAsync(WidgetRail.WidgetProtocol.TrayActionOffer offer, System.Threading.CancellationToken token) -> System.Threading.Tasks.ValueTask<WidgetRail.WidgetProtocol.TrayActionResult>
 type abstract class WidgetRail.WidgetSdk.ContainerElement : System.IEquatable<WidgetRail.WidgetSdk.ContainerElement>, System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, WidgetRail.WidgetSdk.WidgetElement
 type abstract class WidgetRail.WidgetSdk.Widget
 type abstract class WidgetRail.WidgetSdk.WidgetArtworkSource
@@ -4091,12 +4166,15 @@ type enum WidgetRail.WidgetSdk.WidgetOutOfBandCommandAdmission : System.ICompara
 type enum WidgetRail.WidgetSdk.WidgetOutOfBandObservationAdmission : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetPageDirection : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetPagedResourceStatus : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+type enum WidgetRail.WidgetSdk.WidgetPermissionIssue : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetRecentActivityKind : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetResourceStatus : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+type enum WidgetRail.WidgetSdk.WidgetTickSchedule : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetViewportRecoveryResult : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetWifiRadioState : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetWifiScanState : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
 type enum WidgetRail.WidgetSdk.WidgetWifiSecurityKind : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
+type ref struct WidgetRail.WidgetSdk.WidgetStateScope
 type sealed class WidgetRail.WidgetSdk.ActionSheetItem : System.IEquatable<WidgetRail.WidgetSdk.ActionSheetItem>
 type sealed class WidgetRail.WidgetSdk.ActionSurfaceElement : System.IEquatable<WidgetRail.WidgetSdk.ActionSurfaceElement>, System.IEquatable<WidgetRail.WidgetSdk.WidgetElement>, WidgetRail.WidgetSdk.WidgetElement
 type sealed class WidgetRail.WidgetSdk.AudioVisualizerOptions : System.IEquatable<WidgetRail.WidgetSdk.AudioVisualizerOptions>
@@ -4225,7 +4303,6 @@ type sealed class WidgetRail.WidgetSdk.WidgetCollectionItems<TItem>
 type sealed class WidgetRail.WidgetSdk.WidgetCollectionReturnFocus
 type sealed class WidgetRail.WidgetSdk.WidgetCollectionViewportState : System.IEquatable<WidgetRail.WidgetSdk.WidgetCollectionViewportState>
 type sealed class WidgetRail.WidgetSdk.WidgetCommandError : System.IEquatable<WidgetRail.WidgetSdk.WidgetCommandError>
-type sealed class WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs : System.IEquatable<WidgetRail.WidgetSdk.WidgetActionFailedEventArgs>, System.IEquatable<WidgetRail.WidgetSdk.WidgetControllerActionFailedEventArgs>, WidgetRail.WidgetSdk.WidgetActionFailedEventArgs
 type sealed class WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate : System.IEquatable<WidgetRail.WidgetSdk.WidgetCursorBoundaryUpdate>
 type sealed class WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem> : System.IEquatable<WidgetRail.WidgetSdk.WidgetCursorLiveOptions<TItem>>
 type sealed class WidgetRail.WidgetSdk.WidgetCursorMutation<TItem> : System.IEquatable<WidgetRail.WidgetSdk.WidgetCursorMutation<TItem>>
@@ -4269,6 +4346,7 @@ type sealed class WidgetRail.WidgetSdk.WidgetIndexedCollectionTestLease : System
 type sealed class WidgetRail.WidgetSdk.WidgetIndexedItemContext
 type sealed class WidgetRail.WidgetSdk.WidgetIndexedSelectionException : System.Exception, System.Runtime.Serialization.ISerializable
 type sealed class WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs : System.IEquatable<WidgetRail.WidgetSdk.WidgetInvalidatedEventArgs>
+type sealed class WidgetRail.WidgetSdk.WidgetItemActions
 type sealed class WidgetRail.WidgetSdk.WidgetLaunchHandoffResult : System.IEquatable<WidgetRail.WidgetSdk.WidgetLaunchHandoffResult>
 type sealed class WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget : System.IEquatable<WidgetRail.WidgetSdk.WidgetLaunchHandoffTarget>
 type sealed class WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket : System.IEquatable<WidgetRail.WidgetSdk.WidgetLaunchHandoffTicket>
@@ -4331,6 +4409,7 @@ type sealed class WidgetRail.WidgetSdk.WidgetPrivateStateSnapshot : System.IEqua
 type sealed class WidgetRail.WidgetSdk.WidgetPrivateStateValue<T> : System.IEquatable<WidgetRail.WidgetSdk.WidgetPrivateStateValue<T>>
 type sealed class WidgetRail.WidgetSdk.WidgetQueryResource<TQuery,TValue>
 type sealed class WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue> : System.IEquatable<WidgetRail.WidgetSdk.WidgetQueryResourceOptions<TQuery,TValue>>
+type sealed class WidgetRail.WidgetSdk.WidgetRailLayout : System.IEquatable<WidgetRail.WidgetSdk.WidgetRailLayout>
 type sealed class WidgetRail.WidgetSdk.WidgetRailService
 type sealed class WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged : System.IEquatable<WidgetRail.WidgetSdk.WidgetRecentActivitiesChanged>
 type sealed class WidgetRail.WidgetSdk.WidgetRecentActivity : System.IEquatable<WidgetRail.WidgetSdk.WidgetRecentActivity>
@@ -4395,6 +4474,7 @@ type static class WidgetRail.WidgetSdk.WidgetNetworkCapabilities
 type static class WidgetRail.WidgetSdk.WidgetNotificationCapabilities
 type static class WidgetRail.WidgetSdk.WidgetPerformanceCapabilities
 type static class WidgetRail.WidgetSdk.WidgetPermissionCapabilities
+type static class WidgetRail.WidgetSdk.WidgetPermissionFeedback
 type static class WidgetRail.WidgetSdk.WidgetPinningCapabilities
 type static class WidgetRail.WidgetSdk.WidgetPowerCapabilities
 type static class WidgetRail.WidgetSdk.WidgetPrivateSecretCapabilities
@@ -4415,10 +4495,12 @@ type struct WidgetRail.WidgetSdk.WidgetCollectionCursor : System.IEquatable<Widg
 type struct WidgetRail.WidgetSdk.WidgetCollectionItemKey : System.IEquatable<WidgetRail.WidgetSdk.WidgetCollectionItemKey>
 type struct WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution> : System.IEquatable<WidgetRail.WidgetSdk.WidgetCommandProjection<TState,TExecution>>
 type struct WidgetRail.WidgetSdk.WidgetFocusTargetResult : System.IEquatable<WidgetRail.WidgetSdk.WidgetFocusTargetResult>
+type struct WidgetRail.WidgetSdk.WidgetItemAction<TItem> : System.IEquatable<WidgetRail.WidgetSdk.WidgetItemAction<TItem>>
 type struct WidgetRail.WidgetSdk.WidgetModelSnapshot<TState> : System.IEquatable<WidgetRail.WidgetSdk.WidgetModelSnapshot<TState>>
 type struct WidgetRail.WidgetSdk.WidgetModelUpdate<TState,TResult> : System.IEquatable<WidgetRail.WidgetSdk.WidgetModelUpdate<TState,TResult>>
 type struct WidgetRail.WidgetSdk.WidgetModelUpdate<TState> : System.IEquatable<WidgetRail.WidgetSdk.WidgetModelUpdate<TState>>
 type struct WidgetRail.WidgetSdk.WidgetOperationHandle : System.IEquatable<WidgetRail.WidgetSdk.WidgetOperationHandle>
 type struct WidgetRail.WidgetSdk.WidgetOperationResult : System.IEquatable<WidgetRail.WidgetSdk.WidgetOperationResult>
+type struct WidgetRail.WidgetSdk.WidgetOperationScope
 type struct WidgetRail.WidgetSdk.WidgetOutOfBandCommandProjection<TState,TAuthority> : System.IEquatable<WidgetRail.WidgetSdk.WidgetOutOfBandCommandProjection<TState,TAuthority>>
 type struct WidgetRail.WidgetSdk.WidgetOutOfBandCommandRun : System.IEquatable<WidgetRail.WidgetSdk.WidgetOutOfBandCommandRun>

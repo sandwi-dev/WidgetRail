@@ -6,7 +6,6 @@ namespace WidgetRail.Samples.MusicLibrary;
 
 public sealed partial class MusicLibraryWidget : Widget
 {
-    private readonly object gate = new();
     private readonly LibraryStore store;
     internal OfflineAudio Audio { get; }
     internal ShelfCache Shelves { get; }
@@ -44,6 +43,8 @@ public sealed partial class MusicLibraryWidget : Widget
                 "WidgetRail", "applications", "widgetrail.samples.music-library"));
         compactLayout = CreatePinnedLayoutHandle("music.compact", "Compact player", PinHints(432,224));
         upNextLayout = CreatePinnedLayoutHandle("music.upcoming", "Up next", PinHints(408,356));
+        upcomingRows = new(t => new(t.Entry.Id), UpcomingRow, upNextLayout,
+            requirePosition: true, eligible: CanUseUpcoming);
         openingFeedback = CreateTimedMutation(WidgetOperationLifetime.Widget);
         retryFeedback = CreateTimedMutation(WidgetOperationLifetime.Widget);
         skipNotifications = CreateNotificationPublisher("queue.notice","queue-skip","playback-errors");
@@ -59,14 +60,14 @@ public sealed partial class MusicLibraryWidget : Widget
         this.torBox = torBox;
         // The tab strip and player persist across top-level pages. Give only
         // drill-down routes a new focus scope and a Back destination.
-        navigation = CreateNavigatorWithOptions("music", Page.Home,
+        navigation = CreateNavigator("music", Page.Home,
             new WidgetNavigatorOptions<Page> { SharedRootScopeId = "music.root", RootRoutes = Tabs });
         InitializeLists();
     }
 
     protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
     {
-        lock (gate)
+        using (EnterState())
         {
             if (initialized)
             {
@@ -103,7 +104,7 @@ public sealed partial class MusicLibraryWidget : Widget
                     Audio.Open(data.Preferences.OfflineMiB, scopes == null ? null : RemovedAudioSources(data, scopes));
                     return (sources, scopes);
                 }, context.CancellationToken).ConfigureAwait(false);
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent) return;
                     locked = saved == null;
@@ -129,7 +130,7 @@ public sealed partial class MusicLibraryWidget : Widget
         Eclipse.Forget();
         Audio.Dispose();
         LibraryData? snapshot;
-        lock (gate)
+        using (EnterState())
         {
             if (playing) library.RememberPosition(EstimatedPosition());
             snapshot = writable ? LibraryData.Snapshot(library) : null;
@@ -152,14 +153,14 @@ public sealed partial class MusicLibraryWidget : Widget
         {
             await Task.Delay(400, context.CancellationToken).ConfigureAwait(false);
             LibraryData data;
-            lock (gate) data = LibraryData.Snapshot(library);
+            using (EnterState()) data = LibraryData.Snapshot(library);
             string? warning = null;
             try { await store.SaveAsync(data, context.CancellationToken).ConfigureAwait(false); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 warning = "Could not save changes. Check available disk space.";
             }
-            lock (gate)
+            using (EnterState())
             {
                 if (!context.IsCurrent || warning == saveWarning) return;
                 saveWarning = warning;
@@ -204,7 +205,7 @@ public sealed partial class MusicLibraryWidget : Widget
                 if (playlistExport)
                 {
                     var parsed = await Task.Run(() => PlaylistImport.ReadAsync(input!, known, token), token).ConfigureAwait(false);
-                    lock (gate)
+                    using (EnterState())
                     {
                         if (!context.IsCurrent || navigation.Value.Revision != origin.Revision || !CheckAccount()) return;
                         preview = parsed;
@@ -215,7 +216,7 @@ public sealed partial class MusicLibraryWidget : Widget
                 }
                 Scan scan = choose ? await ChooseAsync(release, token).ConfigureAwait(false) :
                     await Task.Run(() => LocalMusic.ScanAsync(input!, token, known), token).ConfigureAwait(false);
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || navigation.Value.Revision != origin.Revision) return;
                     if (choose && scan.Files.Count == 0 && scan.Skipped == 0) return;
@@ -239,14 +240,14 @@ public sealed partial class MusicLibraryWidget : Widget
                         message = summary + (scan.Skipped == 0 ? "" : $" · {scan.Skipped} unavailable") +
                             (scan.Partial ? " · Scan limit reached" : "");
                     else Confirm("Scan complete", summary);
-                    navigation.Navigate(Page.Library);
+                    navigation.RestoreRoot(Page.Library);
                     Refresh();
                     Save();
                 }
             }
             catch (Exception e) when (LocalMusic.InvalidFile(e) || e is InvalidDataException or WidgetCapabilityException or WidgetCapabilityUnavailableException)
             {
-                lock (gate)
+                using (EnterState())
                     if (context.IsCurrent && navigation.Value.Revision == origin.Revision)
                         message = playlistExport ? "Choose a local UTF-8 playlist with up to 1,000 entries and 512 KB." :
                         choose ? "Could not open the file picker. Try a local path." :
@@ -328,7 +329,7 @@ public sealed partial class MusicLibraryWidget : Widget
             }
             catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException))
             { partial = true; }
-            lock (gate)
+            using (EnterState())
             {
                 if (!context.IsCurrent) return;
                 CheckAccount();

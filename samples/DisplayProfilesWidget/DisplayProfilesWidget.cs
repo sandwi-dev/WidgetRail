@@ -199,8 +199,8 @@ public sealed partial class DisplayProfilesWidget : Widget
         return base.OnControllerInputAsync(input, cancellationToken);
     }
     public override ValueTask OnActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default) =>
-        WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, token), PermissionFeedback, cancellationToken);
+        RunPermissionActionAsync(ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, token), issue => PermissionFeedback(issue.DefaultMessage()), cancellationToken);
 
     private async ValueTask OnAuthorizedActionAsync(WidgetActionEvent action, CancellationToken cancellationToken = default)
     {
@@ -454,7 +454,7 @@ public sealed partial class DisplayProfilesWidget : Widget
                 else children.Add(UI.Text(_error ?? "Reading your displays…", "display.loading").Classes("display-summary"));
                 if (_error is not null)
                     children.Add(UI.Button(_readAccessRequired ? "Allow display access" : "Try again", "retry", "display.retry")
-                        .Busy(_busy || Operations.IsBusy("permissions.action")));
+                        .Busy(_busy || PermissionRequestPending));
                 children.Add(UI.Text("Windows manages scaling. Monitor VRR changes can make saved profiles incompatible.",
                     "display.warning").Classes("display-help", "display-warning"));
             }

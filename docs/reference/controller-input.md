@@ -71,7 +71,7 @@ unsupported vibration feedback does not interrupt input.
 
 ## Actions before raw buttons
 
-For a normal button, handle its action ID in `OnActionAsync`. A shortcut can
+For a normal button, [bind a method](command-bindings.md). A shortcut can
 invoke the same action. This lets controller activation, the guide, and other
 supported input paths share one meaning.
 

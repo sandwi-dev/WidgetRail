@@ -136,7 +136,7 @@ public sealed partial class MusicLibraryWidget
                 MetadataJob job;
                 string? image;
                 bool group, refill;
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || library.Job is not { Paused:false } active) return;
                     job = active;
@@ -154,7 +154,7 @@ public sealed partial class MusicLibraryWidget
                     catch (Exception e) when (e is not OutOfMemoryException && !token.IsCancellationRequested)
                     { outcome = new(song, Failed:true); }
                 }
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || library.Job is not { Paused:false } live || live.Done != job.Done) return;
                     bool valid = song != null && library.Songs.GetValueOrDefault(song.Id) == song && Visible(song);

@@ -20,7 +20,7 @@ public sealed partial class MusicLibraryWidget
 
     private void RememberCover(CoverHandoff handoff, Recording song, MusicAddon provider, AddonTrack[] results)
     {
-        lock (gate)
+        using (EnterState())
         {
             if (handoff != playbackCover && handoff != upcoming?.Artwork ||
                 handoff.Generation != artwork.Generation || song.Tags.Artist == "" || song.Tags.Album == "" ||
@@ -74,7 +74,7 @@ public sealed partial class MusicLibraryWidget
                 bool NeedsNetwork() => context.IsCurrent && IsActive && signature == coverDemand &&
                     epoch == artwork.Generation && library.Songs.TryGetValue(song.Id, out var live) &&
                     !SavedLocally(live) && StoredCover(live) == null;
-                lock (gate)
+                using (EnterState())
                 {
                     if (!NeedsNetwork()) return;
                     if (playbackCover is { Result: { } lookup } handoff && handoff.Generation == epoch &&
@@ -122,7 +122,7 @@ public sealed partial class MusicLibraryWidget
                     // A catalogue hit is not proof that the cover is available.
                     // Use the same bounded retry as a failed lookup. Publishing a
                     // broken handle would make the presenter request it again.
-                    lock (gate)
+                    using (EnterState())
                     {
                         if (!NeedsNetwork()) return;
                     }
@@ -130,7 +130,7 @@ public sealed partial class MusicLibraryWidget
                     if (encoded == null) result = null;
                     else if (encoded.MayStore) persisted = await artwork.PutAsync(result.Provider.Key,encoded.Image,epoch,token).ConfigureAwait(false);
                 }
-                lock (gate)
+                using (EnterState())
                 {
                     if (!context.IsCurrent || signature != coverDemand || !IsActive || epoch != artwork.Generation ||
                         !library.Songs.TryGetValue(song.Id, out var current)) return;
@@ -171,13 +171,13 @@ public sealed partial class MusicLibraryWidget
                     direct[result.Key] = result;
                 }
             }).ConfigureAwait(false);
-            lock (gate) if (context.IsCurrent && signature == coverDemand) Refresh();
+            using (EnterState()) if (context.IsCurrent && signature == coverDemand) Refresh();
         }, WidgetOperationLifetime.Active);
     }
 
     protected override ValueTask OnDeactivatedAsync(CancellationToken transitionToken)
     {
-        lock (gate)
+        using (EnterState())
         {
             notice.Clear();
             settingsNotice.Clear();

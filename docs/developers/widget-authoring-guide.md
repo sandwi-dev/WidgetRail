@@ -6,6 +6,17 @@ renderer, controller navigation, and common UI components.
 You do not need to modify the host or build its native code to create a widget.
 Start with one button, then grow the interface as you need more features.
 
+## Optional authoring skill
+
+The [WidgetRail authoring skill](../../.agents/skills/widgetrail-widget/SKILL.md)
+maps common jobs to SDK APIs, lifetimes, examples and tests. To use it in an
+external project, copy the entire `.agents/skills/widgetrail-widget` directory
+to that project's `.agents/skills/` folder, then start a fresh session and
+invoke `$widgetrail-widget`. Keep one version of the skill in scope. Choose
+the copy from the same revision as your developer tools. The
+[recipe check](../../.agents/skills/widgetrail-widget/references/verify.md)
+creates disposable projects using only the developer CLI and local SDK packages.
+
 ## Start here
 
 1. [Build your first widget](widget-quickstart.md). Generate a working project and try its action.

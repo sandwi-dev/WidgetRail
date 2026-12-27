@@ -57,13 +57,12 @@ public sealed partial class DiscordWebViewWidget
         connectionReading.Reset();
         Operations.RunLatest("discord.connection-details.ticker",async context=>
         {
-            using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken,owner.Visit.RouteCancellationToken);
-            await WidgetTicker.RunWhileActiveAsync(TimeSpan.FromSeconds(2),async token=>
+            await WidgetTicker.RunAsync(TimeSpan.FromSeconds(2),async token=>
             {
                 if(!context.IsCurrent||!ConnectionDetailsCurrent(owner))return;
                 await connectionReading.Refresh().Completion.WaitAsync(token);
-            },lifetime.Token,tickImmediately:true,timeProvider:time);
-        },WidgetOperationLifetime.Active);
+            },context.CancellationToken,tickImmediately:true,timeProvider:time);
+        },WidgetOperationLifetime.Active, owner: owner.Visit.RouteCancellationToken);
     }
     internal Task WaitForConnectionDetailsAsync(CancellationToken token=default)=>connectionReading.WhenIdleAsync(token);
 

@@ -139,8 +139,6 @@ public sealed partial class MusicLibraryWidget
         }
         // A per-song lookup can open before the parent search completes.
         // Keep the two SDK operations independent for the history of this tab.
-        if (navigation.Value.RootRoute != Page.Search && Operations.IsBusy("online")) Operations.Cancel("online");
-        if (page != Page.Sources && Operations.IsBusy("online.matches")) Operations.Cancel("online.matches");
         if (page is not (Page.Sources or Page.Match or Page.Confirm or Page.Find or Page.Results or Page.Files or Page.SourceReview))
             sourceMatches = SearchReply.Empty;
         LeaveCredits(page);
@@ -564,7 +562,7 @@ public sealed partial class MusicLibraryWidget
         if (SavedArtwork.Valid(handle.Value))
         {
             var saved = await artwork.ReadAsync(handle.Value,cancellationToken).ConfigureAwait(false);
-            lock (gate)
+            using (EnterState())
             {
                 if (!AllowedImage(handle.Value)) return null;
                 if (saved == null && IsActive)
@@ -578,7 +576,7 @@ public sealed partial class MusicLibraryWidget
         MusicFile? file;
         PickedAudioCover? selected;
         AddonTrack? remote;
-        lock (gate)
+        using (EnterState())
         {
             file = library.File(handle.Value);
             selected = file?.Picked != null && loaded?.File.Picked == file.Picked ? loaded.Cover : null;
@@ -598,13 +596,13 @@ public sealed partial class MusicLibraryWidget
                     await Task.Run(()=>Shelves.RememberCover(alias,handleKey,epoch,cancellationToken),cancellationToken)
                         .ConfigureAwait(false);
             }
-            lock (gate) return covers.GetValueOrDefault(handle.Value)==remote && epoch==Shelves.Generation &&
+            using (EnterState()) return covers.GetValueOrDefault(handle.Value)==remote && epoch==Shelves.Generation &&
                 generation==artwork.Generation ? image : null;
         }
         if (remote?.Artwork != null)
         {
             var art = await Eclipse.ArtworkAsync(remote.Artwork,cancellationToken).ConfigureAwait(false);
-            lock (gate) return covers.GetValueOrDefault(handle.Value) == remote ? art : null;
+            using (EnterState()) return covers.GetValueOrDefault(handle.Value) == remote ? art : null;
         }
         if (file is not { Tags.HasArt: true, Available: true }) return null;
         try
@@ -612,7 +610,7 @@ public sealed partial class MusicLibraryWidget
             if (selected != null)
             {
                 var cover = await selected.GetAsync(HostServices.Files, cancellationToken).ConfigureAwait(false);
-                lock (gate) return loaded?.Cover == selected && library.File(handle.Value)?.Picked == file.Picked ? cover : null;
+                using (EnterState()) return loaded?.Cover == selected && library.File(handle.Value)?.Picked == file.Picked ? cover : null;
             }
             await using var stream = file.Picked != null ?
                 await HostServices.Files.OpenReadAsync(file.Picked, cancellationToken).ConfigureAwait(false) :

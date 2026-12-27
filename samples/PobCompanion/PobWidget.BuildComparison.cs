@@ -41,7 +41,7 @@ public sealed partial class PobWidget
             buildComparisonReturn = detailKind == "library" ? "library" : "menu";
             detailKind = "build-comparison"; buildComparison = null; buildComparisonDetail = -1;
             buildComparisonTarget = BuildComparisonChoices().FirstOrDefault(choice => choice.SavedId == librarySelection)?.Id ?? BuildComparisonChoices().FirstOrDefault()?.Id;
-            buildComparisonReturnRow = null; buildComparisonReading = null; buildComparisonFilter = ""; lastFocusRequestId = CreateFocusRequest().Id; return true;
+            buildComparisonReturnRow = null; buildComparisonReading = null; buildComparisonFilter = ""; lastFocusRequest = CreateFocusRequest(); return true;
         }
         if (detailKind != "build-comparison") return false;
         if (id.StartsWith("build-comparison-context.", StringComparison.Ordinal))
@@ -63,7 +63,7 @@ public sealed partial class PobWidget
                 buildComparisonReturnRequest = request;
             }
             else detailKind = buildComparisonReturn;
-            lastFocusRequestId = request.Id; return true;
+            lastFocusRequest = request; return true;
         }
         if (id.StartsWith("build-comparison-target.", StringComparison.Ordinal))
         {
@@ -219,7 +219,7 @@ public sealed partial class PobWidget
                     if (action.ActionId != "inspect" || !ReferenceEquals(query, buildComparisonQuery) ||
                         !ReferenceEquals(query.Comparison, buildComparison) || !BuildComparisonCurrent || buildComparisonRunning || busy) return ValueTask.CompletedTask;
                     buildComparisonReading = row; buildComparisonDetail = row.DifferenceIndex; buildComparisonReturnRow = row.Key;
-                    lastFocusRequestId = CreateFocusRequest().Id;
+                    lastFocusRequest = CreateFocusRequest();
                 }
                 Invalidate(); return ValueTask.CompletedTask;
             }
@@ -255,7 +255,7 @@ public sealed partial class PobWidget
                 UI.Stack("pob.build-comparison.headings", headings.ToArray()), list.InGrid(row: 1)).Classes("pob-workspace"),
             "pob.build-comparison.rows", "pob.build-comparison.tools", "Comparison controls", NeedsQuickControls(buildComparisonQuery.Rows.Length));
     }
-    private FocusGroupEntryRequest BuildComparisonFocusRequest()
+    private FocusGroupEntryRequest BuildComparisonFocusRequest(WidgetFocusRequest focus)
     {
         if (buildComparisonDetail < 0 && buildComparisonReading is null && BuildComparisonCurrent && buildComparisonReturnRow is { } key && buildComparisonCollection is not null)
         {
@@ -263,12 +263,12 @@ public sealed partial class PobWidget
             if (index >= 0)
             {
                 var target = buildComparisonCollection.FocusTarget("pob.build-comparison.rows", new(key), index);
-                return buildComparisonReturnRequest is { } request && request.Id == lastFocusRequestId
+                return buildComparisonReturnRequest is { } request && request == focus
                     ? request.ReturnToCollection(buildComparisonCollection, "pob.build-comparison.rows", target)
-                    : buildComparisonCollection.Enter("pob.build-comparison.rows", lastFocusRequestId, target);
+                    : focus.EnterCollection(buildComparisonCollection, "pob.build-comparison.rows", target);
             }
         }
-        return new() { RequestId = lastFocusRequestId, GroupId = "pob.build-comparison.tools" };
+        return focus.EnterGroup("pob.build-comparison.tools");
     }
     private static string BuildComparisonStatLabel(string key) => key switch
     {

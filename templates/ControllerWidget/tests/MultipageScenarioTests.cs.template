@@ -12,11 +12,13 @@ public sealed class ScenarioTests
         var result = await new WidgetScenario("round-trip", Scenarios.Ready())
             .Activate()
             .ExpectText("home", "status", "Home route")
-            .Action("to-library", new("primary", "primary"))
+            .Press("to-library", "primary")
+            .WaitForActions("to-library-done")
             .ExpectText("library", "status", "Library route")
-            .Action("to-home", new("primary", "primary"))
+            .Press("to-home", "primary")
+            .WaitForActions("to-home-done")
             .ExpectText("home-again", "status", "Home route")
-            .ExpectFocus("focus", "primary")
+            .ExpectInitialFocus("focus", "primary")
             .RunAsync();
 
         Assert.IsTrue(result.Passed,
@@ -29,9 +31,10 @@ public sealed class ScenarioTests
     {
         var result = await new WidgetScenario("ready", Scenarios.Ready())
             .Activate()
-            .Action("primary-action", new("primary", "primary"))
+            .Press("primary-action", "primary")
+            .WaitForActions("primary-action-done")
             .ExpectText("result", "status", Scenarios.ExpectedText)
-            .ExpectFocus("focus", "primary")
+            .ExpectInitialFocus("focus", "primary")
             .RunAsync();
 
         Assert.IsTrue(result.Passed,

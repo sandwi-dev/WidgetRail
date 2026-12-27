@@ -23,6 +23,8 @@ public static class WidgetWorkerStartupDiagnostics
             ["constructor_failed"] = 69,
             ["path_escape"] = 70,
             ["reparse_point"] = 71,
+            ["update_host"] = 72,
+            ["update_widget"] = 73,
         };
 
     /// <summary>Trusted host map used only for the production generic loader.</summary>

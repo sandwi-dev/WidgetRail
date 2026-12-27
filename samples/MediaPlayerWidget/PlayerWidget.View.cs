@@ -37,7 +37,7 @@ public sealed partial class PlayerWidget
         if (state.Error != null) choices.Add(Error(state.Error));
         choices.Add(UI.Text("Try a sample", "sample.label").Classes("section"));
         choices.Add(Samples());
-        choices.Add(UI.Button("Stop playback", "stop", "stop").Icon(WidgetGlyph.Close).Classes("action", "quiet"));
+        choices.Add(UI.Button("Stop playback", StopPlayback, "stop").Icon(WidgetGlyph.Close).Classes("action", "quiet"));
         return view.WithModal(new("sources.menu", "Open media", UI.Stack("sources.content", choices.ToArray())
             .Classes("sources"), "file", "dismiss") { FadeOnly = true, StyleClass = "sources-panel" });
     }
@@ -59,7 +59,7 @@ public sealed partial class PlayerWidget
                 "home.sleeve", "Morning light").Classes("home-sleeve"),
             UI.Text("Media Player", "title").Classes("home-title"),
             SourceButtons(),
-            UI.Button("Try a sample", "samples", "samples").Classes("action", "quiet")
+            UI.Button("Try a sample", OpenSamples, "samples").Classes("action", "quiet")
         };
         if (state.Error != null) body.Add(Error(state.Error));
         return UI.Stack("main", body.ToArray()).Classes("home");
@@ -67,31 +67,31 @@ public sealed partial class PlayerWidget
 
     private WidgetElement SourceButtons() =>
         UI.Grid("choices", [], [GridTrack.Star(), GridTrack.Star()],
-            UI.Button("Open file", "file", "file").Icon(WidgetGlyph.Folder)
+            UI.Button("Open file", PickFile, "file").Icon(WidgetGlyph.Folder)
                 .Busy(Operations.IsBusy(Picker)).FocusRight("location").Classes("action", "primary"),
-            (UI.TextEntry("", "Open link", "open", "location", 2048) with
+            (UI.TextEntry("", "Open link", OpenLinkAsync, "location", 2048) with
             {
                 InputKind = TextEntryInputKind.Ordinary, AccessibilityLabel = "Open a direct HTTPS media link or local path"
             }).FocusLeft("file").Classes("action", "link").InGrid(column: 1))
             .Spacing(0, 10).Classes("choices");
 
-    private static WidgetElement Samples() =>
+    private WidgetElement Samples() =>
         UI.Stack("sample.list",
-            UI.Button("Morning light · Audio", "demo.audio", "audio").Icon(WidgetGlyph.Music)
+            UI.Button("Morning light · Audio", PlayAudio, "audio").Icon(WidgetGlyph.Music)
                 .FocusDown("video").Classes("action"),
-            UI.Button("Motion study · Video", "demo.video", "video").Icon(WidgetGlyph.Play)
+            UI.Button("Motion study · Video", PlayVideo, "video").Icon(WidgetGlyph.Play)
                 .FocusUp("audio").Classes("action")).Classes("sample-list");
 
     private static WidgetElement Error(string message) => UI.Text(message, "error").Classes("warning");
 
-    private static ButtonElement OpenButton(string down) => UI.Button("Open", "sources", "open")
+    private ButtonElement OpenButton(string down) => UI.Button("Open", OpenSources, "open")
         .Icon(WidgetGlyph.Folder, "Open media or stop playback").FocusDown(down).Classes("action", "open");
 
     // Match the inset on both sides of .cinema and .pin-picture.
     private static WidgetSurfaceHints VideoSurface(int pictureWidth, int minWidth, int minHeight, bool compact = false) =>
         Surface(pictureWidth + 12, pictureWidth * 9 / 16 + 12, minWidth, minHeight, compact);
 
-    private static WidgetElement Film(MediaPlayerElement player, Item item) =>
+    private WidgetElement Film(MediaPlayerElement player, Item item) =>
         UI.Grid("main", [], [],
             player.WithControls(new(MediaControlLayout.Overlay) { ShowSkipButtons = true }).Classes("player", "picture"),
             player.VideoOverlay(UI.Grid("heading", [], [GridTrack.Star(), GridTrack.Auto()],

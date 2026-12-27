@@ -34,6 +34,29 @@ and an external restore consumes the exact local package contents. Ordinary
 test execution is read-only; only the explicit baseline updater changes
 `PublicApi.txt`.
 
+## Preview.52 migration
+
+The [0.6.0-dev migration table](../../.agents/skills/widgetrail-widget/references/migration.md)
+covers the reviewed preview source removals, replacements and worker update order.
+This is an intentional breaking preview revision from 0.5.1-dev. Use template 6
+and rebuild managed packages. The loader checks binary SDK compatibility separately
+from protocol support. No preview forwarding aliases are required for this revision.
+
+### Direct control bindings
+
+Template 5 introduced [direct callbacks](../reference/command-bindings.md) on ordinary controls.
+The overloads are additive within 0.6.0-dev. Rebuild the CLI, offline feed and worker together.
+A callback stays in its worker. Existing host actions, indexed leases and permission checks
+keep their original protocol. No new wire version or host command registry is needed.
+
+### Template 6 and the matching offline SDK
+
+Generated projects receive six [compiler warnings](../reference/command-bindings.md)
+as a build-only analyzer. Its bytes participate in the feed version. Recreate the
+offline feed with the matching CLI. The [typed test methods](../reference/widget-tests.md)
+are additive. The protected diagnostic hook now distinguishes direct execution,
+dispatch to a custom handler, unhandled inputs and obsolete commands.
+
 ## Classify every public API diff
 
 Use the exact missing and added symbols reported by the compatibility suite.

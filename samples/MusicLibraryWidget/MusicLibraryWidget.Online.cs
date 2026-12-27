@@ -62,7 +62,9 @@ public sealed partial class MusicLibraryWidget
         else sourceMatches = prior;
         var services = providers.Where(p => p.Enabled && p.Supports("search") && (target == null ? IncludeRemote(p.Key) : p.Plays)).ToArray();
         if (term.Length == 0 || services.Length == 0) return;
-        Operations.RunLatest(lane, async context =>
+        var route = navigation.Value;
+        var owner = target == null ? route.RootRouteCancellationToken : route.RouteCancellationToken;
+        var lookup = Operations.RunLatest(lane, async context =>
         {
             await Task.Delay(220, context.CancellationToken).ConfigureAwait(false);
             async Task<(AddonTrack[] Items, string? Problem)> QueryAsync(MusicAddon source)
@@ -83,27 +85,29 @@ public sealed partial class MusicLibraryWidget
                 }
             }
             var found = await Task.WhenAll(services.Select(QueryAsync)).ConfigureAwait(false);
-            lock (gate)
+            var items = found.SelectMany(reply => reply.Items).Where(i => target == null || i.Kind == "track").ToArray();
+            var failures = found.Where(reply => reply.Problem != null).ToArray();
+            var problem = failures.Length switch
             {
-                if (!context.IsCurrent) return;
-                var items = found.SelectMany(reply => reply.Items).Where(i => target == null || i.Kind == "track").ToArray();
-                var failures = found.Where(reply => reply.Problem != null).ToArray();
-                var problem = failures.Length switch
-                {
-                    0 => null,
-                    1 => failures[0].Problem,
-                    _ when failures.All(f => f.Problem == failures[0].Problem) => failures[0].Problem,
-                    _ when failures.Length == found.Length => "The connected sources couldn’t complete this search.",
-                    _ => $"Couldn’t search {failures.Length} of {found.Length} sources. Other results are shown."
-                };
-                var reply = new SearchReply(items, problem, target?.Id,
-                    services.Where((_, i) => found[i].Problem != null).Select(source => source.Key).ToArray(),
-                    problem == null ? null : term);
+                0 => null,
+                1 => failures[0].Problem,
+                _ when failures.All(f => f.Problem == failures[0].Problem) => failures[0].Problem,
+                _ when failures.Length == found.Length => "The connected sources couldn’t complete this search.",
+                _ => $"Couldn’t search {failures.Length} of {found.Length} sources. Other results are shown."
+            };
+            var reply = new SearchReply(items, problem, target?.Id,
+                services.Where((_, i) => found[i].Problem != null).Select(source => source.Key).ToArray(),
+                problem == null ? null : term);
+            TryCommitState(context, () =>
+            {
+                if (target != null && Detail?.Id != target.Id) return false;
                 if (target == null) online = reply;
                 else sourceMatches = reply;
                 Refresh();
-            }
-        });
+                return true;
+            });
+        }, owner: owner);
+        if (!lookup.IsAccepted) message = "Couldn’t start search. Try again.";
     }
 
     private void LookupMetadata(Recording target)
@@ -115,11 +119,11 @@ public sealed partial class MusicLibraryWidget
             try { result = await RecordingMetadata.LookupAsync(target.Tags, context.CancellationToken,Eclipse.Cooldowns).ConfigureAwait(false); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                lock (gate) if (context.IsCurrent && navigation.Value.Revision == origin)
+                using (EnterState()) if (context.IsCurrent && navigation.Value.Revision == origin)
                     message = "MusicBrainz is unavailable. Try again later.";
                 return;
             }
-            lock (gate)
+            using (EnterState())
             {
                 if (!context.IsCurrent || navigation.Value.Revision != origin || Detail != target) return;
                 if (result == null || result == target.Tags) message = "MusicBrainz found no unique new details for this edition.";
@@ -146,7 +150,7 @@ public sealed partial class MusicLibraryWidget
             AddonTrack[]? found;
             try { found = await Eclipse.DetailsAsync(item, context.CancellationToken).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { found = null; }
-            lock (gate)
+            using (EnterState())
             {
                 if (!context.IsCurrent || navigation.Value.Route != route || CurrentCollection?.Item != item ||
                     !providers.Any(p => p.Key == item.Provider.Key && p.Enabled)) return;

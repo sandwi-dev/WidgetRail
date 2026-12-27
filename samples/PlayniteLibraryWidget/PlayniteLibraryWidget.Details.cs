@@ -143,12 +143,11 @@ public sealed partial class PlayniteLibraryWidget
         var route = _navigation.Value.RouteCancellationToken;
         var operation = Operations.RunLatest(DetailsPrefix + "statuses", async context =>
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, route);
             try
             {
-                var values = (await _application.GetCompletionStatusesAsync(lifetime.Token).ConfigureAwait(false))
+                var values = (await _application.GetCompletionStatusesAsync(context.CancellationToken).ConfigureAwait(false))
                     .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                lifetime.Token.ThrowIfCancellationRequested();
+                context.CancellationToken.ThrowIfCancellationRequested();
                 // Reserve one slot for a current/unset value not in the provider's list.
                 var oversized = values.Length >= ProtocolConstants.MaximumSelectOptionCount;
                 UpdateDetails(generation, value => value with
@@ -159,13 +158,13 @@ public sealed partial class PlayniteLibraryWidget
                         : values.Length == 0 ? "No completion statuses are available in Playnite." : null,
                 });
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { }
             catch (Exception)
             {
                 UpdateDetails(generation, value => value with { CompletionStatusesLoading = false,
                     CompletionStatusesError = "Completion statuses could not be loaded." });
             }
-        }, WidgetOperationLifetime.Active);
+        }, WidgetOperationLifetime.Active, owner: route);
         if (!operation.IsAccepted)
             UpdateDetails(generation, value => value with { CompletionStatusesLoading = false,
                 CompletionStatusesError = "Completion statuses could not be loaded." });
@@ -374,11 +373,10 @@ public sealed partial class PlayniteLibraryWidget
         var routeLifetime = _navigation.Value.RouteCancellationToken;
         var operation = Operations.RunLatest(DetailsPrefix + "operation", async context =>
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, routeLifetime);
             try
             {
-                var okay = await _application.ChangeInstallationAsync(item.Value.SavedId, name == "install", lifetime.Token).ConfigureAwait(false);
-                lifetime.Token.ThrowIfCancellationRequested();
+                var okay = await _application.ChangeInstallationAsync(item.Value.SavedId, name == "install", context.CancellationToken).ConfigureAwait(false);
+                context.CancellationToken.ThrowIfCancellationRequested();
                 UpdateDetails(generation, value => value with
                 {
                     OperationBusy = false,
@@ -387,13 +385,13 @@ public sealed partial class PlayniteLibraryWidget
                         : "Uninstallation requested. Follow Playnite or the launcher, then Refresh.",
                 });
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested) { }
             catch (Exception)
             {
                 UpdateDetails(generation, value => value with { OperationBusy = false,
                     OperationMessage = "The request could not complete. Check Playnite and try again." });
             }
-        }, WidgetOperationLifetime.Active);
+        }, WidgetOperationLifetime.Active, owner: routeLifetime);
         if (!operation.IsAccepted)
             UpdateDetails(generation, value => value with { OperationBusy = false,
                 OperationMessage = "The request could not start. Try again." });

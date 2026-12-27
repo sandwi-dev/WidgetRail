@@ -84,8 +84,8 @@ public sealed partial class SdkGalleryWidget : Widget
         _summaryPin=CreatePinnedLayoutHandle("gallery.summary","Summary",new(){PreferredWidth=360,PreferredHeight=180},"gallery.pin.feedback");
         _levelPin=CreatePinnedLayoutHandle("gallery.level","Level controls",new(){PreferredWidth=420,PreferredHeight=180},"gallery.pin.slider");
         _readoutPin=CreatePinnedLayoutHandle("gallery.readout","Passive readout",
-            new(){PreferredWidth=360,PreferredHeight=180,Appearance=WidgetSurfaceAppearance.DesktopAcrylic},PinnedInteractionMode.Passive);
-        _navigation = CreateNavigatorWithOptions(
+            new(){PreferredWidth=360,PreferredHeight=180,Appearance=WidgetSurfaceAppearance.DesktopAcrylic}, interaction: PinnedInteractionMode.Passive);
+        _navigation = CreateNavigator(
         Ids.Id("navigation"),
         GalleryRoute.Overview,
         new WidgetNavigatorOptions<GalleryRoute>
@@ -530,10 +530,10 @@ public sealed partial class SdkGalleryWidget : Widget
     private StackElement UtilitiesPage() => UI.Stack("gallery.utilities",
         IntentExamples(),
         UI.SectionHeader("Host notifications", "gallery.notifications.heading", description: "Shared preferences, quiet updates and independent activity sources."),
-        UI.Button("Notification preferences", "gallery.notifications.configure", "gallery.notifications.configure"),
-        UI.Button("Show brief banner", "gallery.notifications.show", "gallery.notifications.show"),
-        UI.Button("Update banner quietly", "gallery.notifications.update", "gallery.notifications.update"),
-        UI.Button("Dismiss demo notification", "gallery.notifications.dismiss", "gallery.notifications.dismiss"),
+        UI.Button("Notification preferences", ConfigureNotifications, "gallery.notifications.configure"),
+        UI.Button("Show brief banner", ShowNotification, "gallery.notifications.show"),
+        UI.Button("Update banner quietly", UpdateNotification, "gallery.notifications.update"),
+        UI.Button("Dismiss demo notification", DismissNotification, "gallery.notifications.dismiss"),
         UI.SectionHeader(
             "Feedback and diagnostics",
             "gallery.utilities.header",

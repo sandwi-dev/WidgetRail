@@ -86,8 +86,9 @@ public sealed partial class PowerWidget : Widget
                 return ValueTask.CompletedTask;
             generation = _generation;
         }
-        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, generation, token), text => PermissionFeedback(generation, text), cancellationToken);
+        return RunPermissionActionAsync(ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, generation, token), issue => PermissionFeedback(generation, issue.DefaultMessage()), cancellationToken,
+            isCurrent: () => { lock (_gate) return _generation == generation && !_busy && _loaded; });
     }
 
     private async ValueTask OnAuthorizedActionAsync(WidgetActionEvent action, long generation, CancellationToken cancellationToken)
@@ -99,10 +100,6 @@ public sealed partial class PowerWidget : Widget
             if (action.ActionId == "cancel" && _pending is not null)
             {
                 _focus = "power." + _pending; _pending = null;
-            }
-            else if (_pending is null && action.ActionId is "shutdown" or "restart" && Available(action.ActionId))
-            {
-                _pending = action.ActionId; _focus = "power.cancel"; _toast.Clear();
             }
             else if (_pending is not null && action.ActionId == "confirm." + _pending && Available(_pending))
             {
@@ -198,15 +195,15 @@ public sealed partial class PowerWidget : Widget
                 };
                 children.Add(UI.Text(help, "power.help").Classes("power-help"));
                 children.Add(UI.Button(checkLabel, "check", "power.check")
-                    .Busy(_busy || Operations.IsBusy("permissions.action")));
+                    .Busy(_busy || PermissionRequestPending));
                 scope = "power";
             }
             else
             {
                 children.Add(UI.Row("power.options",
                     Option("Sleep", "Keep your apps open", "sleep", WidgetGlyph.Pause),
-                    Option("Restart", "Start Windows again", "restart", WidgetGlyph.Refresh),
-                    Option("Shut down", "Turn off your PC", "shutdown", WidgetGlyph.Settings)).Classes("power-options"));
+                    Option("Restart", "Start Windows again", "restart", WidgetGlyph.Refresh, BeginRestart),
+                    Option("Shut down", "Turn off your PC", "shutdown", WidgetGlyph.Settings, BeginShutdown)).Classes("power-options"));
                 children.Add(UI.Text(!_loaded ? "Checking power options..." : _busy ? "Waiting for Windows..." :
                     !_availability.CanSleep && !_availability.CanRestart && !_availability.CanShutDown ? "Windows power options are unavailable. Refresh to check again." :
                     !_availability.CanSleep ? "Sleep isn't available on this PC right now." :
@@ -226,11 +223,36 @@ public sealed partial class PowerWidget : Widget
         }
     }
 
-    private ActionSurfaceElement Option(string title, string hint, string action, WidgetGlyph fallback) =>
-        UI.ActionSurface(action, "power." + action, title + " PC", ActionSurfaceOrientation.Vertical,
-            UI.Icon(WidgetIcon.PackageSvg("power." + action, WidgetPackageIconColorMode.ThemeTint, fallback),
-                "power." + action + ".icon", title).Classes("power-icon"),
-            UI.Text(title, "power." + action + ".title").Classes("power-option-title"),
-            UI.Text(hint, "power." + action + ".hint").Classes("power-option-hint"))
-            .Disabled(!_loaded || !Available(action)).Busy(_busy).Classes("power-option");
+    private void BeginRestart() => BeginConfirmation("restart");
+    private void BeginShutdown() => BeginConfirmation("shutdown");
+
+    // These buttons can only open a confirmation. The separate confirm
+    // action still checks generation, exact intent and broker permission.
+    private void BeginConfirmation(string operation)
+    {
+        lock (_gate)
+        {
+            if (!IsActive || _busy || !_loaded || _pending != null || !Available(operation)) return;
+            _pending = operation;
+            _focus = "power.cancel";
+            _toast.Clear();
+        }
+        Invalidate();
+    }
+
+    private ActionSurfaceElement Option(string title, string hint, string action, WidgetGlyph fallback, Action? open = null)
+    {
+        var id = "power." + action;
+        WidgetElement[] contents =
+        [
+            UI.Icon(WidgetIcon.PackageSvg(id, WidgetPackageIconColorMode.ThemeTint, fallback),
+                id + ".icon", title).Classes("power-icon"),
+            UI.Text(title, id + ".title").Classes("power-option-title"),
+            UI.Text(hint, id + ".hint").Classes("power-option-hint")
+        ];
+        var option = open is null
+            ? UI.ActionSurface(action, id, title + " PC", ActionSurfaceOrientation.Vertical, contents)
+            : UI.ActionSurface(open, id, title + " PC", ActionSurfaceOrientation.Vertical, contents);
+        return option.Disabled(!_loaded || !Available(action)).Busy(_busy).Classes("power-option");
+    }
 }

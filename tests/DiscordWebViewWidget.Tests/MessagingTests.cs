@@ -337,6 +337,16 @@ internal static partial class MessagingTests
         {
             if(ConversationRowsHarness.IsRow(id)){await ConversationRowsHarness.ActAsync(Widget,id);return;}
             var node=Find(id)??throw new InvalidOperationException("Missing "+id);
+            if (id == "discord.refresh")
+            {
+                var frame = Widget.RenderSnapshot("messages.lifecycle", Widget.Revision + 1);
+                if (!await Widget.OnControllerInputAsync(new(ControllerButton.A, ControllerEventPhase.Pressed,
+                    ControllerInputContext.OpenWidget, id, SnapshotSequence: frame.Sequence,
+                    ActiveInputScopeId: frame.ActiveInputScopeId)))
+                    throw new InvalidOperationException("Refresh was not reachable in this route.");
+                await WidgetTestHost.WaitForActionsAsync(Widget);
+                return;
+            }
             await Widget.OnActionAsync(new(node.ActionId!,id,InputScopeId:Snapshot().ActiveInputScopeId){CommittedText=text,FocusedElementId=id});
         }
         public async ValueTask DisposeAsync(){UploadGate?.TrySetResult();Session.SendGate?.TrySetResult();Session.HistoryGate?.TrySetResult();Session.ReadGate?.TrySetResult();Session.ObservationGate?.TrySetResult();await WidgetTestHost.DestroyAsync(Widget);}

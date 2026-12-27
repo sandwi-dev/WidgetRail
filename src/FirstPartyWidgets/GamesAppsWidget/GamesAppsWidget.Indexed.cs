@@ -108,8 +108,9 @@ public sealed partial class GamesAppsWidget
         if (action.ActionId == "games.remove")
             lock (_gate) permissions = _persistedLibraryState.RunningRegistrationSavedIds.Contains(item.SavedId, StringComparer.Ordinal)
                 ? ["system.apps.running.register.v1"] : [];
-        await WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, permissions,
-            token => HandleAuthorizedAppActionAsync(query, item, action, origin, token), PermissionFeedback, cancellationToken);
+        await RunPermissionActionAsync(permissions,
+            token => HandleAuthorizedAppActionAsync(query, item, action, origin, token), issue => PermissionFeedback(issue.DefaultMessage()), cancellationToken,
+            isCurrent: () => { lock (_gate) return IsAppActionCurrentLocked(origin); });
     }
 
     private async ValueTask HandleAuthorizedAppActionAsync(AppQuery query, WidgetAppLibraryItem item,

@@ -41,7 +41,7 @@ public sealed partial class MusicLibraryWidget
                     ValueTask.FromResult<WidgetEncodedArtwork?>(null),
                 OnAction = (query, row, action, token) =>
                 {
-                    lock (gate)
+                    using (EnterState())
                     {
                         var rail = rails[index];
                         if (IsActive && !settingsOpen && navigation.Value.Route == query.Page && rail.Context == query &&
@@ -192,7 +192,7 @@ public sealed partial class MusicLibraryWidget
                     var cached = saved.Items.Select(item=>new AddonTrack(shelf.Source,item.Id,
                         new(item.Title,item.Artist,item.Album,Isrc:item.Isrc,DurationMs:item.Duration,Tagged:true),
                         null,null,shelf.Row.Type,item.Explicit) { ShelfCover=item.Cover }).ToArray();
-                    lock(gate)
+                    using (EnterState())
                     {
                         if (!Current() || epoch != Shelves.Generation) return;
                         state.Until = saved.Until;
@@ -209,7 +209,7 @@ public sealed partial class MusicLibraryWidget
                     .ConfigureAwait(false);
                 var until = Shelves.Clock()+seconds;
                 if (first) await Task.Run(()=>Shelves.Save(key,batch,more,until,epoch,token),token).ConfigureAwait(false);
-                lock (gate)
+                using (EnterState())
                 {
                     if (!Current()) return;
                     var previous = first ? Array.Empty<AddonTrack>() : state.Items;
@@ -224,7 +224,7 @@ public sealed partial class MusicLibraryWidget
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                lock (gate)
+                using (EnterState())
                 {
                     if (!Current()) return;
                     state.Failed = true;

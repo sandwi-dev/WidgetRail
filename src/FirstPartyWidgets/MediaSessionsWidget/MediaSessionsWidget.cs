@@ -376,7 +376,7 @@ public sealed partial class MediaSessionsWidget : Widget
     protected override ValueTask OnActivatedAsync(CancellationToken activeLifetime)
     {
         StartActiveRun();
-        _progressLoop = RunPeriodicUpdatesWhileActiveAsync(
+        _progressLoop = WidgetTicker.RunAsync(
             TimeSpan.FromMilliseconds(250),
             _ =>
             {
@@ -386,7 +386,7 @@ public sealed partial class MediaSessionsWidget : Widget
                 Invalidate();
                 return ValueTask.CompletedTask;
             },
-            invalidateAfterTick: false);
+            ActiveCancellationToken);
         return ValueTask.CompletedTask;
     }
 
@@ -433,8 +433,8 @@ public sealed partial class MediaSessionsWidget : Widget
         };
         TransportRequest? request = command is { } operation && selected != null
             ? new(selected.SessionId, operation, selected.PlaybackStatus) : null;
-        return WidgetRail.Widgets.WidgetPermissionAction.RunAsync(HostServices.Permissions, Operations, ActionPermissions(action),
-            token => OnAuthorizedActionAsync(action, request, token), PermissionFeedback, cancellationToken);
+        return RunPermissionActionAsync(ActionPermissions(action),
+            token => OnAuthorizedActionAsync(action, request, token), issue => PermissionFeedback(issue.DefaultMessage()), cancellationToken);
     }
 
     private async ValueTask OnAuthorizedActionAsync(WidgetActionEvent action,
