@@ -63,7 +63,15 @@ internal sealed partial class NativePopupTheme
     {
         if (DesktopRoom.HasValue) menu.ShouldConstrainToRootBounds = false;
         var controls = MenuItems(menu.Items).OfType<Control>().ToArray();
-        RoutedEventHandler loaded = (_, _) => Apply(menu);
+        // Item resources are already set before opening. Loading attaches a
+        // presenter (including for submenus) and establishes the focus state.
+        // Neither changes the theme of the rest of the menu.
+        RoutedEventHandler loaded = (sender, _) =>
+        {
+            var control = (Control)sender;
+            if (menuPresenterStyle is { } style) ApplyPresenter(control, style);
+            PaintMenuItem(control);
+        };
         RoutedEventHandler changed = (sender, _) => PaintMenuItem((Control)sender);
         foreach (var control in controls)
         { control.GotFocus += changed; control.LostFocus += changed; control.Loaded += loaded; decorations.Add(control, new(control)); }
@@ -150,6 +158,9 @@ internal sealed partial class NativePopupTheme
 
     private void Apply(MenuFlyout menu)
     {
+#if ENABLE_WIDGET_VALIDATION
+        ++MenuPasses;
+#endif
         // Flyouts live outside OverlayScaleRoot's transform. Apply its layout
         // zoom once here so native popup metrics match the originating widget.
         var zoom = appearance.InterfaceScale;
@@ -178,14 +189,10 @@ internal sealed partial class NativePopupTheme
             if (item is MenuFlyoutSeparator separator)
             { separator.Resources["MenuFlyoutSeparatorBackground"] = border; continue; }
             if (item is not Control control) continue;
-            for (DependencyObject? ancestor = control; ancestor is not null; ancestor = VisualTreeHelper.GetParent(ancestor))
-                if (ancestor is MenuFlyoutPresenter presenter)
-                {
-                    if (!ReferenceEquals(presenter.Style, style)) presenter.Style = style;
-                    if (DesktopRoom is { } room) presenter.MaxHeight = room.Height;
-                    else if (presenter.XamlRoot is { } root) presenter.MaxHeight = Math.Max(48, root.Size.Height - 32);
-                    break;
-                }
+#if ENABLE_WIDGET_VALIDATION
+            ++StyledControls;
+#endif
+            ApplyPresenter(control, style);
             control.FontSize = fontSize * zoom;
             control.FontWeight = fontWeight;
             control.MinHeight = 48 * zoom * Math.Max(1, appearance.TextScale);
@@ -206,6 +213,19 @@ internal sealed partial class NativePopupTheme
             control.FocusVisualPrimaryBrush = focus;
             control.UseSystemFocusVisuals = palette?.HighContrast == true;
             PaintMenuItem(control);
+        }
+    }
+
+    private void ApplyPresenter(Control control, Style style)
+    {
+        for (var ancestor = VisualTreeHelper.GetParent(control); ancestor is not null;
+            ancestor = VisualTreeHelper.GetParent(ancestor))
+        {
+            if (ancestor is not MenuFlyoutPresenter presenter) continue;
+            if (!ReferenceEquals(presenter.Style, style)) presenter.Style = style;
+            if (DesktopRoom is { } room) presenter.MaxHeight = room.Height;
+            else if (presenter.XamlRoot is { } root) presenter.MaxHeight = Math.Max(48, root.Size.Height - 32);
+            break;
         }
     }
 

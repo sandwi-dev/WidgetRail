@@ -22,6 +22,7 @@ param(
     [switch]$LowPriorityBaseline,
     [switch]$NativeGridBaseline,
     [switch]$DispatcherProbe,
+    [switch]$PrepareOnly,
     [switch]$Prepare
 )
 $ErrorActionPreference='Stop'
@@ -82,6 +83,7 @@ if($Prepare){
 if(!(Test-Path -LiteralPath "$fixture/fixture-owned")){throw 'Missing isolated fixture ownership marker.'}
 New-Item -ItemType Directory -Path $output|Out-Null
 @{GameCount=$GameCount;Artwork=!$WithoutArtwork;DelayMilliseconds=$ProviderDelayMilliseconds}|ConvertTo-Json|Set-Content "$fixture/performance.json"
+if ($PrepareOnly) { return }
 $pipe='playnite-perf-'+[guid]::NewGuid().ToString('N')
 $oldFixture=$env:WRAIL_PLAYNITE_PROCESS_FIXTURE_ROOT
 $bridgeProcess=$null

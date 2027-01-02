@@ -779,14 +779,14 @@ namespace WidgetRail.OverlayFrontend.WinUI
                             var grouped = Environment.GetCommandLineArgs().Contains("--desktop-dock-group");
                             if (grouped)
                             {
-                                var groupIndex = Array.FindIndex(dock.Strip.Layout.Slots, s => s.Id is DockPanelIds.Mixer or DockPanelIds.Network or "controller-mapper");
+                                var groupIndex = Array.FindIndex(dock.Strip.Layout.Slots, s => s.Id is DockPanelIds.Mixer or DockPanelIds.Network or "controller-mapper" or "marketplace");
                                 Check(groupIndex >= 0 && dock.Strip.Layout.Slots[groupIndex+1].Id == "member:" + DockPanelIds.Mixer,
                                     "One branded Mixer card sits beside its group");
                                 Check(page.TestMappingPreview(), "A return profile never creates a desktop companion or stale width during handoff");
                                 Check(page.TestDesktopCompanions(), "A live sibling joins and leaves without changing the group or duplicating Mixer");
                             }
                             var button = grouped ? dock.Strip.Buttons[Array.FindIndex(dock.Strip.Layout.Slots,
-                                s => s.Id is DockPanelIds.Mixer or DockPanelIds.Network or "controller-mapper")] :
+                                s => s.Id is DockPanelIds.Mixer or DockPanelIds.Network or "controller-mapper" or "marketplace")] :
                                 dock.Strip.PanelForTest("mixer.levels") ?? throw new InvalidOperationException("Missing mixer controls");
                             await NativeContextProbeInput.LeftClickAsync(button, new(button.ActualWidth / 2, button.ActualHeight / 2));
                             if (grouped)
@@ -796,11 +796,12 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 await Task.Delay(230);
                                 var menu = dock.Strip.GroupPresenterForTest!;
                                 readings["menuHeight"] = menu.ActualHeight;
-                                Check(menu.ActualHeight >= 5 * row.ActualHeight, "All five group entries fit without scrolling");
+                                Check(menu.ActualHeight >= 6 * row.ActualHeight, "Four members and two mixer entries fit without scrolling");
                                 await OverlayShellPage.CaptureDesktopDockAsync(menu, path, "group");
                                 NativeContextProbeInput.Escape();
                                 await Until(() => !dock.Strip.HasPopup, "dismiss picker");
                                 await Task.Delay(180);
+                                var passes = dock.Strip.PopupTheme.MenuPasses;
                                 await NativeContextProbeInput.RightClickAsync(button);
                                 await Until(() => dock.Strip.MemberBranchForTest(DockPanelIds.Network)?.IsLoaded == true, "tiered desktop commands");
                                 await Task.Delay(220);
@@ -816,6 +817,15 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                 if (GetCursorPos(out var beforeHover) == 0) throw new InvalidOperationException("Pointer unavailable");
                                 try
                                 {
+                                    foreach (var id in new[] { "marketplace", "controller-mapper" })
+                                    {
+                                        var branch = dock.Strip.MemberBranchForTest(id) ??
+                                            throw new InvalidOperationException("Missing desktop member " + id);
+                                        NativeContextProbeInput.MoveOnDockBench(Center(branch));
+                                        await Until(() => branch.Items[0].IsLoaded, "hover " + id);
+                                        Check(branch.IsLoaded && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(branch.Items[0])
+                                            == "DesktopDock.Open." + id, "Open targets " + id);
+                                    }
                                     NativeContextProbeInput.MoveOnDockBench(Center(network));
                                     await Until(() => network.Items[0].IsLoaded, "hover Network branch");
                                     Check(network.IsLoaded && network.Items.OfType<MenuFlyoutItem>().All(i => !Equals(i.Tag, "mixer.levels")) &&
@@ -825,6 +835,8 @@ namespace WidgetRail.OverlayFrontend.WinUI
                                     row = mixerBranch.Items.OfType<MenuFlyoutItem>().Single(i => Equals(i.Tag, "mixer.levels"));
                                     await Until(() => row.IsLoaded && !network.Items[0].IsLoaded, "hover Mixer branch");
                                     await Task.Delay(250);
+                                    Check(dock.Strip.PopupTheme.MenuPasses == passes + 1 && !AppWindow.IsVisible,
+                                        "Visiting four desktop branches themes once and leaves the overlay hidden");
                                     var point = Center(row);
                                     await NativeContextProbeInput.ClickWindowElementAsync(GetAncestor(WindowFromPoint(point), 2), row,
                                         screenPoint: new(point.X, point.Y));
@@ -1747,7 +1759,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell
             {
                 var mixer = catalogItems.Single(item => item.Id == DockPanelIds.Mixer);
                 next = next.Assign(DockPanelIds.Mixer, "Controls").Assign(DockPanelIds.Network, "Controls")
-                    .Assign("controller-mapper", "Controls") with
+                    .Assign("controller-mapper", "Controls").Assign("marketplace", "Controls") with
                 {
                     DesktopPanels = mixer.DockPanels!.Select(panel => PanelKey(mixer, panel)).ToArray()
                 };

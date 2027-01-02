@@ -67,6 +67,7 @@ internal sealed class BridgePresentationTransport : IAsyncDisposable
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(options.ConnectTimeout);
             await pipe.ConnectAsync(deadline.Token).ConfigureAwait(false);
+            options.StartupDiagnostic?.Invoke("pipe-connected");
             var channel = new BridgeFrameChannel(pipe, options.MaximumMessageBytes);
             const long helloId = 1;
             await channel.WriteAsync(new BridgeEnvelope

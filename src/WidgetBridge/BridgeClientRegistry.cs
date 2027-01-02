@@ -33,6 +33,7 @@ internal sealed record BridgeClientWorkerStatus(
     bool CanRestart)
 {
     internal DateTimeOffset? LastFailureAtUtc { get; init; }
+    internal int InputOriginCount { get; init; }
 }
 
 internal sealed record BridgeClientRegistrySnapshot(
@@ -525,7 +526,11 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                     registration is { IsRetiring: false } && registration.Client.IsRunning,
                     registration?.Client.Starts ?? 0,
                     failure?.Code,
-                    failure?.CanRestart ?? false) { LastFailureAtUtc = failure?.AtUtc };
+                    failure?.CanRestart ?? false)
+                {
+                    LastFailureAtUtc = failure?.AtUtc,
+                    InputOriginCount = registration?.InputOriginCount ?? 0,
+                };
             }).ToArray();
             return new BridgeClientRegistrySnapshot(
                 _catalog, _catalogRevision, workers, _residentBudget.Snapshot);
@@ -2033,7 +2038,14 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                 cancellationToken => _failed(
                     new BridgeClientRuntimeFailure(configured.Id, failure), cancellationToken));
         };
-        client.LifetimeChanged += (_, diagnostic) => RecordLifetime(registration, diagnostic);
+        client.LifetimeChanged += (_, diagnostic) =>
+        {
+            if (diagnostic.Kind == WidgetProcessLifetimeEventKind.ProcessExited)
+            {
+                lock (_gate) registration.ReleaseExitedInputHistory(diagnostic.StartOrdinal);
+            }
+            RecordLifetime(registration, diagnostic);
+        };
         return registration;
     }
 
@@ -2325,6 +2337,10 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
                     using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     shutdown.CancelAfter(RetireDeadline);
                     await registration.Client.UnloadAsync(shutdown.Token).ConfigureAwait(false);
+                    // The operation gate prevents another start here. Previous
+                    // frames authorize input only on the same live start, but a
+                    // hidden read still needs the most recent cached snapshot.
+                    lock (_gate) registration.ReleaseExitedInputHistory(registration.Client.Starts);
                     return;
                 }
                 finally { registration.OperationGate.Release(); }
@@ -2859,7 +2875,17 @@ internal sealed partial class BridgeClientRegistry : IAsyncDisposable
         internal ViewSnapshot? CachedSnapshot { get; private set; }
         private int _cachedSnapshotWorkerStart;
         internal BridgeWorkerRun CachedWorkerRun => new(Generation, _cachedSnapshotWorkerStart);
-        private readonly Queue<ViewSnapshot> _inputOriginSnapshots = new();
+        private volatile Queue<ViewSnapshot> _inputOriginSnapshots = new();
+        internal int InputOriginCount => _inputOriginSnapshots.Count;
+
+        // Called under the registry lock, as is CommitCachedSnapshot. A process
+        // can exit while an admitted reader holds only the operation gate.
+        // Detach the queue instead of mutating a reader's enumeration.
+        internal void ReleaseExitedInputHistory(int start)
+        {
+            if (start == _cachedSnapshotWorkerStart && _inputOriginSnapshots.Count > 0 && !Client.IsRunning)
+                _inputOriginSnapshots = new();
+        }
         private EmbeddedMediaCommandAuthority? _embeddedMediaCommandAuthority;
         private EmbeddedMediaResourceAuthority? _embeddedMediaObservationAuthority;
         private long _embeddedMediaObservationOrigin;

@@ -118,6 +118,8 @@ internal sealed class InstalledPackageLaunchLease : IDisposable
             using var treeHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             treeHash.AppendData(StrictUtf8.GetBytes(InstalledPackageIntegrity.Algorithm));
             Span<byte> integer = stackalloc byte[sizeof(long)];
+            // AppendExact uses one scratch buffer. File handles stay pinned for
+            // the worker's lifetime, so avoid a second buffer on every stream.
             var buffer = new byte[64 * 1024];
             try
             {
@@ -134,7 +136,7 @@ internal sealed class InstalledPackageLaunchLease : IDisposable
                         {
                             objectIdentities.Add(fullPath, GetObjectIdentity(handle));
                             stream = new FileStream(
-                                handle, FileAccess.Read, buffer.Length, isAsync: false);
+                                handle, FileAccess.Read, bufferSize: 0, isAsync: false);
                         }
                         catch
                         {
@@ -149,7 +151,7 @@ internal sealed class InstalledPackageLaunchLease : IDisposable
                             FileMode.Open,
                             FileAccess.Read,
                             FileShare.Read,
-                            buffer.Length,
+                            bufferSize: 0,
                             FileOptions.SequentialScan);
                     }
                     fileStreams.Add(stream);

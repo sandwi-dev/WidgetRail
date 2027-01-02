@@ -6,6 +6,7 @@ internal static partial class Program
     // production switch/replay diagnostics still elect their real settings profile.
     static partial void IsValidationLaunch(IReadOnlyList<string> arguments, ref bool fixture)
     {
+        if (arguments.Contains("--measure-hidden-presentation")) { fixture = true; return; }
         if (Shell.FrontendArguments.Value(arguments, "--validation-xaml-change") is { } change)
             Validation.XamlTrial.Configure(change);
         if (Shell.FrontendArguments.Value(arguments, "--validate-capture-reveal") is not null) { fixture = true; return; }

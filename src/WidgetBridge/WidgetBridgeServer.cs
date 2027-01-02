@@ -206,6 +206,8 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         _packageUninstall.UninstallAsync(
             widgetId, publisherId, activeVersion, confirmationToken, cancellationToken);
 
+    internal Action? PipeReady { get; init; }
+
     public async Task RunAsync(TimeSpan acceptTimeout, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -214,6 +216,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
         await using var pipe = new NamedPipeServerStream(
             _pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 4096, 4096);
+        PipeReady?.Invoke();
         using var acceptCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         acceptCancellation.CancelAfter(acceptTimeout);
         await pipe.WaitForConnectionAsync(acceptCancellation.Token).ConfigureAwait(false);
@@ -1464,6 +1467,8 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
             : null;
         var snapshotBytes = SnapshotJson.Serialize(snapshot);
         using var document = JsonDocument.Parse(snapshotBytes);
+        // ToElement serializes synchronously and owns its result. The source
+        // document stays alive through that call, so no inner clone is needed.
         await SendAsync(new BridgeEnvelope
         {
             Type = BridgeMessageTypes.Snapshot,
@@ -1475,7 +1480,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 baseSequence,
                 recoveryOriginSequence,
                 workerRun = snapshotResult.WorkerRun,
-                snapshot = document.RootElement.Clone(),
+                snapshot = document.RootElement,
                 renderStyles,
                 appearanceRevision = styles.Revision,
                 windowPreviews = windowPreviews is { Count: > 0 } ? windowPreviews : null,
@@ -1519,7 +1524,7 @@ public sealed partial class WidgetBridgeServer : IAsyncDisposable
                 transactionKind = presentation.TransactionKind,
                 baseSequence = presentation.RequestBaseSequence,
                 recoveryOriginSequence = presentation.RecoveryOriginSequence,
-                update = document.RootElement.Clone(),
+                update = document.RootElement,
                 renderStyles,
                 appearanceRevision = styles.Revision,
                 windowPreviews = windowPreviews is { Count: > 0 } ? windowPreviews : null,

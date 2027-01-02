@@ -977,6 +977,10 @@ internal static partial class BridgeClientRegistryScenarios
         await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Interactive);
         var generation = configured.PublicDescriptor().RuntimeGeneration;
         var origin = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+        // The oldest of 16 retained frames must still authorize an unchanged
+        // target. The next publication must expire precisely that origin.
+        for (var index = 0; index < 15; index++)
+            _ = await fixture.GetSnapshotAsync(configured.Id);
         var compatible = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
         var input = new ControllerInputEvent(
             ControllerButton.A,
@@ -997,17 +1001,19 @@ internal static partial class BridgeClientRegistryScenarios
         RegistryAssert.Equal(compatible.Sequence,
             client.ControllerInputs[0].SnapshotSequence);
 
-        var latest = compatible;
-        for (var index = 0; index < 17; index++)
-            latest = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
-        await RegistryAssert.ThrowsAsync<BridgeStaleControllerInputAuthorityException>(() =>
-            fixture.Registry.SendControllerInputAsync(
+        var latest = (await fixture.GetSnapshotAsync(configured.Id)).Snapshot;
+        await RegistryAssert.ThrowsAsync<BridgeStaleControllerInputAuthorityException>(async () =>
+        {
+            // Release even an incorrectly admitted publication so a failed
+            // assertion cannot strand the registry's retirement drain.
+            using var unexpected = await fixture.Registry.SendControllerInputAsync(
                 configured.Id, input with
                 {
-                    SnapshotSequence = compatible.Sequence,
+                    SnapshotSequence = origin.Sequence,
                     Sequence = 2,
                 }, generation, CancellationToken.None, CancellationToken.None,
-                expectedActionId: "open.activate"));
+                expectedActionId: "open.activate");
+        });
 
         // A custom widget override remains eligible without a declarative
         // binding only while its exact snapshot/focus/scope authority is still
@@ -1537,6 +1543,47 @@ internal static partial class BridgeClientRegistryScenarios
         RegistryAssert.Equal(2, fixture.Invalidations.Count);
     }
 
+    internal static async Task IdleUnloadDropsHistory()
+    {
+        var delay = new ManualRegistryDelay();
+        var widget = Widget("idle-history", worker: 'd', catalog: 'd',
+            residency: new WidgetResidencyPolicy
+            {
+                Mode = WidgetResidencyPolicies.UnloadAfterIdle,
+                IdleSeconds = WidgetResidencyPolicies.MinimumIdleSeconds,
+            });
+        await using var fixture = new RegistryFixture(Catalog(widget), delay: delay.InvokeAsync);
+        int Count() => fixture.Registry.DiagnosticsSnapshot().Workers.Single().InputOriginCount;
+        await fixture.SetLifecycleAsync(widget.Id, WidgetLifecycleState.Visible);
+        var latest = await fixture.GetSnapshotAsync(widget.Id);
+        for (var i = 0; i < 20; i++) latest = await fixture.GetSnapshotAsync(widget.Id);
+        RegistryAssert.Equal(16, Count());
+        await fixture.SetLifecycleAsync(widget.Id, WidgetLifecycleState.Background);
+        var pending = await delay.NextAsync();
+        RegistryAssert.Equal(16, Count());
+        pending.Release();
+        var client = fixture.Clients.Single();
+        await client.Unloaded.WaitAsync(TimeSpan.FromSeconds(2));
+        // The cached read also waits for the unload operation gate to release.
+        var hidden = await fixture.GetSnapshotAsync(widget.Id);
+        RegistryAssert.True(ReferenceEquals(latest.Snapshot, hidden.Snapshot));
+        RegistryAssert.Equal(1, client.Starts);
+        RegistryAssert.Equal(0, Count());
+        await fixture.SetLifecycleAsync(widget.Id, WidgetLifecycleState.Visible);
+        _ = await fixture.GetSnapshotAsync(widget.Id);
+        RegistryAssert.Equal(2, client.Starts);
+        RegistryAssert.Equal(0, Count());
+        _ = await fixture.GetSnapshotAsync(widget.Id);
+        RegistryAssert.Equal(1, Count());
+        // A late exit from the old worker cannot revoke the new worker's
+        // history. Conversely an unexpected exit has no idle timer to clear it.
+        client.RaiseLifetime(new(WidgetProcessLifetimeEventKind.ProcessExited, 1, 100));
+        RegistryAssert.Equal(1, Count());
+        client.StopForTest();
+        client.RaiseLifetime(new(WidgetProcessLifetimeEventKind.ProcessExited, 2, 101));
+        RegistryAssert.Equal(0, Count());
+    }
+
     internal static async Task IdleUnloadFailuresAreDiagnosticOnly()
     {
         foreach (var failure in new Exception[]
@@ -1561,9 +1608,12 @@ internal static partial class BridgeClientRegistryScenarios
                     throw new IOException("Diagnostic sink unavailable");
                 });
             await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Visible);
+            _ = await fixture.GetSnapshotAsync(configured.Id);
+            _ = await fixture.GetSnapshotAsync(configured.Id);
             await fixture.SetLifecycleAsync(configured.Id, WidgetLifecycleState.Background);
             (await delay.NextAsync()).Release();
             var observed = await diagnostic.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            RegistryAssert.Equal(1, fixture.Registry.DiagnosticsSnapshot().Workers.Single().InputOriginCount);
             RegistryAssert.Equal(configured.Id, observed.WidgetId);
             RegistryAssert.Equal(WidgetResidencyMode.UnloadAfterIdle, observed.ResidencyMode);
             RegistryAssert.Equal(WidgetProcessLifetimeEventKind.LifecycleFailed, observed.Process.Kind);

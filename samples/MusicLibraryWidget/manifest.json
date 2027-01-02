@@ -3,7 +3,7 @@
   "id": "widgetrail.samples.music-library",
   "publisher": "widgetrail.samples",
   "name": "Music Library",
-  "version": "0.1.96",
+  "version": "0.1.97",
   "intents": {
     "requests": [
       { "id": "music.spotify.choose", "version": 1, "payloadSchema": { "type": "object", "additionalProperties": false, "properties": {} } },

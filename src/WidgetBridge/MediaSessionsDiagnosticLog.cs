@@ -72,7 +72,7 @@ internal sealed class MediaSessionsDiagnosticLog : IAsyncDisposable
     internal void RecordBridgeStartupPhase(string stage, long elapsedMilliseconds = 0)
     {
         if (Volatile.Read(ref _disposed) != 0 || stage is not (
-                "trusted-catalog-ready" or "appearance-ready" or "platform-backends-ready" or
+                "pre-main" or "main-to-pipe" or "trusted-catalog-ready" or "appearance-ready" or "platform-backends-ready" or
                 "control-plane-created" or "installed-catalog-pending" or
                 "capture-library-ready" or "capture-library-unavailable" or
                 "capture-recovery-skipped" or "capture-recovery-checked" or "capture-recovery-deferred"))
@@ -114,6 +114,7 @@ internal sealed class MediaSessionsDiagnosticLog : IAsyncDisposable
             WidgetProcessLifetimeEventKind.LifecycleRequested => "lifecycle-requested",
             WidgetProcessLifetimeEventKind.LifecycleCompleted => "lifecycle-completed",
             WidgetProcessLifetimeEventKind.LifecycleFailed => "lifecycle-failed",
+            WidgetProcessLifetimeEventKind.CompanionLifecycleFailed => "companion-lifecycle-failed",
             WidgetProcessLifetimeEventKind.CooperativeUnloadRequested =>
                 "cooperative-unload-requested",
             WidgetProcessLifetimeEventKind.CooperativeUnloadCompleted =>
@@ -139,6 +140,7 @@ internal sealed class MediaSessionsDiagnosticLog : IAsyncDisposable
             $"event={eventCode} start={process.StartOrdinal} " +
             $"pid={process.ProcessId?.ToString() ?? "none"} lifecycle={lifecycle} " +
             $"exit={process.ExitCode?.ToString() ?? "none"} failure={failure}" +
+            (process.CompanionStatus is { } channel && IsSafe(channel, 80) ? $" channel={channel}" : "") +
             Environment.NewLine);
     }
 

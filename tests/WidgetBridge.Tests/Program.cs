@@ -362,6 +362,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Known installed capabilities load lazily and unknown capabilities fail closed", InstalledCapabilityDeclarationsAreClosed),
     ("Bridge alone synthesizes private state authority for capability-free workers", PrivateStateAuthorityIsHostSynthesized),
     ("Action-bound app launch closes only after exact successful terminal", ActionBoundLaunchCloseIsTerminalExact),
+    ("Broker companion survives cancellation between prefix and payload", CompanionCancellationTests.RunAsync),
+    ("Broker companion failure separates channel completion from lifecycle rejection", CompanionCancellationTests.DiagnosticsAsync),
     ("Browser-only local data reset is enabled and scoped to the selected widget", BrowserOnlyLocalDataClearIsExact),
     ("Installed worker local data clears after exact retirement and preserves its neighbor", InstalledWorkerLocalDataClearIsExact),
     ("Built-in local data resolves disabled runtime aliases without touching installed copies", BuiltInLocalDataIsSourceScoped),
@@ -437,6 +439,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Widget lifecycle is explicit, lazy, and idempotent through the bridge", LifecycleIsExplicit),
     ("Suspend-when-hidden blocks work and serves only a cached view", SuspendWhenHiddenIsLogical),
     ("Idle unload is cancellable cached and lazily resumable", IdleUnloadIsPolicyDriven),
+    ("Idle unload drops historical input views only on successful worker exit", BridgeClientRegistryScenarios.IdleUnloadDropsHistory),
     ("Idle unload session resumes real worker without stale presentation failure", IdleUnloadSessionResumes),
     ("Force reload retires a healthy worker and restores lifecycle", ForceReloadRestoresLifecycle),
     ("Force reload clears suspended snapshots and stale input authority", ForceReloadClearsCachedAuthority),
@@ -448,6 +451,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Exact-base divergence converges through one full checkpoint", ExactBaseDivergenceConvergesThroughCheckpoint),
     ("Committed text crosses bridge and worker action execution", CommittedTextCrossesBridgeAndWorker),
     ("Managed presentation session preserves sandboxed authority lifecycle and last-good state", ManagedPresentationSessionPreservesSandboxedAuthority),
+    ("Sandboxed companion keeps Capture Library alive across rail transitions", () =>
+        CheckSandboxedCompanionTransitions("capture-library", PlatformCapabilities.CaptureLibraryReadV1)),
+    ("Sandboxed companion keeps Now Playing alive across rail transitions", () =>
+        CheckSandboxedCompanionTransitions("media-sessions", PlatformCapabilities.MediaSessionsReadV1)),
     ("Managed presentation session preserves the ordinary full-trust runtime", ManagedPresentationSessionPreservesFullTrustRuntime),
     ("Protocol-v2 scroll nodes resolve bridge render roles", ScrollRenderRole),
     ("Protocol-v19 virtual collection window crosses worker and bridge", VirtualCollectionWindowCrossesBridge),
@@ -6238,6 +6245,64 @@ static async Task ExactBaseDivergenceConvergesThroughCheckpoint()
     Assert.Equal(0.7D, FindNode(convergedSnapshot.Root, "volume").Value);
 }
 
+static async Task CheckSandboxedCompanionTransitions(string id, string readCapability)
+{
+    if (!OperatingSystem.IsWindows()) return;
+    using var temporary = new TemporaryDirectory("wrail-companion-navigation");
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+    var token = deadline.Token;
+    var catalog = BridgeCatalog.Load(Path.Combine(VerificationInstallation.Root, "widget-catalog.json"));
+    var widget = catalog.GetConfigured(id);
+    Assert.True(widget.RequiresAppContainer, "The fixture must exercise the sandboxed worker path.");
+    var consent = new ConsentStore(Path.Combine(temporary.Path, "consent"));
+    await consent.SetDecisionAsync(new(widget.PackageId, widget.PublisherId, widget.InstanceId),
+        readCapability, ConsentDecision.Grant, token);
+    var simulation = new SimulatedPlatformBrokerBackend();
+    using var captures = new CaptureLibraryStore(Path.Combine(temporary.Path, "library"), Path.Combine(temporary.Path, "media"));
+    await using var backend = new CompositePlatformBrokerBackend(simulation, simulation, media: simulation, captureLibrary: captures);
+    var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var resumedRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var resumed = false;
+    var pipe = $"wrail-companion-{Guid.NewGuid():N}";
+    await using var server = new WidgetBridgeServer(pipe, catalog, BridgeProtocol.DefaultMaximumMessageBytes,
+        appearance: null, consentStore: consent, platformBackend: backend, catalogMonitor: null, residencyBudget: null,
+        capabilityDiagnosticSink: (source, call) =>
+        {
+            if (source == id && call.CapabilityId == readCapability && call.Stage == "request" && call.Code == null)
+                (Volatile.Read(ref resumed) ? resumedRead : read).TrySetResult();
+        });
+    var serving = server.RunAsync(TimeSpan.FromSeconds(5), token);
+    var session = await WidgetPresentationSession.ConnectAsync(pipe, new WidgetPresentationSessionOptions(), token);
+    try
+    {
+        await session.ListWidgetsAsync(token);
+        var target = session.GetTarget(id);
+        var first = await session.EstablishPresentationAsync(target, WidgetLifecycleState.Interactive, token);
+        Assert.True(first.Authority.WorkerRun is { StartOrdinal: 1 }, "Expected the first live worker.");
+        // Required broker traffic distinguishes a healthy companion from a
+        // worker rendering a fallback view after a failed service request.
+        await read.Task.WaitAsync(TimeSpan.FromSeconds(8), token);
+        for (var i = 0; i < 10; ++i)
+        {
+            await session.SetLifecycleAsync(target, WidgetLifecycleState.Visible, token);
+            if (i % 2 == 1)
+            {
+                await session.SetLifecycleAsync(target, WidgetLifecycleState.Background, token);
+                Volatile.Write(ref resumed, true);
+            }
+            var next = await session.EstablishPresentationAsync(target, WidgetLifecycleState.Interactive, token);
+            Assert.Equal(first.Authority.WorkerRun, next.Authority.WorkerRun);
+            Assert.True(session.GetState(id)?.Failure == null, "The companion reported a failure on resume.");
+        }
+        if (id == "media-sessions") await resumedRead.Task.WaitAsync(TimeSpan.FromSeconds(8), token);
+    }
+    finally
+    {
+        await session.DisposeAsync();
+        await serving.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+}
+
 static async Task ManagedPresentationSessionPreservesSandboxedAuthority()
 {
     using var temporary = TemporaryCatalog.Create();
@@ -8659,6 +8724,93 @@ file sealed class TemporaryAppearance : IAsyncDisposable
         try { Directory.Delete(_directory, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+}
+
+file static class CompanionCancellationTests
+{
+    internal static async Task DiagnosticsAsync()
+    {
+        using var root = new TemporaryDirectory("wrail-companion-diagnostic");
+        var path = Path.Combine(root.Path, "overlay.log");
+        var fault = Task.FromException(new BrokerException("malformed_frame", "PRIVATE_CONTENT"));
+        Assert.Equal("running", WidgetProcessSession.DescribeCompanion(new TaskCompletionSource().Task));
+        Assert.Equal("closed", WidgetProcessSession.DescribeCompanion(Task.CompletedTask));
+        await using (var log = new MediaSessionsDiagnosticLog(path))
+            log.RecordLifetime(new("dev.example.transition", 3, WidgetResidencyMode.KeepAlive,
+                new(WidgetProcessLifetimeEventKind.CompanionLifecycleFailed, 2, 1234, WidgetLifecycleState.Visible,
+                    FailureCode: nameof(ObjectDisposedException), CompanionStatus: WidgetProcessSession.DescribeCompanion(fault))));
+        var result = await File.ReadAllTextAsync(path);
+        foreach (var expected in new[] { "companion-lifecycle-failed", "registry-generation=3", "start=2",
+            "lifecycle=visible", "failure=ObjectDisposedException", "channel=faulted-BrokerException" })
+            Assert.True(result.Contains(expected, StringComparison.Ordinal), $"Missing diagnostic {expected}");
+        Assert.True(!result.Contains("PRIVATE_CONTENT", StringComparison.Ordinal), "Leaked exception content.");
+    }
+
+    internal static async Task RunAsync()
+    {
+        using var root = new TemporaryDirectory("wrail-companion-frame");
+        var identity = new BrokerWidgetIdentity("dev.example.transition", "dev.example", "default");
+        await using var companion = new BrokerWidgetProcessCompanion(identity.PackageId, identity.PublisherId,
+            identity.InstanceId, [], new ConsentStore(root.Path), new SimulatedPlatformBrokerBackend(),
+            new(WidgetWorkerIsolationPolicy.HostTrustedJobOnly, null, null));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = timeout.Token;
+        await companion.SetLifecycleStateAsync(WidgetLifecycleState.Interactive, token);
+        var server = companion.RunAsync(token);
+        var args = companion.WorkerArguments.ToArray();
+        string Arg(string name) => args[Array.IndexOf(args, name) + 1];
+        await using var pipe = new NamedPipeClientStream(".", Arg("--broker-pipe"), PipeDirection.InOut,
+            PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(token);
+        var channel = new BrokerPipeFrameChannel(pipe, 4096, token);
+        static BrokerPipeEnvelope Frame<T>(long id, string type, T payload) => new()
+        {
+            ProtocolVersion = BrokerWireJson.ProtocolVersion, Type = type, CorrelationId = id,
+            Payload = BrokerPipeJson.Element(payload),
+        };
+        await channel.WriteAsync(Frame(1, BrokerPipeMessageTypes.Hello,
+            new BrokerPipeHello(Arg("--broker-nonce"), identity)), token);
+        Assert.Equal(BrokerPipeMessageTypes.HelloAccepted, (await channel.ReadAsync(token)).Type);
+
+        // Cancel the outgoing operation exactly when Windows has accepted the length.
+        using var operation = new CancellationTokenSource();
+        await using var interrupted = new CancelAfterPrefix(pipe, operation);
+        var writer = new BrokerPipeFrameChannel(interrupted, 4096, token);
+        try
+        {
+            await writer.WriteAsync(Frame(2, BrokerPipeMessageTypes.Cancel, new BrokerPipeCancel(1)), operation.Token);
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
+        Assert.True(operation.IsCancellationRequested, "Missing interruption after prefix");
+        // An invalid command must receive an error on the same channel. With a
+        // partial frame its bytes are consumed by the previous message instead.
+        await channel.WriteAsync(Frame(3, "invalid", new BrokerPipeCancel(1)), token);
+        var response = channel.ReadAsync(token).AsTask();
+        if (await Task.WhenAny(server, response) == server)
+        {
+            Console.WriteLine($"Channel ended: {server.Exception?.GetBaseException().GetType().Name}");
+            await companion.SetLifecycleStateAsync(WidgetLifecycleState.Visible, token);
+            throw new InvalidOperationException("Broker ended before the next response.");
+        }
+        var reply = await response;
+        Assert.Equal(3L, reply.CorrelationId);
+        Assert.Equal(BrokerPipeMessageTypes.Error, reply.Type);
+        await companion.SetLifecycleStateAsync(WidgetLifecycleState.Visible, token);
+        await companion.SetLifecycleStateAsync(WidgetLifecycleState.Background, token);
+        await companion.SetLifecycleStateAsync(WidgetLifecycleState.Interactive, token);
+        pipe.Close();
+        await server.WaitAsync(token);
+    }
+
+    private sealed class CancelAfterPrefix(Stream target, CancellationTokenSource operation) : MemoryStream
+    {
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            await target.WriteAsync(buffer, token);
+            if (buffer.Length == sizeof(int)) operation.Cancel();
+        }
     }
 }
 

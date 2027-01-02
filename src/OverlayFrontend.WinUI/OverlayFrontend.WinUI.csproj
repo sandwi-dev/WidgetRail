@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup Condition="'$(EnableWidgetValidation)' == 'true'">
+    <Compile Include="../../tests/WidgetRuntime.Tests/WorkerMemory.cs" Link="Validation/WorkerMemory.cs" />
     <ProjectReference Include="..\WidgetBridge\WidgetBridge.csproj" />
     <ProjectReference Include="..\FirstPartyWidgets\CaptureLibraryWidget\CaptureLibraryWidget.csproj" />
   </ItemGroup>

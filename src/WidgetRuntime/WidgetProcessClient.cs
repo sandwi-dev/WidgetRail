@@ -1277,7 +1277,8 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
                 session?.Process?.Id,
                 state,
                 exitCode,
-                failureCode);
+                failureCode,
+                kind == WidgetProcessLifetimeEventKind.CompanionLifecycleFailed ? session?.CompanionStatus : null);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1356,6 +1357,10 @@ public sealed partial class WidgetProcessClient : IAsyncDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // Snapshot the channel before teardown cancels it. Messages, stack
+            // traces and payloads can contain private data and stay out of logs.
+            RecordLifetime(WidgetProcessLifetimeEventKind.CompanionLifecycleFailed, state, session,
+                failureCode: exception.GetType().Name);
             if (TryBeginCurrentPublication(
                     session, "companion-failed", out var publication))
             {

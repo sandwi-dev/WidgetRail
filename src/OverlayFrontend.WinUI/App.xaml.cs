@@ -73,9 +73,9 @@ public partial class App : Application
     /// <param name="args">Details about the launch request and process.</param>
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
-        var mediaPrototype = false;
-        TryLaunchMediaPrototype(ref mediaPrototype);
-        if (mediaPrototype) return;
+        var validation = false;
+        TryLaunchValidation(ref validation);
+        if (validation) return;
         if (arguments.Contains("--trace-layout")) DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
         ValidationFixturePath = Shell.FrontendArguments.Value(arguments, "--playnite-layout-fixture");
         Diagnostics.StartupTiming.Mark("launch");
@@ -89,5 +89,5 @@ public partial class App : Application
         DispatcherQueue.TryEnqueue(() => Diagnostics.StartupTiming.Mark("dispatcher-turn"));
         main.StartReplay();
     }
-    partial void TryLaunchMediaPrototype(ref bool handled);
+    partial void TryLaunchValidation(ref bool handled);
 }

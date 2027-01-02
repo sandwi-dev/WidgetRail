@@ -8,7 +8,7 @@ param(
     [string]$EngineLockPath = (Join-Path $PSScriptRoot 'engine-lock.json'),
     [string]$Python = 'python',
     [string]$PreparedArtworkPackage,
-    [string]$Version = '0.1.9'
+    [string]$Version = '0.1.10'
 )
 $ErrorActionPreference='Stop'
 $parsedVersion = $null

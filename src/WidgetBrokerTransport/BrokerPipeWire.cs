@@ -56,7 +56,7 @@ internal sealed record BrokerPipeSubscriptionRevoked(
     [property: JsonRequired] string SubscriptionId,
     [property: JsonRequired] string Code);
 
-internal sealed class BrokerPipeFrameChannel(Stream stream, int maximumFrameBytes)
+internal sealed class BrokerPipeFrameChannel(Stream stream, int maximumFrameBytes, CancellationToken lifetime)
 {
     private readonly Stream _stream = stream ?? throw new ArgumentNullException(nameof(stream));
     private readonly int _maximumFrameBytes = maximumFrameBytes is >= 1024 and <= 256 * 1024
@@ -70,9 +70,15 @@ internal sealed class BrokerPipeFrameChannel(Stream stream, int maximumFrameByte
             throw new BrokerException("frame_too_large", "Broker transport frame exceeds its bound.");
         var prefix = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(prefix, payload.Length);
-        await _stream.WriteAsync(prefix, cancellationToken).ConfigureAwait(false);
-        await _stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-        await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        // An individual operation can abandon admission, never half a frame.
+        // After admission only the connection can interrupt the write. The
+        // handshake still owns its own deadline because failure ends the pipe.
+        cancellationToken.ThrowIfCancellationRequested();
+        var writeToken = envelope.Type is BrokerPipeMessageTypes.Hello or BrokerPipeMessageTypes.HelloAccepted
+            ? cancellationToken : lifetime;
+        await _stream.WriteAsync(prefix, writeToken).ConfigureAwait(false);
+        await _stream.WriteAsync(payload, writeToken).ConfigureAwait(false);
+        await _stream.FlushAsync(writeToken).ConfigureAwait(false);
     }
 
     public async ValueTask<BrokerPipeEnvelope> ReadAsync(CancellationToken cancellationToken)

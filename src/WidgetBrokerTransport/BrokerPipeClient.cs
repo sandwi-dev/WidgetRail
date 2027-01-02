@@ -53,7 +53,7 @@ public sealed class BrokerPipeClient : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         timeout.CancelAfter(_options.AcceptTimeout);
         await _pipe.ConnectAsync(timeout.Token).ConfigureAwait(false);
-        _channel = new BrokerPipeFrameChannel(_pipe, _options.MaximumFrameBytes);
+        _channel = new BrokerPipeFrameChannel(_pipe, _options.MaximumFrameBytes, _lifetime.Token);
         var correlation = NextCorrelation();
         await WriteAsync(BrokerPipeMessageTypes.Hello, correlation,
             new BrokerPipeHello(_nonce, _identity), timeout.Token).ConfigureAwait(false);

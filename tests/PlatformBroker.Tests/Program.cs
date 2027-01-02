@@ -3655,7 +3655,7 @@ static async Task PipeFramesAreBounded()
     var prefix = new byte[4];
     BinaryPrimitives.WriteInt32LittleEndian(prefix, 1025);
     await using var stream = new MemoryStream(prefix);
-    var channel = new BrokerPipeFrameChannel(stream, 1024);
+    var channel = new BrokerPipeFrameChannel(stream, 1024, CancellationToken.None);
     await Assert.ThrowsAsync<BrokerException>(
         async () => await channel.ReadAsync(CancellationToken.None), "frame_too_large");
 

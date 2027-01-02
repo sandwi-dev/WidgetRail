@@ -5,7 +5,7 @@ namespace WidgetRail.OverlayFrontend.WinUI;
 
 public partial class App
 {
-    partial void TryLaunchMediaPrototype(ref bool handled)
+    private void TryLaunchMediaPrototype(ref bool handled)
     {
         var discord = FrontendArguments.Value(arguments, "--discord-webview-prototype");
         var capture = FrontendArguments.Value(arguments, "--discord-capture-probe");

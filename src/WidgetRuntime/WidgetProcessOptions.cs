@@ -340,6 +340,7 @@ internal enum WidgetProcessLifetimeEventKind
     CooperativeUnloadRequested,
     CooperativeUnloadCompleted,
     ProcessExited,
+    CompanionLifecycleFailed,
 }
 
 internal sealed record WidgetProcessLifetimeDiagnostic(
@@ -348,7 +349,8 @@ internal sealed record WidgetProcessLifetimeDiagnostic(
     int? ProcessId,
     WidgetLifecycleState? LifecycleState = null,
     int? ExitCode = null,
-    string? FailureCode = null);
+    string? FailureCode = null,
+    string? CompanionStatus = null);
 
 public sealed class WidgetProcessAdmissionException : Exception
 {

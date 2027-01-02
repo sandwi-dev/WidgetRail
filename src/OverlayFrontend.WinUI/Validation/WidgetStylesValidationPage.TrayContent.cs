@@ -26,12 +26,12 @@ internal sealed partial class WidgetStylesValidationPage
                 content.TileSize = size; container.Width = container.Height = size; content.UpdateLayout();
                 var icon = ScrollParts(content).OfType<WidgetPackageIconView>().Single();
                 var bounds = icon.TransformToVisual(content).TransformBounds(new(0, 0, icon.ActualWidth, icon.ActualHeight));
-                var mark = ((Grid)content.Content).Children.OfType<Border>().Single();
+                var mark = content.SelectionMarkForTest;
                 var marker = mark.TransformToVisual(content).TransformBounds(new(0, 0, mark.ActualWidth, mark.ActualHeight));
                 Check(Math.Abs(bounds.Top + bounds.Height / 2 - size / 2) < 1 && Math.Abs(bounds.Left + bounds.Width / 2 - size / 2) < 1,
                     "tray icon is centered in its full tile extent");
-                Check(Math.Abs(marker.Bottom - size) < 1 && mark.Visibility == Visibility.Visible,
-                    "tray selection mark uses the tile bottom instead of the icon bottom");
+                Check(Math.Abs(marker.Bottom - (size - 1)) < 1 && mark.Visibility == Visibility.Visible && mark.Opacity == 1,
+                    "tray selection mark uses the one-DIP bottom inset of the tile");
             }
         }
         finally { host.Children.Remove(container); }

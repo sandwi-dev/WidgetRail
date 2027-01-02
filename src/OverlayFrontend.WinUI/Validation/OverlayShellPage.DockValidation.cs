@@ -14,6 +14,7 @@ namespace WidgetRail.OverlayFrontend.WinUI.Shell;
 
 internal sealed partial class WidgetCatalogItemContent
 {
+    internal Border SelectionMarkForTest => selectedMark;
     internal bool DockFocusPaint => framed && plate.Opacity == 1 && outline?.IsVisible == true;
     internal bool ReplayReady(double value) => replayArc?.IsLoaded == true && ringPaint?.Value == value;
     internal void CheckBounds(bool expectFocus)
@@ -112,6 +113,74 @@ internal sealed partial class OverlayShellPage
         return TestMemberBranch(id) is { } branch ? Leaves(branch) : Enumerable.Empty<MenuFlyoutItem>();
     }
 
+    // Use the real command builder and item presenters without showing a popup
+    // or sending input. The foreground probe below checks input and focus.
+    private async Task<object> CheckHiddenGroupCommandsAsync(CancellationToken token)
+    {
+        var original = dock;
+        var previous = activeWidget;
+        var version = selectionVersion;
+        var ids = new[] { "capture-library", "performance-monitor", "controller-mapper", "power" };
+        var runs = new List<object>();
+        // MainWindow normally registers the shell's popup theme.
+        InitializeShellChrome();
+        try
+        {
+            SetForeground(true);
+            await ChangeDockAsync(ids.Aggregate(original, (layout, id) => layout.Assign(id, "Controls")));
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var representative = RailRepresentative(ids[0])!;
+                var folder = dock.FolderFor(ids[0]);
+                bool Current() => !retired && visible && foreground && selectionVersion == version &&
+                    ReferenceEquals(folder, dock.FolderFor(ids[0]));
+                var watch = Stopwatch.StartNew();
+                var before = popupTheme.MenuPasses;
+                var menu = new TrayMenu(representative, version, new(), Tray, [], "Controls", false, Current);
+                trayMenu = menu;
+                BuildTrayCommands(menu, representative, true, Current);
+                menu.Navigation = new(menu.Flyout, Current);
+                menu.Theme = Presentation.NativePopupTheme.Menu(menu.Flyout, this)
+                    ?? throw new InvalidOperationException("Missing shell popup theme.");
+                var buildMs = watch.Elapsed.TotalMilliseconds;
+                var commands = 0;
+                foreach (var id in ids)
+                {
+                    var branch = TestMemberBranch(id) ?? throw new InvalidOperationException("Missing branch " + id);
+                    var open = (MenuFlyoutItem)branch.Items[0];
+                    var presenter = new MenuFlyoutPresenter();
+                    foreach (var action in branch.Items) presenter.Items.Add(action);
+                    ProductionLayout.Children.Add(presenter);
+                    try
+                    {
+                        while (!open.IsLoaded) await Task.Delay(10, token);
+                        if (!ReferenceEquals(presenter.Style, menu.Flyout.MenuFlyoutPresenterStyle) ||
+                            open.Text != "Open " + branch.Text || !open.Resources.ContainsKey("MenuFlyoutItemForeground"))
+                            throw new InvalidOperationException("Incorrectly styled or routed member " + id);
+                        commands += TestMemberCommands(id).Count();
+                    }
+                    finally { ProductionLayout.Children.Remove(presenter); presenter.Items.Clear(); }
+                }
+                var passes = popupTheme.MenuPasses - before;
+                if (passes != 1 || !Current() || activeWidget != previous)
+                    throw new InvalidOperationException($"Group inspection changed selection or styled the menu {passes} times.");
+                runs.Add(new { buildMs, commands, passes });
+                if (attempt == 0) CloseTrayMenu(false);
+                else
+                {
+                    var clear = menu.Items.Single(i => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(i)
+                        == "Overlay.TrayCommand.Folder.Clear");
+                    await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)clear.Command).ExecuteAsync(null);
+                }
+            }
+            if (trayMenu != null || activeWidget != previous || ids.Any(id => dock.FolderFor(id) != null ||
+                RailRepresentative(id)?.Id != id))
+                throw new InvalidOperationException("Ungroup did not restore the four independent tiles.");
+            return new { runs, members = ids.Length, activeWidget, ungrouped = true };
+        }
+        finally { CloseTrayMenu(false); await ChangeDockAsync(original); DisposeShellChrome(); }
+    }
+
     // Opt in because this test sends real keyboard events to the focused test shell.
     private async Task ValidateGroupNavigationAsync(string path)
     {
@@ -137,8 +206,9 @@ internal sealed partial class OverlayShellPage
             await SelectAsync("settings", false);
             var grouped = original.Assign("controller-mapper", "Controls").Assign("power", "Controls");
             await ChangeDockAsync(grouped, "controller-mapper");
-            bool GroupFocused() => !interactive && !switching && trayMenu is null &&
-                FocusedTrayWidget()?.Id == "controller-mapper";
+            bool GroupFocused() => !interactive && !switching && foreground && pendingTrayFocus == null &&
+                trayMenu is null && FocusedTrayWidget() is { Id: "controller-mapper" } member &&
+                Tray.ContainerFromItem(member) is Control { IsLoaded: true, ActualWidth: > 0 };
             await Wait(GroupFocused, "focus group");
             foreach (var key in new[] { Windows.System.VirtualKey.Enter, Windows.System.VirtualKey.Space })
             {
@@ -217,6 +287,34 @@ internal sealed partial class OverlayShellPage
             Validation.NativeContextProbeInput.Escape();
             await Wait(GroupFocused, "Escape closes the menu");
             checks.Add("Shift+F10, Right and Escape navigate the native tiers");
+            var four = grouped.Assign("capture-library", "Controls").Assign("performance-monitor", "Controls");
+            await ChangeDockAsync(four, "power");
+            var anchor = RailRepresentative("power");
+            await Wait(() => anchor != null && pendingTrayFocus == null && !switching && foreground &&
+                Tray.ContainerFromItem(anchor) is Control { IsLoaded: true, ActualWidth: > 0 } &&
+                FocusedTrayWidget() == anchor, "four-member group");
+            var passes = popupTheme.MenuPasses;
+            await Press(ControllerButton.Menu);
+            var members = catalogItems.Where(item => four.FolderFor(item.Id)?.Name == "Controls").ToArray();
+            if (members.Length != 4) throw new InvalidOperationException("Expected four installed members.");
+            for (int index = 0; index < members.Length; index++)
+            {
+                var id = members[index].Id;
+                if (index != 0) NavigateTray(FocusNavigationDirection.Down);
+                await Wait(() => TestMemberBranch(id) is { IsLoaded: true, FocusState: not FocusState.Unfocused }, id);
+                var branch = TestMemberBranch(id)!;
+                NavigateTray(FocusNavigationDirection.Right);
+                await Wait(() => branch.Items[0] is { IsLoaded: true, FocusState: not FocusState.Unfocused }, id + " commands");
+                await Press(ControllerButton.B);
+                await Wait(() => branch.FocusState != FocusState.Unfocused && !branch.Items[0].IsLoaded, id + " return");
+            }
+            if (popupTheme.MenuPasses != passes + 1 || activeWidget != "power" || requestedWidget != "power")
+                throw new InvalidOperationException("Four-member navigation repeated styling or changed the widget.");
+            await Press(ControllerButton.B);
+            await Wait(() => trayMenu == null && FocusedTrayWidget() == anchor, "four-member dismissal");
+            checks.Add("Four branches share one theme pass and return to the group without switching");
+            await ChangeDockAsync(grouped, "power");
+            await Wait(GroupFocused, "restore original pair");
             await Press(ControllerButton.Menu);
             await Wait(() => TestMemberBranch("controller-mapper") is { IsLoaded: true, FocusState: not FocusState.Unfocused }, "controller reopen");
             await Press(ControllerButton.A);

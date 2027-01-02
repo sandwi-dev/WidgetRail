@@ -25,15 +25,14 @@ internal sealed partial class WidgetMotionHost : Grid
         if (Outgoing is null) return;
         Outgoing.Children.Clear(); Children.Remove(Outgoing); Outgoing = null;
     }
-    internal Grid SurfaceLayer { get; } = new();
+    internal Grid SurfaceLayer { get; }
     private (Grid Shadow, Grid Edges)? depthSlots;
     internal (Grid Shadow, Grid Edges) EnsureDepthSlots()
     {
         if (depthSlots is { } current) return current;
         var shadow = new Grid { IsHitTestVisible = false };
         var edges = new Grid { IsHitTestVisible = false };
-        var owner = SelectionSurface is null ? Layer : SurfaceLayer;
-        owner.Children.Insert(0, shadow); owner.Children.Add(edges);
+        SurfaceLayer.Children.Insert(0, shadow); SurfaceLayer.Children.Add(edges);
         return (depthSlots = (shadow, edges)).Value;
     }
     internal Border? SelectionSurface { get; }
@@ -48,6 +47,9 @@ internal sealed partial class WidgetMotionHost : Grid
     {
         Layer = animated ? new Grid() : this;
         Viewport = animated ? new Grid() : this;
+        // Only selection paint moves separately from the content. Other hosts
+        // already place both shadow and edges directly on the content layer.
+        SurfaceLayer = selection ? new Grid() : Layer;
         content.HorizontalAlignment = HorizontalAlignment.Stretch;
         content.VerticalAlignment = VerticalAlignment.Stretch;
         if (selection)

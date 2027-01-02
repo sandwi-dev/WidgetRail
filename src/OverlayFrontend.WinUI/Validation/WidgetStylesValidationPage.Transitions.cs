@@ -15,6 +15,14 @@ internal sealed partial class WidgetStylesValidationPage
 {
     private async Task NativeSectionTransitionsAsync()
     {
+        foreach (var animated in new[] { false, true })
+        {
+            var ordinary = new WidgetMotionHost(new Border(), animated: animated);
+            var (shadow, edges) = ordinary.EnsureDepthSlots();
+            Check(ReferenceEquals(ordinary.SurfaceLayer, ordinary.Layer) &&
+                ordinary.Layer.Children[0] == shadow && ordinary.Layer.Children.Last() == edges,
+                "ordinary motion reuses the content layer for depth without an unused selection grid");
+        }
         var page = new WidgetViewPresenter { Width = 600, Height = 280 };
         host.Children.Add(page);
         Exception? failure = null;
@@ -45,7 +53,8 @@ internal sealed partial class WidgetStylesValidationPage
             if (failure is not null) throw failure;
             var selectedButton = Descendants(page).OfType<Button>().Single(button => AutomationProperties.GetAutomationId(button) == "Widget.transition.tab-b");
             var selectedHost = Descendants(page).OfType<WidgetMotionHost>().Single(item => item.Layer.Children.Contains(selectedButton));
-            Check(page.LastTransitionTargetCount == 4 && selectedHost.SelectionSurface?.Background is SolidColorBrush { Color.A: > 0 } &&
+            Check(page.LastTransitionTargetCount == 4 && !ReferenceEquals(selectedHost.SurfaceLayer, selectedHost.Layer) &&
+                selectedHost.SelectionSurface?.Background is SolidColorBrush { Color.A: > 0 } &&
                 selectedButton.Background is SolidColorBrush { Color.A: 0 } && selectedButton.Translation == System.Numerics.Vector3.Zero,
                 "section, header and selection share one batch while selection labels keep their own stationary visual");
             Check(await page.TransitionPlayback! == WidgetMotionOutcome.Completed && page.OutgoingTransitionCount == 0,

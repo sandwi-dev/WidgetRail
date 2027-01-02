@@ -15,6 +15,8 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        var entered = DateTime.UtcNow;
+        var started = Stopwatch.GetTimestamp();
         try
         {
             if (args is ["--display-profile-guard"])
@@ -52,6 +54,14 @@ internal static class Program
             await using var mediaDiagnostics = new MediaSessionsDiagnosticLog(
                 Path.Combine(settingsPaths.RootDirectory, "overlay.log"),
                 bridgeSessionGeneration);
+            try
+            {
+                using var process = Process.GetCurrentProcess();
+                mediaDiagnostics.RecordBridgeStartupPhase("pre-main",
+                    (long)(entered - process.StartTime.ToUniversalTime()).TotalMilliseconds);
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            { /* Startup timing is best effort. */ }
             var trustedCatalogStarted = Stopwatch.GetTimestamp();
             var settingsStore = new PlatformSettingsStore(settingsPaths);
             PlatformSettingsDocument initialSettings;
@@ -168,7 +178,11 @@ internal static class Program
                 mediaDiagnostics.Record,
                 mediaDiagnostics.RecordLifetime,
                 mediaDiagnostics.RecordRequestFailure,
-                Path.Combine(settingsPaths.RootDirectory, "worker-diagnostics"), settingsStore);
+                Path.Combine(settingsPaths.RootDirectory, "worker-diagnostics"), settingsStore)
+            {
+                PipeReady = () => mediaDiagnostics.RecordBridgeStartupPhase("main-to-pipe",
+                    (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+            };
             replayAuthority = server;
             mediaDiagnostics.RecordBridgeStartupPhase("control-plane-created",
                 (long)Stopwatch.GetElapsedTime(serverStarted).TotalMilliseconds);

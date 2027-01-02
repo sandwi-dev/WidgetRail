@@ -9,6 +9,7 @@ public sealed record WidgetPresentationSessionOptions
     // Installed only by the trusted process owner, not exposed to widget code or
     // arbitrary pipe clients. Invoked at the serialized admitted-input write.
     internal Action<string>? BeforeInputWrite { get; init; }
+    internal Action<string>? StartupDiagnostic { get; init; }
     public string ClientName { get; init; } = "ManagedPresentationHost";
     /// <summary>Opt in only when the frontend implements permission renewal and native capture retirement.</summary>
     public bool WindowPreviews { get; init; }

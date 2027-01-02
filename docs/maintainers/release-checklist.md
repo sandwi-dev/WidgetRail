@@ -10,7 +10,7 @@ branding. Publishing those artifacts is a separate step.
 
 ## Signed widget cutover
 
-For preview.52, start from the [local release draft](../releases/0.1.0-preview.52.md).
+For preview.53, start from the [local release draft](../releases/0.1.0-preview.53.md).
 Keep the upgrade warning and link to the [preview.50 File Explorer cleanup instructions](../releases/0.1.0-preview.50.md)
 for users coming from preview.49 or earlier. Preserve the folder names
 and the warning about unsigned builds. Remove the draft notice only when

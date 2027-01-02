@@ -250,7 +250,7 @@ public sealed class BrokerPipeServer : IAsyncDisposable
             WindowsIsolatedPipeFactory.VerifyClientProcess(
                 _pipe,
                 expectedIsolatedClientProcessId);
-        _channel = new BrokerPipeFrameChannel(_pipe, _options.MaximumFrameBytes);
+        _channel = new BrokerPipeFrameChannel(_pipe, _options.MaximumFrameBytes, linked.Token);
         await HandshakeAsync(linked.Token).ConfigureAwait(false);
 
         try

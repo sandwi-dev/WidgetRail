@@ -1,6 +1,6 @@
 # Current platform status
 
-The source tree targets WidgetRail `0.1.0-preview.51`, SDK and CLI `0.6.0-dev`
+The source tree targets WidgetRail `0.1.0-preview.53`, SDK and CLI `0.6.1-dev`
 and presentation protocol 165. Check [versioning](versioning.md) for the
 authoritative files and [GitHub releases](https://github.com/sandwi-dev/WidgetRail/releases)
 for available downloads. Widget packages version independently.
@@ -94,7 +94,7 @@ and [author commands](../developers/widget-signing.md).
 ## Changes in preview.50
 
 - [Signed widget distribution](security-and-trust.md) covers both editions.
-  [Release notes](../releases/0.1.0-preview.51.md) explain the separate
+  [Release notes](../releases/0.1.0-preview.53.md) explain the separate
   catalogue and optional cleanup.
 - The [desktop dock](../users/customization.md) exposes controls while the
   overlay is closed. The overlay rail supports top and bottom placement.

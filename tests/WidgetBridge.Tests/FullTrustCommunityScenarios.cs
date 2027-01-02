@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using WidgetRail.PlatformBroker;
 using WidgetRail.WidgetBridge;
 using WidgetRail.WidgetCatalog;
 using WidgetRail.WidgetProtocol;
@@ -320,6 +321,7 @@ internal static partial class FullTrustCommunityScenarios
                     "The native Home collection did not provide its first semantic game row.");
             }
             await client.StopAsync();
+            await CheckPlayniteCompanionTransitionsAsync(configured, temporary.Path);
         }
         finally
         {
@@ -359,8 +361,66 @@ internal static partial class FullTrustCommunityScenarios
             yield return descendant;
     }
 
-    private static WidgetProcessClient Client(ConfiguredWidget configured) => new(new WidgetProcessOptions
+    private static async Task CheckPlayniteCompanionTransitionsAsync(ConfiguredWidget configured, string root)
     {
+        var consent = new ConsentStore(Path.Combine(root, "isolated-consent"));
+        var backend = new SimulatedPlatformBrokerBackend();
+        BrokerWidgetProcessCompanion? companion = null;
+        await using var client = Client(configured, context => companion = new BrokerWidgetProcessCompanion(
+            configured.PackageId, configured.PublisherId, configured.InstanceId, configured.DeclaredCapabilities,
+            consent, backend, context));
+        var failure = new TaskCompletionSource<WidgetProcessLifetimeDiagnostic>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exit = new TaskCompletionSource<WidgetProcessLifetimeDiagnostic>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.LifetimeChanged += (_, diagnostic) =>
+        {
+            if (diagnostic.Kind == WidgetProcessLifetimeEventKind.CompanionLifecycleFailed) failure.TrySetResult(diagnostic);
+            if (diagnostic.Kind == WidgetProcessLifetimeEventKind.ProcessExited) exit.TrySetResult(diagnostic);
+        };
+        var accepted = 0;
+        for (var i = 0; i < 20; ++i)
+        {
+            await client.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
+            var frame = await client.GetSnapshotAsync();
+            var input = new ControllerInputEvent(i % 2 == 0 ? ControllerButton.RightBumper : ControllerButton.LeftBumper,
+                ControllerEventPhase.Pressed, ControllerInputContext.OpenWidget,
+                FocusedElementId: frame.InitialFocusId, Sequence: i + 1, ActiveInputScopeId: frame.ActiveInputScopeId,
+                SnapshotSequence: frame.Sequence);
+            if (await client.SendControllerInputAsync(input)) ++accepted;
+            await client.SetLifecycleStateAsync(WidgetLifecycleState.Visible);
+            if (i % 2 == 1) await client.SetLifecycleStateAsync(WidgetLifecycleState.Background);
+            Check(client.IsRunning && client.Starts == 1, "Playnite restarted when the rail took focus.");
+        }
+        Check(accepted > 0, "The Playnite lifecycle fixture did not exercise an accepted input.");
+        // Disconnect only the service channel while the Playnite worker is
+        // still running. The old process must lose authority on rail return.
+        await client.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
+        var old = companion!;
+        var pid = client.WorkerProcessId;
+        await old.DisposeAsync();
+        try
+        {
+            await client.SetLifecycleStateAsync(WidgetLifecycleState.Visible);
+            throw new InvalidOperationException("The worker kept running with a disconnected companion.");
+        }
+        catch (WidgetProcessException error) when (error.InnerException is ObjectDisposedException) { }
+        var rejected = await failure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var stopped = await exit.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(rejected is { StartOrdinal: 1, LifecycleState: WidgetLifecycleState.Visible,
+                FailureCode: nameof(ObjectDisposedException), CompanionStatus: not null } && rejected.ProcessId == pid &&
+            stopped is { StartOrdinal: 1, FailureCode: "host-companion-failure" } && stopped.ProcessId == pid,
+            "The rejection and worker exit did not identify the failed companion.");
+        Check(!client.IsRunning && client.Starts == 1, "The failed transition relaunched Playnite.");
+        await client.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
+        _ = await client.GetSnapshotAsync();
+        Check(client.Starts == 2 && client.IsRunning && !ReferenceEquals(old, companion),
+            "An explicit reopen did not restore Playnite with a new companion.");
+        await client.StopAsync();
+    }
+
+    private static WidgetProcessClient Client(ConfiguredWidget configured,
+        Func<WidgetProcessCompanionContext, IWidgetProcessCompanionSession>? companion = null) => new(new WidgetProcessOptions
+    {
+        CompanionSessionFactory = companion,
         ExecutablePath = configured.WorkerExecutable,
         Arguments = configured.WorkerArguments,
         WidgetInstanceId = configured.InstanceId,

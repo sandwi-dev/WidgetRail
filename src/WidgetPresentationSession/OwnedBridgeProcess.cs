@@ -4,11 +4,20 @@ using System.Text;
 
 namespace WidgetRail.WidgetPresentationSession;
 
+public sealed class BridgeConnectionTimeoutException : IOException
+{
+    internal BridgeConnectionTimeoutException(OperationCanceledException cause)
+        : base("Bridge connection timed out.", cause) { }
+}
+
 public sealed record BridgeProcessOptions(string InstallationRoot, string SettingsRoot, string InstalledCatalogRoot)
 {
     /// <summary>Host startup preference; changes validation order, never package authority.</summary>
     public string? StartupWidgetId { get; init; }
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>Allow one new child after a timed-out connection has been cleaned up.</summary>
+    public bool RetryConnectionTimeout { get; init; }
+    public Action<string>? StartupDiagnostic { get; init; }
     /// <summary>Opt in only when the frontend owns a permission-checked capture renderer.</summary>
     public bool WindowPreviews { get; init; }
     /// <summary>Opt in only when the frontend exchanges and applies controller-control preferences.</summary>
@@ -108,52 +117,77 @@ public sealed class OwnedBridgeProcess : IAsyncDisposable
     public static async Task<OwnedBridgeProcess> StartAsync(BridgeProcessOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
+        try { return await StartOnceAsync(options, 1, cancellationToken).ConfigureAwait(false); }
+        catch (BridgeConnectionTimeoutException error) when (options.RetryConnectionTimeout &&
+            !error.Data.Contains("BridgeCleanupFailure") && !cancellationToken.IsCancellationRequested)
+        {
+            // The shell shares this task between the dock and every first-open path.
+            // Never replay a handshake rejection, child exit or post-handshake work.
+            return await StartOnceAsync(options, 2, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<OwnedBridgeProcess> StartOnceAsync(BridgeProcessOptions options, int attempt,
+        CancellationToken cancellationToken)
+    {
+        void Mark(string phase)
+        {
+            try { options.StartupDiagnostic?.Invoke($"bridge-{attempt}-{phase}"); }
+            catch (Exception e) when (e is not OutOfMemoryException) { }
+        }
+
         var pipe = "WidgetRail.WinUI." + Guid.NewGuid().ToString("N");
         var info = options.CreateStartInfo(pipe);
         if (!File.Exists(info.FileName) || !File.Exists(Path.Combine(info.WorkingDirectory, "widget-catalog.json")))
             throw new FileNotFoundException("The selected bridge installation is incomplete.");
         cancellationToken.ThrowIfCancellationRequested();
+        Mark("launch");
         var bound = options.ProcessOwnerJobName is not null
             ? JobBoundProcess.Start(info, options.ProcessOwnerJobName) : null;
         var child = bound?.Process ?? Process.Start(info) ?? throw new InvalidOperationException("Bridge process did not start.");
         var owner = new OwnedBridgeProcess(child, options.ForegroundDelegationDiagnostic, bound?.Output, bound?.Error);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(options.ConnectTimeout);
+        Mark("created");
+        // The transport owns the single deadline covering both the pipe and Hello.
+        // A timeout must not also complete the process-exit observer.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var connection = WidgetPresentationSession.ConnectAsync(pipe,
-            options.CreateSessionOptions(owner.DelegateForegroundForInput), deadline.Token);
-        var exited = child.WaitForExitAsync(deadline.Token);
+            options.CreateSessionOptions(owner.DelegateForegroundForInput) with { StartupDiagnostic = Mark }, stop.Token);
+        var exited = child.WaitForExitAsync(stop.Token);
         try
         {
             if (await Task.WhenAny(connection, exited).ConfigureAwait(false) == exited)
             {
-                deadline.Cancel();
+                stop.Cancel();
                 try { owner.session = await connection.ConfigureAwait(false); }
                 catch (Exception error) when (error is not OutOfMemoryException) { }
                 cancellationToken.ThrowIfCancellationRequested();
-                var reason = child.HasExited ? $"Bridge exited during connection (code {child.ExitCode})." : "Bridge connection timed out.";
-                if (child.HasExited)
-                {
-                    // The runtime can fail before Program/Main and therefore before
-                    // bridge logging exists. Preserve its bounded redirected output.
-                    try { await Task.WhenAll(owner.stdout, owner.stderr).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
-                    catch (TimeoutException) { }
-                    var details = string.Join(Environment.NewLine, owner.Diagnostics);
-                    if (details.Length > 4096) details = details[..4096];
-                    if (details.Length != 0) reason += Environment.NewLine + details;
-                }
+                var reason = $"Bridge exited during connection (code {child.ExitCode}).";
+                // The runtime can fail before Main and therefore before bridge logging exists.
+                try { await Task.WhenAll(owner.stdout, owner.stderr).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+                catch (TimeoutException) { }
+                var details = string.Join(Environment.NewLine, owner.Diagnostics);
+                if (details.Length > 4096) details = details[..4096];
+                if (details.Length != 0) reason += Environment.NewLine + details;
                 throw new IOException(reason);
             }
-            owner.session = await connection.ConfigureAwait(false);
+            try { owner.session = await connection.ConfigureAwait(false); }
+            catch (OperationCanceledException error) when (!stop.IsCancellationRequested && !child.HasExited)
+            {
+                throw new BridgeConnectionTimeoutException(error);
+            }
+            Mark("handshake");
             return owner;
         }
         catch (Exception error)
         {
+            Mark(error is BridgeConnectionTimeoutException ? "timeout" : "failed");
             await CleanupAfterFailedStartAsync(error, owner.DisposeAsync).ConfigureAwait(false);
+            Mark(error.Data.Contains("BridgeCleanupFailure") ? "cleanup-failed" : "cleaned");
             throw;
         }
         finally
         {
-            deadline.Cancel();
+            stop.Cancel();
             try { await exited.ConfigureAwait(false); }
             catch (OperationCanceledException) { }
             catch (Exception error) when (error is not OutOfMemoryException)

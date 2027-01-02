@@ -70,6 +70,17 @@ internal sealed class WidgetProcessSession(
     private CancellationTokenSource? _cancellation;
     private Task? _readerTask;
     private Task? _companionTask;
+    internal string CompanionStatus => DescribeCompanion(Volatile.Read(ref _companionTask));
+
+    // Only inspect completion. Waiting here would let a broken companion delay revocation.
+    internal static string DescribeCompanion(Task? run) => run switch
+    {
+        null => "absent",
+        { IsFaulted: true } => $"faulted-{run.Exception!.GetBaseException().GetType().Name}",
+        { IsCanceled: true } => "canceled",
+        { IsCompletedSuccessfully: true } => "closed",
+        _ => "running",
+    };
 
     internal bool IsRunning
     {

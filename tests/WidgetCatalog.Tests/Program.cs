@@ -74,6 +74,12 @@ var allTests = new (string Name, Func<Task> Run)[]
     ("Integrity hashing rejects early EOF and trailing bytes", IntegrityHashingRequiresExactLength),
 };
 
+if (args is ["--profile-launch-leases"])
+{
+    await ProfileLaunchLeases();
+    return 0;
+}
+
 if (args is ["--profile-signed-admission"])
 {
     await ProfileSignedAdmission();
@@ -2306,12 +2312,74 @@ static async Task LaunchLeaseRejectsRaces()
     Assert.Equal("package_launch_integrity", insertion.Code);
 
     File.Delete(latePath);
-    await File.WriteAllTextAsync(
-        Path.Combine(installed.InstallPath, "assets", "state.txt"),
-        "mutated asset");
-    var mutation = Assert.Throws<WidgetPackageException>(() =>
-        InstalledPackageLaunchLease.Acquire(root, installed));
-    Assert.Equal("package_launch_integrity", mutation.Code);
+    using var cancellation = new CancellationTokenSource();
+    _ = Assert.Throws<OperationCanceledException>(() => InstalledPackageLaunchLease.Acquire(
+        root, installed, cancellation.Token.ThrowIfCancellationRequested, cancellation.Cancel));
+    var asset = Path.Combine(installed.InstallPath, "assets", "state.txt");
+    // Each rewrite requires the preceding cancellation/rejection to have
+    // released the original handle. Exercise length and same-length changes.
+    foreach (var altered in new[] { "verified asse", "verified asseT", "verified asset!" })
+    {
+        await File.WriteAllTextAsync(asset, altered);
+        var mutation = Assert.Throws<WidgetPackageException>(() =>
+            InstalledPackageLaunchLease.Acquire(root, installed));
+        Assert.Equal("package_launch_integrity", mutation.Code);
+    }
+    await File.WriteAllTextAsync(asset, "verified asset");
+    var assets = Path.GetDirectoryName(asset)!;
+    var moved = Path.Combine(temp.Path, "same-bytes");
+    Directory.Move(assets, moved);
+    try
+    {
+        try { Directory.CreateSymbolicLink(assets, moved); }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            Console.WriteLine("SKIP launch-lease symlink check: Windows did not grant link creation.");
+        }
+        if (Directory.Exists(assets))
+        {
+            var redirected = Assert.Throws<WidgetPackageException>(() =>
+                InstalledPackageLaunchLease.Acquire(root, installed));
+            Assert.Equal("reparse_point", redirected.Code);
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(assets)) Directory.Delete(assets);
+        Directory.Move(moved, assets);
+    }
+    using var restored = InstalledPackageLaunchLease.Acquire(root, installed);
+    Assert.Equal(installed.ContentDigest, restored.ContentDigest);
+}
+
+static async Task ProfileLaunchLeases()
+{
+    using var process = System.Diagnostics.Process.GetCurrentProcess();
+    foreach (var count in new[] { 6, 299, new WidgetCatalogOptions().MaximumArchiveEntries,
+        InstalledPackageLaunchLease.MaximumReadOnlyFiles })
+    {
+        using var temp = new TemporaryDirectory();
+        var root = Path.Combine(temp.Path, "catalog");
+        var catalog = new WidgetCatalog(root, new WidgetCatalogOptions { MaximumArchiveEntries = Math.Max(512, count) });
+        var extras = Enumerable.Range(0, count - 2)
+            .Select(i => new ExtraEntry($"assets/{i:000}.txt", new string('x', 257 + i))).ToArray();
+        await catalog.InstallAsync(CreatePackage(temp.Path, "dev.test.lease", "dev.test", "1.0.0", extras));
+        var installed = (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion;
+        Assert.Equal(count, installed.VerifiedFiles.Count);
+        for (var run = 0; run < 5; run++)
+        {
+            process.Refresh();
+            var initialHandles = process.HandleCount;
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            using var lease = InstalledPackageLaunchLease.Acquire(root, installed);
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(start);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            process.Refresh();
+            Console.WriteLine($"METRIC lease files={count} run={run} ms={elapsed.TotalMilliseconds:F2} allocated={allocated} handles={process.HandleCount - initialHandles}");
+            Assert.Equal(installed.ContentDigest, lease.ContentDigest);
+        }
+    }
 }
 
 static async Task MaximumLaunchLeaseIsBounded()
@@ -2331,9 +2399,13 @@ static async Task MaximumLaunchLeaseIsBounded()
     var installed = (await catalog.DiscoverAsync()).Widgets.Single().ActiveVersion;
     Assert.Equal(512, installed.VerifiedFiles.Count);
 
+    var before = GC.GetAllocatedBytesForCurrentThread();
     var stopwatch = System.Diagnostics.Stopwatch.StartNew();
     using var lease = InstalledPackageLaunchLease.Acquire(root, installed);
     stopwatch.Stop();
+    var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+    Assert.True(allocated < 512L * 64 * 1024,
+        $"Lease acquisition exceeded the per-file buffering regression budget ({allocated} bytes).");
     Assert.Equal(512, lease.Targets.Count(target =>
         target.Kind == InstalledPackageContentTargetKind.ReadOnlyFile));
     Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5),

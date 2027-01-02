@@ -19,7 +19,9 @@ function Check([string]$Name, [scriptblock]$Action) {
     $checks.Add(@{name=$Name; passed=$true})
 }
 function State([long]$WindowHandle = 0) {
-    $id = if ($WindowHandle) { 'Overlay.PinnedContent' } else { 'Overlay.Status' }
+    # The status label collapses once startup succeeds. The shell keeps the
+    # same diagnostics available while a widget owns the main surface.
+    $id = if ($WindowHandle) { 'Overlay.PinnedContent' } else { 'Overlay.Shell' }
     return ((Ui @('get-property',$id,'-p','HelpText') $WindowHandle).properties.HelpText | ConvertFrom-Json)
 }
 function AwaitState([scriptblock]$Predicate, [long]$WindowHandle = 0) {
@@ -32,6 +34,9 @@ function AwaitState([scriptblock]$Predicate, [long]$WindowHandle = 0) {
     throw "Unexpected shell state: $($value | ConvertTo-Json -Compress -Depth 8)"
 }
 function Command([string]$Id) {
+    # Allow the hover lens to settle before WinApp checks the click bounds.
+    $null = Ui @('hover',"Overlay.Widget.$WidgetId") $mainHandle
+    Start-Sleep -Milliseconds 240
     $null = Ui @('click',"Overlay.Widget.$WidgetId",'--right') $mainHandle
     $null = Ui @('wait-for',"Overlay.TrayCommand.$Id",'-t','5000')
     $null = Ui @('invoke',"Overlay.TrayCommand.$Id")
@@ -75,10 +80,12 @@ try {
         $null = AwaitState { param($s) $s.pinnedSelectionCurrent }
         $pin = @((Ui @('list-windows')) | Where-Object title -Like 'WidgetRail pinned*')
         $script:pinHandle = [long]$pin[0].hwnd
-        $null = Ui @('focus',"Overlay.Widget.$WidgetId") $mainHandle
-        $null = Ui @('send-keys','escape','--via','send-input') $mainHandle
+        # The tile presents a non-focusable icon. Use the isolated profile's
+        # overlay shortcut to hide, independent of the selected widget.
+        $null = Ui @('send-keys','Shift+F1','--via','send-input') $mainHandle
         $null = AwaitState { param($s) -not $s.visible -and $s.pinnedSelectionCurrent -and -not $s.pinnedInput } $pinHandle
-        $null = Ui @('screenshot','--capture-screen','-o',(Join-Path $OutputDirectory 'hidden-main-passive-pin.png')) $pinHandle
+        # A passive pin must not take foreground just to capture evidence.
+        $null = Ui @('screenshot','-o',(Join-Path $OutputDirectory 'hidden-main-passive-pin.png')) $pinHandle
     }
 } catch {
     $checks.Add(@{name='Production pin coordinator'; passed=$false; error=$_.ToString()})

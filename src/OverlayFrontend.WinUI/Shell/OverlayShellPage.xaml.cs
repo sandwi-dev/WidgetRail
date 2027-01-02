@@ -153,16 +153,25 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
             Phase("preferences-ready");
             await InitializePreviewCapturesAsync();
             Phase("preview-capability-ready");
-            owner = await OwnedBridgeProcess.StartAsync(new(options.InstallationRoot,
+            var bridgeOptions = new BridgeProcessOptions(options.InstallationRoot,
                 options.SettingsRoot, options.InstalledCatalogRoot)
             {
                 StartupWidgetId = options.InitialWidgetId ?? homeWidgetId,
+                ConnectTimeout = TimeSpan.FromSeconds(20),
+                RetryConnectionTimeout = true,
+                StartupDiagnostic = Diagnostics.StartupTiming.BeginBridgeStart(),
                 WindowPreviews = previewCaptures is not null,
                 ExclusiveControllerControl = ControllerControlStatusRequested is not null,
                 StartupRegistration = true,
                 ForegroundDelegationDiagnostic = message => WindowActivationDiagnostic?.Invoke(message),
                 ProcessOwnerJobName = options.Development?.JobName,
-            }, lifetime.Token);
+            };
+            // Starting a cold executable is synchronous, even though the pipe
+            // connection is asynchronous. Leave the startup indicator and Hide
+            // responsive while Windows creates the process.
+            var token = lifetime.Token;
+            owner = await Task.Run(() => OwnedBridgeProcess.StartAsync(bridgeOptions, token), token);
+            if (retired) return;
             owner.Session.DiagnosticPublished += BridgeDiagnosticPublished;
             if (BridgeDisconnected)
             {
@@ -170,6 +179,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
                 return;
             }
             Phase("bridge-connected");
+            Diagnostics.StartupTiming.Mark("bridge-connected");
             InitializeMediaOwner();
             owner.Session.PresentationChanged += Changed;
             owner.Session.CatalogChanged += CatalogChanged;
@@ -192,7 +202,9 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
         {
             ReportFailure(error);
             if (owner is null && !retired)
-                ShowRecovery("The widget service could not start. Try again.", true);
+                ShowRecovery(error is BridgeConnectionTimeoutException
+                    ? "The widget service took too long to respond. Try again."
+                    : "The widget service could not start. Try again.", true);
         }
     }
 
@@ -943,6 +955,7 @@ internal sealed partial class OverlayShellPage : Page, IAsyncDisposable
 
     private async Task RetryPresentationAsync()
     {
+        if (startup is { IsCompleted: false } && owner is null) return;
         if (BridgeDisconnected)
         {
             RequestApplicationControl(WidgetApplicationControl.Restart);

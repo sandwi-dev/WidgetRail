@@ -13,6 +13,16 @@ internal static class StartupTiming
     private static readonly HashSet<string> Seen = new(StringComparer.Ordinal);
     private static readonly List<string> Early = [];
     private static PlatformInputDiagnostics? output;
+    private static long bridgeStart;
+
+    // A manual Retry starts another bounded sequence. Record even repeated
+    // phases, without adding a new set of names to the one-shot markers.
+    internal static Action<string>? BeginBridgeStart()
+    {
+        if (output is not { } log) return null;
+        var start = Interlocked.Increment(ref bridgeStart);
+        return stage => log.Write($"stage={stage} elapsed-ms={(long)Stopwatch.GetElapsedTime(Start).TotalMilliseconds} bridge-start={start}");
+    }
 
     internal static void Mark(string stage)
     {

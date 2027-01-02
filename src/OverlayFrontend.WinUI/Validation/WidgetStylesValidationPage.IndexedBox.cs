@@ -46,6 +46,20 @@ internal sealed partial class WidgetStylesValidationPage
             await Task.Delay(40);
             Check(container.MinHeight == 82 && container.ActualHeight == loadedHeight,
                 "repeated slot notifications preserve the active row's box constraints");
+            var originalContent = fragment.Content;
+            var text = Descendants(fragment).OfType<TextBlock>().First(block => block.Text == "Track title");
+            var unloads = 0;
+            text.Unloaded += (_, _) => ++unloads;
+            for (var cycle = 0; cycle < 20; ++cycle)
+            {
+                await fragment.SetPresentationActiveAsync(false);
+                fragment.ApplyFragment(frame, node, frame.Authority.ActiveInputScopeId);
+                await fragment.SetPresentationActiveAsync(true);
+            }
+            await Task.Delay(50);
+            Check(ReferenceEquals(originalContent, fragment.Content) && text.IsLoaded && unloads == 0 &&
+                Descendants(fragment).Any(element => ReferenceEquals(element, text)),
+                "20 suspension and return cycles preserve the indexed content and title controls");
         }
         finally { adapter.Dispose(); host.Children.Remove(container); await fragment.DisposeAsync(); }
 

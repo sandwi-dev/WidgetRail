@@ -1,6 +1,6 @@
 # Moving a widget to the preview.52 SDK
 
-Use the matching 0.6.0-dev CLI, SDK and revision 6 template. Generate a sibling project, compare its project and feed settings and rebuild from source. Keep existing identity, manifest permissions and saved data. These are preview source changes. Older local feeds still compile against their original API.
+Use the matching 0.6.1-dev CLI, SDK and revision 6 template. Generate a sibling project, compare its project and feed settings and rebuild from source. Keep existing identity, manifest permissions and saved data. These are preview source changes. Older local feeds still compile against their original API.
 
 Install the matching WidgetRail host before installing a new managed package. Preview.51 reports an unknown managedSdk field. Update WidgetRail if you see that message. If the new worker reports update_widget, rebuild the managed widget from source with the matching CLI or obtain its updated package. Reusing the old DLL or editing only its manifest cannot fix a missing method. Self-contained native workers and full-trust applications keep their own SDK.
 
