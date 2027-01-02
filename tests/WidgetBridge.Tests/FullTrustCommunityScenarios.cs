@@ -381,7 +381,12 @@ internal static partial class FullTrustCommunityScenarios
         {
             await client.SetLifecycleStateAsync(WidgetLifecycleState.Interactive);
             var frame = await client.GetSnapshotAsync();
-            var input = new ControllerInputEvent(i % 2 == 0 ? ControllerButton.RightBumper : ControllerButton.LeftBumper,
+            // A disconnected Playnite can present its startup dialog above
+            // Home. Only Back belongs to that scope. Never start the game
+            // client or invoke a setup command to make the test pass.
+            var button = frame.Root.Id == "playnite-start-dialog.layer" ? ControllerButton.B :
+                i % 2 == 0 ? ControllerButton.RightBumper : ControllerButton.LeftBumper;
+            var input = new ControllerInputEvent(button,
                 ControllerEventPhase.Pressed, ControllerInputContext.OpenWidget,
                 FocusedElementId: frame.InitialFocusId, Sequence: i + 1, ActiveInputScopeId: frame.ActiveInputScopeId,
                 SnapshotSequence: frame.Sequence);

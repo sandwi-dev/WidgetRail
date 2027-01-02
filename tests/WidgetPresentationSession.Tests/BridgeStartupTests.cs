@@ -35,6 +35,7 @@ public sealed class BridgeStartupTests
             OwnedBridgeProcess.StartAsync(fixture.Options).WaitAsync(TimeSpan.FromSeconds(20)));
         Assert.AreEqual(2, fixture.Attempts.Length);
         Assert.AreEqual("bridge-2-cleaned", fixture.Phases.Last());
+        fixture.AssertOwnerReleased();
     }
 
     [TestMethod]
@@ -87,6 +88,24 @@ public sealed class BridgeStartupTests
             };
         }
 
-        public void Dispose() => root.Delete(recursive: true);
+        internal void AssertOwnerReleased()
+        {
+            // The fixture holds this file exclusively until its process exits.
+            using var owner = File.Open(Path.Combine(root.FullName, "owner"), FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+
+        public void Dispose()
+        {
+            // Windows can briefly deny deletion of the executable image after
+            // process exit. Only retry file cleanup, never the owner assertion.
+            for (var attempt = 0; ; ++attempt)
+            {
+                try { root.Delete(recursive: true); return; }
+                catch (Exception e) when (attempt < 10 && e is IOException or UnauthorizedAccessException)
+                {
+                    Thread.Sleep(100);
+                }
+            }
+        }
     }
 }
